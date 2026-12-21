@@ -424,6 +424,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1228,6 +1229,7 @@ fn wm_close_path_restores_taskbar_and_quits() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1350,6 +1352,7 @@ fn dock_hotkey_starts_keyboard_navigation_not_focus_mode_toggle() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1464,6 +1467,7 @@ fn gesture_timers_and_input_guards_are_wired_to_their_policies() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1557,6 +1561,7 @@ fn secondary_docks_use_profile_shelf_and_fullscreen_guard() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1656,6 +1661,7 @@ fn mirror_dock_registers_and_releases_its_own_appbar() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1746,6 +1752,7 @@ fn multi_window_click_activates_windows_without_picker() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -1849,6 +1856,7 @@ fn session_unlock_releases_physical_modifiers() {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -2170,6 +2178,7 @@ fn dock_production_sources() -> String {
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
         include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
         include_str!("dynamic_island.rs"),
@@ -5181,10 +5190,19 @@ fn dock_surface_key_tracks_quarter_hours_and_visible_clock_seconds_independently
     let key = |minutes, time: &str, layout| {
         let spec = dcomp::WidgetChipSpec::Clock {
             layout,
+            appearance: opentaskbar_core::settings::ClockAppearance::Original,
             sky_time: SkyTime::from_minutes(minutes),
             time: time.to_owned(),
             date: String::new(),
             weekday: String::new(),
+            hour: 10,
+            minute: 0,
+            day: 22,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Tuesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+0".to_owned(),
+            numeric_date: false,
         };
         let mut key = String::new();
         spec.write_cache_key(&mut key);
@@ -5196,6 +5214,47 @@ fn dock_surface_key_tracks_quarter_hours_and_visible_clock_seconds_independently
     assert_ne!(key(600, "10:00:00", Beside), key(600, "10:00:01", Beside));
     assert_ne!(key(600, "10:00", Beside), key(600, "10:00", DateFirst));
     assert_ne!(key(600, "10:00", Beside), key(600, "10:00", Below));
+
+    // Midnight rollover (23:59 Dec 22 -> 00:00 Dec 23) invalidates cache key for every appearance.
+    for appearance in opentaskbar_core::settings::ClockAppearance::ALL {
+        let before = dcomp::WidgetChipSpec::Clock {
+            layout: Beside,
+            appearance,
+            sky_time: SkyTime::from_minutes(23 * 60 + 59),
+            time: "23:59".to_owned(),
+            date: "Tue 22 Dec".to_owned(),
+            weekday: "Tue".to_owned(),
+            hour: 23,
+            minute: 59,
+            day: 22,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Tuesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+3".to_owned(),
+            numeric_date: false,
+        };
+        let after = dcomp::WidgetChipSpec::Clock {
+            layout: Beside,
+            appearance,
+            sky_time: SkyTime::from_minutes(0),
+            time: "00:00".to_owned(),
+            date: "Wed 23 Dec".to_owned(),
+            weekday: "Wed".to_owned(),
+            hour: 0,
+            minute: 0,
+            day: 23,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Wednesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+3".to_owned(),
+            numeric_date: false,
+        };
+        let mut k_before = String::new();
+        let mut k_after = String::new();
+        before.write_cache_key(&mut k_before);
+        after.write_cache_key(&mut k_after);
+        assert_ne!(k_before, k_after);
+    }
 }
 
 #[test]

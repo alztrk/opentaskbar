@@ -105,12 +105,21 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             s.date_style = defaults.date_style;
             s.clock_date_layout = defaults.clock_date_layout;
             s.date_format = defaults.date_format;
+            s.clock_appearance = defaults.clock_appearance;
+            &[]
+        }
+        "powermode" => {
+            s.power_mode_appearance = defaults.power_mode_appearance;
+            s.power_mode_label_mode = defaults.power_mode_label_mode;
+            s.power_mode_color_emphasis = defaults.power_mode_color_emphasis;
             &[]
         }
         "weather" => {
             s.weather_city = defaults.weather_city;
             s.weather_place = defaults.weather_place;
             s.weather_unit = defaults.weather_unit;
+            s.weather_appearance = defaults.weather_appearance;
+            s.weather_detail_mode = defaults.weather_detail_mode;
             &["WeatherCompactMode"]
         }
         "prayer" => {
@@ -127,6 +136,9 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         }
         "stats" => {
             s.stats_meters = defaults.stats_meters;
+            s.stats_appearance = defaults.stats_appearance;
+            s.stats_alert_colors = defaults.stats_alert_colors;
+            s.stats_temperature_unit = defaults.stats_temperature_unit;
             &[]
         }
         "bluetoothbattery" => {
@@ -138,6 +150,7 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         }
         "media" => {
             s.reset_media_ambient_settings();
+            s.reset_media_style_settings();
             &[
                 "MediaWaveformEnabled",
                 "MediaLyricsEnabled",
@@ -166,7 +179,14 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             opentaskbar_core::settings::DockSettings::SCREEN_TIME_DAILY_GOAL_SECS_SETTING,
             opentaskbar_core::settings::DockSettings::SCREEN_TIME_DURATION_FORMAT_SETTING,
         ],
-        "storage" => &["StorageCompactMode"],
+        "storage" => {
+            s.storage_appearance = defaults.storage_appearance;
+            s.storage_drive_filter = defaults.storage_drive_filter;
+            s.storage_metric = defaults.storage_metric;
+            s.storage_capacity_unit = defaults.storage_capacity_unit;
+            s.storage_alert_colors = defaults.storage_alert_colors;
+            &["StorageCompactMode"]
+        }
         "netspeed" => {
             s.net_speed_appearance = defaults.net_speed_appearance;
             s.net_speed_unit = defaults.net_speed_unit;
@@ -816,6 +836,54 @@ mod tests {
     }
 
     #[test]
+    fn reset_restores_stats_and_storage_style_customizations_to_original() {
+        use opentaskbar_core::settings::{
+            StorageAppearance, StorageCapacityUnit, StorageMetric, SystemStatsAppearance,
+            TemperatureUnit,
+        };
+        let mut settings = DockSettings {
+            weather_unit: TemperatureUnit::Fahrenheit,
+            stats_appearance: SystemStatsAppearance::Rings,
+            stats_alert_colors: false,
+            stats_temperature_unit: Some(TemperatureUnit::Celsius),
+            stats_meters: 1,
+            storage_appearance: StorageAppearance::DriveBar,
+            storage_drive_filter: "D".to_owned(),
+            storage_metric: StorageMetric::Percent,
+            storage_capacity_unit: StorageCapacityUnit::GbOnly,
+            storage_alert_colors: false,
+            ..Default::default()
+        };
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("stats"));
+        assert_eq!(settings.stats_appearance, SystemStatsAppearance::Original);
+        assert!(settings.stats_alert_colors);
+        assert_eq!(settings.stats_temperature_unit, None);
+        assert_eq!(settings.weather_unit, TemperatureUnit::Fahrenheit);
+        assert_eq!(settings.storage_appearance, StorageAppearance::DriveBar);
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("storage"));
+        assert_eq!(settings.storage_appearance, StorageAppearance::Original);
+        assert_eq!(settings.storage_drive_filter, "");
+        assert_eq!(settings.storage_metric, StorageMetric::Free);
+        assert_eq!(settings.storage_capacity_unit, StorageCapacityUnit::Auto);
+        assert!(settings.storage_alert_colors);
+    }
+
+    #[test]
+    fn reset_media_widget_restores_style_and_title_width_to_original_defaults() {
+        use opentaskbar_core::settings::{MediaChipStyle, MediaTitleWidth};
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled("media", true);
+        let expected = settings.clone();
+        settings.set_media_chip_style(MediaChipStyle::CoverRing);
+        settings.set_media_title_width(MediaTitleWidth::Wide);
+        settings.set_media_color_intensity(65);
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("media"));
+        assert_eq!(settings, expected);
+    }
+
+    #[test]
     fn reset_opencode_restores_defaults_without_touching_other_ai_providers() {
         use opentaskbar_core::settings::{OpenCodeAppearance, OpenCodeFocusPeriod};
         let mut settings = DockSettings::default();
@@ -870,5 +938,73 @@ mod tests {
             ScreenTimeDurationFormat::Short
         );
         assert!(settings.screen_time_tracking_enabled());
+    }
+
+    #[test]
+    fn weather_reset_restores_appearance_and_detail_mode() {
+        use opentaskbar_core::settings::{WeatherAppearance, WeatherDetailMode};
+
+        let mut settings = DockSettings {
+            weather_appearance: WeatherAppearance::Hourly,
+            weather_detail_mode: WeatherDetailMode::PrecipWind,
+            weather_unit: opentaskbar_core::settings::TemperatureUnit::Fahrenheit,
+            ..DockSettings::default()
+        };
+        settings
+            .extra
+            .insert("WeatherCompactMode".into(), serde_json::Value::Bool(true));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("weather"));
+        assert_eq!(settings.weather_appearance, WeatherAppearance::Original);
+        assert_eq!(settings.weather_detail_mode, WeatherDetailMode::City);
+        assert_eq!(
+            settings.weather_unit,
+            opentaskbar_core::settings::TemperatureUnit::Celsius
+        );
+        assert!(!settings.extra.contains_key("WeatherCompactMode"));
+    }
+
+    #[test]
+    fn reset_restores_clock_and_power_mode_appearances_independently() {
+        use opentaskbar_core::settings::{
+            ClockAppearance, ClockDateFormat, ClockDateLayout, ClockDateStyle, PowerModeAppearance,
+            PowerModeLabelMode,
+        };
+        let defaults = DockSettings::default();
+        let mut settings = DockSettings {
+            clock_24_hour: !defaults.clock_24_hour,
+            clock_show_seconds: !defaults.clock_show_seconds,
+            date_style: ClockDateStyle::NumericDate,
+            clock_date_layout: ClockDateLayout::Below,
+            date_format: ClockDateFormat::YyyyMmDd,
+            clock_appearance: ClockAppearance::AnalogDial,
+            power_mode_appearance: PowerModeAppearance::DualStack,
+            power_mode_label_mode: PowerModeLabelMode::Plan,
+            power_mode_color_emphasis: true,
+            ..Default::default()
+        };
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("clock"));
+        assert_eq!(settings.clock_24_hour, defaults.clock_24_hour);
+        assert_eq!(settings.clock_show_seconds, defaults.clock_show_seconds);
+        assert_eq!(settings.date_style, defaults.date_style);
+        assert_eq!(settings.clock_date_layout, defaults.clock_date_layout);
+        assert_eq!(settings.date_format, defaults.date_format);
+        assert_eq!(settings.clock_appearance, ClockAppearance::Original);
+        assert_eq!(
+            settings.power_mode_appearance,
+            PowerModeAppearance::DualStack
+        );
+        assert_eq!(settings.power_mode_label_mode, PowerModeLabelMode::Plan);
+        assert!(settings.power_mode_color_emphasis);
+
+        settings.clock_appearance = ClockAppearance::DayProgress;
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("powermode"));
+        assert_eq!(settings.clock_appearance, ClockAppearance::DayProgress);
+        assert_eq!(
+            settings.power_mode_appearance,
+            PowerModeAppearance::GaugeLabel
+        );
+        assert_eq!(settings.power_mode_label_mode, PowerModeLabelMode::Short);
+        assert!(!settings.power_mode_color_emphasis);
     }
 }

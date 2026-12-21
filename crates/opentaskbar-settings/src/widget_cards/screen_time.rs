@@ -77,7 +77,7 @@ impl SettingsView {
         vec![
             style_grid,
             self.setting_row(
-                Some(DockSettings::SCREEN_TIME_DAILY_GOAL_SECS_SETTING),
+                Some("ScreenTimeDailyGoalSecs"),
                 t,
                 Some("\u{E916}"),
                 loc::t("ScreenTimeDailyGoal"),
@@ -96,7 +96,7 @@ impl SettingsView {
                 SettingRowLayout::Inline,
             ),
             self.setting_row(
-                Some(DockSettings::SCREEN_TIME_DURATION_FORMAT_SETTING),
+                Some("ScreenTimeDurationFormat"),
                 t,
                 Some("\u{E823}"),
                 loc::t("ScreenTimeDurationFormat"),
@@ -115,7 +115,7 @@ impl SettingsView {
                 SettingRowLayout::Inline,
             ),
             self.setting_row(
-                Some(DockSettings::SCREEN_TIME_TRACKING_SETTING),
+                Some("ScreenTimeTrackingEnabled"),
                 t,
                 Some(widgets::screen_time::SCREEN_TIME_GLYPH_STR),
                 loc::t("ScreenTimeTrackingToggle"),

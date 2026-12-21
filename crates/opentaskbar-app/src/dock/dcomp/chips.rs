@@ -1,14 +1,19 @@
 use crate::dock::dcomp::*;
 
+mod clock_styles;
 mod geometry;
 mod ghost;
 mod helpers;
+mod media_styles;
 mod net_speed;
 mod opencode;
 mod paint;
+mod power_mode_styles;
 mod productivity;
+mod resources;
 mod screen_time;
 mod text;
+pub(crate) mod weather;
 
 pub use self::geometry::*;
 pub use self::ghost::*;

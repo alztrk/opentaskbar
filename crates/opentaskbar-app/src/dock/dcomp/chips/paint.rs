@@ -391,7 +391,7 @@ fn vertical_widget_summary(
             },
             None,
         ),
-        WidgetChipSpec::SystemStats { columns } => columns.first().map_or_else(
+        WidgetChipSpec::SystemStats { columns, .. } => columns.first().map_or_else(
             || (unavailable(), String::new(), None),
             |column| {
                 (
@@ -430,7 +430,7 @@ fn vertical_widget_summary(
                 )
             },
         ),
-        WidgetChipSpec::Storage { drives } => drives.first().map_or_else(
+        WidgetChipSpec::Storage { drives, .. } => drives.first().map_or_else(
             || (unavailable(), String::new(), None),
             |(drive, usage)| (usage.clone(), drive.clone(), None),
         ),
@@ -553,6 +553,7 @@ fn vertical_widget_summary(
             mode,
             label,
             available,
+            ..
         } => (
             if *available {
                 label.to_string()
@@ -854,6 +855,9 @@ impl DcompEngine {
 
     /// Keep at least enough width for the fonts and columns used by the dock clock.
     pub(crate) fn dock_clock_min_width(&self, spec: &WidgetChipSpec) -> Option<f32> {
+        if let Some(styled_w) = super::clock_styles::dock_clock_style_min_width(self, spec) {
+            return Some(styled_w);
+        }
         let WidgetChipSpec::Clock {
             layout,
             time,
@@ -2464,9 +2468,37 @@ impl DcompEngine {
                 }
                 WidgetChipSpec::PowerMode {
                     mode,
+                    appearance,
+                    color_emphasis,
                     label,
+                    source_label,
                     available,
                 } => {
+                    use opentaskbar_core::settings::PowerModeAppearance;
+                    if appearance.resolved() != PowerModeAppearance::GaugeLabel || *color_emphasis {
+                        let style_args = super::power_mode_styles::PowerModeStylePaint {
+                            mode: *mode,
+                            appearance: *appearance,
+                            color_emphasis: *color_emphasis,
+                            label: label.as_ref(),
+                            source_label: source_label.as_ref(),
+                            available: *available,
+                            width_dips,
+                            height_dips,
+                            is_dark,
+                            pal: &pal,
+                            border_rgb,
+                            system_colors,
+                        };
+                        draw_card(super::power_mode_styles::power_mode_card_border(&style_args))?;
+                        super::power_mode_styles::paint_power_mode_style(
+                            self,
+                            dc,
+                            &p_brush,
+                            &s_brush,
+                            &style_args,
+                        )?;
+                    } else {
                     use opentaskbar_ui::chip_spec::{
                         POWER_MODE_CHIP_GAP, POWER_MODE_CHIP_GAUGE, POWER_MODE_CHIP_PAD,
                     };
@@ -2574,15 +2606,55 @@ impl DcompEngine {
                             if avail { &p_brush } else { &s_brush },
                         );
                     }
+                    }
                 }
                 WidgetChipSpec::Clock {
                     layout,
+                    appearance,
                     time,
                     date,
                     weekday,
+                    hour,
+                    minute,
+                    day,
+                    month_short,
+                    weekday_full,
+                    year,
+                    tz_label,
+                    numeric_date,
                     ..
                 } => {
-                    use opentaskbar_core::settings::ClockDateLayout;
+                    use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
+                    if chrome != ChipChrome::Bare
+                        && appearance.resolved() != ClockAppearance::Original
+                    {
+                        let style_args = super::clock_styles::ClockStylePaint {
+                            appearance: *appearance,
+                            time,
+                            date,
+                            weekday,
+                            hour: *hour,
+                            minute: *minute,
+                            day: *day,
+                            month_short,
+                            weekday_full,
+                            year: *year,
+                            tz_label,
+                            numeric_date: *numeric_date,
+                            width_dips,
+                            height_dips,
+                            is_dark,
+                            pal: &pal,
+                            system_colors,
+                        };
+                        super::clock_styles::paint_clock_style(
+                            self,
+                            dc,
+                            &p_brush,
+                            &s_brush,
+                            &style_args,
+                        )?;
+                    } else {
                     let date_first = *layout == ClockDateLayout::DateFirst;
                     let show_wd = !crate::widgets::clock_weekday_is_redundant(date, weekday);
                     // Layout is measured on the time with every digit as '0', so a
@@ -2750,6 +2822,7 @@ impl DcompEngine {
                         }
                     }
                     }
+                    }
                 }
                 WidgetChipSpec::Weather {
                     available,
@@ -2760,6 +2833,7 @@ impl DcompEngine {
                     place,
                     condition,
                     today_range,
+                    style,
                     ..
                 } => {
                     if !*available {
@@ -2788,7 +2862,38 @@ impl DcompEngine {
                         .unwrap_or('\u{E753}');
                         let mut glyph_buf = [0; 4];
                         let glyph: &str = glyph.encode_utf8(&mut glyph_buf);
-                        if !*icon_only && chrome == ChipChrome::Bare && width_dips >= 180.0 {
+                        if let Some(style_data) = style.as_deref()
+                            && !style_data.appearance.is_original()
+                        {
+                            super::weather::paint_weather_styled_chip(
+                                dc,
+                                style_data,
+                                *kind,
+                                glyph,
+                                temp,
+                                place,
+                                condition,
+                                width_dips,
+                                height_dips,
+                                dark_sky,
+                                &p_brush,
+                                &s_brush,
+                                &tr_brush,
+                                &fmt_15_b_l,
+                                &fmt_13_b_l,
+                                &fmt_11_b_l,
+                                &fmt_11_l,
+                                &fmt_10_b_l,
+                                &fmt_10_l,
+                                &fmt_10_b_c,
+                                &fmt_10_c,
+                                &fmt_9_l,
+                                &draw_glyph,
+                                &draw_vdiv,
+                                &measure_text_w,
+                                &draw_text,
+                            )?;
+                        } else if !*icon_only && chrome == ChipChrome::Bare && width_dips >= 180.0 {
                             // Minimized Dynamic Island single-row layout: colored icon + bold temp
                             // + single-line city/condition on the left, Hi/Lo range right-aligned.
                             draw_glyph(
@@ -3106,9 +3211,42 @@ impl DcompEngine {
                     };
                     self.draw_system_pill(dc, &pill, width_dips, height_dips, is_dark)?;
                 }
-                WidgetChipSpec::SystemStats { columns } => {
+                WidgetChipSpec::SystemStats {
+                    columns,
+                    appearance,
+                    alert_colors,
+                    temp_text,
+                    temp_alert,
+                    histories,
+                } => {
                     draw_card(border_rgb)?;
-                    if columns.is_empty() {
+                    if !appearance.is_original() {
+                        super::resources::paint_system_stats_style(
+                            self,
+                            dc,
+                            *appearance,
+                            columns,
+                            *alert_colors,
+                            temp_text.as_deref(),
+                            *temp_alert,
+                            histories,
+                            width_dips,
+                            height_dips,
+                            card_style.radius(height_dips),
+                            is_dark,
+                            &pal,
+                            &p_brush,
+                            &s_brush,
+                            &tr_brush,
+                            &fmt_11_b_l,
+                            &fmt_11_b_c,
+                            &fmt_10_b_l,
+                            &fmt_10_l,
+                            &draw_glyph,
+                            &measure_text_w,
+                            &draw_text,
+                        )?;
+                    } else if columns.is_empty() {
                         draw_text("—", &fmt_11_b_c, rect(8.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
                     } else {
                         let shown = columns.len().min(4);
@@ -3561,9 +3699,40 @@ impl DcompEngine {
                         }
                     }
                 }
-                WidgetChipSpec::Storage { drives } => {
+                WidgetChipSpec::Storage {
+                    drives,
+                    appearance,
+                    entries,
+                    all_entries,
+                    alert_colors,
+                    show_all_drives,
+                } => {
                     draw_card(border_rgb)?;
-                    if drives.is_empty() {
+                    if !appearance.is_original() {
+                        super::resources::paint_storage_style(
+                            self,
+                            dc,
+                            *appearance,
+                            entries,
+                            all_entries,
+                            *alert_colors,
+                            *show_all_drives,
+                            width_dips,
+                            height_dips,
+                            card_style.radius(height_dips),
+                            is_dark,
+                            &pal,
+                            &p_brush,
+                            &s_brush,
+                            &tr_brush,
+                            &fmt_11_b_l,
+                            &fmt_11_b_c,
+                            &fmt_10_l,
+                            &draw_glyph,
+                            &measure_text_w,
+                            &draw_text,
+                        )?;
+                    } else if drives.is_empty() {
                         draw_text("—", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
                     } else {
                         let count = drives.len().min(3);
@@ -3644,6 +3813,34 @@ impl DcompEngine {
                         } else {
                             draw_card(border_rgb)?;
                         }
+                    }
+                    if !is_bare
+                        && hint.style != opentaskbar_core::settings::MediaChipStyle::Original
+                    {
+                        self.paint_media_custom_style(
+                            dc,
+                            &super::media_styles::MediaStylePaintParams {
+                                title,
+                                artist,
+                                position_text,
+                                duration_text,
+                                progress: *progress,
+                                hint: &hint,
+                                width_dips,
+                                height_dips,
+                                card_radius: card_style.radius(height_dips),
+                                is_dark,
+                                active_sub,
+                                pal: &pal,
+                                fmt_11_b_l: &fmt_11_b_l,
+                                fmt_10_l: &fmt_10_l,
+                                fmt_9_l: &fmt_9_l,
+                                tnum_typo: &tnum_typo,
+                                p_brush: &p_brush,
+                                s_brush: &s_brush,
+                            },
+                        )?;
+                        return Ok(());
                     }
                     let has_timeline_row = !is_bare
                         && hint.has_media
@@ -5746,6 +5943,7 @@ fn dock_weather_width_accommodates_localized_labels_and_temperature_range() {
         place: "苏州".into(),
         condition: "局部多云".into(),
         today_range: Some("12°C / -3°C".into()),
+        style: None,
     };
     let measure = |text: &str, _size: f32, _bold: bool| match text {
         "6°C" => 32.0,
@@ -6081,7 +6279,10 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "efficiency",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Efficiency,
+                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
+                color_emphasis: false,
                 label: "Efficiency".into(),
+                source_label: "On battery".into(),
                 available: true,
             },
         ),
@@ -6089,7 +6290,10 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "balanced",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Balanced,
+                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
+                color_emphasis: false,
                 label: "Balanced".into(),
+                source_label: "Plugged in".into(),
                 available: true,
             },
         ),
@@ -6097,7 +6301,10 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "performance",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Performance,
+                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
+                color_emphasis: false,
                 label: "Performance".into(),
+                source_label: "Plugged in".into(),
                 available: true,
             },
         ),

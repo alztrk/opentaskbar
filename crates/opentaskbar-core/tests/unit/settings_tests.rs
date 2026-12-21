@@ -3188,8 +3188,8 @@ fn net_speed_settings_default_round_trip_and_fallback() {
             NetSpeedAppearance::parse(appearance.as_str()),
             Some(appearance)
         );
-        assert!(!appearance.label_key().is_empty());
-        assert!(!appearance.desc_key().is_empty());
+        assert_ne!(appearance.label_key(), "");
+        assert_ne!(appearance.desc_key(), "");
     }
     assert_eq!(
         NetSpeedAppearance::Unknown.resolved(),
@@ -3256,7 +3256,7 @@ fn opencode_settings_roundtrip_defaults_aliases_and_validation() {
     assert_eq!(defaults.opencode_warning_threshold, 75);
     assert!(defaults.opencode_show_reset);
     assert!(!defaults.opencode_compact);
-    assert!(defaults.validate().is_empty());
+    assert_eq!(defaults.validate().len(), 0);
 
     for appearance in OpenCodeAppearance::ALL {
         assert_eq!(
@@ -3281,7 +3281,7 @@ fn opencode_settings_roundtrip_defaults_aliases_and_validation() {
     assert_eq!(parsed.opencode_warning_threshold, 80);
     assert!(!parsed.opencode_show_reset);
     assert!(parsed.opencode_compact);
-    assert!(parsed.validate().is_empty());
+    assert_eq!(parsed.validate().len(), 0);
 
     let serialized = serde_json::to_string(&parsed).expect("serialize opencode settings");
     let restored: DockSettings =
@@ -3360,4 +3360,304 @@ fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
     );
     assert_eq!(restored.screen_time_daily_goal_secs(), 8 * 3600);
     assert!(!restored.screen_time_tracking_enabled());
+}
+
+#[test]
+fn resource_widget_appearances_default_original_preserve_legacy_json_and_round_trip() {
+    let defaults = DockSettings::default();
+    assert_eq!(defaults.stats_appearance, SystemStatsAppearance::Original);
+    assert!(defaults.stats_alert_colors);
+    assert_eq!(defaults.stats_temperature_unit, None);
+    assert_eq!(
+        defaults.effective_stats_temperature_unit(),
+        TemperatureUnit::Celsius
+    );
+    assert_eq!(defaults.storage_appearance, StorageAppearance::Original);
+    assert_eq!(defaults.storage_drive_filter, "");
+    assert_eq!(defaults.normalized_storage_drive_filter(), None);
+    assert_eq!(defaults.storage_metric, StorageMetric::Free);
+    assert_eq!(defaults.storage_capacity_unit, StorageCapacityUnit::Auto);
+    assert!(defaults.storage_alert_colors);
+
+    // Legacy JSON without any of the new keys deserializes to Original defaults
+    // and preserves pre-existing personal settings like WeatherUnit.
+    let legacy: DockSettings =
+        serde_json::from_str(r#"{"WeatherUnit":"Fahrenheit","StatsMeters":3}"#).unwrap();
+    assert_eq!(legacy.stats_appearance, SystemStatsAppearance::Original);
+    assert!(legacy.stats_alert_colors);
+    assert_eq!(
+        legacy.effective_stats_temperature_unit(),
+        TemperatureUnit::Fahrenheit
+    );
+    assert_eq!(legacy.storage_appearance, StorageAppearance::Original);
+    assert_eq!(legacy.storage_metric, StorageMetric::Free);
+    assert_eq!(legacy.storage_capacity_unit, StorageCapacityUnit::Auto);
+    assert!(legacy.storage_alert_colors);
+
+    // Kebab-case aliases and forward-compatible Unknown variants resolve cleanly.
+    let aliased: DockSettings = serde_json::from_str(
+        r#"{
+            "StatsAppearance": "inline-compact",
+            "StorageAppearance": "multi-strip",
+            "StorageMetric": "pair",
+            "StorageCapacityUnit": "gb",
+            "StorageDriveFilter": "d:"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        aliased.stats_appearance,
+        SystemStatsAppearance::InlineCompact
+    );
+    assert_eq!(aliased.storage_appearance, StorageAppearance::MultiStrip);
+    assert_eq!(aliased.storage_metric, StorageMetric::Pair);
+    assert_eq!(aliased.storage_capacity_unit, StorageCapacityUnit::GbOnly);
+    assert_eq!(aliased.normalized_storage_drive_filter(), Some('D'));
+
+    let unknown: DockSettings = serde_json::from_str(
+        r#"{
+            "StatsAppearance": "future-style",
+            "StorageAppearance": "future-style",
+            "StorageMetric": "future-metric",
+            "StorageCapacityUnit": "future-unit"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        unknown.stats_appearance.resolved(),
+        SystemStatsAppearance::Original
+    );
+    assert_eq!(
+        unknown.storage_appearance.resolved(),
+        StorageAppearance::Original
+    );
+    assert_eq!(unknown.storage_metric.resolved(), StorageMetric::Free);
+    assert_eq!(
+        unknown.storage_capacity_unit.resolved(),
+        StorageCapacityUnit::Auto
+    );
+
+    // Full JSON round-trip preserves opt-in selections.
+    let customized = DockSettings {
+        stats_appearance: SystemStatsAppearance::Sparklines,
+        stats_alert_colors: false,
+        stats_temperature_unit: Some(TemperatureUnit::Fahrenheit),
+        storage_appearance: StorageAppearance::FillCapsule,
+        storage_drive_filter: "C".to_owned(),
+        storage_metric: StorageMetric::Used,
+        storage_capacity_unit: StorageCapacityUnit::GbOnly,
+        storage_alert_colors: false,
+        ..DockSettings::default()
+    };
+    let raw = serde_json::to_string(&customized).unwrap();
+    let reloaded: DockSettings = serde_json::from_str(&raw).unwrap();
+    assert_eq!(reloaded.stats_appearance, SystemStatsAppearance::Sparklines);
+    assert!(!reloaded.stats_alert_colors);
+    assert_eq!(
+        reloaded.stats_temperature_unit,
+        Some(TemperatureUnit::Fahrenheit)
+    );
+    assert_eq!(reloaded.storage_appearance, StorageAppearance::FillCapsule);
+    assert_eq!(reloaded.storage_drive_filter, "C");
+    assert_eq!(reloaded.storage_metric, StorageMetric::Used);
+    assert_eq!(reloaded.storage_capacity_unit, StorageCapacityUnit::GbOnly);
+    assert!(!reloaded.storage_alert_colors);
+}
+
+#[test]
+fn weather_appearance_and_detail_mode_default_round_trip_and_legacy_json() {
+    let defaults = DockSettings::default();
+    assert_eq!(defaults.weather_appearance, WeatherAppearance::Original);
+    assert_eq!(defaults.weather_detail_mode, WeatherDetailMode::City);
+    assert!(defaults.weather_appearance.is_original());
+
+    // Legacy JSON without the new keys deserializes to Original + City and keeps WeatherCompactMode.
+    let legacy: DockSettings = serde_json::from_str(
+        r#"{"WeatherCity":"Ankara, Turkey","WeatherUnit":"Fahrenheit","WeatherCompactMode":true}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.weather_appearance, WeatherAppearance::Original);
+    assert_eq!(legacy.weather_detail_mode, WeatherDetailMode::City);
+    assert_eq!(legacy.weather_unit, TemperatureUnit::Fahrenheit);
+    assert_eq!(
+        legacy
+            .extra
+            .get("WeatherCompactMode")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+
+    // Unknown values from a future build deserialize to Unknown and resolve to defaults.
+    let future: DockSettings =
+        serde_json::from_str(r#"{"WeatherAppearance":"Hologram","WeatherDetailMode":"Barometer"}"#)
+            .unwrap();
+    assert_eq!(future.weather_appearance, WeatherAppearance::Unknown);
+    assert_eq!(
+        future.weather_appearance.resolved(),
+        WeatherAppearance::Original
+    );
+    assert_eq!(future.weather_detail_mode, WeatherDetailMode::Unknown);
+    assert_eq!(
+        future.weather_detail_mode.resolved(),
+        WeatherDetailMode::City
+    );
+
+    // Every appearance and detail mode round-trips through JSON and parse/as_str.
+    for appearance in WeatherAppearance::ALL {
+        assert_eq!(
+            WeatherAppearance::parse(appearance.as_str()),
+            Some(appearance)
+        );
+        for detail in WeatherDetailMode::ALL {
+            assert_eq!(WeatherDetailMode::parse(detail.as_str()), Some(detail));
+            let s = DockSettings {
+                weather_appearance: appearance,
+                weather_detail_mode: detail,
+                ..DockSettings::default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            let decoded: DockSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded.weather_appearance, appearance);
+            assert_eq!(decoded.weather_detail_mode, detail);
+        }
+    }
+}
+
+#[test]
+fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
+    // Legacy JSON lacking the new keys must keep exact pre-existing defaults.
+    let legacy: DockSettings = serde_json::from_str(
+        r#"{"Clock24Hour": false, "ClockDateLayout": "Below", "DateStyle": "NumericDate"}"#,
+    )
+    .expect("legacy JSON should deserialize");
+    assert!(!legacy.clock_24_hour);
+    assert_eq!(legacy.clock_date_layout, ClockDateLayout::Below);
+    assert_eq!(legacy.date_style, ClockDateStyle::NumericDate);
+    assert_eq!(legacy.clock_appearance, ClockAppearance::Original);
+    assert_eq!(
+        legacy.power_mode_appearance,
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(legacy.power_mode_label_mode, PowerModeLabelMode::Short);
+    assert!(!legacy.power_mode_color_emphasis);
+
+    // Unknown future enum variants deserialize safely and resolve to defaults.
+    let future: DockSettings = serde_json::from_str(
+        r#"{
+            "ClockAppearance": "FutureHoloClock",
+            "PowerModeAppearance": "FutureReactor",
+            "PowerModeLabelMode": "FutureVerbose"
+        }"#,
+    )
+    .expect("unknown enum variants should fall back cleanly");
+    assert_eq!(future.clock_appearance, ClockAppearance::Unknown);
+    assert_eq!(
+        future.clock_appearance.resolved(),
+        ClockAppearance::Original
+    );
+    assert_eq!(future.power_mode_appearance, PowerModeAppearance::Unknown);
+    assert_eq!(
+        future.power_mode_appearance.resolved(),
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(future.power_mode_label_mode, PowerModeLabelMode::Unknown);
+    assert_eq!(
+        future.power_mode_label_mode.resolved(),
+        PowerModeLabelMode::Short
+    );
+
+    // Aliases and round-trip serialization preserve opt-in selections.
+    let aliased: DockSettings = serde_json::from_str(
+        r#"{
+            "ClockAppearance": "day-progress",
+            "PowerModeAppearance": "accent-capsule",
+            "PowerModeLabelMode": "plan",
+            "PowerModeColorEmphasis": true
+        }"#,
+    )
+    .expect("kebab-case aliases should deserialize");
+    assert_eq!(aliased.clock_appearance, ClockAppearance::DayProgress);
+    assert_eq!(
+        aliased.power_mode_appearance,
+        PowerModeAppearance::AccentCapsule
+    );
+    assert_eq!(aliased.power_mode_label_mode, PowerModeLabelMode::Plan);
+    assert!(aliased.power_mode_color_emphasis);
+
+    let encoded = serde_json::to_string(&aliased).expect("serialize");
+    let round_tripped: DockSettings = serde_json::from_str(&encoded).expect("round-trip");
+    assert_eq!(round_tripped.clock_appearance, ClockAppearance::DayProgress);
+    assert_eq!(
+        round_tripped.power_mode_appearance,
+        PowerModeAppearance::AccentCapsule
+    );
+    assert_eq!(
+        round_tripped.power_mode_label_mode,
+        PowerModeLabelMode::Plan
+    );
+    assert!(round_tripped.power_mode_color_emphasis);
+
+    // Empty legacy JSON matches DockSettings::default() for all appearance and layout fields.
+    let empty_legacy: DockSettings =
+        serde_json::from_str("{}").expect("empty legacy JSON should deserialize");
+    let defaults = DockSettings::default();
+    assert_eq!(empty_legacy.clock_24_hour, defaults.clock_24_hour);
+    assert_eq!(empty_legacy.clock_show_seconds, defaults.clock_show_seconds);
+    assert_eq!(empty_legacy.date_style, defaults.date_style);
+    assert_eq!(empty_legacy.date_format, defaults.date_format);
+    assert_eq!(empty_legacy.clock_date_layout, defaults.clock_date_layout);
+    assert_eq!(empty_legacy.clock_appearance, ClockAppearance::Original);
+    assert_eq!(
+        empty_legacy.power_mode_appearance,
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(
+        empty_legacy.power_mode_label_mode,
+        PowerModeLabelMode::Short
+    );
+    assert!(!empty_legacy.power_mode_color_emphasis);
+
+    // Legacy JSON with DateFirst + YyyyMmDd keeps exact clock layout & format with opt-in defaults.
+    let date_first_legacy: DockSettings = serde_json::from_str(
+        r#"{"ClockDateLayout": "DateFirst", "DateFormat": "YyyyMmDd", "ClockShowSeconds": true}"#,
+    )
+    .expect("legacy DateFirst JSON should deserialize");
+    assert_eq!(
+        date_first_legacy.clock_date_layout,
+        ClockDateLayout::DateFirst
+    );
+    assert_eq!(date_first_legacy.date_format, ClockDateFormat::YyyyMmDd);
+    assert!(date_first_legacy.clock_show_seconds);
+    assert_eq!(
+        date_first_legacy.clock_appearance,
+        ClockAppearance::Original
+    );
+
+    // Every approved option (Clock: Original + 6 opt-in, Power Mode: GaugeLabel + 5 opt-in)
+    // round-trips cleanly through JSON.
+    assert_eq!(ClockAppearance::ALL.len(), 7);
+    assert_eq!(ClockAppearance::OPT_IN.len(), 6);
+    assert_eq!(PowerModeAppearance::ALL.len(), 6);
+    for choice in ClockAppearance::ALL {
+        let json = serde_json::to_string(&choice).expect("serialize clock appearance");
+        let parsed: ClockAppearance =
+            serde_json::from_str(&json).expect("deserialize clock appearance");
+        assert_eq!(parsed, choice);
+    }
+    for choice in PowerModeAppearance::ALL {
+        let json = serde_json::to_string(&choice).expect("serialize power mode appearance");
+        let parsed: PowerModeAppearance =
+            serde_json::from_str(&json).expect("deserialize power mode appearance");
+        assert_eq!(parsed, choice);
+    }
+    for mode in [
+        PowerModeLabelMode::Short,
+        PowerModeLabelMode::Full,
+        PowerModeLabelMode::Plan,
+    ] {
+        let json = serde_json::to_string(&mode).expect("serialize power mode label mode");
+        let parsed: PowerModeLabelMode =
+            serde_json::from_str(&json).expect("deserialize power mode label mode");
+        assert_eq!(parsed, mode);
+    }
 }

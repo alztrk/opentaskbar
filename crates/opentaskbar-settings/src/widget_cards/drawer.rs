@@ -404,6 +404,7 @@ impl SettingsView {
             "email" => self.render_email_drawer(t, window, cx),
             "worldclock" => self.render_worldclock_watchlist(t, cx),
             "clock" => vec![
+                self.clock_appearance_picker(t, cx),
                 self.setting_row(
                     Some("ClockFormat24Hour"),
                     t,
@@ -517,7 +518,11 @@ impl SettingsView {
                 ),
             ],
             "weather" => {
-                let mut weather_rows = self.render_weather_picker(t, cx);
+                let mut weather_rows = vec![
+                    self.weather_appearance_picker(t, cx),
+                    self.weather_detail_mode_row(t, cx),
+                ];
+                weather_rows.extend(self.render_weather_picker(t, cx));
                 weather_rows.extend(self.render_weather_extra_cities(t, window, cx));
                 weather_rows.push(self.setting_row(
                     Some("WeatherCompactMode"),
@@ -538,62 +543,7 @@ impl SettingsView {
                 ));
                 weather_rows
             }
-            "stats" => {
-                let meter_sw =
-                    |id: &'static str, mask: u32, cx: &mut Context<Self>| -> AnyElement {
-                        self.bool_switch(
-                            id,
-                            t,
-                            BoolSwitchBinding::Custom {
-                                checked: self.settings.stats_meters & mask != 0,
-                                on_toggle: std::rc::Rc::new(move |this, _win, cx| {
-                                    this.settings.stats_meters ^= mask;
-                                    this.auto_save(cx);
-                                }),
-                            },
-                            cx,
-                        )
-                        .into_any_element()
-                    };
-                vec![
-                    self.setting_row(
-                        Some("Cpu"),
-                        t,
-                        Some("\u{E950}"),
-                        loc::t("Cpu"),
-                        None,
-                        meter_sw("sw-meter-cpu", 1, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("Memory"),
-                        t,
-                        Some("\u{E964}"),
-                        loc::t("Memory"),
-                        None,
-                        meter_sw("sw-meter-mem", 2, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("Gpu"),
-                        t,
-                        Some("\u{E7F4}"),
-                        loc::t("Gpu"),
-                        None,
-                        meter_sw("sw-meter-gpu", 16, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("GpuTemperature"),
-                        t,
-                        Some("\u{E9CA}"),
-                        loc::t("GpuTemperature"),
-                        Some(loc::t("StatsAvailabilityNote").into()),
-                        meter_sw("sw-meter-gputemp", 32, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                ]
-            }
+            "stats" => self.stats_drawer_rows(t, cx),
             "bluetoothbattery" => {
                 // Typed field is the single authority for the ignored list
                 // (legacy `extra` copies are retired on load).
@@ -724,23 +674,7 @@ impl SettingsView {
                 ]
             }
             "netspeed" => self.render_netspeed_drawer(t, cx),
-            "storage" => vec![self.setting_row(
-                Some("StorageCompactMode"),
-                t,
-                Some("\u{EDA2}"),
-                loc::t("StorageCompactMode"),
-                None,
-                self.bool_switch(
-                    "sw-storage-compact",
-                    t,
-                    BoolSwitchBinding::Extra {
-                        key: "StorageCompactMode".into(),
-                        default: false,
-                    },
-                    cx,
-                ),
-                SettingRowLayout::Inline,
-            )],
+            "storage" => self.storage_drawer_rows(t, cx),
             "media" => {
                 let adaptive_on = self.settings.media_adaptive_background_enabled();
                 let animated_on = self.settings.media_animated_gradient_enabled();
@@ -760,7 +694,8 @@ impl SettingsView {
                     as f32;
                 let intensity_ratio = intensity as f32 / 100.0;
 
-                vec![
+                let mut rows = self.render_media_appearance_controls(t, cx);
+                rows.extend([
                     self.setting_row(
                         Some("MediaAdaptiveBackground"),
                         t,
@@ -1074,12 +1009,14 @@ impl SettingsView {
                             ButtonVariant::Secondary,
                             cx.listener(|this, _, _, cx| {
                                 this.settings.reset_media_ambient_settings();
+                                this.settings.reset_media_style_settings();
                                 this.auto_save(cx);
                             }),
                         ),
                         SettingRowLayout::Inline,
                     ),
-                ]
+                ]);
+                rows
             }
             "audio" => vec![
                 self.setting_row(
@@ -1923,6 +1860,58 @@ impl SettingsView {
                     ),
                 ]
             }
+            "powermode" => vec![
+                self.power_mode_appearance_picker(t, cx),
+                self.setting_row(
+                    Some("PowerModeLabelMode"),
+                    t,
+                    Some("\u{E8D2}"),
+                    loc::t("PowerModeLabelMode"),
+                    None,
+                    self.enum_dropdown(
+                        "power-mode-label-mode",
+                        t,
+                        vec![
+                            (
+                                loc::t("PowerModeLabelModeShort"),
+                                opentaskbar_core::settings::PowerModeLabelMode::Short,
+                            ),
+                            (
+                                loc::t("PowerModeLabelModeFull"),
+                                opentaskbar_core::settings::PowerModeLabelMode::Full,
+                            ),
+                            (
+                                loc::t("PowerModeLabelModePlan"),
+                                opentaskbar_core::settings::PowerModeLabelMode::Plan,
+                            ),
+                        ],
+                        self.settings.power_mode_label_mode.resolved(),
+                        |this, mode, cx| {
+                            this.settings.power_mode_label_mode = mode;
+                            this.auto_save(cx);
+                        },
+                        cx,
+                    ),
+                    SettingRowLayout::Inline,
+                ),
+                self.setting_row(
+                    Some("PowerModeColorEmphasis"),
+                    t,
+                    Some("\u{E790}"),
+                    loc::t("PowerModeColorEmphasis"),
+                    None,
+                    self.bool_switch(
+                        "sw-power-mode-emphasis",
+                        t,
+                        BoolSwitchBinding::Field {
+                            checked: self.settings.power_mode_color_emphasis,
+                            field: |s| &mut s.power_mode_color_emphasis,
+                        },
+                        cx,
+                    ),
+                    SettingRowLayout::Inline,
+                ),
+            ],
             "screentime" => self.render_screen_time_drawer(t, cx),
             "kick" => {
                 let current = widgets::kick_channels(&self.settings);

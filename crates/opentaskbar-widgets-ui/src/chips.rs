@@ -670,23 +670,32 @@ impl WidgetRuntime {
             }
             "clock" => clock_chip_spec(settings),
             "weather" => {
-                // Only the flyout needs the forecast vectors and hourly labels.
+                // Opt-in styled appearances read cached metrics already fetched for the flyout.
                 let cache = self.weather_cache_for_widget(raw_id, settings);
-                let (available, loading, kind, city, condition, formatted_temp, formatted_range) =
-                    cache
-                        .lock()
-                        .map(|snap| {
-                            (
-                                !snap.temp_c.is_empty(),
-                                snap.loading,
-                                snap.kind,
-                                snap.city.clone(),
-                                snap.condition.clone(),
-                                weather_temperature(&snap, settings),
-                                weather_range(&snap, settings),
-                            )
-                        })
-                        .unwrap_or_default();
+                let (
+                    available,
+                    loading,
+                    kind,
+                    city,
+                    condition,
+                    formatted_temp,
+                    formatted_range,
+                    style,
+                ) = cache
+                    .lock()
+                    .map(|snap| {
+                        (
+                            !snap.temp_c.is_empty(),
+                            snap.loading,
+                            snap.kind,
+                            snap.city.clone(),
+                            snap.condition.clone(),
+                            weather_temperature(&snap, settings),
+                            weather_range(&snap, settings),
+                            crate::weather_style::build_weather_style_data(&snap, settings),
+                        )
+                    })
+                    .unwrap_or_default();
                 let place = if city.is_empty() {
                     settings.weather_city_for_widget(raw_id).unwrap_or_default()
                 } else {
@@ -714,6 +723,7 @@ impl WidgetRuntime {
                     place,
                     condition,
                     today_range: (!formatted_range.is_empty()).then_some(formatted_range),
+                    style,
                 }
             }
             "currency" => {
@@ -898,64 +908,144 @@ impl WidgetRuntime {
             }
             "stats" => {
                 let pal = opentaskbar_design::active_palette(is_dark);
+                let appearance = settings.stats_appearance.resolved();
+                let alert_colors = settings.stats_alert_colors;
                 let show_cpu = settings.stats_meters & 1 != 0;
                 let show_ram = settings.stats_meters & 2 != 0;
                 let show_gpu = settings.stats_meters & 16 != 0;
                 let show_gpu_temp = settings.stats_meters & 32 != 0;
                 let gpu_ready = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
+                let unit = settings.effective_stats_temperature_unit();
                 let mut columns = Vec::with_capacity(4);
-                if show_cpu {
-                    columns.push(SystemStatColumn {
-                        label: loc::t("StatsCpuShort"),
-                        value_text: format_percent(self.cpu_pct),
-                        ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: threshold_color(&pal, self.cpu_pct, pal.widget_blue),
-                        warm_text: self.cpu_pct >= 85,
-                    });
-                }
-                if show_ram {
-                    columns.push(SystemStatColumn {
-                        label: loc::t("StatsRamShort"),
-                        value_text: format_percent(self.ram_pct),
-                        ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: threshold_color(&pal, self.ram_pct, pal.widget_accent),
-                        warm_text: self.ram_pct >= 85,
-                    });
-                }
-                if show_gpu && gpu_ready {
-                    columns.push(SystemStatColumn {
-                        label: loc::t("StatsGpuShort"),
-                        value_text: format_percent(self.gpu_pct),
-                        ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: threshold_color(&pal, self.gpu_pct, pal.success),
-                        warm_text: self.gpu_pct >= 85,
-                    });
-                }
-                if show_gpu_temp && let Some(c) = self.gpu_temp_c {
-                    let unit = weather_unit(settings);
-                    let unit_lbl = match unit {
-                        opentaskbar_core::settings::TemperatureUnit::Celsius
-                        | opentaskbar_core::settings::TemperatureUnit::Unknown => {
-                            loc::t("GpuCelsius")
+                let mut histories = Vec::new();
+                let mut temp_text = None;
+
+                if appearance.is_original() {
+                    if show_cpu {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsCpuShort"),
+                            value_text: format_percent(self.cpu_pct),
+                            ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: threshold_color(&pal, self.cpu_pct, pal.widget_blue),
+                            warm_text: self.cpu_pct >= 85,
+                        });
+                    }
+                    if show_ram {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsRamShort"),
+                            value_text: format_percent(self.ram_pct),
+                            ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: threshold_color(&pal, self.ram_pct, pal.widget_accent),
+                            warm_text: self.ram_pct >= 85,
+                        });
+                    }
+                    if show_gpu && gpu_ready {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsGpuShort"),
+                            value_text: format_percent(self.gpu_pct),
+                            ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: threshold_color(&pal, self.gpu_pct, pal.success),
+                            warm_text: self.gpu_pct >= 85,
+                        });
+                    }
+                    if show_gpu_temp && let Some(c) = self.gpu_temp_c {
+                        let unit_lbl = match unit {
+                            opentaskbar_core::settings::TemperatureUnit::Celsius
+                            | opentaskbar_core::settings::TemperatureUnit::Unknown => {
+                                loc::t("GpuCelsius")
+                            }
+                            opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
+                                loc::t("GpuFahrenheit")
+                            }
+                        };
+                        let temp_bar_color = match self.gpu_thermal_state {
+                            2 => pal.danger,
+                            1 => pal.warning,
+                            _ => pal.success,
+                        };
+                        columns.push(SystemStatColumn {
+                            label: unit_lbl,
+                            value_text: telemetry::format_temperature(f64::from(c), unit),
+                            ratio: (c as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: temp_bar_color,
+                            warm_text: self.gpu_thermal_state >= 1,
+                        });
+                    }
+                } else {
+                    let want_history =
+                        appearance == opentaskbar_core::settings::SystemStatsAppearance::Sparklines;
+                    let cpu_base = (0x3b, 0x8e, 0xf3);
+                    let ram_base = (0x2a, 0xb5, 0x8a);
+                    let gpu_base = (0x8b, 0x75, 0xf6);
+                    if show_cpu {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsCpuShort"),
+                            value_text: format_percent(self.cpu_pct),
+                            ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: resource_styles::stats_opt_in_tone(
+                                &pal,
+                                self.cpu_pct,
+                                cpu_base,
+                                alert_colors,
+                            ),
+                            warm_text: alert_colors && self.cpu_pct >= 80,
+                        });
+                        if want_history {
+                            histories.push(resource_styles::trailing_sparkline_samples(
+                                &self.stats.cpu_history.as_vec(),
+                            ));
                         }
-                        opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
-                            loc::t("GpuFahrenheit")
+                    }
+                    if show_ram {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsRamShort"),
+                            value_text: format_percent(self.ram_pct),
+                            ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: resource_styles::stats_opt_in_tone(
+                                &pal,
+                                self.ram_pct,
+                                ram_base,
+                                alert_colors,
+                            ),
+                            warm_text: alert_colors && self.ram_pct >= 80,
+                        });
+                        if want_history {
+                            histories.push(resource_styles::trailing_sparkline_samples(
+                                &self.stats.ram_history.as_vec(),
+                            ));
                         }
-                    };
-                    let temp_bar_color = match self.gpu_thermal_state {
-                        2 => pal.danger,
-                        1 => pal.warning,
-                        _ => pal.success,
-                    };
-                    columns.push(SystemStatColumn {
-                        label: unit_lbl,
-                        value_text: telemetry::format_temperature(f64::from(c), unit),
-                        ratio: (c as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: temp_bar_color,
-                        warm_text: self.gpu_thermal_state >= 1,
-                    });
+                    }
+                    if show_gpu && gpu_ready {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsGpuShort"),
+                            value_text: format_percent(self.gpu_pct),
+                            ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: resource_styles::stats_opt_in_tone(
+                                &pal,
+                                self.gpu_pct,
+                                gpu_base,
+                                alert_colors,
+                            ),
+                            warm_text: alert_colors && self.gpu_pct >= 80,
+                        });
+                        if want_history {
+                            histories.push(resource_styles::trailing_sparkline_samples(
+                                &self.stats.gpu_history.as_vec(),
+                            ));
+                        }
+                    }
+                    if show_gpu_temp && let Some(c) = self.gpu_temp_c {
+                        temp_text = Some(telemetry::format_temperature(f64::from(c), unit));
+                    }
                 }
-                WidgetChipSpec::SystemStats { columns }
+                WidgetChipSpec::SystemStats {
+                    columns,
+                    appearance,
+                    alert_colors,
+                    temp_text,
+                    temp_alert: self.gpu_thermal_state,
+                    histories,
+                }
             }
             "netspeed" => {
                 let unit = settings.net_speed_unit.resolved();
@@ -1059,17 +1149,28 @@ impl WidgetRuntime {
                 WidgetChipSpec::Bluetooth { devices }
             }
             "storage" => {
+                let appearance = settings.storage_appearance.resolved();
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);
                 let density_compact =
                     opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                         == WidgetDensityMode::Compact;
-                let (drives, ratios) = build_storage_chip_drives(
-                    self.poll_snapshot.fixed_drives(),
-                    primary_only,
-                    density_compact,
-                );
+                let fixed = self.poll_snapshot.fixed_drives();
+                let (drives, ratios) =
+                    build_storage_chip_drives(fixed, primary_only, density_compact);
                 set_chip_storage_ratios(ratios);
-                WidgetChipSpec::Storage { drives }
+                let (entries, all_entries, show_all_drives) = if appearance.is_original() {
+                    (Vec::new(), Vec::new(), false)
+                } else {
+                    resource_styles::build_storage_entries(fixed, settings)
+                };
+                WidgetChipSpec::Storage {
+                    drives,
+                    appearance,
+                    entries,
+                    all_entries,
+                    alert_colors: settings.storage_alert_colors,
+                    show_all_drives,
+                }
             }
             "media" => {
                 let snap = self.media_snapshot();
@@ -1109,6 +1210,10 @@ impl WidgetRuntime {
                     } else {
                         None
                     },
+                    style: settings.media_chip_style(),
+                    title_width: settings.media_title_width(),
+                    adaptive_bg_enabled: settings.media_adaptive_background_enabled(),
+                    color_intensity: settings.media_color_intensity(),
                 });
                 let title = if has_media {
                     snap.title
@@ -1153,10 +1258,13 @@ impl WidgetRuntime {
             "powermode" => self
                 .power_mode
                 .lock()
-                .map(|mut ctrl| ctrl.chip_spec())
+                .map(|mut ctrl| ctrl.chip_spec_for(settings))
                 .unwrap_or_else(|_| WidgetChipSpec::PowerMode {
                     mode: opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced,
+                    appearance: settings.power_mode_appearance.resolved(),
+                    color_emphasis: settings.power_mode_color_emphasis,
                     label: "—".into(),
+                    source_label: "".into(),
                     available: false,
                 }),
             "quicksettings" => {
@@ -2394,6 +2502,34 @@ impl WidgetRuntime {
         })
     }
 
+    /// Handles a direct horizontal click on the Media chip using its actual rendered
+    /// `(width_dips, height_dips)` so button hit-testing matches painting and hover exactly.
+    pub fn handle_media_click(
+        &mut self,
+        rel_x_dips: f32,
+        width_dips: f32,
+        height_dips: f32,
+        settings: &DockSettings,
+    ) -> DirectClickOutcome {
+        let has_media = !self.media_snapshot().title.is_empty();
+        let command = opentaskbar_ui::media_style::media_hit_button(
+            settings.media_chip_style(),
+            width_dips,
+            height_dips,
+            has_media,
+            rel_x_dips,
+        )
+        .map(|(_, action)| match action {
+            opentaskbar_ui::media_style::MediaButtonAction::Prev => VK_MEDIA_PREV_TRACK,
+            opentaskbar_ui::media_style::MediaButtonAction::PlayPause => VK_MEDIA_PLAY_PAUSE,
+            opentaskbar_ui::media_style::MediaButtonAction::Next => VK_MEDIA_NEXT_TRACK,
+        });
+        if let Some(vk) = command {
+            self.dispatch_media_command(vk);
+        }
+        DirectClickOutcome::Handled
+    }
+
     pub fn handle_direct_click_with_launcher(
         &mut self,
         id: &str,
@@ -2416,30 +2552,7 @@ impl WidgetRuntime {
             return DirectClickOutcome::OpenFlyout;
         }
         match canonical_widget_id(id) {
-            "media" => {
-                let has_media = !self.media_snapshot().title.is_empty();
-                let command = if !has_media {
-                    (rel_x_dips >= (width_dips - 38.0).max(0.0)).then_some(VK_MEDIA_PLAY_PAUSE)
-                } else {
-                    let controls_l = (width_dips - 88.0).max(0.0);
-                    if rel_x_dips >= controls_l && rel_x_dips < controls_l + 26.0 {
-                        Some(VK_MEDIA_PREV_TRACK)
-                    } else if rel_x_dips >= controls_l + 27.0 && rel_x_dips < controls_l + 55.0 {
-                        Some(VK_MEDIA_PLAY_PAUSE)
-                    } else if rel_x_dips >= controls_l + 56.0 && rel_x_dips < controls_l + 82.0 {
-                        Some(VK_MEDIA_NEXT_TRACK)
-                    } else {
-                        None
-                    }
-                };
-                match command {
-                    Some(vk) => {
-                        self.dispatch_media_command(vk);
-                        DirectClickOutcome::Handled
-                    }
-                    None => DirectClickOutcome::Handled,
-                }
-            }
+            "media" => self.handle_media_click(rel_x_dips, width_dips, 40.0, settings),
             "quicksettings" => {
                 // Six independent zones: Wi-Fi toggle/picker, Bluetooth toggle/picker,
                 // Night light, and the full-flyout chevron.
@@ -2777,6 +2890,14 @@ impl WidgetRuntime {
     }
 }
 
+/// Pure day-of-week index (`0 = Sunday ..= 6 = Saturday`) from Gregorian `(year, month, day)`.
+fn gregorian_weekday(year: i32, month: u32, day: u32) -> u32 {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let m = month.clamp(1, 12) as usize;
+    let y = if m < 3 { year - 1 } else { year };
+    ((y + y / 4 - y / 100 + y / 400 + OFFSETS[m - 1] + day as i32).rem_euclid(7)) as u32
+}
+
 /// The Clock chip, which needs nothing but the settings and the local time, so
 /// the dock can repaint it while a widget flyout holds the widget runtime.
 pub fn clock_chip_spec(settings: &DockSettings) -> WidgetChipSpec {
@@ -2791,12 +2912,24 @@ pub fn clock_chip_spec(settings: &DockSettings) -> WidgetChipSpec {
     } else {
         info.weekday_short
     };
+    let month_short: String = telemetry::month_name(info.month).chars().take(3).collect();
+    let weekday_full = telemetry::weekday_name(gregorian_weekday(info.year, info.month, info.day));
     WidgetChipSpec::Clock {
         layout: settings.clock_date_layout,
+        appearance: settings.clock_appearance.resolved(),
         sky_time: SkyTime::from_minutes(info.hour * 60 + info.minute),
         time,
         date,
         weekday,
+        hour: info.hour.min(23) as u8,
+        minute: info.minute.min(59) as u8,
+        day: info.day.clamp(1, 31) as u8,
+        month_short,
+        weekday_full,
+        year: info.year,
+        tz_label: info.tz_label,
+        numeric_date: settings.date_style
+            == opentaskbar_core::settings::ClockDateStyle::NumericDate,
     }
 }
 
