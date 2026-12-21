@@ -131,70 +131,77 @@ fn network_sampler_distinguishes_unavailable_zero_recovery_and_reset() {
 }
 
 #[test]
-fn shared_network_sample_reads_counters_outside_the_lock_and_matches_a_local_sample() {
+fn network_sampler_rates_consecutive_worker_samples_by_read_time() {
+    let mut sampler = NetSpeedSampler::default();
     let start = Instant::now();
-    let shared = Mutex::new(NetSpeedSampler::default());
-    let mut mirror = NetSpeedSampler::default();
+    let reading = |rx, tx| Some((rx, tx, "adapter".to_owned()));
 
-    // The adapter read must run while the shared lock is free.
-    let unlocked = std::cell::Cell::new(false);
-    let first = sample_shared_at(&mut mirror, &shared, Duration::from_secs(1), start, || {
-        unlocked.set(shared.try_lock().is_ok());
-        Some((1000, 500, "adapter".to_owned()))
-    });
-    assert!(unlocked.get(), "the counter read ran under the lock");
-    assert_eq!(first, None);
-    assert_eq!(mirror.adapter_name, "adapter");
-
-    // Inside the interval the cached reading is mirrored without a read.
-    let second = sample_shared_at(
-        &mut mirror,
-        &shared,
-        Duration::from_secs(1),
-        start + Duration::from_millis(500),
-        || panic!("a throttled call must not read the adapter"),
-    );
-    assert_eq!(second, None);
-
-    // At the interval boundary the shared sampler produces exactly what a
-    // dock-local sampler would for the same readings.
-    let third = sample_shared_at(
-        &mut mirror,
-        &shared,
-        Duration::from_secs(1),
-        start + Duration::from_secs(1),
-        || Some((1500, 700, "adapter".to_owned())),
-    );
-    let mut local = NetSpeedSampler::default();
+    // The first published read only seeds the rate baseline.
     assert_eq!(
-        local.apply_sample(Some((1000, 500, "adapter".to_owned())), start),
+        sampler.apply_worker_sample(reading(1_000, 500), start, start),
+        None
+    );
+    // The rate comes from the worker read timestamps, not from when the UI applies them.
+    assert_eq!(
+        sampler.apply_worker_sample(
+            reading(3_000, 1_500),
+            start + Duration::from_secs(2),
+            start + Duration::from_secs(2)
+        ),
+        Some((1_000, 500))
+    );
+    assert_eq!(sampler.session_rx, Some(2_000));
+    assert_eq!(sampler.session_tx, Some(1_000));
+}
+
+#[test]
+fn network_sampler_attempt_is_claimed_once_per_interval() {
+    let mut sampler = NetSpeedSampler::default();
+    let start = Instant::now();
+    let interval = Duration::from_secs(1);
+
+    assert!(sampler.claim_attempt(start, interval));
+    assert!(!sampler.claim_attempt(start + Duration::from_millis(999), interval));
+    assert!(sampler.claim_attempt(start + interval, interval));
+    assert!(!sampler.claim_attempt(start + Duration::from_millis(1_500), interval));
+    assert!(sampler.claim_attempt(start + Duration::from_secs(3), interval));
+}
+
+#[test]
+fn network_sampler_resets_rate_across_a_stale_worker_sample() {
+    let mut sampler = NetSpeedSampler::default();
+    let start = Instant::now();
+    let reading = |rx, tx| Some((rx, tx, "adapter".to_owned()));
+
+    assert_eq!(
+        sampler.apply_worker_sample(reading(1_000, 500), start, start),
+        None
+    );
+
+    // A read from before sleep/resume is too old to rate across: it is dropped and
+    // the displayed speed cleared instead of producing a bogus average.
+    let read_before_sleep = start + Duration::from_secs(2);
+    let after_resume = read_before_sleep + Duration::from_secs(60);
+    assert_eq!(
+        sampler.apply_worker_sample(reading(5_000, 2_500), read_before_sleep, after_resume),
+        None
+    );
+    assert_eq!(sampler.rx_bps, None);
+    assert_eq!(sampler.tx_bps, None);
+
+    // The first post-resume read seeds a new baseline, the next one rates normally.
+    assert_eq!(
+        sampler.apply_worker_sample(reading(5_100, 2_600), after_resume, after_resume),
         None
     );
     assert_eq!(
-        local.apply_sample(
-            Some((1500, 700, "adapter".to_owned())),
-            start + Duration::from_secs(1)
+        sampler.apply_worker_sample(
+            reading(6_100, 3_600),
+            after_resume + Duration::from_secs(1),
+            after_resume + Duration::from_secs(1)
         ),
-        third
+        Some((1_000, 1_000))
     );
-    assert_eq!(third, Some((500, 200)));
-    assert_eq!(mirror.rx_bps, local.rx_bps);
-    assert_eq!(mirror.tx_bps, local.tx_bps);
-    assert_eq!(mirror.session_rx, local.session_rx);
-    assert_eq!(mirror.session_tx, local.session_tx);
-    assert_eq!(mirror.adapter_name, local.adapter_name);
-
-    // A failed read clears the published fields in both samplers.
-    let fourth = sample_shared_at(
-        &mut mirror,
-        &shared,
-        Duration::from_secs(1),
-        start + Duration::from_secs(2),
-        || None,
-    );
-    assert_eq!(fourth, None);
-    assert_eq!(mirror.rx_bps, None);
-    assert_eq!(mirror.tx_bps, None);
 }
 
 fn bt_row(id: &str, percent: u32) -> BluetoothBatteryDevice {
