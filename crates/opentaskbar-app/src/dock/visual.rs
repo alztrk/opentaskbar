@@ -1862,7 +1862,11 @@ impl DockState {
             let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
             self.widget_runtime.set_remote_fetch_paused(fully_hidden);
             if poll {
-                self.widget_runtime.tick(settings);
+                if fully_hidden {
+                    self.widget_runtime.tick_hidden(settings);
+                } else {
+                    self.widget_runtime.tick(settings);
+                }
             } else {
                 self.widget_runtime.tick_animation(settings);
             }

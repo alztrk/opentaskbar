@@ -1447,17 +1447,23 @@ impl WidgetRuntime {
     }
 
     pub fn tick(&mut self, settings: &DockSettings) {
-        self.tick_inner(settings, true);
+        self.tick_inner(settings, true, false);
     }
 
     /// Animation-frame variant of [`Self::tick`]: advances timers, chip widths and the
     /// media timeline, but never runs the heavy telemetry poll. Animation ticks (media
     /// progress, hover, the battery wave) must not shorten the poll interval.
     pub fn tick_animation(&mut self, settings: &DockSettings) {
-        self.tick_inner(settings, false);
+        self.tick_inner(settings, false, false);
     }
 
-    fn tick_inner(&mut self, settings: &DockSettings, heavy: bool) {
+    /// Fully hidden dock: the heavy refresh still runs so data is fresh on reveal,
+    /// but probes that only feed invisible chips (wireless HID/BLE bursts) are skipped.
+    pub fn tick_hidden(&mut self, settings: &DockSettings) {
+        self.tick_inner(settings, true, true);
+    }
+
+    fn tick_inner(&mut self, settings: &DockSettings, heavy: bool, hidden: bool) {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
@@ -2008,17 +2014,25 @@ impl WidgetRuntime {
             // strictly off the UI thread. This tick is the single refresh clock: the worker
             // always performs a real poll (the platform aggregate reuse window is bypassed).
             // The poll timestamp is process-wide so two docks do not each poll every interval.
+            // A fully hidden dock shows no chip, so it skips the burst and leaves the
+            // timestamp stale: the reveal tick polls at once, and device changes still
+            // set their pending flag (consumed by the next visible tick).
             let poll_secs = wireless_poll_secs(settings);
             let mut last_poll = self
                 .last_wb_poll
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let elapsed = last_poll.map(|t| now.saturating_duration_since(t));
-            // A pending device/GATT notification is only consumed once it can act
-            // (the 2 s floor keeps notification bursts from probing continuously).
-            let event_pending = elapsed.is_none_or(|e| e >= Duration::from_secs(2))
-                && wireless_battery::take_bluetooth_change_pending();
-            let refresh = wireless_poll_action(elapsed, poll_secs, event_pending);
+            let refresh = if hidden {
+                // The hidden dock skips the probe burst; the reveal polls immediately.
+                None
+            } else {
+                // A pending device/GATT notification is only consumed once it can act
+                // (the 2 s floor keeps notification bursts from probing continuously).
+                let event_pending = elapsed.is_none_or(|e| e >= Duration::from_secs(2))
+                    && wireless_battery::take_bluetooth_change_pending();
+                wireless_poll_action(elapsed, poll_secs, event_pending)
+            };
             if refresh.is_some() {
                 *last_poll = Some(now);
             }

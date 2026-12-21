@@ -1948,6 +1948,23 @@ fn hidden_dock_pauses_only_decorative_remote_sources() {
 }
 
 #[test]
+fn hidden_widget_ticks_defer_the_wireless_probe() {
+    let mut runtime = WidgetRuntime::default();
+    let mut settings = DockSettings::default();
+    settings.set_widget_enabled("bluetoothbattery", true);
+    let stale = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(3600))
+        .unwrap();
+    *runtime.last_wb_poll.lock().unwrap() = Some(stale);
+    runtime.tick_hidden(&settings);
+    assert_eq!(
+        *runtime.last_wb_poll.lock().unwrap(),
+        Some(stale),
+        "a hidden dock must not run the HID/BLE probe burst"
+    );
+}
+
+#[test]
 fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
     let groups = vec![
         DockAppGroup {
