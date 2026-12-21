@@ -304,6 +304,7 @@ pub fn show_flyout_impl<'a>(
         row_drag: None,
         dragging_slider: None,
         editing: None,
+        pending_surrogate: None,
         keyboard_index: None,
         keyboard_navigation: true,
         tracking: false,

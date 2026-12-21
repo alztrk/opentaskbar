@@ -753,12 +753,17 @@ impl MenuSession {
             margin,
             dpi,
         );
+        let default_side = crate::direction::pick(
+            crate::direction::direction(),
+            PopupSide::Right,
+            PopupSide::Left,
+        );
         let preferred_side = if parent_depth == 0 {
-            PopupSide::Right
+            default_side
         } else {
             self.submenus
                 .get(parent_depth - 1)
-                .map_or(PopupSide::Right, |parent_sub| parent_sub.side)
+                .map_or(default_side, |parent_sub| parent_sub.side)
         };
         let placement = compute_submenu_placement(
             ScreenRect {

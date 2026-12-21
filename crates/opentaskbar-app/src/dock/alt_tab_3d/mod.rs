@@ -1667,8 +1667,11 @@ fn handle(
         if ACTIVE.load(Ordering::Acquire) != l as usize && !current_activation_gesture(l as usize) {
             return Ok(None);
         }
+        let rtl = opentaskbar_ui::direction::direction().is_rtl();
         let step = match w as u16 {
+            VK_LEFT if rtl => Move::Next,
             VK_LEFT => Move::Previous,
+            VK_RIGHT if rtl => Move::Previous,
             VK_UP => Move::Up,
             VK_DOWN => Move::Down,
             VK_HOME => Move::Home,

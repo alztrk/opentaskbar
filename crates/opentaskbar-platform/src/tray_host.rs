@@ -641,15 +641,13 @@ fn clean_title(raw: Option<&str>, path: &str) -> String {
             .find(|line| {
                 !line
                     .trim_matches(|c: char| {
-                        c.is_whitespace()
-                            || matches!(c, '\u{202a}' | '\u{202c}' | '\u{200e}' | '\u{200f}')
+                        c.is_whitespace() || opentaskbar_core::text::is_bidi_control(c)
                     })
                     .is_empty()
             })
             .map(|line| {
                 line.trim_matches(|c: char| {
-                    c.is_whitespace()
-                        || matches!(c, '\u{202a}' | '\u{202c}' | '\u{200e}' | '\u{200f}')
+                    c.is_whitespace() || opentaskbar_core::text::is_bidi_control(c)
                 })
                 .to_owned()
             })

@@ -53,8 +53,17 @@ pub fn create_menu_formats() -> Option<MenuTextFormats> {
                 &locale,
             )
             .ok()?;
-        let _ = hint_fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        let _ = hint_fmt.SetReadingDirection(reading_direction);
+        // Keep shortcut hints (e.g. `Ctrl+C`) in LTR reading order so `+`
+        // and key labels never bidi-reorder inside an RTL menu; align to the
+        // physical opposite edge of the menu row.
+        let _ = hint_fmt.SetTextAlignment(if rtl {
+            DWRITE_TEXT_ALIGNMENT_LEADING
+        } else {
+            DWRITE_TEXT_ALIGNMENT_TRAILING
+        });
+        let _ = hint_fmt.SetReadingDirection(
+            windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+        );
         let _ = hint_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         let _ = hint_fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
@@ -774,7 +783,7 @@ pub fn draw_menu_entries_rt(
                             DWRITE_MEASURING_MODE_NATURAL,
                         );
 
-                        let chevron = crate::direction::mirrored("\u{E76C}");
+                        let chevron = crate::direction::glyph("\u{E76C}");
                         let chev_w: Vec<u16> = chevron.encode_utf16().collect();
                         let (chev_left, chev_right) = if rtl {
                             (left + 8.0, (left + 24.0).max(left))

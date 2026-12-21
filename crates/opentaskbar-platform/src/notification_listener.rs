@@ -619,10 +619,11 @@ fn cooldown_key(app: &str, title: &str, body: &str) -> u64 {
 
 fn truncate_chars(text: &str, max: usize) -> String {
     let text = text.trim();
-    if text.chars().count() <= max {
+    if opentaskbar_core::text::grapheme_count(text) <= max {
         return text.to_owned();
     }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    let mut out =
+        opentaskbar_core::text::truncate_graphemes(text, max.saturating_sub(1)).to_owned();
     out.push('\u{2026}');
     out
 }

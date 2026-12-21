@@ -675,11 +675,14 @@ impl DcompEngine {
                     }
                 }
                 ProductivityChip::Notes { latest, count } => {
-                    let icon_l = pad;
-                    let text_l = icon_l + 22.0;
+                    let dir = opentaskbar_ui::direction::direction();
+                    let flip = |l: f32, r: f32| {
+                        opentaskbar_ui::direction::mirror_span(dir, 0.0, width, l, r)
+                    };
+                    let (gl, gr) = flip(pad, pad + 16.0);
                     p.glyph(
                         NOTE_GLYPH,
-                        (icon_l, cy - 9.0, icon_l + 16.0, cy + 9.0),
+                        (gl, cy - 9.0, gr, cy + 9.0),
                         14.5,
                         p.ink.warm,
                         0.96,
@@ -689,36 +692,39 @@ impl DcompEngine {
                     let badge_h = if compact { 18.0 } else { 20.0 };
                     let badge_w = (p.measure(&label, &badge_fmt) + 12.0).max(19.0);
                     let badge_r = width - pad;
-                    let badge = (
-                        badge_r - badge_w,
-                        cy - badge_h * 0.5,
-                        badge_r,
-                        cy + badge_h * 0.5,
-                    );
+                    let (bl, br) = flip(badge_r - badge_w, badge_r);
+                    let badge = (bl, cy - badge_h * 0.5, br, cy + badge_h * 0.5);
                     p.fill(badge, badge_h * 0.5, p.ink.wash(0.09))?;
                     let muted = p.solid(p.ink.secondary, 0.95)?;
                     p.text(&label, &badge_fmt, badge, &muted)?;
+                    let text_l = pad + 22.0;
+                    let (tl, tr) = flip(text_l, (badge_r - badge_w - 7.0).max(text_l + 12.0));
                     p.text(
                         latest,
                         &p.format(12.5, false, 1)?,
-                        (text_l, 0.0, (badge.0 - 7.0).max(text_l + 12.0), height),
+                        (tl, 0.0, tr, height),
                         &primary(0.98)?,
                     )?;
                 }
                 ProductivityChip::Clipboard { latest } => {
-                    let icon_l = pad;
-                    let text_l = icon_l + 22.0;
+                    let dir = opentaskbar_ui::direction::direction();
+                    let flip = |l: f32, r: f32| {
+                        opentaskbar_ui::direction::mirror_span(dir, 0.0, width, l, r)
+                    };
+                    let (gl, gr) = flip(pad, pad + 16.0);
                     p.glyph(
                         CLIPBOARD_GLYPH,
-                        (icon_l, cy - 9.0, icon_l + 16.0, cy + 9.0),
+                        (gl, cy - 9.0, gr, cy + 9.0),
                         14.5,
                         p.ink.secondary,
                         0.96,
                     )?;
+                    let text_l = pad + 22.0;
+                    let (tl, tr) = flip(text_l, (width - pad).max(text_l + 12.0));
                     p.text(
                         latest,
                         &p.mono_format(11.5)?,
-                        (text_l, 0.0, (width - pad).max(text_l + 12.0), height),
+                        (tl, 0.0, tr, height),
                         &primary(0.98)?,
                     )?;
                 }

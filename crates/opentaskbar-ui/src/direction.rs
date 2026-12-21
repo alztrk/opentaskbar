@@ -60,6 +60,56 @@ const MIRRORED_GLYPHS: &[(&str, &str)] = &[
     ("\u{203A}", "\u{2039}"),
 ];
 
+/// Mirrors a horizontal span `[x0, x1]` inside container bounds `[left_edge, right_edge]`.
+///
+/// In LTR the span is returned unchanged; in RTL it reflects across the
+/// container center so paint and hit-testing always share one coordinate source.
+pub const fn mirror_span(
+    direction: Direction,
+    left_edge: f32,
+    right_edge: f32,
+    x0: f32,
+    x1: f32,
+) -> (f32, f32) {
+    if direction.is_rtl() {
+        (left_edge + right_edge - x1, left_edge + right_edge - x0)
+    } else {
+        (x0, x1)
+    }
+}
+
+/// Integer twin of [`mirror_span`] for Win32 `RECT` calculations.
+pub const fn mirror_span_i32(
+    direction: Direction,
+    left_edge: i32,
+    right_edge: i32,
+    x0: i32,
+    x1: i32,
+) -> (i32, i32) {
+    if direction.is_rtl() {
+        (left_edge + right_edge - x1, left_edge + right_edge - x0)
+    } else {
+        (x0, x1)
+    }
+}
+
+/// Mirrors a column index inside a grid of `cols` columns.
+pub const fn grid_col(direction: Direction, col: usize, cols: usize) -> usize {
+    if direction.is_rtl() && cols > 0 {
+        cols - 1 - col
+    } else {
+        col
+    }
+}
+
+/// Maps a physical left/right arrow press to a logical delta (`-1` = previous, `+1` = next).
+pub const fn horizontal_step(direction: Direction, is_left_key: bool) -> i32 {
+    match (direction, is_left_key) {
+        (Direction::Ltr, true) | (Direction::Rtl, false) => -1,
+        (Direction::Ltr, false) | (Direction::Rtl, true) => 1,
+    }
+}
+
 /// Mirrors a directional glyph, returning it unchanged when it is not
 /// direction-sensitive. Pure: callers decide whether the layout is RTL.
 pub fn mirrored(glyph: &str) -> &str {
@@ -92,6 +142,20 @@ mod tests {
         );
         assert_eq!(inline_offset(Direction::Ltr, 100.0, 20.0, 8.0), 8.0);
         assert_eq!(inline_offset(Direction::Rtl, 100.0, 20.0, 8.0), 72.0);
+        assert_eq!(
+            mirror_span(Direction::Ltr, 10.0, 110.0, 14.0, 34.0),
+            (14.0, 34.0)
+        );
+        assert_eq!(
+            mirror_span(Direction::Rtl, 10.0, 110.0, 14.0, 34.0),
+            (86.0, 106.0)
+        );
+        assert_eq!(mirror_span_i32(Direction::Rtl, 0, 100, 10, 30), (70, 90));
+        assert_eq!(grid_col(Direction::Ltr, 0, 7), 0);
+        assert_eq!(grid_col(Direction::Rtl, 0, 7), 6);
+        assert_eq!(grid_col(Direction::Rtl, 6, 7), 0);
+        assert_eq!(horizontal_step(Direction::Ltr, true), -1);
+        assert_eq!(horizontal_step(Direction::Rtl, true), 1);
         assert_eq!(pick(Direction::Ltr, "a", "b"), "a");
         assert_eq!(pick(Direction::Rtl, "a", "b"), "b");
     }

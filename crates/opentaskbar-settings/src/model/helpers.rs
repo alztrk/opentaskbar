@@ -1820,7 +1820,7 @@ impl SettingsView {
         let provider_name = widgets::telemetry::ai_provider_meta(wid)
             .map_or(wid, |meta| meta.name)
             .to_owned();
-        let title = loc::t("AiUsageLocalConsentTitle");
+        let title = loc::t_fmt("AiUsageLocalConsentTitle", &[&provider_name]);
         let message = loc::t_fmt(
             "AiUsageLocalConsentMessage",
             &[

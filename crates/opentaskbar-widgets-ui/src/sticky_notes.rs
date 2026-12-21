@@ -664,11 +664,20 @@ impl NotesPanel {
 
 /// "No notes", "1 note" or "{n} notes".
 pub fn count_text(count: usize) -> String {
-    match count {
-        0 => loc::t("StickyNotesNone"),
-        1 => loc::t("StickyNoteCountOne"),
-        count => loc::t_fmt("StickyNoteCount", &[&count.to_string()]),
+    if count == 0 {
+        return loc::t("StickyNotesNone");
     }
+    let culture = loc::language();
+    let category = opentaskbar_core::l10n_format::plural_category(culture, count as i64);
+    if category == opentaskbar_core::l10n_format::PluralCategory::One {
+        return loc::t("StickyNoteCountOne");
+    }
+    let count_str = opentaskbar_core::l10n_format::format_integer(culture, count as i64);
+    let candidate = format!("StickyNoteCount{}", category.suffix());
+    if loc::lookup_static(culture, &candidate).is_some() {
+        return loc::t_fmt_culture(culture, &candidate, &[&count_str]);
+    }
+    loc::t_fmt_culture(culture, "StickyNoteCount", &[&count_str])
 }
 
 /// The chip's first line: the latest note's title, shortened.
@@ -676,10 +685,10 @@ pub fn chip_text(book: Option<&NoteBook>) -> String {
     let Some(title) = book.and_then(NoteBook::latest).map(|note| &note.title) else {
         return loc::t("WidgetStickyNotes");
     };
-    if title.chars().count() <= CHIP_TEXT_CHARS {
+    if opentaskbar_core::text::grapheme_count(title) <= CHIP_TEXT_CHARS {
         return title.clone();
     }
-    let short: String = title.chars().take(CHIP_TEXT_CHARS - 1).collect();
+    let short = opentaskbar_core::text::truncate_graphemes(title, CHIP_TEXT_CHARS - 1);
     format!("{}…", short.trim_end())
 }
 

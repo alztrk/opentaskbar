@@ -209,7 +209,7 @@
       <Component Id="StartMenuShortcut" Guid="$(var.ShortcutGuid)">
         <Shortcut Id="OpenTaskbarShortcut"
                   Name="OpenTaskbar ($(var.Platform))"
-                  Description="A customizable dock and taskbar for Windows."
+                  Description="!(loc.ShortcutDescription)"
                   Target="[INSTALLFOLDER]OpenTaskbar.exe"
                   Icon="OpenTaskbarIcon" />
         <RemoveFolder Id="RemoveOpenTaskbarMenu" On="uninstall" />
@@ -227,7 +227,7 @@
       <Component Id="DesktopShortcut" Guid="$(var.DesktopGuid)">
         <Shortcut Id="DesktopShortcutIcon"
                   Name="OpenTaskbar ($(var.Platform))"
-                  Description="A customizable dock and taskbar for Windows."
+                  Description="!(loc.ShortcutDescription)"
                   Target="[INSTALLFOLDER]OpenTaskbar.exe"
                   Icon="OpenTaskbarIcon" />
         <RegistryValue Root="HKCU"

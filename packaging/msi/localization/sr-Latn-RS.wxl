@@ -1,7 +1,8 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="sr-Latn-RS">
   <String Id="ProductLanguage" Value="9242" />
   <String Id="DowngradeError" Value="Novija verzija programa OpenTaskbar je već instalirana." />
   <String Id="PerUserOnlyError" Value="OpenTaskbar se instalira samo za trenutnog korisnika. Uklonite opciju ALLUSERS i ponovo pokrenite instalater." />
   <String Id="LaunchAfterInstall" Value="Pokreni OpenTaskbar" />
+  <String Id="ShortcutDescription" Value="Prilagodljivi dok i traka zadataka za Windows." />
 </WixLocalization>

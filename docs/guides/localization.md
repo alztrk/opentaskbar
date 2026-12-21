@@ -7,6 +7,63 @@ word appears in English instead — nothing breaks.
 Arabic is the first right-to-left (RTL) interface language; the direction infrastructure is
 shared, so Hebrew, Persian or Urdu can be added without touching layout code.
 
+## Localization Engine V2
+
+The checked-in JSON files under `crates/opentaskbar-core/locales/` remain the
+canonical translator-facing source format. At build time,
+`crates/opentaskbar-core/build.rs` validates them with strict duplicate-key
+detection and compiles all 25 catalogs into one deduplicated, immutable binary
+table (`catalogs.bin`, magic `OTL2`) embedded in read-only executable memory
+(`.rdata`), plus a typed `Key` enum (`catalogs.rs`).
+
+Runtime lookup performs zero JSON parsing, zero decompression, zero locking, and
+zero heap allocation on every hit:
+
+- `i18n::t_key(Key::Settings) -> &'static str`: O(1) direct index lookup.
+- `i18n::tr_key(locale, Key::Settings) -> &'static str`: explicit `LocaleId`.
+- `i18n::t_str("Settings") -> &str`: zero-allocation binary search over the
+  shared sorted key table (supports both `"category.Key"` and legacy `"Key"`).
+- `i18n::t_cow("Settings") -> Cow<'static, str>`: borrowed on hit, owned only on miss.
+- `i18n::t("Settings") -> String`: backward-compatible wrapper over `t_str`.
+- `i18n::t_fmt_into(&mut buf, key, args)` and `i18n::t_fmt_named(key, args)`:
+  single-pass formatting with inline Unicode FSI/PDI isolation (stripping embedded
+  `U+2069` from arguments so untrusted text cannot terminate isolation).
+
+The active locale index and writing direction are packed into a single
+`AtomicU16`, preventing torn reads between language and direction during live
+switches.
+
+### Pluralization and locale formatting
+
+`opentaskbar_core::l10n_format` provides dependency-free CLDR v45/46 cardinal
+plural rules (`zero`, `one`, `two`, `few`, `many`, `other`) for all 25 locales
+(`t_plural`, `t_plural_culture`) alongside locale-aware number grouping
+(including Indian lakh/crore grouping for `hi-IN`/`en-IN`/`ta-IN`), percentages,
+compact numbers, numeric short dates (including Swedish `YYYY-MM-DD`), and
+durations.
+
+### Unicode text handling
+
+`opentaskbar_core::text` is the shared single source of truth for UAX #29 GB9c
+Indic-conjunct-aware grapheme segmentation, grapheme-safe truncation, consistent
+secret masking, Unicode decimal digit normalization, and bidi spoofing control
+stripping.
+
+### Validation V2 and terminology
+
+`cargo xtask gate source` runs:
+
+- `gate locale`: strict duplicate-key detection, C1/mojibake/CP437/`U+FFFD`
+  checks, placeholder parity across all locales, MSIX `en-us` default ordering
+  and Store-compatible `ta-in` alias validation, and per-catalog budgets.
+- `gate i18n`: set-based `(locale, key)` allowlist (`i18n_debt_allowlist.rs`)
+  replacing the legacy count baseline, cross-script checks including Devanagari,
+  Sinhala, Tamil, Hebrew, and Thai, and hardcoded UI text detection.
+- `msi` tests: exact 25 `.wxl` culture set, LCID accuracy, and non-empty strings
+  including localized `ShortcutDescription`.
+
+See [localization-glossary.md](localization-glossary.md) for terminology rules.
+
 ## Supported languages
 
 | Language | Catalog tag | Native name |

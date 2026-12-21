@@ -1018,11 +1018,15 @@ impl WidgetChipSpec {
             } => {
                 let mut out = Vec::new();
                 if let Some(period) = period {
-                    out.push(line("PrayerA11yCurrent", period.localized()));
+                    let period_label = period.localized();
+                    out.push((
+                        loc::t_fmt("PrayerA11yCurrent", &[&period_label, next_time]),
+                        period_label,
+                    ));
                 }
                 if *available {
                     out.push((
-                        loc::t("PrayerA11yNext").clone(),
+                        loc::t_fmt("PrayerA11yNext", &[next_name, next_time]),
                         format!("{next_name} · {next_time}"),
                     ));
                     if let Some(countdown) = countdown {

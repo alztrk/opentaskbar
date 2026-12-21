@@ -3076,9 +3076,24 @@ impl DcompEngine {
                     // meniscus wave + -22deg skewed left-to-right charging sheen!
                     if !*present {
                         draw_card(border_rgb)?;
+                        let dir = opentaskbar_ui::direction::direction();
                         let sx = ((width_dips - 36.0) * 0.5).max(8.0);
-                        draw_glyph("\u{E83E}", rect(sx, cy - 8.0, sx + 15.0, cy + 8.0), 14.0, pal.text_secondary, 0.90)?;
-                        draw_text("AC", &fmt_12_b_l, rect(sx + 18.0, 0.0, width_dips - 6.0, height_dips), &s_brush);
+                        let (gl, gr) = opentaskbar_ui::direction::mirror_span(
+                            dir,
+                            0.0,
+                            width_dips,
+                            sx,
+                            sx + 15.0,
+                        );
+                        let (tl, tr) = opentaskbar_ui::direction::mirror_span(
+                            dir,
+                            0.0,
+                            width_dips,
+                            sx + 18.0,
+                            width_dips - 6.0,
+                        );
+                        draw_glyph("\u{E83E}", rect(gl, cy - 8.0, gr, cy + 8.0), 14.0, pal.text_secondary, 0.90)?;
+                        draw_text(loc::t_str("BatteryAc"), &fmt_12_b_l, rect(tl, 0.0, tr, height_dips), &s_brush);
                     } else {
                         let effective_border = if border_rgb.is_none() && *percent <= 25 {
                             Some(pal.danger)

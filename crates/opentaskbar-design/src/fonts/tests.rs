@@ -8,7 +8,16 @@ fn native_face_is_non_empty_and_list_has_fallbacks() {
     let list = ui_family_list();
     assert!(list.starts_with(INTER_FAMILY), "{list}");
     assert!(list.contains(','), "{list}");
-    assert!(list.to_ascii_lowercase().contains("arial"), "{list}");
+    for expected in [
+        "Segoe UI",
+        "Nirmala UI",
+        "Yu Gothic UI",
+        "Microsoft YaHei UI",
+        "Microsoft JhengHei UI",
+        "Malgun Gothic",
+    ] {
+        assert!(list.contains(expected), "{list} missing {expected}");
+    }
     assert_eq!(ui_locale().len(), 5);
 }
 

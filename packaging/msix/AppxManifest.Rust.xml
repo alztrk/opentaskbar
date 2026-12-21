@@ -25,13 +25,16 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
 
-  <!-- Every catalog shipped by crates/opentaskbar-core/locales. Cantonese
-       (yue-Hant-HK) is declared as zh-HK, the Windows-supported resource tag. -->
+  <!-- Every catalog shipped by crates/opentaskbar-core/locales. English (en-us)
+       is listed first so it is the package default language. Cantonese
+       (yue-Hant-HK) maps to zh-hk and Sri Lankan Tamil (ta-LK) maps to the
+       Microsoft Store-supported ta-in tag; the app resolves both to their
+       bundled catalogs. -->
   <Resources>
+    <Resource Language="en-us" />
     <Resource Language="ar" />
     <Resource Language="bg-bg" />
     <Resource Language="de-de" />
-    <Resource Language="en-us" />
     <Resource Language="es-es" />
     <Resource Language="fr-fr" />
     <Resource Language="hi-in" />
@@ -47,7 +50,7 @@
     <Resource Language="sr-cyrl-rs" />
     <Resource Language="sr-latn-rs" />
     <Resource Language="sv-se" />
-    <Resource Language="ta-lk" />
+    <Resource Language="ta-in" />
     <Resource Language="tr-tr" />
     <Resource Language="uk-ua" />
     <Resource Language="zh-hk" />

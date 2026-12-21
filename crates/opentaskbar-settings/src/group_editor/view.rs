@@ -288,11 +288,16 @@ impl EditorView {
         let name_input = {
             let on_change = view.clone();
             let on_submit = view.clone();
+            let paragraph_dir =
+                plainui::text::text_engine::ParagraphDirection::from_style_direction(
+                    crate::render::style_direction(),
+                );
             cx.new(|cx| {
                 let mut input = TextInputState::new(cx)
                     .placeholder(loc::t("AppGroupEditorNamePlaceholder"))
                     .character_limit(opentaskbar_core::settings::GROUP_NAME_MAX_CHARS)
                     .accessible_label(loc::t("AppGroupEditorNameLabel"))
+                    .paragraph_direction(paragraph_dir)
                     .style(input_style(&palette, 48.0, 13.0))
                     .on_change(move |value, _, app| {
                         let _ = on_change.update(app, |this, cx| {
@@ -313,12 +318,16 @@ impl EditorView {
         let search_input = {
             let on_change = view.clone();
             let on_submit = view;
+            let style_dir = crate::render::style_direction();
             let rtl = opentaskbar_core::i18n::direction().is_rtl();
+            let paragraph_dir =
+                plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
             cx.new(|cx| {
                 let style = input_style(&palette, 42.0, 10.0);
                 TextInputState::new(cx)
                     .placeholder(loc::t("AppGroupEditorSearchLabel"))
                     .accessible_label(loc::t("AppGroupEditorSearchLabel"))
+                    .paragraph_direction(paragraph_dir)
                     // The leading search glyph is pinned to the inline start
                     // edge, so the text needs its inset on that same side.
                     .style(if rtl { style.pr(40.0) } else { style.pl(40.0) })

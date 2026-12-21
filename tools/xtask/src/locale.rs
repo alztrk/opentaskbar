@@ -44,7 +44,9 @@ pub(crate) fn language_count() -> usize {
 /// App catalogs whose platform resource tag differs from the in-app BCP 47 tag.
 /// Cantonese is only offered by the app; Windows and the Store declare Hong
 /// Kong Traditional Chinese (`zh-HK`) instead of the non-platform `yue` tag.
-const MSIX_ALIASES: &[(&str, &str)] = &[("yue-Hant-HK", "zh-hk")];
+/// Sri Lankan Tamil (`ta-LK`) maps to Store-supported `ta-in`; the app resolves
+/// `ta-IN` back to its bundled Tamil catalog (IS-001).
+const MSIX_ALIASES: &[(&str, &str)] = &[("yue-Hant-HK", "zh-hk"), ("ta-LK", "ta-in")];
 const REQUIRED: &[&str] = &[
     "HudNumLockOn",
     "HudNumLockOff",
@@ -128,8 +130,7 @@ const REQUIRED: &[&str] = &[
     "DropdownNoResults",
     "WeatherDetectLocation",
     "SettingDescWeatherDetectLocation",
-    // Developer widgets.
-    "WidgetCategoryDeveloper",
+    // Developer widgets (deduplicated; VAL-017).
     "WidgetDevGitHubActivity",
     "WidgetDevGitHubOverview",
     "WidgetDevLeetCode",
@@ -658,31 +659,30 @@ const HIGH_VISIBILITY: &[&str] = &[
 /// each translated catalog (units, placeholders, format examples, product names).
 // Mirrored in `crates/opentaskbar-core/tests/i18n_parity.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 24] = [
-    // The month/day weekday pattern matches en-US where only the abbreviation is shown.
+    ("ar", 72),
+    ("bg-BG", 104),
     ("de-DE", 107),
-    ("es-ES", 84),
-    ("fr-FR", 113),
-    ("it-IT", 106),
-    ("ja-JP", 60),
-    ("ko-KR", 60),
-    ("nl-NL", 130),
-    ("pl-PL", 84),
-    ("pt-BR", 102),
-    ("ru-RU", 51),
-    ("tr-TR", 43),
-    ("uk-UA", 53),
-    ("zh-CN", 50),
-    ("zh-TW", 45),
-    ("ar", 71),
-    ("bg-BG", 103),
-    ("hi-IN", 72),
+    ("es-ES", 85),
+    ("fr-FR", 118),
+    ("hi-IN", 73),
     ("id-ID", 120),
-    ("si-LK", 104),
-    ("sr-Cyrl-RS", 63),
-    ("sr-Latn-RS", 77),
+    ("it-IT", 106),
+    ("ja-JP", 61),
+    ("ko-KR", 61),
+    ("nl-NL", 127),
+    ("pl-PL", 85),
+    ("pt-BR", 102),
+    ("ru-RU", 52),
+    ("si-LK", 105),
+    ("sr-Cyrl-RS", 64),
+    ("sr-Latn-RS", 78),
     ("sv-SE", 130),
     ("ta-LK", 72),
+    ("tr-TR", 44),
+    ("uk-UA", 54),
     ("yue-Hant-HK", 75),
+    ("zh-CN", 51),
+    ("zh-TW", 46),
 ];
 
 /// Nested catalog: category → key → value.
@@ -718,7 +718,10 @@ fn has_forbidden_char(value: &str) -> bool {
             || code == 0x0B
             || code == 0x0C
             || (0x0E..=0x1F).contains(&code)
-            || (0x2500..=0x257F).contains(&code)
+            || (0x80..=0x9F).contains(&code) // C1 controls (mojibake signature, UF-005)
+            || code == 0xAD // soft hyphen (double-encoded UTF-8 signature)
+            || code == 0xFFFD // Unicode replacement character
+            || (0x2500..=0x257F).contains(&code) // CP437 box-drawing mojibake
     })
 }
 
@@ -866,9 +869,61 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
 }
 
 fn read_catalog(path: &Path) -> Result<Catalog, String> {
+    use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+    struct StrictCatalog(Catalog);
+    impl<'de> Deserialize<'de> for StrictCatalog {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct OuterVisitor;
+            impl<'de> Visitor<'de> for OuterVisitor {
+                type Value = Catalog;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a nested object of category -> key -> string")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut out = Catalog::new();
+                    while let Some(category) = map.next_key::<String>()? {
+                        if out.contains_key(&category) {
+                            return Err(serde::de::Error::custom(format!(
+                                "duplicate category `{category}`"
+                            )));
+                        }
+                        let inner = map.next_value::<StrictInner>()?.0;
+                        out.insert(category, inner);
+                    }
+                    Ok(out)
+                }
+            }
+            Ok(Self(deserializer.deserialize_map(OuterVisitor)?))
+        }
+    }
+    struct StrictInner(BTreeMap<String, String>);
+    impl<'de> Deserialize<'de> for StrictInner {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct InnerVisitor;
+            impl<'de> Visitor<'de> for InnerVisitor {
+                type Value = BTreeMap<String, String>;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("an object mapping key names to strings")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut out = BTreeMap::new();
+                    while let Some(key) = map.next_key::<String>()? {
+                        if out.contains_key(&key) {
+                            return Err(serde::de::Error::custom(format!("duplicate key `{key}`")));
+                        }
+                        let value = map.next_value::<String>()?;
+                        out.insert(key, value);
+                    }
+                    Ok(out)
+                }
+            }
+            Ok(Self(deserializer.deserialize_map(InnerVisitor)?))
+        }
+    }
     let text = fs::read_to_string(path)
         .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-    serde_json::from_str(&text)
+    serde_json::from_str::<StrictCatalog>(&text)
+        .map(|strict| strict.0)
         .map_err(|error| format!("Invalid catalog {}: {error}", path.display()))
 }
 
@@ -883,6 +938,7 @@ fn validate_msix_languages(root: &Path) -> Result<(), String> {
         .find(|node| node.has_tag_name("Resources"))
         .ok_or("missing MSIX Resources")?;
     let mut declared = BTreeSet::new();
+    let mut first_language: Option<String> = None;
     for node in resources
         .children()
         .filter(|node| node.has_tag_name("Resource"))
@@ -890,9 +946,18 @@ fn validate_msix_languages(root: &Path) -> Result<(), String> {
         let language = node
             .attribute("Language")
             .ok_or("MSIX Resource has no language")?;
-        if !declared.insert(language.to_ascii_lowercase()) {
+        let lowered = language.to_ascii_lowercase();
+        if first_language.is_none() {
+            first_language = Some(lowered.clone());
+        }
+        if !declared.insert(lowered) {
             return Err(format!("duplicate MSIX language: {language}"));
         }
+    }
+    if first_language.as_deref() != Some("en-us") {
+        return Err(format!(
+            "MSIX default (first) Resource Language must be en-us, got {first_language:?}"
+        ));
     }
     let mut embedded = BTreeSet::new();
     for entry in fs::read_dir(root.join("crates/opentaskbar-core/locales"))
@@ -995,9 +1060,12 @@ pub fn run() -> Result<String, Vec<String>> {
         }
         for &key in HIGH_VISIBILITY {
             let path = crate::locale_groups::path_for(key);
-            if let (Some(value), Some(english)) =
-                (catalog_get(catalog, &path), catalog_get(rust_en, &path))
-                && value == english
+            let Some(english) = catalog_get(rust_en, &path) else {
+                failures.push(format!("HIGH_VISIBILITY key {key} is missing from en-US"));
+                continue;
+            };
+            if let Some(value) = catalog_get(catalog, &path)
+                && value.trim() == english.trim()
                 // A value made only of placeholders and separators ("{0} · {1}")
                 // has no translatable text; only real words must differ.
                 && english.chars().any(char::is_alphabetic)

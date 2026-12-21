@@ -1,33 +1,35 @@
-//! Embedded UI localization catalogs (25 languages, `LanguageCatalog` parity).
+//! Embedded UI localization catalogs — Engine V2 (25 languages, zero-alloc lookup).
 //!
-//! The JSON files live in `crates/opentaskbar-core/locales` and are compiled into
-//! the binary (deflated by `build.rs`, inflated lazily for the one active locale),
-//! so no loose resource files are needed at runtime. Lookup order
-//! mirrors `LanguageCatalog.Get`: exact culture, a locale alias (script or
-//! region variants that share one catalog), other cultures with the same
-//! two-letter language code, then `en-US`, then the key itself. Product names,
-//! keyboard shortcuts, URI schemes and OS identifiers stay untranslated.
+//! Canonical JSON files live in `crates/opentaskbar-core/locales` and are
+//! compiled at build time (`build.rs`) into one deduplicated, immutable binary
+//! table (`catalogs.bin`) embedded in read-only executable memory (`.rdata`),
+//! plus a typed [`Key`] enum.
+//!
+//! Runtime lookup (`t_key`, `t_str`, `t_cow`, and compatible `t`) performs zero
+//! JSON parsing, zero decompression, zero locking, and zero heap allocation on
+//! every hit. The active locale tag index and its writing direction are packed
+//! into a single `AtomicU16`, eliminating torn reads across concurrent threads.
 //!
 //! This module is also the single source of truth for the UI writing direction:
 //! [`Direction`] derives from the active locale (or from the first strong
 //! character for user-provided text) so no renderer hard-codes a language check.
-//!
-//! The catalogs only carry keys referenced from Rust code. Keys without a call
-//! site are pruned so dead translations do not accumulate; key-set parity across
-//! the 25 languages is enforced by `cargo xtask gate locale`.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::borrow::Cow;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
+}
+
+pub use generated::{DEFAULT_LOCALE_INDEX, Key, LANG_TAGS, NUM_KEYS, NUM_LANGS};
 
 /// BCP 47 tag and native display name, in the order shown by the language picker.
+///
+/// The `languages!` macro invocation syntax is parsed by `cargo xtask gate i18n`.
 macro_rules! languages {
     ($(($tag:literal, $name:literal)),+ $(,)?) => {
         /// BCP 47 tag and native display name, in the order shown by the language picker.
         pub const LANGUAGES: &[(&str, &str)] = &[$(($tag, $name)),+];
-
-        const CATALOG_SOURCES: &[(&str, &[u8])] =
-            &[$(($tag, include_bytes!(concat!(env!("OUT_DIR"), "/", $tag, ".json.deflate")))),+];
     };
 }
 
@@ -61,6 +63,131 @@ languages! {
 
 pub const DEFAULT_LANGUAGE: &str = "en-US";
 
+/// Compact immutable handle for one embedded catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LocaleId(u8);
+
+impl LocaleId {
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    pub const fn tag(self) -> &'static str {
+        LANGUAGES[self.0 as usize].0
+    }
+
+    pub const fn native_name(self) -> &'static str {
+        LANGUAGES[self.0 as usize].1
+    }
+
+    pub fn direction(self) -> Direction {
+        Direction::from_locale(self.tag())
+    }
+}
+
+/// Embedded immutable catalog table (`catalogs.bin`, magic `OTL2`).
+static CATALOG_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/catalogs.bin"));
+
+#[inline]
+fn read_u16_le(bytes: &[u8], pos: usize) -> Option<u16> {
+    let slice = bytes.get(pos..pos + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+#[inline]
+fn read_u32_le(bytes: &[u8], pos: usize) -> Option<u32> {
+    let slice = bytes.get(pos..pos + 4)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+#[derive(Clone, Copy)]
+struct TableHeader {
+    num_langs: usize,
+    num_keys: usize,
+    offsets_pos: usize,
+    lens_pos: usize,
+    values_blob_pos: usize,
+    values_blob_len: usize,
+    full_keys_pos: usize,
+    leaf_keys_pos: usize,
+    keys_blob_pos: usize,
+    keys_blob_len: usize,
+}
+
+#[inline]
+fn table_header() -> Option<TableHeader> {
+    if CATALOG_BIN.get(0..4)? != b"OTL2" {
+        return None;
+    }
+    Some(TableHeader {
+        num_langs: usize::from(read_u16_le(CATALOG_BIN, 4)?),
+        num_keys: usize::from(read_u16_le(CATALOG_BIN, 6)?),
+        offsets_pos: read_u32_le(CATALOG_BIN, 8)? as usize,
+        lens_pos: read_u32_le(CATALOG_BIN, 12)? as usize,
+        values_blob_pos: read_u32_le(CATALOG_BIN, 16)? as usize,
+        values_blob_len: read_u32_le(CATALOG_BIN, 20)? as usize,
+        full_keys_pos: read_u32_le(CATALOG_BIN, 24)? as usize,
+        leaf_keys_pos: read_u32_le(CATALOG_BIN, 28)? as usize,
+        keys_blob_pos: read_u32_le(CATALOG_BIN, 32)? as usize,
+        keys_blob_len: read_u32_le(CATALOG_BIN, 36)? as usize,
+    })
+}
+
+/// Returns the borrowed UTF-8 value for `(locale_idx, key_id)` directly from `.rdata`.
+#[inline]
+fn value_at(locale_idx: usize, key_id: usize) -> Option<&'static str> {
+    let hdr = table_header()?;
+    if locale_idx >= hdr.num_langs || key_id >= hdr.num_keys {
+        return None;
+    }
+    let entry = locale_idx * hdr.num_keys + key_id;
+    let off = read_u32_le(CATALOG_BIN, hdr.offsets_pos + entry * 4)? as usize;
+    let len = usize::from(read_u16_le(CATALOG_BIN, hdr.lens_pos + entry * 2)?);
+    let end = off.checked_add(len)?;
+    if end > hdr.values_blob_len {
+        return None;
+    }
+    let slice = CATALOG_BIN.get(hdr.values_blob_pos + off..hdr.values_blob_pos + end)?;
+    std::str::from_utf8(slice).ok()
+}
+
+/// Binary-searches a sorted key-record table (`offset: u32, len: u16, id: u16`).
+fn find_key_in_table(
+    table_pos: usize,
+    count: usize,
+    keys_blob: &[u8],
+    query: &[u8],
+) -> Option<usize> {
+    let mut lo = 0usize;
+    let mut hi = count;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let rec = table_pos + mid * 8;
+        let off = read_u32_le(CATALOG_BIN, rec)? as usize;
+        let len = usize::from(read_u16_le(CATALOG_BIN, rec + 4)?);
+        let id = usize::from(read_u16_le(CATALOG_BIN, rec + 6)?);
+        let name = keys_blob.get(off..off.checked_add(len)?)?;
+        match name.cmp(query) {
+            std::cmp::Ordering::Equal => return Some(id),
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    None
+}
+
+/// Zero-allocation lookup of either `"category.Key"` or legacy flat `"Key"`.
+fn resolve_key_id(key: &str) -> Option<usize> {
+    let hdr = table_header()?;
+    let keys_blob = CATALOG_BIN.get(hdr.keys_blob_pos..hdr.keys_blob_pos + hdr.keys_blob_len)?;
+    let query = key.as_bytes();
+    if key.contains('.') {
+        find_key_in_table(hdr.full_keys_pos, hdr.num_keys, keys_blob, query)
+    } else {
+        find_key_in_table(hdr.leaf_keys_pos, hdr.num_keys, keys_blob, query)
+    }
+}
+
 /// Writing direction of a locale or of a run of text.
 ///
 /// Layout code must branch on this value (or on [`direction`]) instead of
@@ -87,24 +214,29 @@ impl Direction {
         self.is_ltr()
     }
 
-    /// Direction implied by a locale's language or script subtag.
-    ///
-    /// The script subtag wins when present (`az-Arab` is RTL, `sr-Latn` is
-    /// LTR); otherwise a small table of RTL languages decides.
+    /// Allocation-free direction derived from a BCP 47 locale's language or
+    /// script subtag (strictly position 2 per RFC 5646, so Unicode extension
+    /// tokens like `-u-nu-latn` are never mistaken for a script subtag).
     pub fn from_locale(culture: &str) -> Self {
-        let lowered = culture.trim().to_ascii_lowercase().replace('_', "-");
-        let mut parts = lowered.split('-');
+        let trimmed = culture.trim();
+        let mut parts = trimmed.split(['-', '_']);
         let language = parts.next().unwrap_or_default();
-        let script =
-            parts.find(|part| part.len() == 4 && part.chars().all(|ch| ch.is_ascii_alphabetic()));
-        if let Some(script) = script {
-            return if RTL_SCRIPTS.contains(&script) {
+        // Per BCP 47, the script subtag (4 alpha letters) only occupies the
+        // position immediately after the primary language subtag.
+        if let Some(second) = parts.next()
+            && second.len() == 4
+            && second.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            return if RTL_SCRIPTS.iter().any(|s| s.eq_ignore_ascii_case(second)) {
                 Self::Rtl
             } else {
                 Self::Ltr
             };
         }
-        if RTL_LANGUAGES.contains(&language) {
+        if RTL_LANGUAGES
+            .iter()
+            .any(|lang| lang.eq_ignore_ascii_case(language))
+        {
             Self::Rtl
         } else {
             Self::Ltr
@@ -119,6 +251,7 @@ impl Direction {
             match ch {
                 '\u{200E}' | '\u{2066}' => return Self::Ltr,
                 '\u{200F}' | '\u{2067}' => return Self::Rtl,
+                '\u{2068}' => {} // First-Strong Isolate: defer to following content.
                 _ if is_rtl_strong(ch) => return Self::Rtl,
                 _ if ch.is_alphabetic() => return Self::Ltr,
                 _ => {}
@@ -153,24 +286,57 @@ fn is_rtl_strong(ch: char) -> bool {
             | 0x07C0..=0x07FF // NKo
             | 0x0800..=0x083F // Samaritan
             | 0x0840..=0x085F // Mandaic
+            | 0x0870..=0x089F // Arabic Extended-B
             | 0x08A0..=0x08FF // Arabic Extended-A
             | 0xFB1D..=0xFDFF // Hebrew/Arabic presentation forms
             | 0xFE70..=0xFEFF // Arabic presentation forms-B
             | 0x10840..=0x1085F // Imperial Aramaic
             | 0x10900..=0x1091F // Phoenician
             | 0x10A60..=0x10A7F // Old South Arabian
+            | 0x10D00..=0x10D3F // Hanifi Rohingya
             | 0x10E80..=0x10EBF // Yezidi
+            | 0x10F70..=0x10FAF // Old Uyghur
             | 0x1E900..=0x1E95F // Adlam
+            | 0x1EE00..=0x1EEFF // Arabic Mathematical Alphabetic Symbols
         )
 }
 
-/// Direction of the active UI language, cached when the language changes.
-pub fn direction() -> Direction {
-    if CURRENT_DIRECTION.load(Ordering::Relaxed) == 1 {
+/// Single atomic word packing `(locale_index: u8) | ((is_rtl: u8) << 8)` so
+/// concurrent readers never observe a new language paired with an old direction.
+static CURRENT_STATE: AtomicU16 = AtomicU16::new(DEFAULT_LOCALE_INDEX as u16);
+
+#[inline]
+fn pack_state(locale_idx: usize, rtl: bool) -> u16 {
+    (locale_idx as u16 & 0x00FF) | (u16::from(rtl) << 8)
+}
+
+#[inline]
+fn current_state() -> (usize, Direction) {
+    let raw = CURRENT_STATE.load(Ordering::Relaxed);
+    let idx = (raw & 0x00FF) as usize;
+    let safe_idx = if idx < LANGUAGES.len() {
+        idx
+    } else {
+        DEFAULT_LOCALE_INDEX
+    };
+    let dir = if (raw >> 8) != 0 {
         Direction::Rtl
     } else {
         Direction::Ltr
-    }
+    };
+    (safe_idx, dir)
+}
+
+/// Active compact locale handle (one atomic load, zero locks).
+#[inline]
+pub fn current_locale() -> LocaleId {
+    LocaleId(current_state().0 as u8)
+}
+
+/// Direction of the active UI language, read atomically with the active locale.
+#[inline]
+pub fn direction() -> Direction {
+    current_state().1
 }
 
 /// Direction implied by `culture`, including regional and script variants.
@@ -178,100 +344,28 @@ pub fn direction_for(culture: &str) -> Direction {
     Direction::from_locale(culture)
 }
 
-static CURRENT_DIRECTION: AtomicU8 = AtomicU8::new(0);
-
-/// Nested catalog: `category -> key -> translated value`.
-type Catalog = HashMap<String, HashMap<String, String>>;
-
-/// Resolves `"category.Key"` in a nested catalog. Legacy flat keys are also accepted
-/// during migration so a partially converted catalog set keeps working.
-fn catalog_lookup(catalog: &Catalog, key: &str) -> Option<String> {
-    if let Some((category, leaf)) = key.split_once('.')
-        && let Some(value) = catalog.get(category).and_then(|group| group.get(leaf))
-    {
-        return Some(value.clone());
+/// Case-insensitive BCP 47 comparison treating `_` and `-` identically, with
+/// zero heap allocation.
+#[inline]
+fn tag_eq_norm(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
     }
-    for group in catalog.values() {
-        if let Some(value) = group.get(key) {
-            return Some(value.clone());
-        }
-    }
-    None
-}
-
-fn flatten(catalog: &Catalog) -> Vec<String> {
-    let mut keys: Vec<String> = catalog
-        .iter()
-        .flat_map(|(category, group)| {
-            group
-                .keys()
-                .map(|key| format!("{category}.{key}"))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    keys.sort();
-    keys
-}
-
-struct Catalogs {
-    /// Parsed on demand. Keeping every catalog alive would cost several MiB of
-    /// heap for a process that only ever displays one language.
-    by_culture: RwLock<HashMap<&'static str, Arc<Catalog>>>,
-}
-
-static CATALOGS: OnceLock<Catalogs> = OnceLock::new();
-static CURRENT: OnceLock<RwLock<&'static str>> = OnceLock::new();
-
-fn catalogs() -> &'static Catalogs {
-    CATALOGS.get_or_init(|| Catalogs {
-        by_culture: RwLock::new(HashMap::with_capacity(2)),
+    ab.iter().zip(bb).all(|(&x, &y)| {
+        let nx = if x == b'_' {
+            b'-'
+        } else {
+            x.to_ascii_lowercase()
+        };
+        let ny = if y == b'_' {
+            b'-'
+        } else {
+            y.to_ascii_lowercase()
+        };
+        nx == ny
     })
-}
-
-fn catalog_for(culture: &str) -> Option<Arc<Catalog>> {
-    let tag = resolve(culture)?;
-    let by_culture = &catalogs().by_culture;
-    if let Some(catalog) = by_culture
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(tag)
-    {
-        return Some(Arc::clone(catalog));
-    }
-    let (_, source) = CATALOG_SOURCES
-        .iter()
-        .find(|(candidate, _)| *candidate == tag)?;
-    let source = match miniz_oxide::inflate::decompress_to_vec_zlib(source) {
-        Ok(source) => source,
-        Err(error) => {
-            // A broken catalog must never take down the dock; callers fall back to en-US.
-            if tag == DEFAULT_LANGUAGE {
-                eprintln!("localization: invalid en-US catalog: {error}");
-            }
-            return None;
-        }
-    };
-    let parsed: Catalog = match serde_json::from_slice(&source) {
-        Ok(catalog) => catalog,
-        Err(error) => {
-            // A broken catalog must never take down the dock; callers fall back to en-US.
-            if tag == DEFAULT_LANGUAGE {
-                eprintln!("localization: invalid en-US catalog: {error}");
-            }
-            return None;
-        }
-    };
-    let catalog = {
-        let mut guard = by_culture
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(guard.entry(tag).or_insert_with(|| Arc::new(parsed)))
-    };
-    Some(catalog)
-}
-
-fn current_slot() -> &'static RwLock<&'static str> {
-    CURRENT.get_or_init(|| RwLock::new(DEFAULT_LANGUAGE))
 }
 
 fn two_letter(culture: &str) -> &str {
@@ -299,109 +393,134 @@ const LOCALE_ALIASES: &[(&str, &str)] = &[
     ("ta-in", "ta-LK"),
 ];
 
-/// Resolves a BCP 47 tag (or a legacy Windows locale name) to an embedded catalog.
-///
-/// Exact tags win, then aliases by progressively shorter prefixes, then the
-/// first catalog of the same primary language. Case and `_` separators are
-/// normalized.
-fn resolve(culture: &str) -> Option<&'static str> {
-    let normalized = culture.trim().replace('_', "-");
-    if normalized.is_empty() {
+/// Read-only view of alias mappings for validation gates and contract tests.
+pub const fn locale_aliases() -> &'static [(&'static str, &'static str)] {
+    LOCALE_ALIASES
+}
+
+fn find_locale_index(tag: &str) -> Option<usize> {
+    LANGUAGES
+        .iter()
+        .position(|(candidate, _)| *candidate == tag)
+}
+
+/// Allocation-free resolver returning the index into [`LANGUAGES`].
+fn resolve_index(culture: &str) -> Option<usize> {
+    let trimmed = culture.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    if let Some((tag, _)) = LANGUAGES
+    if let Some(idx) = LANGUAGES
         .iter()
-        .find(|(tag, _)| tag.eq_ignore_ascii_case(&normalized))
+        .position(|(tag, _)| tag_eq_norm(tag, trimmed))
     {
-        return Some(tag);
+        return Some(idx);
     }
-    let lowered = normalized.to_ascii_lowercase();
-    let mut prefix = lowered.as_str();
+    let mut prefix = trimmed;
     loop {
-        if let Some((_, tag)) = LOCALE_ALIASES.iter().find(|(alias, _)| *alias == prefix) {
-            return Some(tag);
+        if let Some((_, target)) = LOCALE_ALIASES
+            .iter()
+            .find(|(alias, _)| tag_eq_norm(alias, prefix))
+        {
+            return find_locale_index(target);
         }
-        let Some((head, _)) = prefix.rsplit_once('-') else {
+        let Some((head, _)) = prefix.rsplit_once(['-', '_']) else {
             break;
         };
         prefix = head;
     }
-    let language = lowered.split('-').next().unwrap_or_default();
+    let primary = two_letter(trimmed);
     LANGUAGES
         .iter()
-        .find(|(tag, _)| two_letter(tag).eq_ignore_ascii_case(language))
-        .map(|(tag, _)| *tag)
+        .position(|(tag, _)| two_letter(tag).eq_ignore_ascii_case(primary))
+}
+
+/// Resolves a BCP 47 tag (or a legacy Windows locale name) to an embedded catalog.
+///
+/// Exact tags win, then aliases by progressively shorter prefixes, then the
+/// first catalog of the same primary language. Case and `_` separators are
+/// normalized without allocating.
+pub fn resolve(culture: &str) -> Option<&'static str> {
+    resolve_index(culture).map(|idx| LANGUAGES[idx].0)
+}
+
+/// Resolves `culture` to a compact [`LocaleId`].
+pub fn resolve_locale(culture: &str) -> Option<LocaleId> {
+    resolve_index(culture).map(|idx| LocaleId(idx as u8))
 }
 
 /// True when a catalog (or a locale alias served by one) exists for this BCP 47 tag.
 pub fn is_supported(culture: &str) -> bool {
-    resolve(culture).is_some()
+    resolve_index(culture).is_some()
 }
 
 /// The currently active BCP 47 tag, e.g. `"tr-TR"`.
+#[inline]
 pub fn language() -> &'static str {
-    *current_slot()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    LANGUAGES[current_state().0].0
 }
 
-/// Switch the UI language. Returns false for unsupported tags.
+/// Switch the UI language atomically with its writing direction. Returns false
+/// for unsupported tags.
 ///
 /// Aliases are stored in their resolved form (`ar-EG` becomes `ar`) so the
 /// persisted choice always names an embedded catalog.
 pub fn set_language(culture: &str) -> bool {
-    let Some(tag) = resolve(culture) else {
+    let Some(idx) = resolve_index(culture) else {
         return false;
     };
-    *current_slot()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = tag;
-    CURRENT_DIRECTION.store(u8::from(direction_for(tag).is_rtl()), Ordering::Relaxed);
+    let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
+    CURRENT_STATE.store(pack_state(idx, rtl), Ordering::Relaxed);
     true
 }
 
 /// Initialize from a persisted settings value, falling back to the Windows UI language.
 pub fn init(culture: Option<&str>) {
-    if let Some(tag) = culture.and_then(resolve) {
-        set_language(tag);
+    if let Some(idx) = culture.and_then(resolve_index) {
+        let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
+        CURRENT_STATE.store(pack_state(idx, rtl), Ordering::Relaxed);
         return;
     }
-    set_language(&system_language());
+    let system = system_language();
+    let _: bool = set_language(&system);
 }
 
 pub fn display_name(culture: &str) -> String {
-    resolve(culture)
-        .and_then(|tag| {
-            LANGUAGES
-                .iter()
-                .find(|(t, _)| *t == tag)
-                .map(|(_, name)| *name)
-        })
+    resolve_index(culture)
+        .map(|idx| LANGUAGES[idx].1)
         .map_or_else(|| culture.to_owned(), str::to_owned)
 }
 
 /// Windows UI language mapped to the closest bundled catalog.
+///
+/// Prefers `GetUserDefaultUILanguage` so a user whose regional format differs
+/// from their display language still gets the OS UI language on first run.
+/// When `GetUserDefaultLocaleName` shares the same primary language, it is used
+/// to preserve script/region distinctions (`sr-Latn-RS`, `zh-HK`, `zh-TW`).
 pub fn system_language() -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Globalization::{
             GetUserDefaultLocaleName, GetUserDefaultUILanguage,
         };
-        // `GetUserDefaultLocaleName` keeps the script and region subtags
-        // (`sr-Latn-RS`, `zh-HK`, `ar-SA`) that a bare LANGID would collapse.
+        // SAFETY: `GetUserDefaultUILanguage` is a parameterless Win32 query.
+        let ui_langid = unsafe { GetUserDefaultUILanguage() };
+        let ui_tag = language_for_langid(ui_langid);
+        let ui_primary = two_letter(ui_tag);
+
         let mut buffer = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
-        // SAFETY: the buffer is valid for `buffer.len()` UTF-16 units and the
-        // API only writes the locale name plus a terminator into it.
+        // SAFETY: `buffer` holds `buffer.len()` UTF-16 code units; the API writes
+        // a null-terminated locale name within that capacity.
         let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
         if length > 1 {
             let name = String::from_utf16_lossy(&buffer[..length as usize - 1]);
-            if let Some(tag) = resolve(&name) {
-                return tag.to_owned();
+            if let Some(locale_tag) = resolve(&name)
+                && two_letter(locale_tag).eq_ignore_ascii_case(ui_primary)
+            {
+                return locale_tag.to_owned();
             }
         }
-        // SAFETY: `GetUserDefaultUILanguage` is a parameterless Win32 query
-        // with no preconditions; it only reads the thread/UI language.
-        language_for_langid(unsafe { GetUserDefaultUILanguage() }).to_owned()
+        ui_tag.to_owned()
     }
     #[cfg(not(windows))]
     {
@@ -454,44 +573,77 @@ fn language_for_langid(id: u16) -> &'static str {
         .map_or(DEFAULT_LANGUAGE, |(tag, _)| tag)
 }
 
-fn lookup(culture: &str, key: &str) -> Option<String> {
-    if let Some(catalog) = resolve(culture).and_then(catalog_for)
-        && let Some(value) = catalog_lookup(&catalog, key)
-    {
-        return Some(value.clone());
-    }
-    let prefix = two_letter(culture);
-    for (tag, _) in CATALOG_SOURCES {
-        if tag.eq_ignore_ascii_case(culture) || !two_letter(tag).eq_ignore_ascii_case(prefix) {
-            continue;
-        }
-        if let Some(catalog) = catalog_for(tag)
-            && let Some(value) = catalog_lookup(&catalog, key)
-        {
-            return Some(value.clone());
-        }
-    }
-    if let Some(catalog) = catalog_for(DEFAULT_LANGUAGE)
-        && let Some(value) = catalog_lookup(&catalog, key)
-    {
-        return Some(value.clone());
-    }
-    None
+/// Zero-allocation, lock-free O(1) lookup by compile-time [`Key`] for `locale`.
+#[inline]
+pub fn tr_key(locale: LocaleId, key: Key) -> &'static str {
+    let key_id = key.id();
+    value_at(locale.index(), key_id)
+        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        .unwrap_or("")
 }
 
-/// Translate `key` using the active language.
+/// Zero-allocation, lock-free O(1) lookup by compile-time [`Key`] for the active locale.
+#[inline]
+pub fn t_key(key: Key) -> &'static str {
+    tr_key(current_locale(), key)
+}
+
+/// Zero-allocation borrowed lookup for an explicit locale and string key.
+///
+/// Returns a `'static` slice from `.rdata` on hit, or `key` itself on miss.
+pub fn tr_str<'a>(culture: &str, key: &'a str) -> &'a str {
+    let Some(key_id) = resolve_key_id(key) else {
+        return key;
+    };
+    let locale_idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
+    value_at(locale_idx, key_id)
+        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        .unwrap_or(key)
+}
+
+/// Zero-allocation borrowed lookup for the active locale and string key.
+#[inline]
+pub fn t_str(key: &str) -> &str {
+    let Some(key_id) = resolve_key_id(key) else {
+        return key;
+    };
+    let (locale_idx, _) = current_state();
+    value_at(locale_idx, key_id)
+        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        .unwrap_or(key)
+}
+
+/// Borrowed-first lookup returning `Cow::Borrowed` on hit and `Cow::Owned` only on miss.
+pub fn t_cow(key: &str) -> Cow<'static, str> {
+    let Some(key_id) = resolve_key_id(key) else {
+        return Cow::Owned(key.to_owned());
+    };
+    let (locale_idx, _) = current_state();
+    value_at(locale_idx, key_id)
+        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        .map_or_else(|| Cow::Owned(key.to_owned()), Cow::Borrowed)
+}
+
+/// Returns `Some(&'static str)` when `key` exists in `culture` (with fallback to `en-US`).
+pub fn lookup_static(culture: &str, key: &str) -> Option<&'static str> {
+    let key_id = resolve_key_id(key)?;
+    let locale_idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
+    value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+}
+
+/// Translate `key` using the active language (owned `String` wrapper for existing callers).
 pub fn t(key: &str) -> String {
-    lookup(language(), key).unwrap_or_else(|| key.to_owned())
+    t_str(key).to_owned()
 }
 
 /// Translate `key` using an explicit culture (useful for previews/list boxes).
 pub fn tr(culture: &str, key: &str) -> String {
-    lookup(culture, key).unwrap_or_else(|| key.to_owned())
+    tr_str(culture, key).to_owned()
 }
 
 /// Abbreviated weekday in the requested culture (Sunday = 0).
 pub fn weekday_short(culture: &str, day_of_week: u32) -> String {
-    tr(
+    tr_str(
         culture,
         match day_of_week % 7 {
             0 => "WidgetWeekdayShortSun",
@@ -503,80 +655,241 @@ pub fn weekday_short(culture: &str, day_of_week: u32) -> String {
             _ => "WidgetWeekdayShortSat",
         },
     )
+    .to_owned()
 }
 
 /// Sorted catalog keys for `culture`; empty when the tag is unsupported.
 ///
-/// Exposed so the integration key-parity tests can assert that all embedded
-/// catalogs share one identical key set (§C3 / DoD #3).
+/// Exposed so integration key-parity tests can assert that all embedded
+/// catalogs share one identical key set.
 pub fn keys(culture: &str) -> Vec<String> {
-    catalog_for(culture)
-        .map(|catalog| flatten(&catalog))
-        .unwrap_or_default()
+    if resolve_index(culture).is_none() {
+        return Vec::new();
+    }
+    let Some(hdr) = table_header() else {
+        return Vec::new();
+    };
+    let Some(keys_blob) = CATALOG_BIN.get(hdr.keys_blob_pos..hdr.keys_blob_pos + hdr.keys_blob_len)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(hdr.num_keys);
+    for i in 0..hdr.num_keys {
+        let rec = hdr.full_keys_pos + i * 8;
+        let (Some(off), Some(len)) = (
+            read_u32_le(CATALOG_BIN, rec),
+            read_u16_le(CATALOG_BIN, rec + 4),
+        ) else {
+            break;
+        };
+        let start = off as usize;
+        let end = start.saturating_add(usize::from(len));
+        if let Some(name) = keys_blob
+            .get(start..end)
+            .and_then(|b| std::str::from_utf8(b).ok())
+        {
+            out.push(name.to_owned());
+        }
+    }
+    out
 }
 
 /// Number of entries in a catalog (0 for an unsupported culture).
 pub fn key_count(culture: &str) -> usize {
-    catalog_for(culture).map_or(0, |catalog| catalog.values().map(HashMap::len).sum())
+    if resolve_index(culture).is_none() {
+        return 0;
+    }
+    table_header().map_or(0, |hdr| hdr.num_keys)
 }
 
-/// Single-pass `{0}`, `{1}`, ... substitution shared with `log::resolve_message`.
+/// Single-pass `{0}`, `{1}`, ... substitution into `out`, with optional inline
+/// Unicode FSI/PDI isolation (zero intermediate `Vec`/`String` allocations).
 ///
-/// Inserted argument text is never rescanned, so an argument containing `"{1}"` (or a template
-/// with `{10}` and more) keeps its literal value.
-pub fn substitute_placeholders(template: &str, args: &[&str]) -> String {
+/// Embedded `U+2069` (PDI) characters inside an isolated argument are stripped
+/// so untrusted data cannot prematurely terminate its directional isolate.
+pub fn substitute_placeholders_into(
+    out: &mut String,
+    template: &str,
+    args: &[&str],
+    isolate: bool,
+) {
     if args.is_empty() {
-        return template.to_owned();
+        out.push_str(template);
+        return;
     }
-    let mut result = String::with_capacity(template.len() + args.len() * 8);
+    let extra: usize = args
+        .iter()
+        .map(|a| a.len() + if isolate { 6 } else { 0 })
+        .sum();
+    out.reserve(template.len() + extra);
     let mut rest = template;
     while let Some(start) = rest.find('{') {
-        result.push_str(&rest[..start]);
+        out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
         let Some(end) = after.find('}') else {
-            result.push('{');
+            out.push('{');
             rest = after;
             continue;
         };
         if let Ok(index) = after[..end].parse::<usize>() {
             if let Some(value) = args.get(index) {
-                result.push_str(value);
+                if isolate {
+                    out.push('\u{2068}');
+                    for ch in value.chars() {
+                        if ch != '\u{2069}' {
+                            out.push(ch);
+                        }
+                    }
+                    out.push('\u{2069}');
+                } else {
+                    out.push_str(value);
+                }
             } else {
-                result.push_str(&after[..=end]);
+                out.push_str(&after[..=end]);
             }
         } else {
-            result.push('{');
-            result.push_str(&after[..=end]);
+            out.push('{');
+            out.push_str(&after[..=end]);
         }
         rest = &after[end + 1..];
     }
-    result.push_str(rest);
+    out.push_str(rest);
+}
+
+/// Single-pass `{0}`, `{1}`, ... substitution shared with `log::resolve_message`.
+///
+/// Inserted argument text is never rescanned, so an argument containing `"{1}"`
+/// keeps its literal value.
+pub fn substitute_placeholders(template: &str, args: &[&str]) -> String {
+    if args.is_empty() {
+        return template.to_owned();
+    }
+    let mut result = String::new();
+    substitute_placeholders_into(&mut result, template, args, false);
     result
 }
 
-/// Translate `key` with an explicit culture and fill its placeholders.
+/// Single-pass `{0}`, `{1}`, ... substitution with inline FSI/PDI isolation.
+pub fn substitute_placeholders_isolated(template: &str, args: &[&str]) -> String {
+    if args.is_empty() {
+        return template.to_owned();
+    }
+    let mut result = String::new();
+    substitute_placeholders_into(&mut result, template, args, true);
+    result
+}
+
+/// Named placeholder substitution (`{name}`) into `out`, supporting arbitrary
+/// translator reordering and optional RTL FSI/PDI isolation.
+pub fn substitute_named_into(
+    out: &mut String,
+    template: &str,
+    args: &[(&str, &str)],
+    isolate: bool,
+) {
+    if args.is_empty() {
+        out.push_str(template);
+        return;
+    }
+    out.reserve(template.len() + args.len() * 8);
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            out.push('{');
+            rest = after;
+            continue;
+        };
+        let token = &after[..end];
+        if let Some((_, value)) = args.iter().find(|(name, _)| *name == token) {
+            if isolate {
+                out.push('\u{2068}');
+                for ch in value.chars() {
+                    if ch != '\u{2069}' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\u{2069}');
+            } else {
+                out.push_str(value);
+            }
+        } else {
+            out.push('{');
+            out.push_str(&after[..=end]);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+}
+
+/// Translate `key` with an explicit culture and fill its `{N}` placeholders.
 ///
 /// In right-to-left locales each substituted argument is wrapped in Unicode
-/// isolates (FSI … PDI) so a Latin app name, a number or a time inside an
-/// Arabic sentence keeps its own direction instead of reordering the
-/// surrounding punctuation. Left-to-right output is byte-identical to the
-/// template substitution.
+/// isolates (FSI ... PDI) inline without intermediate `Vec`/`String` allocations.
+/// In LTR locales, any argument that itself contains strong RTL characters is
+/// also isolated so mixed-direction names do not reorder surrounding punctuation.
 pub fn t_fmt_culture(culture: &str, key: &str, args: &[&str]) -> String {
-    let template = tr(culture, key);
-    if direction_for(culture).is_rtl() && !args.is_empty() {
-        let isolated: Vec<String> = args
-            .iter()
-            .map(|arg| format!("\u{2068}{arg}\u{2069}"))
-            .collect();
-        let refs: Vec<&str> = isolated.iter().map(String::as_str).collect();
-        return substitute_placeholders(&template, &refs);
-    }
-    substitute_placeholders(&template, args)
+    let mut out = String::new();
+    let template = tr_str(culture, key);
+    let isolate =
+        direction_for(culture).is_rtl() || args.iter().any(|arg| Direction::for_text(arg).is_rtl());
+    substitute_placeholders_into(&mut out, template, args, isolate && !args.is_empty());
+    out
+}
+
+/// Translate and format into a caller-owned buffer using the active language
+/// (reads cached packed state directly with no locale resolution).
+pub fn t_fmt_into(out: &mut String, key: &str, args: &[&str]) {
+    let (locale_idx, dir) = current_state();
+    let template = resolve_key_id(key)
+        .and_then(|key_id| {
+            value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        })
+        .unwrap_or(key);
+    let isolate = dir.is_rtl() || args.iter().any(|arg| Direction::for_text(arg).is_rtl());
+    substitute_placeholders_into(out, template, args, isolate && !args.is_empty());
 }
 
 /// Translate and replace `{0}`, `{1}`, ... placeholders with `args` using the active language.
 pub fn t_fmt(key: &str, args: &[&str]) -> String {
-    t_fmt_culture(language(), key, args)
+    let mut out = String::new();
+    t_fmt_into(&mut out, key, args);
+    out
+}
+
+/// Translate and replace `{0}`, `{1}`, ... placeholders using a typed [`Key`].
+pub fn t_fmt_key(key: Key, args: &[&str]) -> String {
+    let (locale_idx, dir) = current_state();
+    let template = tr_key(LocaleId(locale_idx as u8), key);
+    let isolate = dir.is_rtl() || args.iter().any(|arg| Direction::for_text(arg).is_rtl());
+    let mut out = String::new();
+    substitute_placeholders_into(&mut out, template, args, isolate && !args.is_empty());
+    out
+}
+
+/// Translate `key` with named `{name}` placeholders using an explicit culture.
+pub fn t_fmt_named_culture(culture: &str, key: &str, args: &[(&str, &str)]) -> String {
+    let template = tr_str(culture, key);
+    let isolate = direction_for(culture).is_rtl()
+        || args.iter().any(|(_, v)| Direction::for_text(v).is_rtl());
+    let mut out = String::new();
+    substitute_named_into(&mut out, template, args, isolate && !args.is_empty());
+    out
+}
+
+/// Translate `key` with named `{name}` placeholders using the active language.
+pub fn t_fmt_named(key: &str, args: &[(&str, &str)]) -> String {
+    let (locale_idx, dir) = current_state();
+    let template = resolve_key_id(key)
+        .and_then(|key_id| {
+            value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        })
+        .unwrap_or(key);
+    let isolate = dir.is_rtl() || args.iter().any(|(_, v)| Direction::for_text(v).is_rtl());
+    let mut out = String::new();
+    substitute_named_into(&mut out, template, args, isolate && !args.is_empty());
+    out
 }
 
 #[cfg(test)]

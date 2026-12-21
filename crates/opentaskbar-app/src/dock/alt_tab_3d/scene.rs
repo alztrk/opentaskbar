@@ -994,11 +994,14 @@ impl Scene {
                 },
             )?;
             highlight = Some(child(&engine, &engine.root, Some(&active))?);
+            let dir = opentaskbar_ui::direction::direction();
+            let count = icons.len();
             for (i, surface) in icons.iter().enumerate() {
+                let vis_i = opentaskbar_ui::direction::grid_col(dir, i, count);
                 let node = child(&engine, &engine.root, Some(surface))?;
                 place_icon(
                     &node,
-                    l.strip_left + (i as f32 + 0.5) * l.slot,
+                    l.strip_left + (vis_i as f32 + 0.5) * l.slot,
                     l.strip_y,
                     l.slot * 0.68,
                 );
@@ -1326,10 +1329,15 @@ impl Scene {
         if l.shows_bottom_strip()
             && let Some(highlight) = &self.highlight
         {
+            let vis_i = opentaskbar_ui::direction::grid_col(
+                opentaskbar_ui::direction::direction(),
+                i,
+                self.cards.len(),
+            );
             highlight.set_transform(
                 1.0,
                 1.0,
-                l.strip_left + i as f32 * l.slot,
+                l.strip_left + vis_i as f32 * l.slot,
                 l.strip_y - l.slot * 0.5,
             );
         }

@@ -1366,18 +1366,26 @@ fn failed_store_spec(title_key: &str, retry_id: u32) -> FlyoutSpec {
 }
 
 fn localized_count(count: usize, one_key: &str, many_key: &str) -> String {
-    if count == 1 {
-        loc::t(one_key)
-    } else {
-        loc::t_fmt(many_key, &[&count.to_string()])
+    let culture = loc::language();
+    let category = opentaskbar_core::l10n_format::plural_category(culture, count as i64);
+    let base = one_key.strip_suffix("One").unwrap_or(one_key);
+    let count_str = opentaskbar_core::l10n_format::format_integer(culture, count as i64);
+    if category == opentaskbar_core::l10n_format::PluralCategory::One {
+        return loc::t(one_key);
     }
+    let candidate = format!("{base}{}", category.suffix());
+    if loc::lookup_static(culture, &candidate).is_some() {
+        return loc::t_fmt_culture(culture, &candidate, &[&count_str]);
+    }
+    loc::t_fmt_culture(culture, many_key, &[&count_str])
 }
 
 fn short_label(text: &str, max_chars: usize) -> String {
-    let mut value: String = text.chars().take(max_chars).collect();
-    if text.chars().count() > max_chars {
-        value.push('…');
+    if opentaskbar_core::text::grapheme_count(text) <= max_chars {
+        return text.to_owned();
     }
+    let mut value = opentaskbar_core::text::truncate_graphemes(text, max_chars).to_owned();
+    value.push('…');
     value
 }
 

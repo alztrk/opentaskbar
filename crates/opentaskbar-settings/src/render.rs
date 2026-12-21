@@ -143,9 +143,10 @@ fn settings_search_rects(
     sidebar_width: f32,
     titlebar_search: TitlebarSearchLayout,
     dedicated_gallery: bool,
+    rtl: bool,
 ) -> (SearchFieldRect, SearchFieldRect) {
-    let content_left = sidebar_width.max(0.0);
-    let content_w = (window_width - content_left).max(0.0);
+    let content_left = if rtl { 0.0 } else { sidebar_width.max(0.0) };
+    let content_w = (window_width - sidebar_width.max(0.0)).max(0.0);
     let content_h = (window_height - TITLEBAR_HEIGHT).max(0.0);
 
     let target_w = if content_w <= 64.0 {
@@ -255,7 +256,13 @@ fn settings_caption_buttons(
                 .id("cap-close")
                 .w(px(TITLEBAR_CAPTION_BUTTON_WIDTH))
                 .h_full()
-                .when(!maximized, |button| button.rounded_tr(px(corner_radius)))
+                .when(!maximized, |button| {
+                    if loc::direction().is_rtl() {
+                        button.rounded_tl(px(corner_radius))
+                    } else {
+                        button.rounded_tr(px(corner_radius))
+                    }
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -338,7 +345,10 @@ impl EntityInputHandler for SettingsView {
             *adjusted_range = Some(actual.clone());
         }
         if field.is_secret() {
-            return Some("•".repeat(actual.end.saturating_sub(actual.start)));
+            return Some(opentaskbar_core::text::mask_secret_graphemes(
+                &buf[bytes],
+                '\u{2022}',
+            ));
         }
         Some(buf[bytes].to_owned())
     }
@@ -518,7 +528,11 @@ fn sidebar_back_item(
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(icon_glyph("\u{E72B}", 16.0, t.text_secondary))
+            .child(icon_glyph(
+                opentaskbar_ui::direction::glyph("\u{E72B}"),
+                16.0,
+                t.text_secondary,
+            ))
             .when(!icon_rail, |row| {
                 row.child(
                     div()
@@ -1038,12 +1052,14 @@ impl SettingsView {
         let viewport_inner_height =
             (f32::from(window.viewport_size().height) - border_inset).max(0.0);
         let titlebar_search = settings_titlebar_search_layout(titlebar_inner_width);
+        let rtl = loc::direction().is_rtl();
         let (search_rest_rect, search_target_rect) = settings_search_rects(
             titlebar_inner_width,
             viewport_inner_height,
             sidebar_width,
             titlebar_search,
             dedicated_gallery,
+            rtl,
         );
         let search_current_rect = search_rest_rect.lerp(search_target_rect, search_progress);
         let content_blocks = match self.page {
@@ -1105,8 +1121,8 @@ impl SettingsView {
             .bg(rgba(t.sidebar_bg))
             .border_color(rgba(t.border))
             .min_h_0()
-            .border_r_1()
-            .rounded_bl(px(corner_radius))
+            .when(rtl, |el| el.border_l_1().rounded_br(px(corner_radius)))
+            .when(!rtl, |el| el.border_r_1().rounded_bl(px(corner_radius)))
             .child(
                 div()
                     .relative()
@@ -1117,11 +1133,13 @@ impl SettingsView {
                         div()
                             .id("settings-sidebar-scroll")
                             .size_full()
-                            .pr(px(if sidebar_scrollbar_el.is_some() {
-                                10.0
-                            } else {
-                                0.0
-                            }))
+                            .when(sidebar_scrollbar_el.is_some(), |el| {
+                                if rtl {
+                                    el.pl(px(10.0))
+                                } else {
+                                    el.pr(px(10.0))
+                                }
+                            })
                             .flex()
                             .gap(px(4.0))
                             .flex_col()
@@ -1174,12 +1192,22 @@ impl SettingsView {
 
         let mut scroll_wrap = div().flex_1().min_h_0().w_full().relative().child(
             Self::settings_scroll_view("settings-scroll", &self.scroll_handle, cx)
-                .pl(if account_choices.is_some() {
-                    px(6.0)
-                } else {
-                    inset
+                .when(!rtl, |el| {
+                    el.pl(if account_choices.is_some() {
+                        px(6.0)
+                    } else {
+                        inset
+                    })
+                    .pr(inset)
                 })
-                .pr(inset)
+                .when(rtl, |el| {
+                    el.pr(if account_choices.is_some() {
+                        px(6.0)
+                    } else {
+                        inset
+                    })
+                    .pl(inset)
+                })
                 .pt(px(20.0))
                 .pb(px(40.0))
                 .child(page_content),
@@ -1195,7 +1223,8 @@ impl SettingsView {
                 .relative()
                 .h_full()
                 .flex_shrink_0()
-                .ml(inset)
+                .when(rtl, |el| el.mr(inset))
+                .when(!rtl, |el| el.ml(inset))
                 .w(px((f32::from(content_width) * 0.30).clamp(158.0, 218.0)))
                 .child(
                     Self::settings_scroll_view(
@@ -1204,7 +1233,8 @@ impl SettingsView {
                         cx,
                     )
                     .py(px(20.0))
-                    .pr(px(12.0))
+                    .when(rtl, |el| el.pl(px(12.0)))
+                    .when(!rtl, |el| el.pr(px(12.0)))
                     .child(choices),
                 )
                 .children(self.settings_scrollbar(
@@ -1218,6 +1248,7 @@ impl SettingsView {
                 .flex_1()
                 .min_h_0()
                 .flex()
+                .when(rtl, gpui::Styled::flex_row_reverse)
                 .child(selector)
                 .child(scroll_wrap);
         }
@@ -1276,6 +1307,7 @@ impl SettingsView {
                 }
                 let mut style = window.text_style();
                 style.font_family = family.clone();
+                style.font_fallbacks = Some(fonts::gpui_font_fallbacks());
                 let run = style.to_run(prefix.len());
                 f32::from(
                     window
@@ -1303,6 +1335,7 @@ impl SettingsView {
                 .flex_1()
                 .min_w_0()
                 .flex()
+                .when(rtl, gpui::Styled::flex_row_reverse)
                 .items_center()
                 .overflow_hidden()
                 .when(search_focused, |line| line.child(caret()))
@@ -1324,6 +1357,7 @@ impl SettingsView {
                 .flex_1()
                 .min_w_0()
                 .flex()
+                .when(rtl, gpui::Styled::flex_row_reverse)
                 .items_center()
                 .overflow_hidden()
                 .child(
@@ -1933,6 +1967,7 @@ impl SettingsView {
             .h(px(TITLEBAR_HEIGHT))
             .flex_shrink_0()
             .flex()
+            .when(rtl, gpui::Styled::flex_row_reverse)
             .items_center()
             .justify_between()
             .rounded_t(px(corner_radius))
@@ -1965,9 +2000,9 @@ impl SettingsView {
             div()
                 .id("settings-search-backdrop")
                 .absolute()
-                .left(px(sidebar_width))
+                .when(!rtl, |el| el.left(px(sidebar_width)).right_0())
+                .when(rtl, |el| el.left_0().right(px(sidebar_width)))
                 .top(px(TITLEBAR_HEIGHT))
-                .right_0()
                 .bottom_0()
                 .bg(rgba(scrim))
                 .when(self.search_transition.active, |el| el.occlude())
@@ -2052,7 +2087,13 @@ impl SettingsView {
                                     .overflow_y_scroll()
                                     .track_scroll(&self.search_results_scroll)
                                     .p(px(12.0))
-                                    .when(results_scrollbar.is_some(), |el| el.pr(px(20.0)))
+                                    .when(results_scrollbar.is_some(), |el| {
+                                        if rtl {
+                                            el.pl(px(20.0))
+                                        } else {
+                                            el.pr(px(20.0))
+                                        }
+                                    })
                                     .child(results_list),
                             )
                             .children(results_scrollbar),
@@ -2392,12 +2433,14 @@ impl SettingsView {
         _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let thin = id != "settings-scrollbar";
+        let rtl = loc::direction().is_rtl();
         Some(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .right_0()
+                .when(!rtl, gpui::Styled::right_0)
+                .when(rtl, gpui::Styled::left_0)
                 .child(
                     plainui::components::Scrollbar::vertical(id, handle.clone())
                         .visibility(plainui::components::ScrollbarVisibility::Auto)
@@ -2523,7 +2566,7 @@ mod titlebar_search_layout_tests {
         let win_h = 740.0;
         let sidebar_w = 244.0;
         let layout = settings_titlebar_search_layout(win_w);
-        let (rest, target) = settings_search_rects(win_w, win_h, sidebar_w, layout, false);
+        let (rest, target) = settings_search_rects(win_w, win_h, sidebar_w, layout, false, false);
 
         assert!(rest.y + rest.h <= TITLEBAR_HEIGHT);
         assert_eq!(rest.h, SEARCH_REST_HEIGHT);
@@ -2535,6 +2578,10 @@ mod titlebar_search_layout_tests {
         assert!(target.y > TITLEBAR_HEIGHT);
         assert_eq!(target.h, SEARCH_CENTER_HEIGHT);
         assert!(target.w > rest.w);
+
+        let (_, rtl_target) = settings_search_rects(win_w, win_h, sidebar_w, layout, false, true);
+        let rtl_content_center_x = (win_w - sidebar_w) * 0.5;
+        assert!((rtl_target.x + rtl_target.w * 0.5 - rtl_content_center_x).abs() < 0.05);
 
         assert_eq!(rest.lerp(target, 0.0), rest);
         assert_eq!(rest.lerp(target, 1.0), target);

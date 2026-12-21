@@ -905,8 +905,10 @@ impl FlyoutState<'_> {
         };
         let changed = self.editing.as_mut().is_some_and(|(_, buf)| {
             if is_number {
-                if ch.is_ascii_digit() && buf.chars().count() < 6 {
-                    buf.push(ch);
+                if let Some(digit) = crate::text_input::normalize_decimal_digit(ch)
+                    && crate::text_input::grapheme_count(buf) < 6
+                {
+                    buf.push(digit);
                     true
                 } else {
                     false
@@ -981,11 +983,13 @@ impl FlyoutState<'_> {
         })
     }
 
-    /// Backspace in the active C2 `TextInput` editor.
+    /// Backspace in the active C2 `TextInput` editor (grapheme-aware, UF-017).
     pub(crate) fn editing_backspace(&mut self) {
         if let Some((_, buf)) = self.editing.as_mut()
-            && buf.pop().is_some()
+            && !buf.is_empty()
         {
+            let cut = crate::text_input::prev_grapheme_boundary(buf, buf.len());
+            buf.truncate(cut);
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
             self.notify_editable_change();
         }
@@ -2230,7 +2234,10 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_CHAR if state.editing.is_some() && !state.closing => {
-            if let Some(ch) = char::from_u32(wparam as u32) {
+            if let Some(ch) = opentaskbar_platform::win32_helpers::decode_wm_char(
+                &mut state.pending_surrogate,
+                wparam as u32,
+            ) {
                 state.editing_char(ch);
             }
             0

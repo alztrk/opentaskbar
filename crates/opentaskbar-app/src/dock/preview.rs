@@ -1024,8 +1024,10 @@ impl PreviewPopup {
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
 
+        let dir = opentaskbar_ui::direction::direction();
         for (i, item) in items.iter().take(count).enumerate() {
-            let left = pad + (i as i32) * (card_w + gap);
+            let vis_i = opentaskbar_ui::direction::grid_col(dir, i, count);
+            let left = pad + (vis_i as i32) * (card_w + gap);
             let top = pad;
             let card_rect = RECT {
                 left,
@@ -1033,8 +1035,15 @@ impl PreviewPopup {
                 right: left + card_w,
                 bottom: top + card_h,
             };
-            let close_right = (card_rect.right - inner_pad).max(card_rect.left);
-            let close_left = (close_right - close_sz).max(card_rect.left);
+            let base_close_right = (card_rect.right - inner_pad).max(card_rect.left);
+            let base_close_left = (base_close_right - close_sz).max(card_rect.left);
+            let (close_left, close_right) = opentaskbar_ui::direction::mirror_span_i32(
+                dir,
+                card_rect.left,
+                card_rect.right,
+                base_close_left,
+                base_close_right,
+            );
             let close_rect = RECT {
                 left: close_left,
                 top: card_rect.top + (header_h - close_sz) / 2,
@@ -1175,12 +1184,24 @@ impl PreviewPopup {
 
                     // Window title.
                     if !card.item.title.is_empty() {
+                        let (title_left, title_right) =
+                            if opentaskbar_ui::direction::direction().is_rtl() {
+                                (
+                                    card.close_rect.right as f32 + 4.0 * dpi,
+                                    card.card_rect.right as f32 - inner_pad,
+                                )
+                            } else {
+                                (
+                                    card.card_rect.left as f32 + inner_pad,
+                                    card.close_rect.left as f32 - 4.0 * dpi,
+                                )
+                            };
                         d2d.draw_text(
                             &card.item.title,
                             d2d_rect(
-                                card.card_rect.left as f32 + inner_pad,
+                                title_left,
                                 card.card_rect.top as f32,
-                                card.close_rect.left as f32 - 4.0 * dpi,
+                                title_right,
                                 card.card_rect.top as f32 + header_h,
                             ),
                             12.0 * dpi,

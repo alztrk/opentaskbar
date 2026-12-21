@@ -303,7 +303,10 @@ fn literal_keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
     for prefix in [
         "loc::t(\"",
+        "loc::t_str(\"",
         "loc::t_fmt(\"",
+        "opentaskbar_core::i18n::t(\"",
+        "opentaskbar_core::i18n::t_str(\"",
         "t_or(\"",
         "localized_or(\"",
         "localized(\"",
@@ -357,6 +360,21 @@ fn foreign_script(locale: &str, value: &str) -> Option<&'static str> {
         }
         if (0x0600..=0x06FF).contains(&code) && locale != "ar" {
             return Some("Arabic script");
+        }
+        if (0x0590..=0x05FF).contains(&code) {
+            return Some("Hebrew script");
+        }
+        if (0x0900..=0x097F).contains(&code) && locale != "hi-IN" {
+            return Some("Devanagari script");
+        }
+        if (0x0B80..=0x0BFF).contains(&code) && locale != "ta-LK" {
+            return Some("Tamil script");
+        }
+        if (0x0D80..=0x0DFF).contains(&code) && locale != "si-LK" {
+            return Some("Sinhala script");
+        }
+        if (0x0E00..=0x0E7F).contains(&code) {
+            return Some("Thai script");
         }
     }
     None
@@ -568,15 +586,11 @@ fn is_format_or_term(key: &str, value: &str) -> bool {
         || stripped.chars().all(|ch| !ch.is_alphabetic())
 }
 
-/// Flags values that still look like another language (typically untranslated English).
-/// Existing catalogs still contain a large legacy debt of values identical to en-US.
-/// New ones must not be added, but the debt is reported as a warning with a baseline count.
-///
-/// The baseline covers every catalog: units and format strings (`{0}%`, ` {0} px`),
-/// product and protocol names, and short labels that stay English in all locales.
-/// Adding ten catalogs raised it from 335 to 642 even though every value was checked
-/// against its catalog's stricter English-identical budget in `cargo xtask gate locale`.
-const UNTRANSLATED_BASELINE: usize = 642;
+/// Set-based allowlist of reviewed en-US-identical `(locale, key)` entries.
+/// Replaces the old global count baseline (`642`) so a new untranslated string
+/// can never hide behind fixing an older one (VAL-008).
+#[path = "i18n_debt_allowlist.rs"]
+mod debt_allowlist;
 
 fn check_language_mix(
     catalogs: &[(String, Vec<(String, String)>)],
@@ -585,11 +599,13 @@ fn check_language_mix(
     errors: &mut Vec<String>,
 ) -> usize {
     let marker_index = index_markers(markers);
+    let allowlist: HashSet<(&str, &str)> =
+        debt_allowlist::ALLOWED_IDENTICAL.iter().copied().collect();
     let english: HashMap<&str, &str> = english
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
-    let mut unchanged = 0usize;
+    let mut allowed_hits = 0usize;
     for (locale, entries) in catalogs {
         if locale == "en-US" {
             continue;
@@ -606,10 +622,11 @@ fn check_language_mix(
                     .iter()
                     .any(|(name, count)| name == locale && *count > 0)
             {
-                unchanged += 1;
-                if unchanged > UNTRANSLATED_BASELINE {
+                if allowlist.contains(&(locale.as_str(), key.as_str())) {
+                    allowed_hits += 1;
+                } else {
                     errors.push(format!(
-                        "{locale}/{key}: NEW untranslated value (baseline {UNTRANSLATED_BASELINE} exceeded): {value}"
+                        "{locale}/{key}: NEW en-US-identical value (not in set-based allowlist): {value}"
                     ));
                 }
                 continue;
@@ -714,7 +731,7 @@ fn check_language_mix(
             }
         }
     }
-    unchanged
+    allowed_hits
 }
 
 pub fn run() -> Result<String, Vec<String>> {
@@ -730,6 +747,10 @@ pub(crate) fn run_with_policy_sources(
 
     let mut catalogs: Vec<(String, Vec<(String, String)>)> = Vec::new();
     let locales = locales_from_source(&root, &mut errors);
+    if locales.is_empty() {
+        errors.push("No locales parsed from opentaskbar-core/src/i18n.rs (VAL-015)".to_owned());
+        return Err(errors);
+    }
     for locale in &locales {
         let path = root
             .join("crates/opentaskbar-core/locales")
@@ -880,12 +901,13 @@ pub(crate) fn run_with_policy_sources(
         .find(|(locale, _)| locale == "en-US")
         .map_or(&[][..], |(_, entries)| entries.as_slice());
     let markers = learn_markers(&catalogs, english);
-    let unchanged = check_language_mix(&catalogs, english, &markers, &mut errors);
+    let allowed_hits = check_language_mix(&catalogs, english, &markers, &mut errors);
 
     if errors.is_empty() {
         Ok(format!(
-            "i18n gate OK: {checked_keys} literal keys, {checked_calls} UI text arguments, {} locale catalogs; untranslated legacy debt: {unchanged}/{UNTRANSLATED_BASELINE}",
-            catalogs.len()
+            "i18n gate OK: {checked_keys} literal keys, {checked_calls} UI text arguments, {} locale catalogs; set-based identical allowlist hits: {allowed_hits}/{}",
+            catalogs.len(),
+            debt_allowlist::ALLOWED_IDENTICAL.len()
         ))
     } else {
         Err(errors)
@@ -1001,8 +1023,12 @@ mod tests {
             ],
         )];
         let mut errors = Vec::new();
-        assert_eq!(check_language_mix(&catalogs, &english, &[], &mut errors), 1);
-        assert_eq!(errors, [] as [String; 0]);
+        // Set-based allowlist rejects any un-allowlisted en-US-identical value
+        // matching the same key (`settings.OpenPanel`), without flagging
+        // unrelated keys (`settings.OtherPanel`).
+        assert_eq!(check_language_mix(&catalogs, &english, &[], &mut errors), 0);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("de-DE/settings.OpenPanel"), "{errors:?}");
     }
 
     #[test]

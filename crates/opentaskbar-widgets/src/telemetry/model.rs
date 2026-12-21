@@ -696,10 +696,10 @@ pub fn weekday_name(index: u32) -> String {
 }
 
 pub fn short_name(full: String) -> String {
-    if full.chars().count() <= 3 {
+    if opentaskbar_core::text::grapheme_count(&full) <= 3 {
         full
     } else {
-        full.chars().take(3).collect()
+        opentaskbar_core::text::truncate_graphemes(&full, 3).to_owned()
     }
 }
 
@@ -910,21 +910,7 @@ pub fn format_date_parts(year: i32, month: u32, day: u32, format: ClockDateForma
         ClockDateFormat::YyyyMmDd => format!("{year:04}-{month:02}-{day:02}"),
         ClockDateFormat::DdMmYyyyDots => format!("{day:02}.{month:02}.{year:04}"),
         ClockDateFormat::System | ClockDateFormat::Unknown => {
-            let lang = loc::language().to_ascii_lowercase();
-            if lang.starts_with("en-us") {
-                format!("{month:02}/{day:02}/{year:04}")
-            } else if lang.starts_with("ja") || lang.starts_with("ko") || lang.starts_with("zh") {
-                format!("{year:04}-{month:02}-{day:02}")
-            } else if lang.starts_with("tr")
-                || lang.starts_with("de")
-                || lang.starts_with("ru")
-                || lang.starts_with("uk")
-                || lang.starts_with("pl")
-            {
-                format!("{day:02}.{month:02}.{year:04}")
-            } else {
-                format!("{day:02}/{month:02}/{year:04}")
-            }
+            opentaskbar_core::l10n_format::format_date_numeric(loc::language(), year, month, day)
         }
     }
 }

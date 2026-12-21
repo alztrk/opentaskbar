@@ -999,11 +999,13 @@ impl FlyoutState<'_> {
                                 // Weekday headers follow the user's culture (`FirstDayOfWeek`).
                                 let cell_w = content_w / 7;
                                 let first_day = telemetry::first_day_of_week();
+                                let cal_dir = crate::direction::direction();
                                 let order = calendar_weekday_order(first_day);
                                 for (i, &dow_idx) in order.iter().enumerate() {
                                     let dow = weekday_short_label(dow_idx);
-                                    let cl = (pad + (i as i32) * cell_w) as f32;
-                                    let cr = (pad + ((i as i32) + 1) * cell_w) as f32;
+                                    let vis_i = crate::direction::grid_col(cal_dir, i, 7) as i32;
+                                    let cl = (pad + vis_i * cell_w) as f32;
+                                    let cr = (pad + (vis_i + 1) * cell_w) as f32;
                                     let is_weekend = matches!(dow_idx, 0 | 6);
                                     let hdr_fg = if is_weekend { dim_fg } else { muted_fg };
                                     d2d.draw_text(
@@ -1025,7 +1027,9 @@ impl FlyoutState<'_> {
 
                                 for cell in 0..42i32 {
                                     let row = cell / 7;
-                                    let col = cell % 7;
+                                    let col =
+                                        crate::direction::grid_col(cal_dir, (cell % 7) as usize, 7)
+                                            as i32;
                                     let ((cy, cm, cd), in_month) =
                                         grid.cell_date(*year, *month, cell);
                                     let is_today = (cy, cm, cd) == *today;
@@ -3031,14 +3035,20 @@ impl FlyoutState<'_> {
                                 true,
                             );
                         }
+                        let chev_char = crate::direction::glyph("\u{E76C}")
+                            .chars()
+                            .next()
+                            .unwrap_or('\u{E76C}');
+                        let (chev_l, chev_r) = crate::direction::mirror_span(
+                            crate::direction::direction(),
+                            pad_f,
+                            pad_f + content_wf,
+                            pad_f + content_wf - sf(22.0),
+                            pad_f + content_wf - sf(6.0),
+                        );
                         d2d.draw_glyph(
-                            '\u{E76C}',
-                            d2d_rect(
-                                pad_f + content_wf - sf(22.0),
-                                yf,
-                                pad_f + content_wf - sf(6.0),
-                                yf + hf,
-                            ),
+                            chev_char,
+                            d2d_rect(chev_l, yf, chev_r, yf + hf),
                             sf(10.0),
                             if hovered { text_fg } else { muted_fg },
                         );
@@ -4713,12 +4723,15 @@ impl FlyoutState<'_> {
                                 .map(|(_, b)| b.as_str())
                                 .unwrap_or("");
                             if *password {
-                                format!("{}|", "•".repeat(buf.chars().count()))
+                                format!(
+                                    "{}|",
+                                    opentaskbar_core::text::mask_secret_graphemes(buf, '\u{2022}')
+                                )
                             } else {
                                 format!("{buf}|")
                             }
                         } else if *password {
-                            "•".repeat(value.chars().count())
+                            opentaskbar_core::text::mask_secret_graphemes(value, '\u{2022}')
                         } else if value.is_empty()
                             && let Some(ph) = inline_placeholder
                         {
@@ -7591,11 +7604,17 @@ impl FlyoutState<'_> {
                 let ratio = scroll_y as f32 / max_s as f32;
                 let thumb_top = (content_top_px + fixed) as f32 + (track_h - thumb_h) * ratio;
                 let sb_w = sf(4.0).max(3.0);
-                let sb_left = if fixed > 0 {
+                let base_sb_left = if fixed > 0 {
                     pad_f + content_wf - sf(6.0)
                 } else {
                     wf - sf(7.5)
                 };
+                let sb_left = crate::direction::inline_offset(
+                    crate::direction::direction(),
+                    wf,
+                    sb_w,
+                    base_sb_left,
+                );
                 d2d.fill_rrect(
                     sb_left,
                     thumb_top,
@@ -7738,6 +7757,7 @@ pub fn render_flyout_spec_offscreen(
         row_drag: None,
         dragging_slider: None,
         editing: None,
+        pending_surrogate: None,
         keyboard_index: None,
         keyboard_navigation: false,
         tracking: false,
@@ -8079,6 +8099,7 @@ pub(crate) fn offscreen_state(
         row_drag: None,
         dragging_slider: None,
         editing: None,
+        pending_surrogate: None,
         keyboard_index: None,
         keyboard_navigation: false,
         tracking: false,

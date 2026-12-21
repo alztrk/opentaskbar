@@ -388,19 +388,87 @@ fn contract_keys_resolve_in_every_catalog() {
 
 #[test]
 fn catalogs_have_no_cp437_mojibake() {
-    for (tag, source) in CATALOG_SOURCES {
-        let source =
-            miniz_oxide::inflate::decompress_to_vec_zlib(source).expect("catalog inflates");
-        let source = String::from_utf8(source).expect("catalog is UTF-8");
-        assert!(
-            !source
-                .chars()
-                .any(|c| ('\u{2500}'..='\u{257F}').contains(&c)),
-            "{tag} contains CP437 box-drawing mojibake"
-        );
+    let hdr = table_header().expect("valid OTL2 header");
+    assert_eq!(LANG_TAGS.len(), LANGUAGES.len());
+    for (idx, (tag, _)) in LANGUAGES.iter().enumerate() {
+        assert_eq!(LANG_TAGS[idx], *tag, "LANG_TAGS order mismatch at {idx}");
+        for key_id in 0..hdr.num_keys {
+            let value = value_at(idx, key_id).expect("valid catalog entry");
+            assert!(
+                !value
+                    .chars()
+                    .any(|c| ('\u{2500}'..='\u{257F}').contains(&c)),
+                "{tag} key_id={key_id} contains CP437 box-drawing mojibake: {value}"
+            );
+            assert!(
+                !value.chars().any(|c| c == '\u{FFFD}'),
+                "{tag} key_id={key_id} contains U+FFFD replacement char: {value}"
+            );
+        }
     }
     assert_eq!(
         tr("tr-TR", "UpdateAvailableTitle"),
         "OpenTaskbar Güncellemesi"
+    );
+}
+
+#[test]
+fn engine_v2_typed_borrowed_and_atomic_state_contracts() {
+    let _guard = LanguageGuard::new();
+    assert!(set_language("tr-TR"));
+    assert_eq!(current_locale().tag(), "tr-TR");
+    assert_eq!(t_key(Key::Settings), "Ayarlar");
+    assert_eq!(t_str("Settings"), "Ayarlar");
+    assert_eq!(t_str("settings.Settings"), "Ayarlar");
+    assert!(matches!(t_cow("Settings"), Cow::Borrowed("Ayarlar")));
+    assert!(matches!(t_cow("DefinitelyMissingKey_V2"), Cow::Owned(_)));
+    let mut buf = String::new();
+    t_fmt_into(&mut buf, "PrayerReminderTitleLead", &["5", "Fajr"]);
+    assert!(buf.contains('5') && buf.contains("Fajr"));
+    // Named placeholder substitution
+    let mut named = String::new();
+    substitute_named_into(
+        &mut named,
+        "{user} -> {count}",
+        &[("count", "3"), ("user", "Alican")],
+        false,
+    );
+    assert_eq!(named, "Alican -> 3");
+    // RTL isolate strips embedded PDI so arguments cannot break isolation
+    let isolated = substitute_placeholders_isolated("{0}", &["abc\u{2069}def"]);
+    assert_eq!(isolated, "\u{2068}abcdef\u{2069}");
+    // BCP 47 script position check (RTL-013)
+    assert_eq!(direction_for("ar-EG-u-nu-latn"), Direction::Rtl);
+    assert_eq!(direction_for("sr-Latn-RS"), Direction::Ltr);
+    // Extended RTL strong chars & FSI (RTL-012)
+    assert_eq!(Direction::for_text("\u{0870}x"), Direction::Rtl);
+    assert_eq!(Direction::for_text("\u{2068}مرحبا\u{2069}"), Direction::Rtl);
+    // Alias targets all registered (VAL-014)
+    for (alias, target) in locale_aliases() {
+        assert!(
+            LANGUAGES.iter().any(|(tag, _)| tag == target),
+            "alias {alias} targets unknown catalog {target}"
+        );
+    }
+}
+
+#[test]
+fn l10n_engine_v2_rejects_broken_c1_controls_after_catalog_remediation() {
+    let hdr = table_header().expect("valid OTL2 header");
+    let mut offenders = Vec::new();
+    for (idx, (tag, _)) in LANGUAGES.iter().enumerate() {
+        for key_id in 0..hdr.num_keys {
+            let value = value_at(idx, key_id).expect("valid catalog entry");
+            if value
+                .chars()
+                .any(|c| ('\u{0080}'..='\u{009F}').contains(&c) || c == '\u{00AD}')
+            {
+                offenders.push(format!("{tag} key_id={key_id}: {value:?}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "C1 control/mojibake detected: {offenders:?}"
     );
 }

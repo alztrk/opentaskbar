@@ -1071,7 +1071,7 @@ impl TooltipFit {
         self.max_width = max_width;
         name.clone_into(&mut self.fitted);
         if measure(name) > max_width {
-            let ends: Vec<usize> = name.char_indices().map(|(index, _)| index).collect();
+            let ends = opentaskbar_core::text::grapheme_boundaries(name);
             let shorten = |text: &mut String, end: usize| {
                 text.clear();
                 text.push_str(name[..end].trim_end());

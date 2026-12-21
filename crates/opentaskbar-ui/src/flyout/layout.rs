@@ -807,8 +807,10 @@ pub struct TrayGridMetrics {
 
 impl TrayGridMetrics {
     #[must_use]
-    pub const fn cell_rect(&self, index: usize, pad: i32, top: i32) -> RECT {
-        let left = pad + self.inset + (index % self.cols) as i32 * (self.cell + self.gap);
+    pub fn cell_rect(&self, index: usize, pad: i32, top: i32) -> RECT {
+        let col =
+            crate::direction::grid_col(crate::direction::direction(), index % self.cols, self.cols);
+        let left = pad + self.inset + col as i32 * (self.cell + self.gap);
         let top = top + (index / self.cols) as i32 * (self.cell + self.gap);
         rect_i32(left, top, left + self.cell, top + self.cell)
     }
@@ -879,8 +881,15 @@ pub fn tray_grid_key_target(
         VK_HOME => 0,
         VK_END if cells > 0 => cells - 1,
         VK_END => last,
-        VK_LEFT => index.saturating_sub(1),
-        VK_RIGHT => (index + 1).min(last),
+        VK_LEFT | VK_RIGHT => {
+            let delta =
+                crate::direction::horizontal_step(crate::direction::direction(), key == VK_LEFT);
+            if delta < 0 {
+                index.saturating_sub(1)
+            } else {
+                (index + 1).min(last)
+            }
+        }
         VK_UP if stacked && index > cells => index - 1,
         VK_UP if index >= cells => cells.saturating_sub(1),
         VK_UP => index.checked_sub(cols).unwrap_or(index),
@@ -1568,11 +1577,12 @@ pub(crate) fn screen_time_day_column_x(
     let inner_l = pad + inset;
     let inner_r = (pad + content_w - inset).max(inner_l + 7);
     let inner_w = inner_r - inner_l;
-    let left = inner_l + (inner_w * index as i32) / 7;
-    let right = if index == 6 {
+    let vis_idx = crate::direction::grid_col(crate::direction::direction(), index, 7) as i32;
+    let left = inner_l + (inner_w * vis_idx) / 7;
+    let right = if vis_idx == 6 {
         inner_r
     } else {
-        inner_l + (inner_w * (index as i32 + 1)) / 7
+        inner_l + (inner_w * (vis_idx + 1)) / 7
     };
     (left, right)
 }

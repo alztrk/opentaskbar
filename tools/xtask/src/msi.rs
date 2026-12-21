@@ -540,10 +540,18 @@ mod tests {
     fn wxs_uses_a_trademark_neutral_description() {
         assert!(!WXS.contains("macOS"));
         assert_eq!(
-            WXS.matches("Description=\"A customizable dock and taskbar for Windows.\"")
+            WXS.matches("Description=\"!(loc.ShortcutDescription)\"")
                 .count(),
             2
         );
+        let en = std::fs::read_to_string(
+            crate::repo_root().join("packaging/msi/localization/en-US.wxl"),
+        )
+        .expect("en-US.wxl");
+        assert!(!en.contains("macOS"));
+        assert!(en.contains(
+            "Id=\"ShortcutDescription\" Value=\"A customizable dock and taskbar for Windows.\""
+        ));
     }
 
     #[test]
@@ -610,39 +618,91 @@ mod tests {
 
     #[test]
     fn every_localization_file_has_the_same_string_ids() {
+        const EXPECTED_LCIDS: &[(&str, &str)] = &[
+            ("ar-SA", "1025"),
+            ("bg-BG", "1026"),
+            ("de-DE", "1031"),
+            ("en-US", "1033"),
+            ("es-ES", "3082"),
+            ("fr-FR", "1036"),
+            ("hi-IN", "1081"),
+            ("id-ID", "1057"),
+            ("it-IT", "1040"),
+            ("ja-JP", "1041"),
+            ("ko-KR", "1042"),
+            ("nl-NL", "1043"),
+            ("pl-PL", "1045"),
+            ("pt-BR", "1046"),
+            ("ru-RU", "1049"),
+            ("si-LK", "1115"),
+            ("sr-Cyrl-RS", "10266"),
+            ("sr-Latn-RS", "9242"),
+            ("sv-SE", "1053"),
+            ("ta-LK", "2121"),
+            ("tr-TR", "1055"),
+            ("uk-UA", "1058"),
+            ("zh-CN", "2052"),
+            ("zh-HK", "3076"),
+            ("zh-TW", "1028"),
+        ];
         let directory = crate::repo_root().join("packaging/msi/localization");
-        let mut files = 0;
+        let mut seen = Vec::new();
         for entry in std::fs::read_dir(&directory).expect("localization directory") {
             let path = entry.expect("localization entry").path();
             if path.extension().and_then(|value| value.to_str()) != Some("wxl") {
                 continue;
             }
-            files += 1;
+            let culture = path
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .expect("wxl stem")
+                .to_owned();
             let text = std::fs::read_to_string(&path).expect("localization file");
-            let mut ids: Vec<&str> = text
-                .match_indices("Id=\"")
-                .filter_map(|(start, _)| {
-                    let rest = &text[start + 4..];
-                    rest.split_once('"').map(|(id, _)| id)
-                })
-                .collect();
-            ids.sort_unstable();
+            let doc = roxmltree::Document::parse(&text).expect("valid WXL XML");
+            let root = doc.root_element();
+            assert_eq!(
+                root.attribute("Culture"),
+                Some(culture.as_str()),
+                "Culture mismatch in {}",
+                path.display()
+            );
+            let mut entries = std::collections::BTreeMap::new();
+            for node in root.children().filter(|n| n.has_tag_name("String")) {
+                let id = node.attribute("Id").expect("String Id");
+                let value = node.attribute("Value").expect("String Value");
+                assert!(!value.trim().is_empty(), "{culture}/{id} is empty");
+                entries.insert(id.to_owned(), value.to_owned());
+            }
+            let ids: Vec<&str> = entries.keys().map(String::as_str).collect();
             assert_eq!(
                 ids,
                 [
                     "DowngradeError",
                     "LaunchAfterInstall",
                     "PerUserOnlyError",
-                    "ProductLanguage"
+                    "ProductLanguage",
+                    "ShortcutDescription",
                 ],
                 "{} has a different string set",
                 path.display()
             );
+            let expected_lcid = EXPECTED_LCIDS
+                .iter()
+                .find(|(tag, _)| *tag == culture)
+                .map(|(_, lcid)| *lcid)
+                .unwrap_or_else(|| panic!("unexpected WXL culture {culture}"));
+            assert_eq!(
+                entries.get("ProductLanguage").map(String::as_str),
+                Some(expected_lcid),
+                "{culture} has wrong ProductLanguage LCID"
+            );
+            seen.push(culture);
         }
-        // The original 15 cultures must not disappear; new languages only add files.
-        assert!(
-            files >= 15,
-            "expected at least 15 MSI localization files, found {files}"
+        seen.sort();
+        let expected: Vec<&str> = EXPECTED_LCIDS.iter().map(|(tag, _)| *tag).collect();
+        assert_eq!(
+            seen, expected,
+            "WXL culture set must match all 25 installer locales"
         );
     }
 }

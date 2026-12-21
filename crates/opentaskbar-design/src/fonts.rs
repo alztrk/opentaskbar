@@ -42,9 +42,10 @@ fn selected_family() -> Option<&'static str> {
 }
 
 fn installed_family(name: &str) -> Option<&'static str> {
+    let needle = name.to_lowercase();
     installed_fonts()
         .iter()
-        .find(|f| f.eq_ignore_ascii_case(name))
+        .find(|f| f.eq_ignore_ascii_case(name) || f.to_lowercase() == needle)
         .map(String::as_str)
 }
 
@@ -158,10 +159,83 @@ unsafe fn family_name(
     }
 }
 
-#[cfg(test)]
+/// Explicit Windows script fallback family list ordered for the active UI
+/// language so Arabic, Indic, Sinhala, Tamil, CJK, and Korean text never rely
+/// solely on implicit system fallback (UF-001).
+pub fn script_fallback_families() -> &'static [&'static str] {
+    let tag = opentaskbar_core::i18n::language();
+    if tag.eq_ignore_ascii_case("ja-JP") {
+        &[
+            "Segoe UI",
+            "Yu Gothic UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Malgun Gothic",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else if tag.eq_ignore_ascii_case("zh-TW") || tag.eq_ignore_ascii_case("yue-Hant-HK") {
+        &[
+            "Segoe UI",
+            "Microsoft JhengHei UI",
+            "Microsoft YaHei UI",
+            "Yu Gothic UI",
+            "Malgun Gothic",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else if tag.eq_ignore_ascii_case("zh-CN") {
+        &[
+            "Segoe UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Yu Gothic UI",
+            "Malgun Gothic",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else if tag.eq_ignore_ascii_case("ko-KR") {
+        &[
+            "Segoe UI",
+            "Malgun Gothic",
+            "Yu Gothic UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else {
+        &[
+            "Segoe UI",
+            "Nirmala UI",
+            "Yu Gothic UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Malgun Gothic",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    }
+}
+
 /// Comma-separated family list for CSS/GPUI style fallback chains.
 pub fn ui_family_list() -> String {
     family_list_with(selected_family().unwrap_or_else(native_ui_face))
+}
+
+/// Explicit GPUI fallback list for the active UI language (UF-001).
+#[cfg(feature = "gpui")]
+pub fn gpui_font_fallbacks() -> gpui::FontFallbacks {
+    gpui::FontFallbacks::from_fonts(
+        script_fallback_families()
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect(),
+    )
 }
 
 /// Single verified installed font family name for DirectWrite `CreateTextFormat`.
@@ -208,15 +282,12 @@ pub(crate) fn resolved_family(weight: u16) -> &'static str {
     legacy.unwrap_or(base)
 }
 
-#[cfg(test)]
 fn family_list_with(primary: &str) -> String {
     let mut families = vec![primary.to_owned()];
-    for fallback in [
-        system_menu_face(),
-        "Segoe UI",
-        "Microsoft Sans Serif",
-        "Arial",
-    ] {
+    for fallback in [system_menu_face()]
+        .into_iter()
+        .chain(script_fallback_families().iter().copied())
+    {
         if !families
             .iter()
             .any(|family| family.eq_ignore_ascii_case(fallback))

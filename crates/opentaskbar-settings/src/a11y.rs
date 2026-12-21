@@ -284,7 +284,7 @@ impl crate::SettingsView {
         use plainui::semantic_actions::{ActionError, SemanticAction};
         let (text, _) = self.text_field_ref(field);
         let value: SharedString = if field.is_secret() {
-            "\u{2022}".repeat(text.chars().count()).into()
+            opentaskbar_core::text::mask_secret_graphemes(text, '\u{2022}').into()
         } else {
             SharedString::from(text.to_owned())
         };

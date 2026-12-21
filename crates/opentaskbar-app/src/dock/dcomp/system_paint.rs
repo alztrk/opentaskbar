@@ -803,7 +803,15 @@ unsafe fn paint_pill(
     let accent = pal.widget_accent;
     let accent_fg = ink.accent_foreground();
     let cy = height * 0.5;
-    let full = |l: f32, r: f32| (l, 0.0, r, height);
+    let dir = opentaskbar_ui::direction::direction();
+    let full = |l: f32, r: f32| -> Rect {
+        let (ml, mr) = opentaskbar_ui::direction::mirror_span(dir, 0.0, width, l, r);
+        (ml, 0.0, mr, height)
+    };
+    let flip = |r: Rect| -> Rect {
+        let (ml, mr) = opentaskbar_ui::direction::mirror_span(dir, 0.0, width, r.0, r.2);
+        (ml, r.1, mr, r.3)
+    };
     let mut x = PILL_PAD;
     // Draws text at the cursor and advances it.
     let put =
@@ -849,7 +857,7 @@ unsafe fn paint_pill(
                     width - PILL_PAD,
                     cy + 6.0,
                 );
-                ink.battery(cap, *percent, *charging)?;
+                ink.battery(flip(cap), *percent, *charging)?;
                 let pct = crate::widgets::format_percent(*percent);
                 let pct_w = ink.measure(&pct, 12.0, true);
                 let pct_l = cap.0 - 6.0 - pct_w;
@@ -936,7 +944,11 @@ unsafe fn paint_pill(
                 let pct = crate::widgets::format_percent(value);
                 let pct_w = ink.measure(&pct, 12.0, true);
                 let bar_r = width - PILL_PAD - pct_w - 8.0;
-                ink.bar((x, cy - 3.0, bar_r, cy + 3.0), value as f32 / 100.0, accent)?;
+                ink.bar(
+                    flip((x, cy - 3.0, bar_r, cy + 3.0)),
+                    value as f32 / 100.0,
+                    accent,
+                )?;
                 ink.text(
                     &pct,
                     12.0,
@@ -964,7 +976,13 @@ unsafe fn paint_pill(
                     ink.fill(whole, 13.0, fill, alpha)?;
                     ink.vline(more.0, more.1 + 6.0, more.3 - 6.0, ink_c, 0.35)?;
                     ink.glyph(g, main, 14.0, ink_c, 0.98)?;
-                    ink.glyph(glyph::CHEVRON_RIGHT, more, 9.0, ink_c, 0.95)?;
+                    ink.glyph(
+                        opentaskbar_ui::direction::glyph(glyph::CHEVRON_RIGHT),
+                        more,
+                        9.0,
+                        ink_c,
+                        0.95,
+                    )?;
                     Ok(())
                 };
                 split(regions.wifi, regions.wifi_more, *wifi, glyph::WIFI)?;

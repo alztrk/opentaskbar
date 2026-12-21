@@ -699,7 +699,7 @@ pub fn island_overlay_layout(
                     None,
                 )
             };
-            IslandOverlayLayout {
+            let layout = IslandOverlayLayout {
                 width,
                 height,
                 icon: (14.0, 9.0, 46.0, 41.0),
@@ -708,7 +708,8 @@ pub fn island_overlay_layout(
                 body: subtitle,
                 progress,
                 buttons: Vec::new(),
-            }
+            };
+            mirror_overlay_layout(layout)
         }
         IslandOverlayKind::Notification => {
             let (width, height) = (
@@ -718,7 +719,7 @@ pub fn island_overlay_layout(
             let text_l = 60.0;
             let text_r = (width - 44.0).max(text_l + 40.0);
             let dismiss = (width - 38.0, 10.0, width - 14.0, 34.0);
-            IslandOverlayLayout {
+            let layout = IslandOverlayLayout {
                 width,
                 height,
                 icon: (14.0, 15.0, 50.0, 51.0),
@@ -727,9 +728,33 @@ pub fn island_overlay_layout(
                 body: (text_l, 40.0, (width - 18.0).max(text_l + 40.0), 58.0),
                 progress: None,
                 buttons: vec![(IslandOverlayButton::Dismiss, dismiss)],
-            }
+            };
+            mirror_overlay_layout(layout)
         }
     }
+}
+
+/// Reflects an overlay layout horizontally in RTL so paint and hit-testing
+/// share one mirrored geometry snapshot.
+fn mirror_overlay_layout(mut layout: IslandOverlayLayout) -> IslandOverlayLayout {
+    let dir = opentaskbar_ui::direction::direction();
+    if dir.is_ltr() {
+        return layout;
+    }
+    let w = layout.width;
+    let flip = |r: (f32, f32, f32, f32)| -> (f32, f32, f32, f32) {
+        let (l, right) = opentaskbar_ui::direction::mirror_span(dir, 0.0, w, r.0, r.2);
+        (l, r.1, right, r.3)
+    };
+    layout.icon = flip(layout.icon);
+    layout.subtitle = flip(layout.subtitle);
+    layout.title = flip(layout.title);
+    layout.body = flip(layout.body);
+    layout.progress = layout.progress.map(flip);
+    for (_, rect) in &mut layout.buttons {
+        *rect = flip(*rect);
+    }
+    layout
 }
 
 /// N6: the album-art square at the leading edge of a Media chip. A click
@@ -785,10 +810,11 @@ pub fn ctrl_digit_page(vk: u16) -> Option<usize> {
 
 pub fn truncate_line(text: &str, max_chars: usize) -> String {
     let text = text.trim();
-    if text.chars().count() <= max_chars {
+    if opentaskbar_core::text::grapheme_count(text) <= max_chars {
         return text.to_owned();
     }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    let mut out =
+        opentaskbar_core::text::truncate_graphemes(text, max_chars.saturating_sub(1)).to_owned();
     out.push('\u{2026}');
     out
 }
