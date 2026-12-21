@@ -580,8 +580,6 @@ impl DynamicIslandWindow {
                 || self.entrance.is_some()
                 || self.detail_transition.is_some()
                 || self.maximize_motion.active,
-            self.settings.dynamic_island_visibility
-                == opentaskbar_core::settings::DynamicIslandVisibilityMode::DesktopOnly,
         )
     }
 

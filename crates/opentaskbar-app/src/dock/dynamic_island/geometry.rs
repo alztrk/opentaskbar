@@ -133,15 +133,14 @@ pub const WM_APP_ISLAND_WHEEL_ROUTE: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 0x20;
 
 pub const TIMER_VISIBILITY: usize = 1;
-/// `TIMER_VISIBILITY` cadence while the island is on screen and resting: only the
-/// foreground / fullscreen / services fallbacks have to be noticed.
+/// `TIMER_VISIBILITY` cadence while the island is on screen and resting: the
+/// foreground / fullscreen / services fallbacks have to be noticed promptly,
+/// because the HUD, notification toasts and privacy dots are only observed from
+/// this tick. A slower idle tier delayed those detections by up to a second.
 pub const VISIBILITY_INTERVAL_MS: u32 = 400;
 /// `TIMER_VISIBILITY` cadence while the island has to notice the pointer (auto-hide,
 /// follow-mouse, resting hidden, hover, drag), is animating or shows an overlay.
 pub const VISIBILITY_FAST_INTERVAL_MS: u32 = 120;
-/// `TIMER_VISIBILITY` cadence while the island is hidden or fully idle: only slow
-/// fallbacks (foreground / services / clock text) remain.
-pub const VISIBILITY_IDLE_INTERVAL_MS: u32 = 1000;
 
 /// Chooses the `TIMER_VISIBILITY` cadence from what the tick must still notice.
 ///
@@ -150,21 +149,12 @@ pub const VISIBILITY_IDLE_INTERVAL_MS: u32 = 1000;
 /// - `engaged`: pointer on the island, press/drag in flight, detail card expanded,
 ///   overlay showing, or a flyout/modal owning the thread.
 /// - `animating`: the hide slide or a capsule animation is still running.
-/// - `foreground_gated`: `DesktopOnly` visibility, where the foreground app decides
-///   whether the island shows at all.
 #[must_use]
-pub fn visibility_tick_interval_ms(
-    pointer_tracking: bool,
-    engaged: bool,
-    animating: bool,
-    foreground_gated: bool,
-) -> u32 {
+pub fn visibility_tick_interval_ms(pointer_tracking: bool, engaged: bool, animating: bool) -> u32 {
     if pointer_tracking || engaged || animating {
         VISIBILITY_FAST_INTERVAL_MS
-    } else if foreground_gated {
-        VISIBILITY_INTERVAL_MS
     } else {
-        VISIBILITY_IDLE_INTERVAL_MS
+        VISIBILITY_INTERVAL_MS
     }
 }
 /// 1 s tick, armed only while the visible page is time-sensitive (seconds clock,

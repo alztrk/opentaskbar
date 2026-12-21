@@ -84,7 +84,10 @@ fn with_system_collection<R>(f: impl FnOnce(&IDWriteFontCollection) -> R) -> Opt
     ensure_inter_fonts();
     unsafe {
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let initialized = hr.is_ok() || hr.0 == 0x8001_0106u32 as i32; // RPC_E_CHANGED_MODE
+        // `RPC_E_CHANGED_MODE` means the thread already lives in another
+        // apartment: this call added no reference, so it must not uninitialize
+        // the owner's. Only S_OK/S_FALSE balance with CoUninitialize.
+        let initialized = hr.is_ok();
         let result = (|| {
             let factory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
             let collection = system_collection(&factory)?;

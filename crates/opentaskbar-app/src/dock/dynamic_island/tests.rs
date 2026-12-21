@@ -3247,15 +3247,15 @@ mod suspension_state {
 }
 
 #[test]
-fn visibility_tick_rests_slow_when_hidden_or_idle() {
-    // Hidden with no pointer proximity need, or on screen with nothing pending:
-    // only the slow foreground / services / clock fallbacks remain.
+fn visibility_tick_rests_at_the_normal_cadence() {
+    // On screen with nothing pending: the services fallbacks (HUD, toast,
+    // privacy dots) are only observed from this tick, so it keeps 400 ms
+    // instead of a slower idle tier that delayed them by up to a second.
     assert_eq!(
-        visibility_tick_interval_ms(false, false, false, false),
-        VISIBILITY_IDLE_INTERVAL_MS
+        visibility_tick_interval_ms(false, false, false),
+        VISIBILITY_INTERVAL_MS
     );
-    assert_eq!(VISIBILITY_IDLE_INTERVAL_MS, 1000);
-    const { assert!(VISIBILITY_IDLE_INTERVAL_MS > VISIBILITY_INTERVAL_MS) };
+    assert_eq!(VISIBILITY_INTERVAL_MS, 400);
     const { assert!(VISIBILITY_INTERVAL_MS > VISIBILITY_FAST_INTERVAL_MS) };
 }
 
@@ -3269,27 +3269,9 @@ fn visibility_tick_stays_fast_while_pointer_or_activity_needs_it() {
         (false, false, true),
     ] {
         assert_eq!(
-            visibility_tick_interval_ms(pointer_tracking, engaged, animating, false),
+            visibility_tick_interval_ms(pointer_tracking, engaged, animating),
             VISIBILITY_FAST_INTERVAL_MS
         );
     }
     assert_eq!(VISIBILITY_FAST_INTERVAL_MS, 120);
-}
-
-#[test]
-fn visibility_tick_keeps_the_normal_cadence_only_for_foreground_gated_visibility() {
-    // Desktop-only visibility follows the foreground app, so it keeps 400 ms.
-    assert_eq!(
-        visibility_tick_interval_ms(false, false, false, true),
-        VISIBILITY_INTERVAL_MS
-    );
-    // A pending pointer or animation need outranks that fallback.
-    assert_eq!(
-        visibility_tick_interval_ms(false, true, false, true),
-        VISIBILITY_FAST_INTERVAL_MS
-    );
-    assert_eq!(
-        visibility_tick_interval_ms(false, false, true, true),
-        VISIBILITY_FAST_INTERVAL_MS
-    );
 }
