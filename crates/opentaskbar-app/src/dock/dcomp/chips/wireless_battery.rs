@@ -826,7 +826,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
         let show_no_dev = resolved == WirelessBatteryAppearance::SingleFocus
             && tier != WirelessBatterySizeTier::ExtraSmall;
         let label = if show_no_dev {
-            opentaskbar_core::i18n::t("WirelessBatteryEmptyShort")
+            opentaskbar_core::i18n::t("WirelessBatteryEmptyState")
         } else {
             "—"
         };
