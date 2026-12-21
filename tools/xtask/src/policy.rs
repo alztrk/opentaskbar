@@ -5,7 +5,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::repo_root;
-use crate::sources::rust_files;
 
 fn has_plain_println(line: &str) -> bool {
     let mut offset = 0;
@@ -58,33 +57,6 @@ fn check_flags(root: &Path, errors: &mut Vec<String>) -> Result<(), Vec<String>>
         ));
     }
     Ok(())
-}
-
-/// Read each source once for the policy checks in this invocation.
-fn policy_sources(root: &Path, errors: &mut Vec<String>) -> Vec<(PathBuf, String)> {
-    let mut files = Vec::new();
-    for crate_name in [
-        "opentaskbar-core",
-        "opentaskbar-shell",
-        "opentaskbar-platform",
-        "opentaskbar-widgets",
-        "opentaskbar-app",
-    ] {
-        rust_files(
-            &root.join("crates").join(crate_name).join("src"),
-            &mut files,
-        );
-    }
-    files
-        .into_iter()
-        .filter_map(|file| match fs::read_to_string(&file) {
-            Ok(text) => Some((file, text)),
-            Err(error) => {
-                errors.push(format!("cannot read {}: {error}", file.display()));
-                None
-            }
-        })
-        .collect()
 }
 
 /// Production code logs through `opentaskbar_core::log`; `println!` is only valid
@@ -674,13 +646,21 @@ pub fn run_readiness() -> Result<String, Vec<String>> {
 pub fn run() -> Result<String, Vec<String>> {
     let root = repo_root();
     let mut errors = Vec::new();
+    let sources = crate::sources::policy_sources(&root, &mut errors);
+    run_with_sources(&sources, errors)
+}
+
+pub(crate) fn run_with_sources(
+    sources: &[(PathBuf, String)],
+    mut errors: Vec<String>,
+) -> Result<String, Vec<String>> {
+    let root = repo_root();
     check_flags(&root, &mut errors)?;
-    let sources = policy_sources(&root, &mut errors);
-    check_source_rules(&sources, &mut errors);
+    check_source_rules(sources, &mut errors);
     check_store_tray_isolation(&root, &mut errors)?;
     let (lifecycle_gates, pending_approval_gates) =
-        check_feature_parity(&root, &sources, &mut errors);
-    check_store_compliance(&root, &sources, &mut errors);
+        check_feature_parity(&root, sources, &mut errors);
+    check_store_compliance(&root, sources, &mut errors);
     if errors.is_empty() {
         Ok(format!(
             "Policy gate OK: flag assets, logging, path contract and Store tray isolation; \

@@ -5,12 +5,13 @@
 //! every literal key used in Rust source against all 25 catalogs, and forbids bare
 //! string literals in the text positions of UI helper calls (symbols/glyphs aside).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::repo_root;
-use crate::sources::rust_files;
+use crate::sources::{POLICY_CRATES, rust_files};
 
 /// Marker words are learned from each catalog itself: the most frequent tokens that
 /// occur in that locale but NOT in en-US. Adding a new language needs no lint change.
@@ -638,6 +639,13 @@ fn check_language_mix(
 }
 
 pub fn run() -> Result<String, Vec<String>> {
+    run_with_policy_sources(None)
+}
+
+/// The batch gate supplies the complete policy source snapshot and reports its read errors.
+pub(crate) fn run_with_policy_sources(
+    policy_sources: Option<&[(PathBuf, String)]>,
+) -> Result<String, Vec<String>> {
     let root = repo_root();
     let mut errors = Vec::new();
 
@@ -696,22 +704,38 @@ pub fn run() -> Result<String, Vec<String>> {
         "opentaskbar-widgets",
         "opentaskbar-widgets-ui",
         "opentaskbar-app",
+        "opentaskbar-shell",
     ] {
-        rust_files(
-            &root.join("crates").join(crate_name).join("src"),
-            &mut files,
-        );
+        let directory = root.join("crates").join(crate_name).join("src");
+        if let Some(sources) = policy_sources.filter(|_| POLICY_CRATES.contains(&crate_name)) {
+            files.extend(
+                sources
+                    .iter()
+                    .filter(|(path, _)| path.starts_with(&directory))
+                    .map(|(path, text)| (path.clone(), Some(text.as_str()))),
+            );
+            continue;
+        }
+        let mut paths = Vec::new();
+        rust_files(&directory, &mut paths, &mut errors);
+        files.extend(paths.into_iter().map(|path| (path, None)));
     }
 
     let core_sources = root.join("crates/opentaskbar-core/src");
     let shell_sources = root.join("crates/opentaskbar-shell/src");
-    rust_files(&shell_sources, &mut files);
 
     let mut checked_keys = 0usize;
     let mut checked_calls = 0usize;
-    for file in files {
-        let Ok(text) = fs::read_to_string(&file) else {
-            continue;
+    for (file, shared_text) in files {
+        let text = match shared_text {
+            Some(text) => Cow::Borrowed(text),
+            None => match fs::read_to_string(&file) {
+                Ok(text) => Cow::Owned(text),
+                Err(error) => {
+                    errors.push(format!("cannot read {}: {error}", file.display()));
+                    continue;
+                }
+            },
         };
         let display = file.display();
 
