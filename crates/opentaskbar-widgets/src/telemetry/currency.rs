@@ -834,6 +834,12 @@ struct CurrencyCatalogState {
 
 static CURRENCY_CATALOG: OnceLock<Mutex<CurrencyCatalogState>> = OnceLock::new();
 
+const MAX_CURRENCY_CATALOG_CACHE_BYTES: usize = 64 * 1024;
+
+fn currency_catalog_cache_path() -> std::path::PathBuf {
+    catalog_cache_path("currency-catalog.json")
+}
+
 #[must_use]
 pub fn currency_catalog_snapshot() -> (SymbolCatalogStatus, Vec<String>) {
     let lock = CURRENCY_CATALOG.get_or_init(|| Mutex::new(CurrencyCatalogState::default()));
@@ -857,12 +863,16 @@ fn record_currency_catalog_from_rates(rates: &EcbRates) {
         return;
     }
     codes.insert("EUR".to_owned());
+    let codes: Vec<String> = codes.into_iter().collect();
     let lock = CURRENCY_CATALOG.get_or_init(|| Mutex::new(CurrencyCatalogState::default()));
-    let mut guard = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guard.codes = codes.into_iter().collect();
-    guard.status = SymbolCatalogStatus::Ready;
+    {
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.codes.clone_from(&codes);
+        guard.status = SymbolCatalogStatus::Ready;
+    }
+    store_catalog(&currency_catalog_cache_path(), &codes);
 }
 
 /// Starts a one-shot background HTTPS fetch of active ECB reference currencies.
@@ -876,6 +886,16 @@ pub fn ensure_currency_catalog_loaded() {
             guard.status,
             SymbolCatalogStatus::Loading | SymbolCatalogStatus::Ready
         ) {
+            return;
+        }
+        // A catalog persisted by an earlier process is used before touching the network.
+        if let Some(codes) = load_fresh_catalog::<Vec<String>>(
+            &currency_catalog_cache_path(),
+            MAX_CURRENCY_CATALOG_CACHE_BYTES,
+        ) && !codes.is_empty()
+        {
+            guard.codes = codes;
+            guard.status = SymbolCatalogStatus::Ready;
             return;
         }
         guard.status = SymbolCatalogStatus::Loading;
@@ -928,11 +948,14 @@ fn spawn_currency_catalog_worker(lock: &'static Mutex<CurrencyCatalogState>) {
         },
         |lock, fetched| match fetched {
             CurrencyCatalogFetch::OpenErCodes(codes) => {
-                let mut guard = lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard.codes = codes;
-                guard.status = SymbolCatalogStatus::Ready;
+                {
+                    let mut guard = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.codes.clone_from(&codes);
+                    guard.status = SymbolCatalogStatus::Ready;
+                }
+                store_catalog(&currency_catalog_cache_path(), &codes);
                 true
             }
             CurrencyCatalogFetch::RecordedFromEcb => true,

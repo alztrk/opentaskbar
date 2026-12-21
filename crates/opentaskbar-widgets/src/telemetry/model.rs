@@ -140,6 +140,79 @@ pub(crate) fn ensure_catalog_worker<S, V, F, A>(
         }),
     );
 }
+
+/// Persisted symbol catalogs are reused for a day before the provider is queried again.
+pub(crate) const CATALOG_CACHE_TTL: Duration = Duration::from_hours(24);
+
+pub(crate) fn catalog_cache_path(name: &str) -> std::path::PathBuf {
+    opentaskbar_core::paths::shared_app_data_dir()
+        .join("rust-cache")
+        .join(name)
+}
+
+/// Loads a persisted catalog when it is younger than [`CATALOG_CACHE_TTL`].
+pub(crate) fn load_fresh_catalog<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+    max_bytes: usize,
+) -> Option<T> {
+    load_catalog_within(path, max_bytes, CATALOG_CACHE_TTL)
+}
+
+fn load_catalog_within<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+    max_bytes: usize,
+    ttl: Duration,
+) -> Option<T> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let age = SystemTime::now()
+        .duration_since(modified)
+        .unwrap_or_default();
+    if age >= ttl {
+        return None;
+    }
+    load_json_cache(path, max_bytes, |raw| serde_json::from_str(raw).ok())
+}
+
+/// Persists a catalog for the next process; failures are ignored like other caches.
+pub(crate) fn store_catalog<T: serde::Serialize>(path: &std::path::Path, value: &T) {
+    let _ = store_json_cache(path, value);
+}
+
+#[cfg(test)]
+mod catalog_cache_tests {
+    use super::{load_catalog_within, store_catalog};
+    use std::time::Duration;
+
+    #[test]
+    fn catalogs_round_trip_and_expire_by_age() {
+        let directory = std::env::temp_dir().join(format!(
+            "opentaskbar-catalog-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let path = directory.join("catalog.json");
+        let codes = vec!["USD".to_owned(), "EUR".to_owned()];
+        store_catalog(&path, &codes);
+        assert_eq!(
+            load_catalog_within::<Vec<String>>(&path, 1024, Duration::from_secs(60)),
+            Some(codes.clone())
+        );
+        // No TTL left: the persisted catalog is treated as stale.
+        assert_eq!(
+            load_catalog_within::<Vec<String>>(&path, 1024, Duration::ZERO),
+            None
+        );
+        // Oversized or foreign content is rejected.
+        assert_eq!(
+            load_catalog_within::<Vec<String>>(&path, 4, Duration::from_secs(60)),
+            None
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}
 /// `LOCALE_IFIRSTDAYOFWEEK`: 0 = Monday .. 6 = Sunday.
 pub const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x0000_100C;
 pub const LOCALE_USER_DEFAULT: u32 = 0x0400;
