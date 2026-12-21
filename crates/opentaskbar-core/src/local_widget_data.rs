@@ -477,7 +477,9 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         if data.notes.len() >= MAX_QUICK_NOTES {
             break;
         }
-        let Ok(note) = serde_json::from_value::<QuickNote>(item.clone()) else {
+        // Deserialize from the borrowed `Value` instead of cloning it: the
+        // parsed record owns its strings, the tree entry does not.
+        let Ok(note) = QuickNote::deserialize(item) else {
             continue;
         };
         if note.id == 0
@@ -505,7 +507,7 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         if data.tasks.len() >= MAX_TODO_TASKS {
             break;
         }
-        let Ok(task) = serde_json::from_value::<TodoTask>(item.clone()) else {
+        let Ok(task) = TodoTask::deserialize(item) else {
             continue;
         };
         if task.id == 0 || !ids.insert(task.id) || validate_title(&task.title).is_err() {
@@ -519,7 +521,7 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         if data.file_drop_entries.len() >= MAX_FILE_DROP_ITEMS {
             break;
         }
-        let Ok(entry) = serde_json::from_value::<FileDropEntry>(item.clone()) else {
+        let Ok(entry) = FileDropEntry::deserialize(item) else {
             continue;
         };
         if entry.id == 0 || !ids.insert(entry.id) || validate_file_path(&entry.path).is_err() {
@@ -533,7 +535,7 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         if data.clipboard_history_entries.len() >= MAX_CLIPBOARD_HISTORY_ITEMS {
             break;
         }
-        let Ok(entry) = serde_json::from_value::<ClipboardHistoryEntry>(item.clone()) else {
+        let Ok(entry) = ClipboardHistoryEntry::deserialize(item) else {
             continue;
         };
         if entry.id == 0
@@ -550,7 +552,7 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
     if let Some(draft) = root
         .get("quick_note_draft")
         .filter(|draft| !draft.is_null())
-        .and_then(|draft| serde_json::from_value::<QuickNoteDraft>(draft.clone()).ok())
+        .and_then(|draft| QuickNoteDraft::deserialize(draft).ok())
         && draft.title.chars().count() <= MAX_TITLE_CHARS
         && draft.body.chars().count() <= MAX_NOTE_BODY_CHARS
         && draft
