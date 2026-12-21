@@ -30,19 +30,22 @@ impl NetSpeedSampler {
         self.apply_sample(read_total_net_bytes(), Instant::now())
     }
 
-    /// Samples at most once per `min_interval`; repeated calls in between reuse the
-    /// last readings. Two dock runtimes sharing one sampler therefore read the
-    /// adapter once per interval instead of once per dock tick.
-    pub fn sample_shared(&mut self, min_interval: Duration) -> Option<(u64, u64)> {
-        let now = Instant::now();
-        if self
-            .last_attempt
-            .is_some_and(|at| now.duration_since(at) < min_interval)
-        {
-            return self.rx_bps.zip(self.tx_bps);
-        }
-        self.last_attempt = Some(now);
-        self.apply_sample(read_total_net_bytes(), now)
+    /// Samples at most once per `min_interval` across every dock sharing
+    /// `shared`, then mirrors the shared fields into `self`. The adapter read
+    /// runs outside the lock, which only claims the attempt, applies the
+    /// reading and copies the fields.
+    pub fn sample_shared(
+        &mut self,
+        shared: &Mutex<NetSpeedSampler>,
+        min_interval: Duration,
+    ) -> Option<(u64, u64)> {
+        sample_shared_at(
+            self,
+            shared,
+            min_interval,
+            Instant::now(),
+            read_total_net_bytes,
+        )
     }
 
     pub(crate) fn apply_sample(
@@ -82,6 +85,49 @@ impl NetSpeedSampler {
         (self.rx_bps, self.tx_bps) = result.map_or((None, None), |(rx, tx)| (Some(rx), Some(tx)));
         result
     }
+}
+
+/// Shared-sampler core: the throttle is claimed under the lock, `read` runs
+/// unlocked, and the lock is retaken only to apply the reading and mirror the
+/// fields into `mirrored`. `read` is injected so tests can prove the lock
+/// scope and the sampler equivalence.
+pub(crate) fn sample_shared_at(
+    mirrored: &mut NetSpeedSampler,
+    shared: &Mutex<NetSpeedSampler>,
+    min_interval: Duration,
+    now: Instant,
+    read: impl FnOnce() -> Option<(u64, u64, String)>,
+) -> Option<(u64, u64)> {
+    {
+        let mut guard = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard
+            .last_attempt
+            .is_some_and(|at| now.duration_since(at) < min_interval)
+        {
+            mirror_fields(mirrored, &guard);
+            return guard.rx_bps.zip(guard.tx_bps);
+        }
+        guard.last_attempt = Some(now);
+    }
+    let sample = read();
+    let mut guard = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let result = guard.apply_sample(sample, now);
+    mirror_fields(mirrored, &guard);
+    drop(guard);
+    result
+}
+
+/// Copies the shared sampler's published fields into a dock-local sampler.
+fn mirror_fields(target: &mut NetSpeedSampler, source: &NetSpeedSampler) {
+    target.rx_bps = source.rx_bps;
+    target.tx_bps = source.tx_bps;
+    target.session_rx = source.session_rx;
+    target.session_tx = source.session_tx;
+    target.adapter_name.clone_from(&source.adapter_name);
 }
 
 pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {

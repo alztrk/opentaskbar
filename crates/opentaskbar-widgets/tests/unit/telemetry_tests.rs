@@ -130,6 +130,73 @@ fn network_sampler_distinguishes_unavailable_zero_recovery_and_reset() {
     assert_eq!(sampler.session_rx, None);
 }
 
+#[test]
+fn shared_network_sample_reads_counters_outside_the_lock_and_matches_a_local_sample() {
+    let start = Instant::now();
+    let shared = Mutex::new(NetSpeedSampler::default());
+    let mut mirror = NetSpeedSampler::default();
+
+    // The adapter read must run while the shared lock is free.
+    let unlocked = std::cell::Cell::new(false);
+    let first = sample_shared_at(&mut mirror, &shared, Duration::from_secs(1), start, || {
+        unlocked.set(shared.try_lock().is_ok());
+        Some((1000, 500, "adapter".to_owned()))
+    });
+    assert!(unlocked.get(), "the counter read ran under the lock");
+    assert_eq!(first, None);
+    assert_eq!(mirror.adapter_name, "adapter");
+
+    // Inside the interval the cached reading is mirrored without a read.
+    let second = sample_shared_at(
+        &mut mirror,
+        &shared,
+        Duration::from_secs(1),
+        start + Duration::from_millis(500),
+        || panic!("a throttled call must not read the adapter"),
+    );
+    assert_eq!(second, None);
+
+    // At the interval boundary the shared sampler produces exactly what a
+    // dock-local sampler would for the same readings.
+    let third = sample_shared_at(
+        &mut mirror,
+        &shared,
+        Duration::from_secs(1),
+        start + Duration::from_secs(1),
+        || Some((1500, 700, "adapter".to_owned())),
+    );
+    let mut local = NetSpeedSampler::default();
+    assert_eq!(
+        local.apply_sample(Some((1000, 500, "adapter".to_owned())), start),
+        None
+    );
+    assert_eq!(
+        local.apply_sample(
+            Some((1500, 700, "adapter".to_owned())),
+            start + Duration::from_secs(1)
+        ),
+        third
+    );
+    assert_eq!(third, Some((500, 200)));
+    assert_eq!(mirror.rx_bps, local.rx_bps);
+    assert_eq!(mirror.tx_bps, local.tx_bps);
+    assert_eq!(mirror.session_rx, local.session_rx);
+    assert_eq!(mirror.session_tx, local.session_tx);
+    assert_eq!(mirror.adapter_name, local.adapter_name);
+
+    // A failed read clears the published fields in both samplers.
+    let fourth = sample_shared_at(
+        &mut mirror,
+        &shared,
+        Duration::from_secs(1),
+        start + Duration::from_secs(2),
+        || None,
+    );
+    assert_eq!(fourth, None);
+    assert_eq!(mirror.rx_bps, None);
+    assert_eq!(mirror.tx_bps, None);
+}
+
 fn bt_row(id: &str, percent: u32) -> BluetoothBatteryDevice {
     BluetoothBatteryDevice::new(
         id.to_owned(),

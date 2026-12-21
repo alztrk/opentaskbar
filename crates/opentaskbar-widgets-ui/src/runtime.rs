@@ -2890,18 +2890,9 @@ impl WidgetRuntime {
     pub fn sample_net_speed(&mut self) {
         let sample = if let Some(shared) = self.net_shared.clone() {
             // Two docks read one sampler: the adapter is sampled at most once per second
-            // and every dock mirrors the same reading.
-            let mut guard = shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let sample = guard.sample_shared(Duration::from_secs(1));
-            self.net.rx_bps = guard.rx_bps;
-            self.net.tx_bps = guard.tx_bps;
-            self.net.session_rx = guard.session_rx;
-            self.net.session_tx = guard.session_tx;
-            self.net.adapter_name.clone_from(&guard.adapter_name);
-            drop(guard);
-            sample
+            // and every dock mirrors the same reading. The adapter read runs outside the
+            // shared lock, so a second dock never waits behind `GetIfTable2`.
+            self.net.sample_shared(&shared, Duration::from_secs(1))
         } else {
             self.net.sample()
         };
