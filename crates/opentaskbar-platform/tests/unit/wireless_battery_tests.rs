@@ -1,3 +1,4 @@
+use super::poll::ProbeQueue;
 use super::*;
 
 #[test]
@@ -259,4 +260,44 @@ fn steelseries_step_scaling_and_protocol_parsing() {
     assert!((parsed.level - 1.0).abs() < f32::EPSILON);
     assert!(parsed.connected && !parsed.charging);
     assert_eq!(parsed.spare, Some(0.5));
+}
+
+#[test]
+fn probe_queue_hands_every_source_to_exactly_one_worker() {
+    // The bounded fan-out replaced one thread per source: every enabled source must
+    // still be probed exactly once per poll, however many workers drain the queue.
+    let sources = ALL_SOURCES.to_vec();
+    let queue = Arc::new(ProbeQueue::new(sources.clone()));
+    let popped = Arc::new(Mutex::new(Vec::new()));
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            let queue = Arc::clone(&queue);
+            let popped = Arc::clone(&popped);
+            std::thread::spawn(move || {
+                while let Some(source) = queue.pop() {
+                    popped.lock().unwrap().push(source);
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let mut popped = popped.lock().unwrap().clone();
+    popped.sort_by_key(|source| *source as usize);
+    let mut expected = sources;
+    expected.sort_by_key(|source| *source as usize);
+    assert_eq!(popped, expected, "each source must be dispatched once");
+}
+
+#[test]
+fn probe_queue_stops_dispatching_after_cancel() {
+    let queue = ProbeQueue::new(vec![BatterySource::XInput, BatterySource::RazerHid]);
+    assert_eq!(queue.pop(), Some(BatterySource::XInput));
+    queue.cancel();
+    assert_eq!(
+        queue.pop(),
+        None,
+        "a cancelled poll must not start more probes"
+    );
 }

@@ -821,11 +821,18 @@ pub fn claim_epoch() -> u64 {
     start.elapsed().as_millis().min(u128::from(u64::MAX - 1)) as u64 + 1
 }
 
+/// Probe threads per poll. Every worker drains sources from one shared queue,
+/// so a poll runs at most this many probe threads instead of one per source.
+/// Four keeps several slow providers (BLE GATT, vendor HID) in flight while
+/// the poll deadline still bounds the whole fan-out.
+const PROBE_WORKERS: usize = 4;
+
 /// Hard cap on probe threads alive at once, independent of per-source claims.
 /// A wedged provider's claim is reclaimed after [`STUCK_CLAIM_MS`] while its
 /// thread may still be inside a non-cancellable OS call, so claims alone do not
 /// bound threads; every live thread holds HID/WinRT objects and a COM apartment.
-/// One full poll of every source fits, plus headroom for a few abandoned threads.
+/// Kept at the historical value so a wedged driver cannot lose the whole poll
+/// budget sooner than before; a normal poll now uses only [`PROBE_WORKERS`].
 const MAX_ABANDONED_PROBE_THREADS: usize = 4;
 const MAX_LIVE_PROBE_THREADS: usize = ALL_SOURCES.len() + MAX_ABANDONED_PROBE_THREADS;
 
@@ -873,20 +880,20 @@ pub fn probe_thread_diagnostics() -> (usize, u64, u64) {
 
 /// Logs the first few lifecycle anomalies and then powers of two so a wedged
 /// device cannot flood the log while still leaving a trail of how many occurred.
-fn note_probe_thread_event(counter: &AtomicU64, event: &str, source: BatterySource) {
+fn note_probe_thread_event(counter: &AtomicU64, event: &str, source: Option<BatterySource>) {
     let total = counter.fetch_add(1, Ordering::Relaxed) + 1;
     if total <= 4 || total.is_power_of_two() {
-        opentaskbar_core::log::event(
-            event,
-            &[
-                ("source", format!("{source:?}")),
-                ("total", total.to_string()),
-                (
-                    "live",
-                    LIVE_PROBE_THREADS.load(Ordering::Relaxed).to_string(),
-                ),
-            ],
-        );
+        let mut fields = vec![
+            ("total", total.to_string()),
+            (
+                "live",
+                LIVE_PROBE_THREADS.load(Ordering::Relaxed).to_string(),
+            ),
+        ];
+        if let Some(source) = source {
+            fields.insert(0, ("source", format!("{source:?}")));
+        }
+        opentaskbar_core::log::event(event, &fields);
     }
 }
 
@@ -985,10 +992,51 @@ pub fn try_claim_source(source: BatterySource) -> Option<SourceInFlightGuard> {
         .map(|_| SourceInFlightGuard { slot, claim: now })
 }
 
+/// Shared cursor over the policy-allowed sources of one poll.
+///
+/// Every probe worker pops from the same queue, so a poll starts at most
+/// [`PROBE_WORKERS`] threads however many sources are enabled. A source is
+/// claimed only when a worker picks it up, and [`Self::cancel`] stops the
+/// queue: a source no worker reached before the deadline keeps no claim.
+pub(crate) struct ProbeQueue {
+    sources: Vec<BatterySource>,
+    next: AtomicUsize,
+    cancel: AtomicBool,
+}
+
+impl ProbeQueue {
+    pub(crate) fn new(sources: Vec<BatterySource>) -> Self {
+        Self {
+            sources,
+            next: AtomicUsize::new(0),
+            cancel: AtomicBool::new(false),
+        }
+    }
+
+    /// Next source to probe; `None` once every source was handed out or the
+    /// poll was cancelled.
+    pub(crate) fn pop(&self) -> Option<BatterySource> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.sources
+            .get(self.next.fetch_add(1, Ordering::Relaxed))
+            .copied()
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Runs only the policy-permitted providers inside the bounded `ALL_SOURCES` slots
 /// and returns raw fresh readings before aggregation. Providers that read several devices
 /// over slow transports (BLE GATT) publish each completed device immediately, so a provider
 /// still stuck on one peripheral at the deadline never discards the others.
+///
+/// The sources are drained by at most [`PROBE_WORKERS`] worker threads, not one
+/// thread per source; each worker runs a source's probe to completion so per-device
+/// results and the per-poll timeout are unchanged.
 pub fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
     let gate = POLL_GATE.get_or_init(|| Mutex::new(()));
     let Ok(_guard) = gate.try_lock() else {
@@ -996,52 +1044,56 @@ pub fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
     };
     let devices = Arc::new(enumerate_hid_devices());
     let policy = Arc::new(policy.clone());
+    let queue = Arc::new(ProbeQueue::new(
+        ALL_SOURCES
+            .into_iter()
+            .filter(|source| policy.allows_source(*source))
+            .collect(),
+    ));
     let (sender, receiver) = mpsc::channel::<Vec<WirelessReading>>();
     let completion = Arc::new(ProbeCompletion::default());
-    let mut cancellations = Vec::with_capacity(ALL_SOURCES.len());
-    let mut threads = Vec::with_capacity(ALL_SOURCES.len());
-    for source in ALL_SOURCES {
-        if !policy.allows_source(source) {
-            continue;
-        }
-        let Some(in_flight_guard) = try_claim_source(source) else {
-            continue;
-        };
+    let worker_count = PROBE_WORKERS.min(queue.sources.len());
+    let mut threads = Vec::with_capacity(worker_count);
+    for index in 0..worker_count {
         let Some(live) = LiveProbeGuard::try_acquire() else {
             // The hard thread bound is reached (wedged probes whose claim was
-            // reclaimed are still alive): skip this source instead of stacking
-            // another thread on top. `in_flight_guard` releases the claim.
-            note_probe_thread_event(&PROBE_LIMIT_HITS, "WirelessProbeLimit", source);
-            continue;
+            // reclaimed are still alive): run with fewer workers instead of
+            // stacking another thread on top.
+            note_probe_thread_event(&PROBE_LIMIT_HITS, "WirelessProbeLimit", None);
+            break;
         };
         let sender = sender.clone();
         let devices = Arc::clone(&devices);
         let policy = Arc::clone(&policy);
-        let cancel = Arc::new(AtomicBool::new(false));
-        cancellations.push(Arc::clone(&cancel));
+        let queue = Arc::clone(&queue);
         completion.register();
         let done = ProbeDone(Arc::clone(&completion));
         if let Ok(handle) = std::thread::Builder::new()
-            .name(format!("ot-wb-{source:?}"))
+            .name(format!("ot-wb-worker-{index}"))
             .spawn(move || {
-                // Drop order (reverse declaration): source claim, then the coordinator
-                // notification, then the live-thread slot, so a claim outlives its probe.
+                // Drop order (reverse declaration): each source claim is released
+                // before the coordinator notification, which precedes the live slot.
                 let _live = live;
                 let _done = done;
-                let _in_flight_guard = in_flight_guard;
-                let emit = |item: WirelessReading| {
-                    let _ = sender.send(vec![item]);
-                };
-                let result = catch_unwind(AssertUnwindSafe(|| {
-                    run_probe(source, &devices, &cancel, &policy, &emit)
-                }))
-                .unwrap_or_default();
-                if !result.is_empty() {
-                    let _ = sender.send(result);
+                while let Some(source) = queue.pop() {
+                    let Some(in_flight_guard) = try_claim_source(source) else {
+                        continue;
+                    };
+                    let emit = |item: WirelessReading| {
+                        let _ = sender.send(vec![item]);
+                    };
+                    let result = catch_unwind(AssertUnwindSafe(|| {
+                        run_probe(source, &devices, &queue.cancel, &policy, &emit)
+                    }))
+                    .unwrap_or_default();
+                    drop(in_flight_guard);
+                    if !result.is_empty() {
+                        let _ = sender.send(result);
+                    }
                 }
             })
         {
-            threads.push((source, handle));
+            threads.push(handle);
         }
     }
     drop(sender);
@@ -1055,9 +1107,7 @@ pub fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
             Err(mpsc::RecvTimeoutError::Timeout) => break,
         }
     }
-    for cancel in &cancellations {
-        cancel.store(true, Ordering::Relaxed);
-    }
+    queue.cancel();
     // give cancelled probes a bounded grace period (woken by each probe's exit, no
     // polling), then join every finished thread.
     let all_exited = completion.wait_all(Instant::now() + Duration::from_millis(150));
@@ -1065,12 +1115,12 @@ pub fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
     while let Ok(items) = receiver.try_recv() {
         fresh.extend(items);
     }
-    for (source, handle) in threads {
+    for handle in threads {
         // Once every probe signalled exit the remaining thread teardown is instantaneous.
         if all_exited || handle.is_finished() {
             let _ = handle.join();
         } else {
-            note_probe_thread_event(&PROBES_ABANDONED, "WirelessProbeAbandoned", source);
+            note_probe_thread_event(&PROBES_ABANDONED, "WirelessProbeAbandoned", None);
         }
     }
 
