@@ -1438,10 +1438,20 @@ pub(crate) fn merge_live_and_registry_apps(
 
 /// Lists background apps after removing OpenTaskbar's own processes and descendants.
 pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
+    enumerate_background_apps_with_artwork(true)
+}
+
+/// Identity-only listing for callers that never read tray artwork (periodic pin
+/// validation): skips decoding every registry icon snapshot.
+fn enumerate_background_apps_identity_only() -> Vec<BackgroundApp> {
+    enumerate_background_apps_with_artwork(false)
+}
+
+fn enumerate_background_apps_with_artwork(with_artwork: bool) -> Vec<BackgroundApp> {
     let mut processes = RunningProcessMap::capture();
     let self_pid = std::process::id();
     let self_exe = current_exe_lower();
-    enumerate_background_apps_unfiltered(&mut processes)
+    enumerate_background_apps_unfiltered(&mut processes, with_artwork)
         .into_iter()
         .filter(|app| {
             !is_own_process_entry(
@@ -1455,7 +1465,10 @@ pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
         .collect()
 }
 
-fn enumerate_background_apps_unfiltered(processes: &mut RunningProcessMap) -> Vec<BackgroundApp> {
+fn enumerate_background_apps_unfiltered(
+    processes: &mut RunningProcessMap,
+    with_artwork: bool,
+) -> Vec<BackgroundApp> {
     let windows: Vec<RunningWindow> = tracker::enumerate_windows();
     // Only eligible windows may become app rows, but the unfiltered snapshot is
     // kept for HWND fallback: a tray-only app's menu may live on a hidden HWND.
@@ -1468,7 +1481,12 @@ fn enumerate_background_apps_unfiltered(processes: &mut RunningProcessMap) -> Ve
     let live = live_tray::snapshot();
     let observed = live_tray::observed_pin_keys();
     let registry_icons = || {
-        tray_host::enumerate_tray_icons_with_artwork()
+        let icons = if with_artwork {
+            tray_host::enumerate_tray_icons_with_artwork()
+        } else {
+            tray_host::enumerate_tray_icons()
+        };
+        icons
             .into_iter()
             .filter(|icon| {
                 !observed.contains(&icon.key)
@@ -2027,7 +2045,7 @@ pub(crate) fn fallback_active_pins(pins: &[String]) -> Vec<String> {
     if pins.is_empty() {
         return Vec::new();
     }
-    let apps = enumerate_background_apps();
+    let apps = enumerate_background_apps_identity_only();
     pins.iter()
         .filter(|pin| match_pinned_app(&apps, pin).is_some())
         .cloned()
