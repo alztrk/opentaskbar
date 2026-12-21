@@ -503,6 +503,9 @@ impl WidgetRuntime {
         ai: &telemetry::AiProviderMeta,
         settings: &DockSettings,
     ) -> IslandDetailSpec {
+        // The expanded card is the only consumer of the full AI payload: mark it as
+        // watched so the background tick keeps it fresh, and let it go once closed.
+        self.note_ai_detail_seen(ai.id);
         let snap = self
             .ai_usage
             .lock()

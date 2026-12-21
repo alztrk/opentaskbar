@@ -316,6 +316,10 @@ pub struct WidgetRuntime {
     pub stats_cpu_baseline: Arc<Mutex<Option<CpuTimeBaseline>>>,
     /// Last time the expanded island Stats card was built; keeps the sweep at 5 s while shown.
     pub stats_island_seen: Option<Instant>,
+    /// Last time the expanded island AI detail card was built, keyed by provider id. The
+    /// full-detail payload is fetched only while one is shown (like `stats_island_seen`),
+    /// so nine enabled providers no longer fetch in the background with no card open.
+    pub ai_detail_seen: Option<(String, Instant)>,
     /// GPU utilization percent (`SystemStatsWidget` GPU meter).
     pub gpu_pct: u32,
     /// GPU die temperature in °C (reference GPU temperature meter).
@@ -1108,6 +1112,7 @@ impl WidgetRuntime {
                 |s| Arc::clone(&s.stats_cpu_baseline),
             ),
             stats_island_seen: None,
+            ai_detail_seen: None,
             gpu_pct: 0,
             gpu_temp_c: None,
             gpu_engine_name: String::new(),

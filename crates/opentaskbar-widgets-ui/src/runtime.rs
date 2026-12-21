@@ -2044,7 +2044,9 @@ impl WidgetRuntime {
                 && allow_remote_fetch()
             {
                 telemetry::refresh_ai_provider(&self.ai_usage, ai.id, false);
-                if !self.has_ai_full_detail(ai.id) && self.ai_full_retry_due(ai.id) {
+                // Full detail is expensive and only consumed by the expanded island card:
+                // keep the cheap summary poll above, fetch the payload while it is shown.
+                if self.ai_full_refresh_wanted(ai.id, now) {
                     self.refresh_ai_full(ai.id);
                 }
             }

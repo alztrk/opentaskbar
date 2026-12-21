@@ -995,6 +995,43 @@ fn cached_ai_full_detail_from_a_rotated_credential_is_hidden() {
 }
 
 #[test]
+fn ai_full_detail_is_fetched_only_while_its_detail_card_is_shown() {
+    // WIDGET-04: full detail used to be fetched for every enabled AI provider on a
+    // 600 s timer even with no card open. Only the expanded island card consumes it.
+    let mut runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let start = Instant::now();
+    assert!(!runtime.ai_full_detail_watched("aiusage_claude", start));
+    assert!(!runtime.ai_full_refresh_wanted("aiusage_claude", start));
+
+    // Building the card marks that provider as watched.
+    let meta = telemetry::ai_provider_meta("aiusage_claude").unwrap();
+    runtime.build_ai_island_detail(meta, &settings);
+    let seen = Instant::now();
+    assert!(runtime.ai_full_detail_watched("aiusage_claude", seen));
+    assert!(!runtime.ai_full_detail_watched("aiusage_codex", seen));
+    assert!(runtime.ai_full_refresh_wanted("aiusage_claude", seen));
+
+    // A cached payload or a pending retry backoff suppresses the fetch.
+    runtime.ai_full.lock().unwrap().insert(
+        "aiusage_claude".to_owned(),
+        (Instant::now(), telemetry::AiFullDetail::default()),
+    );
+    assert!(!runtime.ai_full_refresh_wanted("aiusage_claude", seen));
+    runtime.ai_full.lock().unwrap().clear();
+    runtime.ai_full_retry_at.lock().unwrap().insert(
+        "aiusage_claude".to_owned(),
+        Instant::now() + Duration::from_secs(60),
+    );
+    assert!(!runtime.ai_full_refresh_wanted("aiusage_claude", seen));
+
+    // Without a rebuild for the watch window the card counts as closed again.
+    let later = seen + Duration::from_secs(11);
+    assert!(!runtime.ai_full_detail_watched("aiusage_claude", later));
+    assert!(!runtime.ai_full_refresh_wanted("aiusage_claude", later));
+}
+
+#[test]
 fn bool_flight_guard_releases_the_claim_on_drop() {
     // Regression (W-07): the stats-top / system-info workers rely on this
     // guard so a panic cannot wedge their in-flight flag forever.
