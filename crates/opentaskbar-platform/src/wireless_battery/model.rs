@@ -138,6 +138,7 @@ pub struct DevPropKey {
 }
 
 #[repr(C)]
+#[cfg_attr(target_arch = "x86", repr(packed(1)))]
 pub struct SpDevinfoData {
     pub(crate) cb_size: u32,
     pub(crate) class_guid: Guid,
