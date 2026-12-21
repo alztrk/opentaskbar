@@ -2311,9 +2311,8 @@ impl DockState {
         self.dcomp.commit_if_dirty();
     }
 
-    /// Resolves a crisp `FlyoutIcon` for a group member path from cached raw icons
-    /// (falling back to `icon_cache::resolve_first_valid`).
-    pub(crate) fn resolve_group_member_flyout_icon(&self, member_path: &str) -> Option<FlyoutIcon> {
+    /// Candidate icon specs for a group member path, in resolution order.
+    pub(crate) fn group_member_icon_candidates(&self, member_path: &str) -> Vec<String> {
         let mut candidates: Vec<String> = Vec::new();
         if let Some(slot) = self.slots.iter().find(|slot| {
             group_member_matches_slot(member_path, slot, &self.pins, &self.running_windows)
@@ -2346,7 +2345,14 @@ impl DockState {
                 candidates.push(trimmed.to_owned());
             }
         }
-        for cand in &candidates {
+        candidates
+    }
+
+    /// Resolves a crisp `FlyoutIcon` for a group member's candidate specs from
+    /// cached raw icons (falling back to `icon_cache::resolve_first_valid`).
+    /// Pure extraction/disk work; callers run it off the UI thread.
+    pub(crate) fn resolve_group_member_flyout_icon(candidates: &[String]) -> Option<FlyoutIcon> {
+        for cand in candidates {
             if let Some(raw) = icon_cache::read_cached_raw(cand) {
                 return Some(FlyoutIcon {
                     width: raw.width,
@@ -2355,8 +2361,7 @@ impl DockState {
                 });
             }
         }
-        icon_cache::resolve_first_valid(&candidates, icon_cache::ICON_PX)
-            .map(flyout_icon_from_tuple)
+        icon_cache::resolve_first_valid(candidates, icon_cache::ICON_PX).map(flyout_icon_from_tuple)
     }
 
     /// Group flyout: the group name and app count as the flyout header, a
@@ -2376,13 +2381,26 @@ impl DockState {
         // Per-member presentation data is resolved once up front; the live
         // closure only reshuffles path order (drag reorder), so a reorder
         // never re-resolves icons or touches settings mid-modal-loop.
+        // Icons already in the memory cache paint immediately; the rest are
+        // resolved on a worker thread and streamed into the open flyout, so
+        // opening a group never blocks the UI thread on disk reads or the
+        // 1.5 s extractor deadline per member.
         let mut icons: std::collections::HashMap<String, Option<crate::ui::flyout::FlyoutIcon>> =
             std::collections::HashMap::new();
+        let mut pending_icons: Vec<(String, Vec<String>)> = Vec::new();
         let mut titles: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         let mut running: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
         for path in &group.executable_paths {
-            icons.insert(path.clone(), self.resolve_group_member_flyout_icon(path));
+            let candidates = self.group_member_icon_candidates(path);
+            let warm = candidates.iter().find_map(|cand| {
+                icon_cache::lookup_memory_cached(cand, icon_cache::ICON_PX)
+                    .map(flyout_icon_from_tuple)
+            });
+            if warm.is_none() {
+                pending_icons.push((path.clone(), candidates));
+            }
+            icons.insert(path.clone(), warm);
             titles.insert(path.clone(), group_member_title(path, &self.slots));
             running.insert(
                 path.clone(),
@@ -2391,13 +2409,44 @@ impl DockState {
                     .any(|window| group_member_matches_window(path, window)),
             );
         }
+        let (icon_tx, icon_rx) = mpsc::channel::<(String, Option<crate::ui::flyout::FlyoutIcon>)>();
+        let live_handle = LiveUpdateHandle::new();
+        crate::ui::flyout::set_next_live_update_handle(Some(live_handle.clone()));
+        if !pending_icons.is_empty() {
+            let worker_handle = live_handle.clone();
+            let spawn_result = std::thread::Builder::new()
+                .name("dock-group-icons".to_owned())
+                .spawn(move || {
+                    for (path, candidates) in pending_icons {
+                        if worker_handle.is_closed() {
+                            break;
+                        }
+                        let icon = DockState::resolve_group_member_flyout_icon(&candidates);
+                        if icon_tx.send((path, icon)).is_err() {
+                            break;
+                        }
+                        worker_handle.notify();
+                    }
+                });
+            if let Err(error) = spawn_result {
+                opentaskbar_core::log::warn(format!(
+                    "group flyout icon thread spawn failed: {error}"
+                ));
+            }
+        }
         let cols = group_flyout_columns(group.executable_paths.len());
         let width_dips = (2.0 * crate::ui::flyout::FLYOUT_PAD_DIPS
             + cols as f32 * crate::ui::flyout::APP_TILE_W_DIPS
             + (cols.saturating_sub(1)) as f32 * 8.0)
             .max(236.0);
         let accent = design::active_palette(self.is_dark).accent;
-        let build_spec = |order: &[String], title: &str, editing_title: bool| {
+        let build_spec = |order: &[String],
+                          title: &str,
+                          editing_title: bool,
+                          icons: &std::collections::HashMap<
+            String,
+            Option<crate::ui::flyout::FlyoutIcon>,
+        >| {
             let title_block = if editing_title {
                 FlyoutBlock::TextInput {
                     id: GROUP_FLYOUT_TITLE_ID,
@@ -2439,7 +2488,7 @@ impl DockState {
             }
         };
         let order = std::rc::Rc::new(std::cell::RefCell::new(group.executable_paths.clone()));
-        let spec = build_spec(&order.borrow(), &group.name, false);
+        let spec = build_spec(&order.borrow(), &group.name, false, &icons);
         let group_tag = group.id.clone();
         let (anchor_x, anchor_y) = self
             .slots
@@ -2502,12 +2551,12 @@ impl DockState {
                     }
                     LiveEvent::Click(GROUP_FLYOUT_TITLE_ID) => {
                         editing_title = true;
-                        LiveOutcome::Update(build_spec(&order.borrow(), &group.name, true))
+                        LiveOutcome::Update(build_spec(&order.borrow(), &group.name, true, &icons))
                     }
                     LiveEvent::TextCommit { id, text } if id == GROUP_FLYOUT_TITLE_ID => {
                         renamed_title = Some(text.clone());
                         editing_title = false;
-                        LiveOutcome::Update(build_spec(&order.borrow(), &text, false))
+                        LiveOutcome::Update(build_spec(&order.borrow(), &text, false, &icons))
                     }
                     LiveEvent::Click(id) if id >= GROUP_FLYOUT_ROW_ID_BASE => {
                         chosen = order
@@ -2519,11 +2568,39 @@ impl DockState {
                     LiveEvent::Reorder { from, to, .. } => {
                         let mut current = order.borrow_mut();
                         *current = layout::group_reorder(&current, from, to);
-                        LiveOutcome::Update(build_spec(&current, &group.name, editing_title))
+                        LiveOutcome::Update(build_spec(
+                            &current,
+                            &group.name,
+                            editing_title,
+                            &icons,
+                        ))
                     }
-                    _ => {
-                        LiveOutcome::Update(build_spec(&order.borrow(), &group.name, editing_title))
+                    LiveEvent::Update => {
+                        let mut changed = false;
+                        while let Ok((path, icon)) = icon_rx.try_recv() {
+                            icons.insert(path, icon);
+                            changed = true;
+                        }
+                        // Never rebuild the title editor from a background icon
+                        // arrival: the queued icons are picked up when the edit
+                        // commits and the spec is rebuilt with its text.
+                        if changed && !editing_title {
+                            LiveOutcome::Update(build_spec(
+                                &order.borrow(),
+                                &group.name,
+                                editing_title,
+                                &icons,
+                            ))
+                        } else {
+                            LiveOutcome::KeepOpen
+                        }
                     }
+                    _ => LiveOutcome::Update(build_spec(
+                        &order.borrow(),
+                        &group.name,
+                        editing_title,
+                        &icons,
+                    )),
                 }
             };
             let _ = crate::ui::flyout::show_flyout_interactive_live_with_options(
@@ -2539,6 +2616,7 @@ impl DockState {
                 &mut on_live,
             );
         }
+        live_handle.detach();
         self.hover_flyout_open = false;
         let order = order.borrow().clone();
         let mut renamed = false;
