@@ -3191,3 +3191,40 @@ fn settings_read_cap_rejects_oversized_file_without_a_pre_stat() {
     assert_eq!(read_to_string_with_retry(&path).unwrap(), "{}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wireless_battery_appearance_defaults_to_classic_and_round_trips_all_variants() {
+    let legacy: DockSettings = serde_json::from_str(r#"{"Theme":"Dark"}"#).unwrap();
+    assert_eq!(
+        legacy.wireless_battery_appearance,
+        WirelessBatteryAppearance::Classic
+    );
+
+    for appearance in WirelessBatteryAppearance::ALL {
+        let settings = DockSettings {
+            wireless_battery_appearance: appearance,
+            ..DockSettings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let loaded: DockSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.wireless_battery_appearance, appearance);
+        assert_eq!(
+            WirelessBatteryAppearance::parse(appearance.as_str()),
+            Some(appearance)
+        );
+    }
+
+    let alias: DockSettings =
+        serde_json::from_str(r#"{"WirelessBatteryAppearance":"ring-pct"}"#).unwrap();
+    assert_eq!(
+        alias.wireless_battery_appearance,
+        WirelessBatteryAppearance::RingPercent
+    );
+
+    let unknown: DockSettings =
+        serde_json::from_str(r#"{"WirelessBatteryAppearance":"FutureMode"}"#).unwrap();
+    assert_eq!(
+        unknown.wireless_battery_appearance.resolved(),
+        WirelessBatteryAppearance::Classic
+    );
+}

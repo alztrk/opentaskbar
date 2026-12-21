@@ -585,6 +585,7 @@ fn marker_counts<'a>(
 const SHARED_VALUE_KEYS: &[&str] = &[
     "WiFi",
     "Bluetooth",
+    "WirelessBatteryConnBtFull",
     "Windows",
     "OpenTerminal",
     "GitHub",

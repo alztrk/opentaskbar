@@ -484,6 +484,8 @@ pub struct WidgetRuntime {
     /// Single atomic refresh queue holding in-flight state plus any pending `(settings, force)`
     /// follow-up request so mid-poll setting changes never run against a stale clone.
     pub(crate) wb_queue: Arc<Mutex<WirelessRefreshQueue>>,
+    /// Live-update handle of the open Wireless Battery flyout (`None` once dismissed).
+    pub wb_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     pub(crate) last_wb_poll: Arc<Mutex<Option<Instant>>>,
     pub(crate) notified_low_bt: HashSet<String>,
     /// The process-wide NetSpeed sampler when this runtime shares telemetry with
@@ -937,6 +939,7 @@ struct SharedTelemetry {
     bt_battery: Arc<Mutex<telemetry::BluetoothBatteryCache>>,
     wb_generation: Arc<AtomicU64>,
     wb_queue: Arc<Mutex<WirelessRefreshQueue>>,
+    wb_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     ai_usage: Arc<Mutex<telemetry::AiUsageCache>>,
     social: Arc<Mutex<telemetry::SocialCache>>,
     ai_full: Arc<Mutex<HashMap<String, (Instant, telemetry::AiFullDetail)>>>,
@@ -988,6 +991,7 @@ fn shared_telemetry() -> &'static SharedTelemetry {
         bt_battery: Arc::default(),
         wb_generation: Arc::default(),
         wb_queue: Arc::default(),
+        wb_live_update: Arc::default(),
         ai_usage: Arc::default(),
         social: Arc::default(),
         ai_full: Arc::default(),
@@ -1263,6 +1267,7 @@ impl WidgetRuntime {
             wb_generation: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_generation)),
             wb_queue: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_queue)),
             last_wb_poll: shared.map_or_else(Arc::default, |s| Arc::clone(&s.last_wb_poll)),
+            wb_live_update: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_live_update)),
             notified_low_bt: HashSet::new(),
             net_shared: shared.map(|s| Arc::clone(&s.net)),
             ai_usage: shared.map_or_else(Arc::default, |s| Arc::clone(&s.ai_usage)),

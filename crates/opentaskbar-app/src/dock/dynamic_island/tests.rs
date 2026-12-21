@@ -467,6 +467,8 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         "SystemStats",
         "QuickSettings",
         "KeyboardLayout",
+        "bluetoothbattery",
+        "btbattery",
         "custom:demo",
         "Custom:Other",
     ] {
@@ -477,8 +479,6 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         "worldclock",
         "battery",
         "Battery",
-        "bluetoothbattery",
-        "btbattery",
         "media",
         "Media",
         "aiusage_claude",

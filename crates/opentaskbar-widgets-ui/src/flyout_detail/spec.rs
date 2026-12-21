@@ -2217,7 +2217,12 @@ impl WidgetRuntime {
         live_change
             && matches!(
                 id,
-                "stockmarket" | "crypto" | "awake" | "clipboardhistory" | "brightness"
+                "stockmarket"
+                    | "crypto"
+                    | "awake"
+                    | "clipboardhistory"
+                    | "brightness"
+                    | "bluetoothbattery"
             )
     }
 }

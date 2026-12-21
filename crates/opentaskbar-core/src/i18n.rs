@@ -1071,6 +1071,15 @@ pub fn t<Q: TranslationQuery>(query: Q) -> Q::Output {
     query.resolve(LocaleSnapshot::current())
 }
 
+/// Formats `key` with positional `args` (`{0}`, `{1}`, ...).
+///
+/// Compatibility wrapper over [`t`] for call sites that carry the key as a
+/// runtime string; prefer `t(Key::X.args(&[...]))` in new code.
+#[inline]
+pub fn t_fmt(key: &str, args: &[&str]) -> String {
+    t(key.args(args))
+}
+
 // 1. Typed `Key` -> `&'static str` (O(1), zero-alloc).
 impl private::Sealed for Key {}
 impl TranslationQuery for Key {

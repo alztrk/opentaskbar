@@ -132,6 +132,15 @@ pub fn show_flyout_impl<'a>(
                     ))
                 } else if let Some(panel) = power_mode_panel(&spec) {
                     std::borrow::Cow::Owned(panel.title.clone())
+                } else if let Some(FlyoutBlock::WirelessBatteryPanel(panel)) = spec.blocks.first() {
+                    if panel.header_pill.is_empty() {
+                        std::borrow::Cow::Owned(panel.header_title.clone())
+                    } else {
+                        std::borrow::Cow::Owned(format!(
+                            "{} · {}",
+                            panel.header_title, panel.header_pill
+                        ))
+                    }
                 } else if !is_tray {
                     std::borrow::Cow::Borrowed("")
                 } else if spec.title.is_empty() {
@@ -250,6 +259,16 @@ pub fn show_flyout_impl<'a>(
     let pm_motion = animate && power_mode_motion_enabled();
     let power_mode_anim = power_mode_panel(&spec)
         .map(|panel| PowerModeAnimState::new(panel, pm_motion, Instant::now()));
+    let wireless_battery_anim = spec.blocks.iter().find_map(|block| match block {
+        FlyoutBlock::WirelessBatteryPanel(panel) => Some(Box::new(WirelessBatteryMotion::open(
+            panel,
+            decorative_motion_enabled(),
+        ))),
+        _ => None,
+    });
+    let wireless_battery_active = wireless_battery_anim
+        .as_ref()
+        .is_some_and(|anim| anim.is_active());
     let mut state = Box::new(FlyoutState {
         hwnd,
         tag: tag.to_owned(),
@@ -310,6 +329,8 @@ pub fn show_flyout_impl<'a>(
         screen_time_anim,
         screen_time_frame: Instant::now(),
         power_mode_anim,
+        wireless_battery_anim,
+        wireless_battery_frame: Instant::now(),
         row_drag: None,
         dragging_slider: None,
         editing: None,
@@ -343,7 +364,10 @@ pub fn show_flyout_impl<'a>(
         );
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
-        if (animate || screen_time_active || state.power_mode_anim_active())
+        if (animate
+            || screen_time_active
+            || state.power_mode_anim_active()
+            || wireless_battery_active)
             && SetTimer(hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None) == 0
         {
             state.animating = false;
@@ -355,6 +379,9 @@ pub fn show_flyout_impl<'a>(
                 state.power_mode_anim.as_mut(),
             ) {
                 anim.sync_spec(panel, false, Instant::now());
+            }
+            if let Some(anim) = state.wireless_battery_anim.as_mut() {
+                anim.snap_all();
             }
             state.apply_alpha(1.0);
             SetWindowPos(
