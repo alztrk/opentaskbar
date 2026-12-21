@@ -41,7 +41,7 @@ used as decoration instead of meaning.
 | Shared FPS / refresh-rate capping (`target_fps_for_hz`, consumed by Dock and Dynamic Island) | `crates/opentaskbar-app/src/dock/metrics.rs` |
 | Dynamic Island single view mode (`IslandViewMode`, `derive_view_mode`) | `crates/opentaskbar-app/src/dock/dynamic_island/model.rs` |
 | Dynamic Island UIA/MSAA bridge (pooled child `BUTTON`s driven by `view_mode()`) | `crates/opentaskbar-app/src/dock/dynamic_island/accessible.rs` |
-| Localization catalogs (15 lazy `Arc<Catalog>` locales, `substitute_placeholders`) | `crates/opentaskbar-core/src/i18n.rs` |
+| Localization catalogs (25 lazy `Arc<Catalog>` locales, `substitute_placeholders`) | `crates/opentaskbar-core/src/i18n.rs` |
 | Windows accent/neutral palette layer | `crates/opentaskbar-design/src/windows_palette.rs` |
 | Theme layers, snapshot, surface roles, transition engine | `crates/opentaskbar-design/src/theme.rs` |
 | Theme pack discovery, install, import/export | `crates/opentaskbar-design/src/theme_packs.rs` |
@@ -120,6 +120,11 @@ Rules:
   inventory; do not add new ones.
 - Never localize by concatenating sentence fragments; use `loc::t_fmt` with named
   placeholders so translators control order and grammar.
+- Direction comes from the locale, never from a language check: use
+  `i18n::{Direction, direction, direction_for}` and the logical-edge helpers in
+  `opentaskbar_ui::direction`. Physical desktop positions (dock edge, monitor
+  layout, window and pointer coordinates) are never mirrored. Only semantic
+  horizontal glyphs (back/forward, chevrons) mirror in RTL.
 
 ## 4. Spacing and layout
 
