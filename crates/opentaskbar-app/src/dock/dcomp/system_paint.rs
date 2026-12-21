@@ -351,7 +351,7 @@ impl DcompEngine {
                             0.95,
                         )?;
                         ink.text(
-                            &tile.label,
+                            tile.label,
                             13.0,
                             true,
                             1,
@@ -388,7 +388,7 @@ impl DcompEngine {
                             0.95,
                         )?;
                         ink.text(
-                            &tile.label,
+                            tile.label,
                             13.0,
                             true,
                             1,

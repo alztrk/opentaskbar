@@ -191,13 +191,65 @@ fn otl3_compiled_format_matches_runtime_parser_and_writes_into_buffer() {
 
     // Check compiled format agrees across all 25 languages for WindowPickerPage.
     for (tag, _) in LANGUAGES {
-        let compiled = t(Key::WindowPickerPage.locale(tag).args(&["3", "9"]));
-        let tpl = t(Key::WindowPickerPage.locale(tag));
+        let compiled = t(Key::WindowPickerPage.locale(*tag).args(&["3", "9"]));
+        let tpl = t(Key::WindowPickerPage.locale(*tag));
         let isolate = direction_for(tag).is_rtl();
         let mut manual = String::new();
         substitute_placeholders_into(&mut manual, tpl, &["3", "9"], isolate);
         assert_eq!(compiled, manual, "mismatch for {tag}");
     }
+}
+
+#[test]
+fn explicit_locale_override_accepts_id_and_snapshot_without_mutating_state() {
+    set_language("en-US");
+    let before = LocaleSnapshot::current();
+    let ar_id = resolve_locale("ar").expect("ar locale");
+    let ar_snap = LocaleSnapshot::for_culture("ar");
+    let expected = t(Key::Apply.locale("ar"));
+    assert_eq!(t(Key::Apply.locale(ar_id)), expected);
+    assert_eq!(t(Key::Apply.locale(ar_snap)), expected);
+    assert_eq!(t("common.Apply".locale(ar_id)), expected);
+    assert_eq!(t("common.Apply".locale(ar_snap)), expected);
+    assert!(ar_snap.is_override());
+    assert_eq!(ar_id.direction(), Direction::Rtl);
+    for (tag, _) in LANGUAGES {
+        let id = resolve_locale(tag).expect("locale id");
+        assert_eq!(
+            id.direction(),
+            direction_for(tag),
+            "direction drift for {tag}"
+        );
+    }
+    assert_eq!(LocaleSnapshot::current(), before);
+}
+
+#[test]
+fn plural_write_into_matches_owned_and_handles_negatives_and_grouping() {
+    set_language("ar");
+    let mut buf = String::with_capacity(64);
+    for count in [0i64, 1, 2, 3, 5, 11, 21, 100, -1, -1_234_567] {
+        buf.clear();
+        "PeriodDaysValue".count(count).write_into(&mut buf);
+        assert_eq!(buf, t("PeriodDaysValue".count(count)), "count={count}");
+    }
+    assert_eq!(
+        crate::l10n_format::format_integer("en-US", i64::MIN),
+        "-9,223,372,036,854,775,808"
+    );
+    assert_eq!(
+        crate::l10n_format::format_integer("hi-IN", 1_234_567),
+        "12,34,567"
+    );
+    assert_eq!(
+        crate::l10n_format::format_integer("fr-FR", 1_234_567),
+        "1\u{00A0}234\u{00A0}567"
+    );
+    assert_eq!(
+        crate::l10n_format::format_integer("de-DE", -1_234_567),
+        "-1.234.567"
+    );
+    set_language("en-US");
 }
 
 #[cfg(windows)]

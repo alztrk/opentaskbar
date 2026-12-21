@@ -795,13 +795,17 @@ impl WidgetRuntime {
                 let address = account.map(|acct| acct.address.clone()).unwrap_or_default();
                 let unread_count =
                     account.and_then(|acct| acct.unread_count.filter(|_| !acct.stale));
+                let [sign_in_label, settings_label] = loc::t([
+                    loc::Key::EmailSignInRequired,
+                    loc::Key::EmailGoToSettingsShort,
+                ]);
                 WidgetChipSpec::Email {
                     provider,
                     address,
                     unread_count,
                     signed_out,
-                    sign_in_label: loc::t(loc::Key::EmailSignInRequired).to_owned(),
-                    settings_label: loc::t(loc::Key::EmailGoToSettingsShort).to_owned(),
+                    sign_in_label,
+                    settings_label,
                 }
             }
             "dayprogress" => {
@@ -941,10 +945,15 @@ impl WidgetRuntime {
                 let show_gpu = settings.stats_meters & 16 != 0;
                 let show_gpu_temp = settings.stats_meters & 32 != 0;
                 let gpu_ready = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
+                let [cpu_label, ram_label, gpu_label] = loc::t([
+                    loc::Key::StatsCpuShort,
+                    loc::Key::StatsRamShort,
+                    loc::Key::StatsGpuShort,
+                ]);
                 let mut columns = Vec::with_capacity(4);
                 if show_cpu {
                     columns.push(SystemStatColumn {
-                        label: loc::t(loc::Key::StatsCpuShort).to_owned(),
+                        label: cpu_label,
                         value_text: format_percent(self.cpu_pct),
                         ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
                         bar_color: threshold_color(&pal, self.cpu_pct, pal.widget_blue),
@@ -953,7 +962,7 @@ impl WidgetRuntime {
                 }
                 if show_ram {
                     columns.push(SystemStatColumn {
-                        label: loc::t(loc::Key::StatsRamShort).to_owned(),
+                        label: ram_label,
                         value_text: format_percent(self.ram_pct),
                         ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
                         bar_color: threshold_color(&pal, self.ram_pct, pal.widget_accent),
@@ -962,7 +971,7 @@ impl WidgetRuntime {
                 }
                 if show_gpu && gpu_ready {
                     columns.push(SystemStatColumn {
-                        label: loc::t(loc::Key::StatsGpuShort).to_owned(),
+                        label: gpu_label,
                         value_text: format_percent(self.gpu_pct),
                         ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
                         bar_color: threshold_color(&pal, self.gpu_pct, pal.success),
@@ -986,7 +995,7 @@ impl WidgetRuntime {
                         _ => pal.success,
                     };
                     columns.push(SystemStatColumn {
-                        label: unit_lbl.to_owned(),
+                        label: unit_lbl,
                         value_text: telemetry::format_temperature(f64::from(c), unit),
                         ratio: (c as f32 / 100.0).clamp(0.0, 1.0),
                         bar_color: temp_bar_color,
@@ -1319,7 +1328,7 @@ impl WidgetRuntime {
                 let snapshot = self.awake.snapshot(settings, Instant::now());
                 WidgetChipSpec::Awake {
                     mood: snapshot.mood,
-                    label: loc::t(loc::Key::AwakeChipLabel).to_owned(),
+                    label: loc::t(loc::Key::AwakeChipLabel),
                     remaining: awake::remaining_label(&snapshot),
                     keep_display: snapshot.keep_display,
                 }
@@ -1390,7 +1399,7 @@ impl WidgetRuntime {
             }
             "screenshot" => {
                 let [region_label, window_label, fullscreen_label] =
-                    widget_screenshot::CHIP_MODES.map(|(key, _)| loc::t(key).to_owned());
+                    widget_screenshot::CHIP_MODES.map(|(key, _)| loc::t(key));
                 WidgetChipSpec::Screenshot {
                     region_label,
                     window_label,

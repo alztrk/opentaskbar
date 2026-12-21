@@ -2068,7 +2068,7 @@ impl DcompEngine {
                     IslandPack7Detail::FileDrop(fd) => {
                         let title_w = (fd.title.chars().count() as f32 * 7.2 + 8.0).clamp(52.0, 110.0);
                         draw_text(
-                            &fd.title,
+                            fd.title,
                             &fmt_hd,
                             opentaskbar_design::d2d::d2d_rect(hd.left, hd.top, (hd.left + title_w).min(hd.right - 64.0), hd.bottom),
                             &p_brush,
@@ -2085,7 +2085,7 @@ impl DcompEngine {
                                 dc.FillRoundedRectangle(&rounded(cr, 6.0), &fill_brush);
                             }
                             draw_text(
-                                &fd.clear_label,
+                                fd.clear_label,
                                 &fmt_meta_r,
                                 cr,
                                 if fd.files.is_empty() {
@@ -2104,7 +2104,7 @@ impl DcompEngine {
                             let stroke_b = if over { &accent_brush } else { &muted_brush };
                             dc.DrawRoundedRectangle(&rounded(dr, 10.0), stroke_b, 1.0, None);
                             draw_text(
-                                &fd.drop_hint,
+                                fd.drop_hint,
                                 &fmt_small_c,
                                 dr,
                                 if over { &accent_brush } else { &muted_brush },
@@ -2113,7 +2113,7 @@ impl DcompEngine {
                         if fd.files.is_empty() {
                             let empty_t = p7.extra.first().map_or(p7.body.1, |r| r.3 + 8.0);
                             draw_text(
-                                &fd.empty_label,
+                                fd.empty_label,
                                 &fmt_small_c,
                                 local((p7.body.0, empty_t, p7.body.2, p7.body.3)),
                                 &muted_brush,
@@ -2217,7 +2217,7 @@ impl DcompEngine {
                     }
                     IslandPack7Detail::Screenshot(shot) => {
                         // No delay row, no "SON ÇEKİM" label, no Win+Shift+S shortcut badge.
-                        draw_text(&shot.title, &fmt_hd, hd, &p_brush);
+                        draw_text(shot.title, &fmt_hd, hd, &p_brush);
                         let glyphs = ["\u{E7A8}", "\u{E737}", "\u{E7F4}"];
                         for (i, glyph) in glyphs.iter().enumerate() {
                             if let Some(&mr_raw) = layout.buttons.get(i) {
@@ -2252,7 +2252,7 @@ impl DcompEngine {
                                     0.95,
                                 );
                                 draw_text(
-                                    &shot.modes[i],
+                                    shot.modes[i],
                                     &fmt_small_c,
                                     opentaskbar_design::d2d::d2d_rect(mr.left, mcy + 5.0, mr.right, mr.bottom - 6.0),
                                     if pressed {
@@ -2307,9 +2307,7 @@ impl DcompEngine {
                                 );
                             }
                             for (offset, label) in
-                                [shot.copy_label.as_str(), shot.folder_label.as_str()]
-                                    .iter()
-                                    .enumerate()
+                                [shot.copy_label, shot.folder_label].iter().enumerate()
                             {
                                 let idx = 3 + offset;
                                 if let Some(&br_raw) = layout.buttons.get(idx) {
