@@ -3245,4 +3245,68 @@ fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
         PowerModeLabelMode::Plan
     );
     assert!(round_tripped.power_mode_color_emphasis);
+
+    // Empty legacy JSON matches DockSettings::default() for all appearance and layout fields.
+    let empty_legacy: DockSettings =
+        serde_json::from_str("{}").expect("empty legacy JSON should deserialize");
+    let defaults = DockSettings::default();
+    assert_eq!(empty_legacy.clock_24_hour, defaults.clock_24_hour);
+    assert_eq!(empty_legacy.clock_show_seconds, defaults.clock_show_seconds);
+    assert_eq!(empty_legacy.date_style, defaults.date_style);
+    assert_eq!(empty_legacy.date_format, defaults.date_format);
+    assert_eq!(empty_legacy.clock_date_layout, defaults.clock_date_layout);
+    assert_eq!(empty_legacy.clock_appearance, ClockAppearance::Original);
+    assert_eq!(
+        empty_legacy.power_mode_appearance,
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(
+        empty_legacy.power_mode_label_mode,
+        PowerModeLabelMode::Short
+    );
+    assert!(!empty_legacy.power_mode_color_emphasis);
+
+    // Legacy JSON with DateFirst + YyyyMmDd keeps exact clock layout & format with opt-in defaults.
+    let date_first_legacy: DockSettings = serde_json::from_str(
+        r#"{"ClockDateLayout": "DateFirst", "DateFormat": "YyyyMmDd", "ClockShowSeconds": true}"#,
+    )
+    .expect("legacy DateFirst JSON should deserialize");
+    assert_eq!(
+        date_first_legacy.clock_date_layout,
+        ClockDateLayout::DateFirst
+    );
+    assert_eq!(date_first_legacy.date_format, ClockDateFormat::YyyyMmDd);
+    assert!(date_first_legacy.clock_show_seconds);
+    assert_eq!(
+        date_first_legacy.clock_appearance,
+        ClockAppearance::Original
+    );
+
+    // Every approved option (Clock: Original + 6 opt-in, Power Mode: GaugeLabel + 5 opt-in)
+    // round-trips cleanly through JSON.
+    assert_eq!(ClockAppearance::ALL.len(), 7);
+    assert_eq!(ClockAppearance::OPT_IN.len(), 6);
+    assert_eq!(PowerModeAppearance::ALL.len(), 6);
+    for choice in ClockAppearance::ALL {
+        let json = serde_json::to_string(&choice).expect("serialize clock appearance");
+        let parsed: ClockAppearance =
+            serde_json::from_str(&json).expect("deserialize clock appearance");
+        assert_eq!(parsed, choice);
+    }
+    for choice in PowerModeAppearance::ALL {
+        let json = serde_json::to_string(&choice).expect("serialize power mode appearance");
+        let parsed: PowerModeAppearance =
+            serde_json::from_str(&json).expect("deserialize power mode appearance");
+        assert_eq!(parsed, choice);
+    }
+    for mode in [
+        PowerModeLabelMode::Short,
+        PowerModeLabelMode::Full,
+        PowerModeLabelMode::Plan,
+    ] {
+        let json = serde_json::to_string(&mode).expect("serialize power mode label mode");
+        let parsed: PowerModeLabelMode =
+            serde_json::from_str(&json).expect("deserialize power mode label mode");
+        assert_eq!(parsed, mode);
+    }
 }

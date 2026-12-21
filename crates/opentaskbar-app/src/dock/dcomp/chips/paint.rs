@@ -2605,7 +2605,9 @@ impl DcompEngine {
                     ..
                 } => {
                     use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
-                    if appearance.resolved() != ClockAppearance::Original {
+                    if chrome != ChipChrome::Bare
+                        && appearance.resolved() != ClockAppearance::Original
+                    {
                         let style_args = super::clock_styles::ClockStylePaint {
                             appearance: *appearance,
                             time,

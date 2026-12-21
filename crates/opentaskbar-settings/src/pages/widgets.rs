@@ -785,15 +785,27 @@ mod tests {
     #[test]
     fn reset_restores_clock_and_power_mode_appearances_independently() {
         use opentaskbar_core::settings::{
-            ClockAppearance, PowerModeAppearance, PowerModeLabelMode,
+            ClockAppearance, ClockDateFormat, ClockDateLayout, ClockDateStyle, PowerModeAppearance,
+            PowerModeLabelMode,
         };
+        let defaults = DockSettings::default();
         let mut settings = DockSettings::default();
+        settings.clock_24_hour = !defaults.clock_24_hour;
+        settings.clock_show_seconds = !defaults.clock_show_seconds;
+        settings.date_style = ClockDateStyle::NumericDate;
+        settings.clock_date_layout = ClockDateLayout::Below;
+        settings.date_format = ClockDateFormat::YyyyMmDd;
         settings.clock_appearance = ClockAppearance::AnalogDial;
         settings.power_mode_appearance = PowerModeAppearance::DualStack;
         settings.power_mode_label_mode = PowerModeLabelMode::Plan;
         settings.power_mode_color_emphasis = true;
 
         reset_widget_settings(&mut settings, WidgetEditor::Widget("clock"));
+        assert_eq!(settings.clock_24_hour, defaults.clock_24_hour);
+        assert_eq!(settings.clock_show_seconds, defaults.clock_show_seconds);
+        assert_eq!(settings.date_style, defaults.date_style);
+        assert_eq!(settings.clock_date_layout, defaults.clock_date_layout);
+        assert_eq!(settings.date_format, defaults.date_format);
         assert_eq!(settings.clock_appearance, ClockAppearance::Original);
         assert_eq!(
             settings.power_mode_appearance,
@@ -802,7 +814,9 @@ mod tests {
         assert_eq!(settings.power_mode_label_mode, PowerModeLabelMode::Plan);
         assert!(settings.power_mode_color_emphasis);
 
+        settings.clock_appearance = ClockAppearance::DayProgress;
         reset_widget_settings(&mut settings, WidgetEditor::Widget("powermode"));
+        assert_eq!(settings.clock_appearance, ClockAppearance::DayProgress);
         assert_eq!(
             settings.power_mode_appearance,
             PowerModeAppearance::GaugeLabel

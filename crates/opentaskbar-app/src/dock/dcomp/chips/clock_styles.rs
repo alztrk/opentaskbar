@@ -9,10 +9,7 @@
 
 use crate::dock::dcomp::*;
 use opentaskbar_core::settings::ClockAppearance;
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-};
+use windows::Win32::Graphics::Direct2D::{D2D1_ELLIPSE, D2D1_ROUNDED_RECT};
 
 fn stable_digits(time: &str) -> String {
     time.chars()
@@ -38,7 +35,7 @@ fn clock_day_phase(hour: u8, system_colors: Option<(Rgb, Rgb)>) -> (Rgb, bool) {
 /// Minimum content width for the six opt-in clock appearances; returns `None` for
 /// `ClockAppearance::Original` so the existing painter's measurement runs unchanged.
 pub(super) fn dock_clock_style_min_width(
-    renderer: &DCompRenderer,
+    renderer: &DcompEngine,
     spec: &WidgetChipSpec,
 ) -> Option<f32> {
     let WidgetChipSpec::Clock {
@@ -109,7 +106,11 @@ pub(super) fn dock_clock_style_min_width(
         ClockAppearance::DayProgress => {
             let pct = (((u32::from(*hour) * 60 + u32::from(*minute)) * 100 + 720) / 1440).min(100);
             let pct_label = crate::widgets::format_percent(pct);
-            let pct_w = measure(&pct_label, 10.0, true).unwrap_or(24.0) + 10.0;
+            let max_pct_label = crate::widgets::format_percent(100);
+            let pct_w = measure(&pct_label, 10.0, true)
+                .unwrap_or(24.0)
+                .max(measure(&max_pct_label, 10.0, true).unwrap_or(28.0))
+                + 10.0;
             (22.0 + time_w.max(date_w) + 8.0 + pct_w).max(114.0)
         }
         ClockAppearance::TimezoneCapsule => {
@@ -143,8 +144,8 @@ pub(super) struct ClockStylePaint<'a> {
 
 /// Paints one of the six opt-in Clock appearances into `dc`.
 pub(super) unsafe fn paint_clock_style(
-    renderer: &DCompRenderer,
-    dc: &ID2D1DeviceContext,
+    renderer: &DcompEngine,
+    dc: &ID2D1RenderTarget,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
     args: &ClockStylePaint<'_>,
@@ -165,6 +166,9 @@ pub(super) unsafe fn paint_clock_style(
 
     let draw_text =
         |text: &str, fmt: &IDWriteTextFormat, rc: D2D_RECT_F, brush: &ID2D1SolidColorBrush| {
+            if text.is_empty() {
+                return;
+            }
             let max_w = (rc.right - rc.left).max(1.0);
             let max_h = (rc.bottom - rc.top).max(1.0);
             let wide: Vec<u16> = text.encode_utf16().collect();
@@ -173,6 +177,21 @@ pub(super) unsafe fn paint_clock_style(
                     .dwrite_factory
                     .CreateTextLayout(&wide, fmt, max_w, max_h)
                 {
+                    let trimming = DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        delimiter: 0,
+                        delimiterCount: 0,
+                    };
+                    if let Ok(sign) = renderer.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
+                        let _ = layout.SetTrimming(&trimming, Some(&sign));
+                    }
+                    let _ = layout.SetTypography(
+                        &renderer.tnum_typo,
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
+                            startPosition: 0,
+                            length: wide.len() as u32,
+                        },
+                    );
                     dc.DrawTextLayout(
                         Vector2 {
                             X: rc.left,
@@ -447,16 +466,7 @@ pub(super) unsafe fn paint_clock_style(
                 dc.FillEllipse(&ell, &face_brush);
                 dc.DrawEllipse(&ell, &rim_brush, 1.3, None);
 
-                let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
-                    startCap: D2D1_CAP_STYLE_ROUND,
-                    endCap: D2D1_CAP_STYLE_ROUND,
-                    lineJoin: D2D1_LINE_JOIN_ROUND,
-                    dashStyle: D2D1_DASH_STYLE_SOLID,
-                    ..Default::default()
-                };
-                let round_cap = renderer
-                    .d2d_factory
-                    .CreateStrokeStyle(&stroke_props, None)?;
+                let round_cap = &renderer.round_stroke;
 
                 // 4 cardinal ticks (12, 3, 6, 9)
                 for (dx, dy) in [(0.0_f32, -1.0_f32), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)] {
@@ -471,7 +481,7 @@ pub(super) unsafe fn paint_clock_style(
                         },
                         &tick_brush,
                         1.1,
-                        &round_cap,
+                        round_cap,
                     );
                 }
 
@@ -489,7 +499,7 @@ pub(super) unsafe fn paint_clock_style(
                     },
                     p_brush,
                     1.65,
-                    &round_cap,
+                    round_cap,
                 );
                 dc.DrawLine(
                     Vector2 { X: dcx, Y: dcy },
@@ -499,7 +509,7 @@ pub(super) unsafe fn paint_clock_style(
                     },
                     &min_brush,
                     1.35,
-                    &round_cap,
+                    round_cap,
                 );
                 dc.FillEllipse(
                     &D2D1_ELLIPSE {
@@ -637,14 +647,14 @@ pub(super) unsafe fn paint_clock_style(
                 let gcx = badge_l + 10.0;
                 let gcy = cy;
                 if is_night {
-                    let target_rt: &ID2D1RenderTarget = dc;
                     let _ = draw_chip_crescent(
                         &renderer.d2d_factory,
-                        target_rt,
+                        dc,
                         gcx,
                         gcy,
                         4.2,
-                        color_rgba(phase_rgb.0, phase_rgb.1, phase_rgb.2, 0.96),
+                        phase_rgb,
+                        0.96,
                     );
                 } else {
                     dc.DrawEllipse(

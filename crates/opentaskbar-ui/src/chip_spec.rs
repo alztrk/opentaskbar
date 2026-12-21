@@ -1639,29 +1639,31 @@ impl WidgetChipSpec {
             } => {
                 use opentaskbar_core::settings::PowerModeAppearance as Look;
                 let text_w = measure(label, 12.0, true, false)?;
+                let opt_text_w = text_w.clamp(0.0, 140.0);
                 let width = match appearance.resolved() {
                     Look::GaugeLabel | Look::Unknown => power_mode_chip_width(text_w),
                     Look::IconOnly => 36.0,
                     Look::StepBars => (POWER_MODE_CHIP_PAD
                         + 15.0
                         + POWER_MODE_CHIP_GAP
-                        + text_w.max(0.0)
+                        + opt_text_w
                         + POWER_MODE_CHIP_PAD)
                         .max(82.0),
                     Look::SegmentedTier => {
                         let tier_w = measure("3/3", 10.0, false, false).unwrap_or(18.0);
-                        (POWER_MODE_CHIP_PAD + text_w.max(0.0) + 8.0 + tier_w + POWER_MODE_CHIP_PAD)
+                        (POWER_MODE_CHIP_PAD + opt_text_w + 8.0 + tier_w + POWER_MODE_CHIP_PAD)
                             .max(110.0)
                     }
                     Look::DualStack => {
-                        let sub_w = measure(source_label, 10.0, false, false).unwrap_or(0.0);
-                        (9.0 + 22.0 + 7.5 + text_w.max(sub_w).max(0.0) + POWER_MODE_CHIP_PAD)
-                            .max(98.0)
+                        let sub_w = measure(source_label, 10.0, false, false)
+                            .unwrap_or(0.0)
+                            .clamp(0.0, 140.0);
+                        (9.0 + 22.0 + 7.5 + opt_text_w.max(sub_w) + POWER_MODE_CHIP_PAD).max(98.0)
                     }
                     Look::AccentCapsule => (POWER_MODE_CHIP_PAD
                         + 15.0
                         + 6.0
-                        + text_w.max(0.0)
+                        + opt_text_w
                         + 8.0
                         + 21.0
                         + POWER_MODE_CHIP_PAD)

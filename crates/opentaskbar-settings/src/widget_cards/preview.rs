@@ -316,7 +316,11 @@ impl SettingsView {
                 })
             })
             .clone();
-        let fit = if miniature { 0.78 } else { previews.fit };
+        let fit = if miniature {
+            (34.0 / chip.height.max(1.0)).min(previews.fit).min(0.84)
+        } else {
+            previews.fit
+        };
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -357,7 +361,9 @@ impl SettingsView {
                     }
                 });
                 if let Some(image) = image {
-                    let scale = (f32::from(bounds.size.width) / chip.width).min(fit);
+                    let scale = (f32::from(bounds.size.width) / chip.width.max(1.0))
+                        .min(f32::from(bounds.size.height) / chip.height.max(1.0))
+                        .min(fit);
                     let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
                     let rect = gpui::Bounds::centered_at(bounds.center(), size);
                     if let Err(error) = window.paint_image(

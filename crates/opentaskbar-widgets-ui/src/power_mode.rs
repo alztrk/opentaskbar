@@ -1153,4 +1153,38 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn long_power_plan_name_truncates_and_keeps_opt_in_widths_bounded() {
+        use opentaskbar_core::settings::{DockSettings, PowerModeAppearance, PowerModeLabelMode};
+        let backend = MockPowerBackend::laptop();
+        {
+            let mut snap = backend.state.lock().expect("lock");
+            if let Some(plan) = snap.plans.iter_mut().find(|p| p.is_active) {
+                plan.name = "Ultimate Custom Workstation Performance Plan 2026".to_owned();
+            }
+        }
+        let mut ctrl = PowerModeController::new(backend);
+        let mut settings = DockSettings::default();
+        settings.power_mode_label_mode = PowerModeLabelMode::Plan;
+
+        for appearance in PowerModeAppearance::ALL {
+            settings.power_mode_appearance = appearance;
+            let spec = ctrl.chip_spec_for(&settings);
+            if let WidgetChipSpec::PowerMode { ref label, .. } = spec {
+                assert!(label.chars().count() <= 24);
+            } else {
+                panic!("expected PowerMode spec");
+            }
+            let width = spec
+                .count_chip_width_with(|text, size, _, _| Some(text.chars().count() as f32 * size))
+                .expect("power mode chip width");
+            if appearance != PowerModeAppearance::GaugeLabel {
+                assert!(
+                    width <= 230.0,
+                    "opt-in appearance {appearance:?} width {width} should stay bounded"
+                );
+            }
+        }
+    }
 }

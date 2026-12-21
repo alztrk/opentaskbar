@@ -115,7 +115,7 @@ impl SettingsView {
                 .h(px(46.0))
                 .px(px(6.0))
                 .rounded(px(7.0))
-                .bg(rgba(t.bg))
+                .bg(rgba(t.canvas_bg))
                 .border_1()
                 .border_color(rgba(t.separator))
                 .flex()

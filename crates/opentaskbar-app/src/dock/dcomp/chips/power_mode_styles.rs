@@ -13,9 +13,8 @@ use opentaskbar_ui::chip_spec::{
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE,
-    D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ELLIPSE, D2D1_QUADRATIC_BEZIER_SEGMENT,
+    D2D1_ROUNDED_RECT,
 };
 
 #[derive(Clone, Copy)]
@@ -83,8 +82,8 @@ fn resolve_power_tone(
 
 /// Draws the crisp profile glyph (leaf / gauge / lightning bolt) centered at `(cx, cy)`.
 unsafe fn draw_profile_glyph(
-    renderer: &DCompRenderer,
-    dc: &ID2D1DeviceContext,
+    renderer: &DcompEngine,
+    dc: &ID2D1RenderTarget,
     mode: PowerModeChipLevel,
     cx: f32,
     cy: f32,
@@ -93,17 +92,8 @@ unsafe fn draw_profile_glyph(
     is_dark: bool,
 ) -> Result<()> {
     let s = size.max(10.0);
-    let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
-        startCap: D2D1_CAP_STYLE_ROUND,
-        endCap: D2D1_CAP_STYLE_ROUND,
-        lineJoin: D2D1_LINE_JOIN_ROUND,
-        dashStyle: D2D1_DASH_STYLE_SOLID,
-        ..Default::default()
-    };
+    let round_style = &renderer.round_stroke;
     unsafe {
-        let round_style = renderer
-            .d2d_factory
-            .CreateStrokeStyle(&stroke_props, None)?;
         let brush =
             dc.CreateSolidColorBrush(&color_rgba(tone.rgb.0, tone.rgb.1, tone.rgb.2, 0.98), None)?;
         match mode {
@@ -126,17 +116,16 @@ unsafe fn draw_profile_glyph(
                 });
                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 sink.Close()?;
-                dc.DrawGeometry(&path, &brush, (s * 0.095).max(1.3), &round_style);
+                dc.DrawGeometry(&path, &brush, (s * 0.095).max(1.3), round_style);
                 dc.DrawLine(
                     pt(4.5, 15.5),
                     pt(10.2, 9.8),
                     &brush,
                     (s * 0.095).max(1.3),
-                    &round_style,
+                    round_style,
                 );
             }
             PowerModeChipLevel::Balanced => {
-                let target_rt: &ID2D1RenderTarget = dc;
                 let track_col = if is_dark {
                     color_rgba(255, 255, 255, 0.30)
                 } else {
@@ -144,7 +133,7 @@ unsafe fn draw_profile_glyph(
                 };
                 let _ = opentaskbar_ui::flyout::draw_power_gauge_d2d(
                     &renderer.d2d_factory,
-                    target_rt,
+                    dc,
                     cx,
                     cy,
                     s * 0.44,
@@ -172,7 +161,7 @@ unsafe fn draw_profile_glyph(
                 sink.AddLine(pt(11.3, 2.8));
                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 sink.Close()?;
-                dc.DrawGeometry(&path, &brush, (s * 0.095).max(1.3), &round_style);
+                dc.DrawGeometry(&path, &brush, (s * 0.095).max(1.3), round_style);
             }
         }
     }
@@ -215,8 +204,8 @@ pub(super) fn power_mode_card_border(args: &PowerModeStylePaint<'_>) -> Option<R
 /// Paints all Power Mode appearances handled by this module (`IconOnly`, `StepBars`,
 /// `SegmentedTier`, `DualStack`, `AccentCapsule`, plus color-emphasized `GaugeLabel`).
 pub(super) unsafe fn paint_power_mode_style(
-    renderer: &DCompRenderer,
-    dc: &ID2D1DeviceContext,
+    renderer: &DcompEngine,
+    dc: &ID2D1RenderTarget,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
     args: &PowerModeStylePaint<'_>,
@@ -242,6 +231,9 @@ pub(super) unsafe fn paint_power_mode_style(
 
     let draw_text =
         |text: &str, fmt: &IDWriteTextFormat, rc: D2D_RECT_F, brush: &ID2D1SolidColorBrush| {
+            if text.is_empty() {
+                return;
+            }
             let max_w = (rc.right - rc.left).max(1.0);
             let max_h = (rc.bottom - rc.top).max(1.0);
             let wide: Vec<u16> = text.encode_utf16().collect();
@@ -250,6 +242,21 @@ pub(super) unsafe fn paint_power_mode_style(
                     .dwrite_factory
                     .CreateTextLayout(&wide, fmt, max_w, max_h)
                 {
+                    let trimming = DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        delimiter: 0,
+                        delimiterCount: 0,
+                    };
+                    if let Ok(sign) = renderer.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
+                        let _ = layout.SetTrimming(&trimming, Some(&sign));
+                    }
+                    let _ = layout.SetTypography(
+                        &renderer.tnum_typo,
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
+                            startPosition: 0,
+                            length: wide.len() as u32,
+                        },
+                    );
                     dc.DrawTextLayout(
                         Vector2 {
                             X: rc.left,
@@ -287,10 +294,9 @@ pub(super) unsafe fn paint_power_mode_style(
                 let track_col = args
                     .system_colors
                     .map_or(args.pal.text_secondary, |(ink, _)| ink);
-                let target_rt: &ID2D1RenderTarget = dc;
                 let _ = opentaskbar_ui::flyout::draw_power_gauge_d2d(
                     &renderer.d2d_factory,
-                    target_rt,
+                    dc,
                     gauge_cx,
                     cy,
                     7.2,
@@ -333,7 +339,7 @@ pub(super) unsafe fn paint_power_mode_style(
                     args.mode,
                     w * 0.5,
                     cy,
-                    16.5,
+                    16.5_f32.min(w.min(h) * 0.55),
                     &tone,
                     args.is_dark,
                 )?;
@@ -378,16 +384,18 @@ pub(super) unsafe fn paint_power_mode_style(
                 let top_t = (cy - 11.5).max(3.0);
                 let top_b = top_t + 14.0;
                 let tier_text = format!("{tier}/3");
+                let tier_w = measure_w(&tier_text, &fmt_sub_r).max(18.0);
+                let tier_l = (w - pad - tier_w - 2.0).max(pad + 20.0);
                 draw_text(
                     args.label,
                     &fmt_label_l,
-                    rect(pad, top_t, (w - pad - 22.0).max(pad + 16.0), top_b),
+                    rect(pad, top_t, (tier_l - 4.0).max(pad + 16.0), top_b),
                     label_brush,
                 );
                 draw_text(
                     &tier_text,
                     &fmt_sub_r,
-                    rect(w - pad - 24.0, top_t + 1.0, w - pad, top_b),
+                    rect(tier_l, top_t + 1.0, w - pad, top_b),
                     s_brush,
                 );
 
