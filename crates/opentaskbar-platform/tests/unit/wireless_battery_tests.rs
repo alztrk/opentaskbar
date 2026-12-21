@@ -301,3 +301,69 @@ fn probe_queue_stops_dispatching_after_cancel() {
         "a cancelled poll must not start more probes"
     );
 }
+
+fn test_reading(id: &str, sampled_at: Instant) -> WirelessReading {
+    WirelessReading {
+        id: id.to_owned(),
+        name: "Sync batch device".to_owned(),
+        level_01: 0.5,
+        sampled_at,
+        is_connected: false,
+        is_charging: false,
+        source: BatterySource::StandardHid,
+        stale: true,
+        device_kind: WirelessDeviceKind::Mouse,
+        secondary_level: None,
+    }
+}
+
+#[test]
+fn expired_cache_entries_are_tombstoned_after_the_cache_lock_is_released() {
+    let reading = test_reading(
+        "test:sync-batch:expired",
+        Instant::now()
+            .checked_sub(STALE_WINDOW + Duration::from_secs(1))
+            .expect("the test clock is past the stale window"),
+    );
+    let key = canonical_key(&reading);
+    lock_cache().insert(
+        key.clone(),
+        CachedReading {
+            sampled_at: reading.sampled_at,
+            reading,
+        },
+    );
+    lock_tombstones().remove(&key);
+
+    let _ = cached_snapshot();
+
+    assert!(!lock_cache().contains_key(&key), "expired entry evicted");
+    assert!(
+        lock_tombstones().contains(&key),
+        "evicted key remembered so it cannot be resurrected"
+    );
+    lock_tombstones().remove(&key);
+}
+
+#[test]
+fn a_tombstoned_stale_report_is_not_resurrected_and_a_live_one_clears_it() {
+    let retained = test_reading("test:sync-batch:tombstone", Instant::now());
+    let key = canonical_key(&retained);
+    lock_cache().remove(&key);
+    lock_tombstones().insert(key.clone());
+
+    // A stale re-report is dropped instead of seeding the cache again.
+    let reported = finalize(vec![retained.clone()]);
+    assert!(reported.iter().all(|r| canonical_key(r) != key));
+    assert!(!lock_cache().contains_key(&key));
+
+    // A live reading clears the tombstone and is published.
+    let mut live = retained;
+    live.is_connected = true;
+    live.stale = false;
+    let reported = finalize(vec![live]);
+    assert!(reported.iter().any(|r| canonical_key(r) == key));
+    assert!(!lock_tombstones().contains(&key));
+
+    lock_cache().remove(&key);
+}

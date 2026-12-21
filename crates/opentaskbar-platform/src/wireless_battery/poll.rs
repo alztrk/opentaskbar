@@ -633,16 +633,39 @@ pub fn lock_tombstones() -> MutexGuard<'static, HashSet<String>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Applies tombstone changes under one lock. `CACHE` and `STALE_TOMBSTONES` are
+/// never held together: callers collect the keys while holding the cache and
+/// pass them here after releasing it.
+fn update_tombstones(expired: Vec<String>, cleared: Vec<String>) {
+    if expired.is_empty() && cleared.is_empty() {
+        return;
+    }
+    let mut tombstones = lock_tombstones();
+    for key in expired {
+        if tombstones.len() >= 256 {
+            break;
+        }
+        tombstones.insert(key);
+    }
+    for key in cleared {
+        tombstones.remove(&key);
+    }
+}
+
+/// Drops entries older than [`STALE_WINDOW`], appends retained stale readings to
+/// `out`, and returns the evicted keys in `expired` so the caller can tombstone
+/// them after releasing the cache lock.
 pub(crate) fn evict_and_collect_stale(
     guard: &mut HashMap<String, CachedReading>,
     now: Instant,
     active: Option<&HashSet<String>>,
     out: &mut Vec<WirelessReading>,
+    expired: &mut Vec<String>,
 ) {
-    let mut expired = Vec::new();
+    let mut evicted = Vec::new();
     for (key, cached) in guard.iter() {
         if now.saturating_duration_since(cached.sampled_at) > STALE_WINDOW {
-            expired.push(key.clone());
+            evicted.push(key.clone());
             continue;
         }
         if active.is_some_and(|set| set.contains(key)) {
@@ -656,23 +679,20 @@ pub(crate) fn evict_and_collect_stale(
         item.is_charging = false;
         out.push(item);
     }
-    if !expired.is_empty() {
-        let mut tombstones = lock_tombstones();
-        for key in expired {
-            guard.remove(&key);
-            if tombstones.len() < 256 {
-                tombstones.insert(key);
-            }
-        }
+    for key in &evicted {
+        guard.remove(key);
     }
+    expired.append(&mut evicted);
 }
 
 pub fn cached_snapshot() -> Vec<WirelessReading> {
     let mut entries = Vec::new();
+    let mut expired = Vec::new();
     {
         let mut guard = lock_cache();
-        evict_and_collect_stale(&mut guard, Instant::now(), None, &mut entries);
+        evict_and_collect_stale(&mut guard, Instant::now(), None, &mut entries, &mut expired);
     }
+    update_tombstones(expired, Vec::new());
     sort_readings(&mut entries);
     entries
 }
@@ -735,6 +755,15 @@ pub fn finalize(fresh: Vec<WirelessReading>) -> Vec<WirelessReading> {
     }
     let mut active: HashSet<String> = HashSet::new();
     let mut output = Vec::new();
+    // One snapshot of the tombstones: the cache pass decides from it and the
+    // changes are applied in one batch afterwards, so the two locks are never
+    // held together. The set is bounded (256), so the copy is small.
+    let mut tombstones = {
+        let guard = lock_tombstones();
+        guard.clone()
+    };
+    let mut cleared = Vec::new();
+    let mut expired = Vec::new();
     {
         let mut guard = lock_cache();
         for (key, item) in deduplicated {
@@ -745,11 +774,13 @@ pub fn finalize(fresh: Vec<WirelessReading>) -> Vec<WirelessReading> {
             if !live {
                 // Last-known provenance: never overwrite (and renew) a retained entry, and
                 // never resurrect one that already expired.
-                if guard.contains_key(&key) || lock_tombstones().contains(&key) {
+                if guard.contains_key(&key) || tombstones.contains(&key) {
                     continue;
                 }
             } else {
-                lock_tombstones().remove(&key);
+                if tombstones.remove(&key) {
+                    cleared.push(key.clone());
+                }
                 active.insert(key.clone());
             }
             guard.insert(
@@ -768,9 +799,10 @@ pub fn finalize(fresh: Vec<WirelessReading>) -> Vec<WirelessReading> {
         guard.retain(|key, cached| {
             cached.reading.source != BatterySource::XInput || active.contains(key)
         });
-        evict_and_collect_stale(&mut guard, now, Some(&active), &mut output);
+        evict_and_collect_stale(&mut guard, now, Some(&active), &mut output, &mut expired);
         drop(guard);
     }
+    update_tombstones(expired, cleared);
     sort_readings(&mut output);
     output
 }
