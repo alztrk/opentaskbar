@@ -293,7 +293,7 @@ pub fn flyout_icon_from_tuple((width, height, bgra): (u32, u32, Vec<u8>)) -> Fly
     FlyoutIcon {
         width,
         height,
-        bgra,
+        bgra: bgra.into(),
     }
 }
 

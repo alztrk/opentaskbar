@@ -284,7 +284,7 @@ pub(super) fn warm_tray_snapshot_cache() {
                                 FlyoutIcon {
                                     width: raw.width,
                                     height: raw.height,
-                                    bgra: raw.pixels.to_vec(),
+                                    bgra: raw.pixels.clone(),
                                 },
                             )
                         })
@@ -376,7 +376,7 @@ fn process_tray_snapshot_request(request: TraySnapshotRequest) {
                         FlyoutIcon {
                             width: raw.width,
                             height: raw.height,
-                            bgra: raw.pixels.to_vec(),
+                            bgra: raw.pixels.clone(),
                         },
                     )
                 })
@@ -3088,7 +3088,7 @@ fn row_icon(
         .map(|image| FlyoutIcon {
             width: image.width,
             height: image.height,
-            bgra: image.pixels.to_vec(),
+            bgra: image.pixels.clone(),
         })
         .or_else(|| snapshot.icons.get(&row.path).cloned())
 }

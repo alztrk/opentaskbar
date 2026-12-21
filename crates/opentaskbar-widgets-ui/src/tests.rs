@@ -1949,7 +1949,7 @@ fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
         Some(FlyoutIcon {
             width: 32,
             height: 32,
-            bgra: vec![u8::try_from(path.len()).unwrap_or(1); 32 * 32 * 4],
+            bgra: vec![u8::try_from(path.len()).unwrap_or(1); 32 * 32 * 4].into(),
         })
     };
 

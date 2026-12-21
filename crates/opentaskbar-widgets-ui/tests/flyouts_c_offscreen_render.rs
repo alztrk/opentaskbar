@@ -46,7 +46,7 @@ fn synthetic_thumb(top: (u8, u8, u8), bottom: (u8, u8, u8)) -> Arc<FlyoutIcon> {
     Arc::new(FlyoutIcon {
         width: w,
         height: h,
-        bgra,
+        bgra: bgra.into(),
     })
 }
 

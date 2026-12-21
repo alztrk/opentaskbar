@@ -2357,7 +2357,7 @@ impl DockState {
                 return Some(FlyoutIcon {
                     width: raw.width,
                     height: raw.height,
-                    bgra: raw.pixels.to_vec(),
+                    bgra: raw.pixels.clone(),
                 });
             }
         }

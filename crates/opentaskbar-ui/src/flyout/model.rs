@@ -659,7 +659,9 @@ pub fn stopwatch_elapsed_cs(text: &str) -> Option<u64> {
 pub struct FlyoutIcon {
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    /// Shared pixel buffer: snapshots and rows clone an icon without copying
+    /// the payload, and a caller that wants to mutate it must copy first.
+    pub bgra: std::sync::Arc<[u8]>,
 }
 
 /// One row of a [`FlyoutBlock::ProcessTable`]: process icon + name, CPU share

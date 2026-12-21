@@ -3283,7 +3283,7 @@ impl WidgetRuntime {
                             |raw| opentaskbar_ui::flyout::FlyoutIcon {
                                 width: raw.width,
                                 height: raw.height,
-                                bgra: raw.pixels.to_vec(),
+                                bgra: raw.pixels.clone(),
                             },
                         )
                     })

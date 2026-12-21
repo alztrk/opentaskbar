@@ -242,7 +242,7 @@ pub fn build_screen_time_flyout(
                 Arc::new(FlyoutIcon {
                     width: raw.width,
                     height: raw.height,
-                    bgra: raw.pixels.to_vec(),
+                    bgra: raw.pixels.clone(),
                 })
             });
 
@@ -469,7 +469,7 @@ pub fn sample_screen_time_flyout_spec(selected_day: usize) -> FlyoutSpec {
                 row.icon = Some(Arc::new(FlyoutIcon {
                     width,
                     height,
-                    bgra,
+                    bgra: bgra.into(),
                 }));
             }
         }
