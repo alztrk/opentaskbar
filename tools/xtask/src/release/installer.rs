@@ -9,6 +9,7 @@ const WIX_VERSION: &str = "5.0.2";
 
 /// Extracts the primary numeric LCID from an MSI `PID_TEMPLATE` value such as
 /// `"x64;1055"` or `"Intel;3082"`.
+#[cfg(any(windows, test))]
 pub(crate) fn extract_template_language(template: &str) -> Result<String, String> {
     let (_, langs) = template
         .split_once(';')
@@ -25,6 +26,7 @@ pub(crate) fn extract_template_language(template: &str) -> Result<String, String
 /// Appends embedded transform LCIDs onto the base MSI `PID_TEMPLATE` value
 /// (`"x64;1033"` -> `"x64;1033,1031,1055,..."`) while preserving architecture
 /// prefix, base language order, and deduplicating entries.
+#[cfg(any(windows, test))]
 pub(crate) fn merge_template_languages(
     existing: &str,
     extra_lcids: &[String],
