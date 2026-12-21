@@ -161,6 +161,67 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// Fingerprint the inputs to a complete bundle, including its provenance and
+/// generator. The release EXEs are both inputs and published outputs.
+fn complete_inputs(
+    root: &Path,
+    tag: &str,
+    version: &str,
+    commit: &str,
+    prerelease: bool,
+) -> Result<String, String> {
+    let mut digest = Sha256::new();
+    for value in [
+        "complete-bundle-v1",
+        env!("OPENTASKBAR_ARCHIVE_GENERATOR_HASH"),
+        tag,
+        version,
+        commit,
+        if prerelease { "prerelease" } else { "stable" },
+    ] {
+        super::artifact_cache::add_field(&mut digest, value.as_bytes());
+    }
+    let mut sources = vec![
+        root.join("README.md"),
+        root.join("LICENSE"),
+        root.join("CHANGELOG.md"),
+    ];
+    for arch in ["x64", "x86"] {
+        sources.extend([
+            root.join("artifacts/release").join(super::exe_name(arch)),
+            root.join("artifacts/msi-rust").join(super::msi_name(arch)),
+            root.join("artifacts/msix-rust")
+                .join(super::msix_name(version, arch)),
+        ]);
+    }
+    for source in sources {
+        super::artifact_cache::add_field(&mut digest, file_hash(&source)?.as_bytes());
+    }
+    super::artifact_cache::key(digest)
+}
+
+fn current_complete(root: &Path, key: &str, tag: &str, commit: &str) -> Result<bool, String> {
+    let manifest = root.join("artifacts/release/release-manifest.json");
+    let stamp = root.join("artifacts/bundle-cache/complete.stamp");
+    if !super::artifact_cache::current("complete-bundle-v1", key, &stamp, &manifest)? {
+        return Ok(false);
+    }
+    // The stamp authenticates the manifest. Verify the complete live inventory,
+    // descriptors and notes before accepting any cached output.
+    let args = [
+        "--complete".to_owned(),
+        "--tag".to_owned(),
+        tag.to_owned(),
+        "--commit".to_owned(),
+        commit.to_owned(),
+    ];
+    if let Err(error) = verify_command(&args) {
+        eprintln!("warning: cached release failed verification; rebuilding: {error}");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 pub(super) fn package(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
@@ -186,6 +247,24 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         return Err("--commit does not match the source checkout".to_owned());
     }
     let live = root.join("artifacts/release");
+    let complete = crate::flag(args, "complete");
+    let prerelease = crate::flag(args, "prerelease");
+    let bundle_key = if complete {
+        Some(complete_inputs(&root, &tag, version, &commit, prerelease)?)
+    } else {
+        None
+    };
+    if let Some(key) = &bundle_key
+        && current_complete(&root, key, &tag, &commit)?
+    {
+        if complete_inputs(&root, &tag, version, &commit, prerelease)? != *key
+            || super::source_commit(&root)? != commit
+        {
+            return Err("release inputs changed during validation".to_owned());
+        }
+        println!("Complete release bundle is current.");
+        return Ok(());
+    }
     let stage = super::workspace::Stage::new(&root.join("artifacts"), "release-stage")?;
     let output = stage.path();
     for (arch, machine) in [("x64", 0x8664), ("x86", 0x014c)] {
@@ -319,7 +398,21 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     if super::source_commit(&root)? != commit {
         return Err("source changed during packaging".to_owned());
     }
-    stage.promote(&live)
+    if let Some(key) = &bundle_key
+        && complete_inputs(&root, &tag, version, &commit, prerelease)? != *key
+    {
+        return Err("release inputs changed during packaging".to_owned());
+    }
+    stage.promote(&live)?;
+    if let Some(key) = bundle_key {
+        super::artifact_cache::save(
+            "complete-bundle-v1",
+            &key,
+            &root.join("artifacts/bundle-cache/complete.stamp"),
+            &live.join("release-manifest.json"),
+        )?;
+    }
+    Ok(())
 }
 
 fn parse_checksums(text: &str) -> Result<BTreeMap<String, String>, String> {
@@ -485,6 +578,53 @@ mod tests {
             hash(&b"abc"[..]).as_deref(),
             Ok("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
+    }
+
+    #[test]
+    fn complete_bundle_key_tracks_provenance_and_every_input() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "bundle-key-test")
+            .expect("temporary test directory");
+        let root = stage.path();
+        let mut inputs = vec![
+            root.join("README.md"),
+            root.join("LICENSE"),
+            root.join("CHANGELOG.md"),
+        ];
+        for arch in ["x64", "x86"] {
+            inputs.extend([
+                root.join("artifacts/release")
+                    .join(super::super::exe_name(arch)),
+                root.join("artifacts/msi-rust")
+                    .join(super::super::msi_name(arch)),
+                root.join("artifacts/msix-rust")
+                    .join(super::super::msix_name("1.2.3", arch)),
+            ]);
+        }
+        for input in &inputs {
+            fs::create_dir_all(input.parent().expect("parent")).expect("directory");
+            fs::write(input, b"original").expect("fixture");
+        }
+        let key = || complete_inputs(root, "v1.2.3-stable", "1.2.3", "commit", false);
+        let original = key().expect("original key");
+        for input in inputs {
+            fs::write(&input, b"changed").expect("change input");
+            assert_ne!(key().expect("changed key"), original);
+            fs::write(&input, b"original").expect("restore input");
+        }
+        assert_ne!(
+            complete_inputs(root, "v1.2.3-beta", "1.2.3", "commit", false).expect("tag"),
+            original
+        );
+        assert_ne!(
+            complete_inputs(root, "v1.2.3-stable", "1.2.3", "other", false).expect("commit"),
+            original
+        );
+        assert_ne!(
+            key().expect("key"),
+            complete_inputs(root, "v1.2.3-stable", "1.2.3", "commit", true).expect("prerelease")
+        );
+        fs::remove_file(root.join("LICENSE")).expect("remove input");
+        assert!(key().is_err());
     }
 
     #[test]
