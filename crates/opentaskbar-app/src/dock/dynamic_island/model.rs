@@ -405,6 +405,25 @@ pub struct SlideAnim {
     pub(crate) start: Instant,
 }
 
+/// Reusable buffers for the island render pass.
+///
+/// `render_all` runs at pointer-move and 120/400 ms timer frequency, so the
+/// page rects and the candidate surface keys are derived into these buffers and
+/// only their contents are compared: a steady-state render allocates nothing.
+#[derive(Default)]
+pub struct IslandRenderScratch {
+    /// Chip rects of one page while pages are grouped.
+    pub(crate) page_rects: Vec<(usize, DipRect)>,
+    /// Divider midpoints of the strip chrome.
+    pub(crate) dividers: Vec<f32>,
+    /// Candidate chrome surface key.
+    pub(crate) chrome_key: String,
+    /// Candidate page surface key.
+    pub(crate) page_key: String,
+    /// Candidate detail surface key.
+    pub(crate) detail_key: String,
+}
+
 pub struct DynamicIslandWindow {
     pub(crate) hwnd: usize,
     pub(crate) monitor: MonitorInfo,
@@ -540,6 +559,8 @@ pub struct DynamicIslandWindow {
     pub(crate) page_surfaces: Vec<Option<crate::dock::dcomp::OwnedSurface>>,
     pub(crate) page_pos: Vec<(f32, f32)>,
     pub(crate) page_base: Vec<(f32, f32)>,
+    /// Buffers reused by every render pass (page rects, dividers, surface keys).
+    pub(crate) render_scratch: IslandRenderScratch,
     pub(crate) window_bounds: Option<(i32, i32, i32, i32)>,
     pub(crate) chrome_key: String,
     pub(crate) detail_key: String,

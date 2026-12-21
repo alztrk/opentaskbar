@@ -685,10 +685,12 @@ impl DetailModel {
         }
     }
 
-    /// Surface cache key: an unchanged key skips the redraw.
+    /// Writes the surface cache key: an unchanged key skips the redraw. The
+    /// caller's buffer is cleared first so its capacity is reused across renders.
     #[allow(clippy::too_many_arguments)] // every input is part of the drawn pixels
-    pub(crate) fn cache_key(
+    pub(crate) fn write_cache_key(
         &self,
+        key: &mut String,
         id: &str,
         dpi: f32,
         is_dark: bool,
@@ -696,9 +698,9 @@ impl DetailModel {
         hovered_action: Option<usize>,
         pressed_action: Option<usize>,
         clock_hovered_drawer_target: Option<ClockDrawerTarget>,
-    ) -> String {
+    ) {
+        key.clear();
         let (spec, open_full, layout) = (&self.spec, self.open_full, &self.layout);
-        let mut key = String::with_capacity(512);
         let _ = write!(
             key,
             "detail|{id}|{spec:?}|{open_full}|{layout:?}|{dpi}|{is_dark}|{glass_host_active}|{hovered_action:?}|{pressed_action:?}",
@@ -772,7 +774,6 @@ impl DetailModel {
         if let Some(ref pack7) = self.pack7 {
             let _ = write!(key, "|pack7={pack7:?}");
         }
-        key
     }
 
     /// The spec as drawn: rows and generic actions trimmed to the card's slots.

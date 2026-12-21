@@ -201,6 +201,54 @@ pub fn group_content_width(widths: &[f32], group: &[usize], gap: f32) -> f32 {
     chips + gap * group.len().saturating_sub(1) as f32
 }
 
+/// Writes the resting chip rects (island DIPs, no slide offset) of one page into
+/// `rects`, clearing it first so its capacity is reused across pages and renders.
+pub fn page_chip_rects_into(
+    groups: &[Vec<usize>],
+    chip_widths: &[f32],
+    page_ids: &[String],
+    page: usize,
+    header: &IslandHeaderLayout,
+    gap: f32,
+    rects: &mut Vec<(usize, DipRect)>,
+) {
+    rects.clear();
+    let Some(group) = groups.get(page) else {
+        return;
+    };
+    let vp_w = header.content_width();
+    // A lone Media/Weather chip owns the whole content box instead of its measured width.
+    if group.len() == 1
+        && let Some(&idx) = group.first()
+        && page_ids
+            .get(idx)
+            .is_some_and(|id| matches!(registry::canonical_widget_id(id), "media" | "weather"))
+    {
+        rects.push((
+            idx,
+            (
+                header.content_left,
+                header.chip_top,
+                header.content_right,
+                header.chip_top + header.chip_h,
+            ),
+        ));
+        return;
+    }
+    let content_w = group_content_width(chip_widths, group, gap);
+    let mut x = header.content_left + ((vp_w - content_w) * 0.5).max(0.0);
+    let top = header.chip_top;
+    for &idx in group {
+        let w = chip_widths
+            .get(idx)
+            .copied()
+            .map_or(96.0, sanitize_width)
+            .min(vp_w);
+        rects.push((idx, (x, top, x + w, top + header.chip_h)));
+        x += w + gap;
+    }
+}
+
 /// Width of each symmetric detail control cluster (pin on the left, collapse on the right).
 /// Paging uses drag/scroll/dots rather than arrow buttons. Both sides reserve the
 /// same width so the content is always centered.
@@ -428,6 +476,75 @@ mod page_sync_tests {
         assert_eq!(pack_strip_pages(&[], 480.0, 6.0), Vec::<Vec<usize>>::new());
         assert_eq!(widget_focus_position(&[], &[], "clock"), None);
         assert_eq!(group_position(&[], 0), None);
+    }
+
+    #[test]
+    fn page_chip_rects_center_the_group_with_the_gap() {
+        let header = island_header_layout_for_height(540.0, 50.0, 50.0, 1, 0, false, false);
+        let groups = vec![vec![0, 1]];
+        let widths = [100.0, 60.0];
+        let ids = ["first".to_owned(), "second".to_owned()];
+        let mut rects = Vec::new();
+        page_chip_rects_into(&groups, &widths, &ids, 0, &header, 10.0, &mut rects);
+
+        let content_w = group_content_width(&widths, &groups[0], 10.0);
+        let x0 = header.content_left + ((header.content_width() - content_w) * 0.5).max(0.0);
+        assert_eq!(
+            rects,
+            vec![
+                (
+                    0,
+                    (
+                        x0,
+                        header.chip_top,
+                        x0 + 100.0,
+                        header.chip_top + header.chip_h
+                    )
+                ),
+                (
+                    1,
+                    (
+                        x0 + 110.0,
+                        header.chip_top,
+                        x0 + 170.0,
+                        header.chip_top + header.chip_h
+                    )
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn page_chip_rects_reuse_the_buffer_and_replace_stale_pages() {
+        let header = island_header_layout_for_height(540.0, 50.0, 50.0, 2, 0, false, false);
+        let groups = vec![vec![0, 1], vec![2]];
+        let widths = [120.0, 140.0, 220.0];
+        let ids = ["clock".to_owned(), "weather".to_owned(), "media".to_owned()];
+        let mut rects = Vec::with_capacity(8);
+        page_chip_rects_into(&groups, &widths, &ids, 0, &header, 6.0, &mut rects);
+        assert_eq!(rects.len(), 2);
+        let capacity = rects.capacity();
+
+        // A lone Media page fills the content box; the previous page's rects are gone.
+        page_chip_rects_into(&groups, &widths, &ids, 1, &header, 6.0, &mut rects);
+        assert_eq!(
+            rects,
+            vec![(
+                2,
+                (
+                    header.content_left,
+                    header.chip_top,
+                    header.content_right,
+                    header.chip_top + header.chip_h
+                )
+            )]
+        );
+        assert_eq!(rects.capacity(), capacity, "buffer capacity is reused");
+
+        // A missing page clears the buffer instead of keeping the last page.
+        page_chip_rects_into(&groups, &widths, &ids, 9, &header, 6.0, &mut rects);
+        assert_eq!(rects.len(), 0);
+        assert_eq!(rects.capacity(), capacity);
     }
 
     #[test]

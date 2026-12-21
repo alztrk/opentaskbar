@@ -2663,7 +2663,11 @@ fn weather_cache_key_follows_the_forecast() {
         cache.forecast_hi_lo_c = vec![(Some(25.0), Some(15.0)); 3];
     }
     let mut model = build_detail_model(&mut runtime, "weather", &detail_inputs(&settings, None));
-    let key = |model: &DetailModel| model.cache_key("weather", 1.0, true, false, None, None, None);
+    let key = |model: &DetailModel| {
+        let mut out = String::new();
+        model.write_cache_key(&mut out, "weather", 1.0, true, false, None, None, None);
+        out
+    };
     let mut seen = vec![key(&model)];
     assert_eq!(seen[0], key(&model));
     type Change = fn(&mut crate::dock::dcomp::IslandWeatherForecastRow);
@@ -2682,6 +2686,26 @@ fn weather_cache_key_follows_the_forecast() {
         assert!(!seen.contains(&next), "stale key {next}");
         seen.push(next);
     }
+}
+
+#[test]
+fn detail_cache_key_reuses_the_caller_buffer() {
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::default();
+    let model = build_detail_model(&mut runtime, "weather", &detail_inputs(&settings, None));
+    let write = |out: &mut String| {
+        model.write_cache_key(out, "weather", 1.0, true, false, None, None, None);
+    };
+    let mut out = String::new();
+    write(&mut out);
+    assert_ne!(out, "");
+    let expected = out.clone();
+    // Stale trailing content from a previous, longer key must be cleared.
+    out.push_str("|stale trailing content");
+    let capacity = out.capacity();
+    write(&mut out);
+    assert_eq!(out, expected);
+    assert_eq!(out.capacity(), capacity, "the second key reused the buffer");
 }
 
 #[test]

@@ -246,6 +246,7 @@ impl DynamicIslandWindow {
             page_surfaces: Vec::new(),
             page_pos: Vec::new(),
             page_base: Vec::new(),
+            render_scratch: IslandRenderScratch::default(),
             window_bounds: None,
             chrome_key: String::new(),
             detail_key: String::new(),
@@ -1007,7 +1008,8 @@ impl DynamicIslandWindow {
         {
             self.window_bounds = Some(bounds);
         }
-        self.update_viewport_clip();
+        let header = self.header_layout();
+        self.update_viewport_clip(&header);
         if self.slide_anim.is_none() && !self.is_dragging {
             self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
         }
@@ -1018,9 +1020,8 @@ impl DynamicIslandWindow {
     /// Flat page viewport clip: sliding chips are never diagonally cut by the
     /// capsule's rounded corners. Recomputed whenever control visibility changes
     /// so the clip always matches the layout used by the renderer and hit tester.
-    pub(crate) fn update_viewport_clip(&self) {
+    pub(crate) fn update_viewport_clip(&self, header: &IslandHeaderLayout) {
         let dpi = self.dpi();
-        let header = self.header_layout();
         DcompEngine::update_rounded_clip_rect(
             &self.viewport_clip,
             header.content_left * dpi,
@@ -1585,13 +1586,14 @@ impl DynamicIslandWindow {
         self.refresh_system_card();
         let presentation = self.current_presentation();
         self.sync_presentation_nodes(presentation);
-        // Keep the clip and page offsets in lockstep with the layout used for drawing.
-        self.update_viewport_clip();
-        if self.slide_anim.is_none() && !self.is_dragging {
-            self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
-        }
-        // One header layout serves the chrome and the page strip of this render.
+        // One header layout serves the clip, the chrome and the page strip below.
         let header = self.header_layout();
+        // Keep the clip and page offsets in lockstep with the layout used for drawing.
+        self.update_viewport_clip(&header);
+        if self.slide_anim.is_none() && !self.is_dragging {
+            self.slide_offset_px =
+                -(self.current_page as f32) * header.content_width() * self.dpi();
+        }
         self.render_chrome(&header);
         self.sync_media_ambient();
         match presentation {
@@ -1619,20 +1621,20 @@ impl DynamicIslandWindow {
     pub(crate) fn render_chrome(&mut self, header: &IslandHeaderLayout) -> bool {
         let dpi = self.dpi();
         let animating = self.slide_anim.is_some() || self.is_dragging;
-        let dividers: Vec<f32> = if animating || self.layout_mode() != DynamicIslandLayout::Strip {
-            Vec::new()
-        } else {
-            let mut rects = Vec::new();
-            self.group_chip_rects_into(self.current_page, header, &mut rects);
-            rects
-                .windows(2)
-                .map(|pair| {
+        let mut rects = std::mem::take(&mut self.render_scratch.page_rects);
+        self.render_scratch.dividers.clear();
+        if !animating && self.layout_mode() == DynamicIslandLayout::Strip {
+            let gap = self.strip_gap_dips();
+            self.group_chip_rects_into_with_gap(self.current_page, header, gap, &mut rects);
+            self.render_scratch
+                .dividers
+                .extend(rects.windows(2).map(|pair| {
                     let (_, left) = pair[0];
                     let (_, right) = pair[1];
                     (left.2 + right.0) * 0.5
-                })
-                .collect()
-        };
+                }));
+        }
+        self.render_scratch.page_rects = rects;
         let fill_rgb = island_fill_rgb(&self.settings, self.is_dark);
         let border_rgb = self
             .settings
@@ -1686,7 +1688,8 @@ impl DynamicIslandWindow {
         } else {
             None
         };
-        let mut key = String::with_capacity(320);
+        let mut key = std::mem::take(&mut self.render_scratch.chrome_key);
+        key.clear();
         let _ = write!(
             key,
             "{presentation:?}|{controls_visible}|{show_pin}|{}|{}|{waveform_active}|{lyric_pill:?}|",
@@ -1694,7 +1697,7 @@ impl DynamicIslandWindow {
         );
         let _ = write!(
             key,
-            "{:.1}|{:.1}|{dpi}|{}|{:.3}|{:?}|{fill_rgb:?}|{}|{:.1}|{header:?}|{}|{}|{:?}|{:?}|{border_rgb:?}|{border_width:.2}|{glass_host_active}|{dividers:?}",
+            "{:.1}|{:.1}|{dpi}|{}|{:.3}|{:?}|{fill_rgb:?}|{}|{:.1}|{header:?}|{}|{}|{:?}|{:?}|{border_rgb:?}|{border_width:.2}|{glass_host_active}|{:?}",
             self.capsule_width(),
             self.height_dips(),
             self.is_dark,
@@ -1706,8 +1709,10 @@ impl DynamicIslandWindow {
             self.island.expanded,
             self.hovered_btn,
             self.pressed_btn,
+            self.render_scratch.dividers,
         );
         if key == self.chrome_key {
+            self.render_scratch.chrome_key = key;
             return false;
         }
         let render = IslandChromeRender {
@@ -1729,7 +1734,7 @@ impl DynamicIslandWindow {
             border_rgb,
             border_width_dips: border_width,
             glass_host_active,
-            dividers_dips: &dividers,
+            dividers_dips: &self.render_scratch.dividers,
             show_pin,
             pinned: self.pinned,
             waveform_active,
@@ -1737,16 +1742,19 @@ impl DynamicIslandWindow {
             lyric_pill,
             bare: presentation == Presentation::Overlay,
         };
-        match self.dcomp.create_island_chrome_surface(&render) {
+        let rendered = match self.dcomp.create_island_chrome_surface(&render) {
             Ok(surf) => {
                 if self.chrome_node.try_set_content(Some(&surf)).is_err() {
-                    return false;
+                    false
+                } else {
+                    std::mem::swap(&mut self.chrome_key, &mut key);
+                    true
                 }
-                self.chrome_key = key;
-                true
             }
             Err(_) => false,
-        }
+        };
+        self.render_scratch.chrome_key = key;
+        rendered
     }
 
     /// Writes the resting chip rects (island DIPs, no slide offset) of one page
@@ -1770,42 +1778,15 @@ impl DynamicIslandWindow {
         gap: f32,
         rects: &mut Vec<(usize, DipRect)>,
     ) {
-        rects.clear();
-        let Some(group) = self.groups.get(page) else {
-            return;
-        };
-        let vp_w = header.content_width();
-        if group.len() == 1
-            && let Some(&idx) = group.first()
-            && self
-                .page_ids
-                .get(idx)
-                .is_some_and(|id| matches!(registry::canonical_widget_id(id), "media" | "weather"))
-        {
-            rects.push((
-                idx,
-                (
-                    header.content_left,
-                    header.chip_top,
-                    header.content_right,
-                    header.chip_top + header.chip_h,
-                ),
-            ));
-            return;
-        }
-        let content_w = group_content_width(&self.chip_widths, group, gap);
-        let mut x = header.content_left + ((vp_w - content_w) * 0.5).max(0.0);
-        let top = header.chip_top;
-        for &idx in group {
-            let w = self
-                .chip_widths
-                .get(idx)
-                .copied()
-                .map_or(96.0, sanitize_width)
-                .min(vp_w);
-            rects.push((idx, (x, top, x + w, top + header.chip_h)));
-            x += w + gap;
-        }
+        page_chip_rects_into(
+            &self.groups,
+            &self.chip_widths,
+            &self.page_ids,
+            page,
+            header,
+            gap,
+            rects,
+        );
     }
 
     /// Resting chip rects (island DIPs, no slide offset) of one page.
@@ -1850,10 +1831,9 @@ impl DynamicIslandWindow {
                     .copied()
             });
         let mut dirty = false;
-        let mut key = String::with_capacity(256);
-        let mut rects = Vec::new();
-        // The gap is page-independent: resolve the density scan once per render.
         let gap = self.strip_gap_dips();
+        let mut key = std::mem::take(&mut self.render_scratch.page_key);
+        let mut rects = std::mem::take(&mut self.render_scratch.page_rects);
         for page in 0..self.groups.len() {
             self.group_chip_rects_into_with_gap(page, header, gap, &mut rects);
             let near =
@@ -1973,6 +1953,8 @@ impl DynamicIslandWindow {
                 }
             }
         }
+        self.render_scratch.page_key = key;
+        self.render_scratch.page_rects = rects;
         dirty
     }
 
@@ -2011,7 +1993,8 @@ impl DynamicIslandWindow {
             self.height_dips(),
             bottom_inset,
         );
-        let mut key = String::with_capacity(512);
+        let mut key = std::mem::take(&mut self.render_scratch.detail_key);
+        key.clear();
         let _ = write!(
             key,
             "system|{id}|{card:?}|{:?}|{layout:?}|{dpi}|{}|{:?}|{:?}",
@@ -2033,6 +2016,7 @@ impl DynamicIslandWindow {
             ) {
                 Ok(surf) => {
                     if self.details_node.try_set_content(Some(&surf)).is_err() {
+                        self.render_scratch.detail_key = key;
                         return false;
                     }
                     let (shift_x, fade) = self.detail_transition_effect(std::time::Instant::now());
@@ -2044,7 +2028,7 @@ impl DynamicIslandWindow {
                         (layout.panel.1 * dpi).round(),
                     );
                     self.details_visible = true;
-                    self.detail_key = key;
+                    std::mem::swap(&mut self.detail_key, &mut key);
                 }
                 Err(_) => {
                     self.details_node.set_content(None);
@@ -2056,6 +2040,7 @@ impl DynamicIslandWindow {
             }
             dirty = true;
         }
+        self.render_scratch.detail_key = key;
         self.detail_page_id = Some(id);
         self.detail_spec = Some(spec);
         self.detail_layout = Some(layout);
@@ -2114,7 +2099,10 @@ impl DynamicIslandWindow {
                 self.clock_note_ids.clone_from(&model.clock_note_ids);
             }
             self.detail_scroll_offset = model.clamp_scroll(self.detail_scroll_offset);
-            let key = model.cache_key(
+            let mut key = std::mem::take(&mut self.render_scratch.detail_key);
+            key.clear();
+            model.write_cache_key(
+                &mut key,
                 &id,
                 dpi,
                 self.is_dark,
@@ -2123,7 +2111,6 @@ impl DynamicIslandWindow {
                 self.pressed_action,
                 self.clock_hovered_drawer_target,
             );
-            let layout = model.layout.clone();
             let mut dirty = false;
             if key != self.detail_key {
                 let shown = model.shown_spec();
@@ -2139,6 +2126,7 @@ impl DynamicIslandWindow {
                 match self.dcomp.create_island_detail_surface(&render) {
                     Ok(surf) => {
                         if self.details_node.try_set_content(Some(&surf)).is_err() {
+                            self.render_scratch.detail_key = key;
                             return false;
                         }
                         let (shift_x, fade) =
@@ -2147,11 +2135,11 @@ impl DynamicIslandWindow {
                         self.details_node.set_transform(
                             1.0,
                             1.0,
-                            (layout.panel.0 * dpi).round() + shift_x,
-                            (layout.panel.1 * dpi).round(),
+                            (model.layout.panel.0 * dpi).round() + shift_x,
+                            (model.layout.panel.1 * dpi).round(),
                         );
                         self.details_visible = true;
-                        self.detail_key = key;
+                        std::mem::swap(&mut self.detail_key, &mut key);
                     }
                     Err(_) => {
                         self.details_node.set_content(None);
@@ -2163,9 +2151,10 @@ impl DynamicIslandWindow {
                 }
                 dirty = true;
             }
+            self.render_scratch.detail_key = key;
             self.detail_page_id = Some(id);
             self.detail_spec = Some(model.spec);
-            self.detail_layout = Some(layout);
+            self.detail_layout = Some(model.layout);
             return dirty;
         }
 
@@ -2173,8 +2162,11 @@ impl DynamicIslandWindow {
         self.detail_spec = None;
         self.detail_layout = None;
         if self.page_ids.is_empty() {
-            let key = format!("empty|{:.1}|{dpi}|{}", self.width_dips, self.is_dark);
+            let mut key = std::mem::take(&mut self.render_scratch.detail_key);
+            key.clear();
+            let _ = write!(key, "empty|{:.1}|{dpi}|{}", self.width_dips, self.is_dark);
             if key == self.detail_key {
+                self.render_scratch.detail_key = key;
                 return false;
             }
             let label = loc::t("DynamicIslandEmpty");
@@ -2189,6 +2181,7 @@ impl DynamicIslandWindow {
                 self.is_dark,
             ) {
                 if self.details_node.try_set_content(Some(&text)).is_err() {
+                    self.render_scratch.detail_key = key;
                     return false;
                 }
                 self.details_node.set_opacity(1.0);
@@ -2199,7 +2192,7 @@ impl DynamicIslandWindow {
                     (5.0 * dpi).round(),
                 );
                 self.details_visible = true;
-                self.detail_key = key;
+                std::mem::swap(&mut self.detail_key, &mut key);
             } else {
                 self.details_node.set_content(None);
                 self.details_node.set_opacity(0.0);
@@ -2207,6 +2200,7 @@ impl DynamicIslandWindow {
                 self.details_visible = false;
                 self.detail_key.clear();
             }
+            self.render_scratch.detail_key = key;
             return true;
         }
         if self.detail_key.as_str() == "hidden" {
