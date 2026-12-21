@@ -2892,8 +2892,10 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             );
         }
 
-        win32::trim_working_set();
-
+        // No working-set trim here: emptying it right after startup only forces
+        // the hooks and first interactions to fault the same pages back in.
+        // `maybe_trim_working_set` still reclaims transient pages after popups,
+        // context menus and settled rebuilds.
         DOCK_HWNDS.with(|list| {
             let mut guard = list.borrow_mut();
             guard.clear();
