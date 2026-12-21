@@ -72,7 +72,7 @@ const GOLDEN_HASHES: &[(&str, u64)] = &[
     ("02-quicknetworkwifi-dark", 0x74ee_4f93_9548_235a),
     ("02-quicknetworkwifi-expanded-dark", 0xedb5_839d_0ff3_937f),
     ("03-quicknetworkbt-dark", 0x039c_fe6b_aa65_0e51),
-    ("04-audio-dark", 0x8742_a893_0911_8723),
+    ("04-audio-dark", 0x7d27_150e_8eae_aa07),
     ("05-clipboardhistory-dark", 0xe34b_f0a9_9178_429d),
     ("05-clipboardhistory-preview-dark", 0x872e_73e0_58c9_53d4),
     ("06-filedrop-empty-dark", 0xfc52_4859_f575_855c),

@@ -520,6 +520,8 @@ const SHARED_VALUE_KEYS: &[&str] = &[
     "Dock",
     "SurfaceDock",
     "DynamicIslandTitle",
+    "DynamicIslandDock",
+    "DynamicIslandEmpty",
     "OpenTaskbar",
     "Ok",
     "Cancel",
@@ -586,11 +588,38 @@ fn is_format_or_term(key: &str, value: &str) -> bool {
         || stripped.chars().all(|ch| !ch.is_alphabetic())
 }
 
-/// Set-based allowlist of reviewed en-US-identical `(locale, key)` entries.
+/// Set-based allowlist of reviewed en-US-identical `(locale, key)` entries,
+/// each pinned to its reviewed value by an FNV-1a fingerprint.
 /// Replaces the old global count baseline (`642`) so a new untranslated string
 /// can never hide behind fixing an older one (VAL-008).
 #[path = "i18n_debt_allowlist.rs"]
 mod debt_allowlist;
+
+/// Checks an allowlisted catalog value against the reviewed fingerprint.
+/// A changed translation, or a changed en-US source, fails instead of silently
+/// staying covered by an old approval.
+fn check_allowlisted_value(
+    allowlist: &HashMap<(&str, &str), u64>,
+    english: Option<&str>,
+    locale: &str,
+    key: &str,
+    value: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(&fingerprint) = allowlist.get(&(locale, key)) else {
+        return;
+    };
+    let identical = english.is_some_and(|english| english == value);
+    if !identical {
+        errors.push(format!(
+            "{locale}/{key}: stale allowlist entry; the value is no longer en-US-identical: {value}"
+        ));
+    } else if debt_allowlist::fnv1a(value) != fingerprint {
+        errors.push(format!(
+            "{locale}/{key}: allowlist entry was reviewed for a different value; re-review it: {value}"
+        ));
+    }
+}
 
 fn check_language_mix(
     catalogs: &[(String, Vec<(String, String)>)],
@@ -599,8 +628,10 @@ fn check_language_mix(
     errors: &mut Vec<String>,
 ) -> usize {
     let marker_index = index_markers(markers);
-    let allowlist: HashSet<(&str, &str)> =
-        debt_allowlist::ALLOWED_IDENTICAL.iter().copied().collect();
+    let allowlist: HashMap<(&str, &str), u64> = debt_allowlist::ALLOWED_IDENTICAL
+        .iter()
+        .map(|&(locale, key, fingerprint)| ((locale, key), fingerprint))
+        .collect();
     let english: HashMap<&str, &str> = english
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -611,6 +642,21 @@ fn check_language_mix(
             continue;
         }
         for (key, value) in entries {
+            check_allowlisted_value(
+                &allowlist,
+                english.get(key.as_str()).copied(),
+                locale,
+                key,
+                value,
+                errors,
+            );
+            // Deterministic script check: independent of the statistical length
+            // gates below, so even a short foreign-script value is reported.
+            if let Some(script) = foreign_script(locale, value) {
+                errors.push(format!(
+                    "{locale}/{key}: value contains {script} outside its locale: {value}"
+                ));
+            }
             if value.chars().count() < 4 {
                 continue;
             }
@@ -622,7 +668,7 @@ fn check_language_mix(
                     .iter()
                     .any(|(name, count)| name == locale && *count > 0)
             {
-                if allowlist.contains(&(locale.as_str(), key.as_str())) {
+                if allowlist.contains_key(&(locale.as_str(), key.as_str())) {
                     allowed_hits += 1;
                 } else {
                     errors.push(format!(
@@ -633,11 +679,6 @@ fn check_language_mix(
             }
             if value.chars().count() < 8 {
                 continue;
-            }
-            if let Some(script) = foreign_script(locale, value) {
-                errors.push(format!(
-                    "{locale}/{key}: value contains {script} outside its locale: {value}"
-                ));
             }
             // These reviewed translations contain shared Romance-language vocabulary.
             // Keep the exception tied to the exact text so edits are checked again.
@@ -755,32 +796,18 @@ pub(crate) fn run_with_policy_sources(
         let path = root
             .join("crates/opentaskbar-core/locales")
             .join(format!("{locale}.json"));
-        let Ok(raw) = fs::read_to_string(&path) else {
-            errors.push(format!("Missing locale catalog: {}", path.display()));
-            continue;
-        };
-        match serde_json::from_str::<serde_json::Value>(&raw) {
-            Ok(value) => {
-                let entries: Vec<(String, String)> = value
-                    .as_object()
-                    .map(|object| {
-                        object
-                            .iter()
-                            .flat_map(|(category, group)| {
-                                let mut out = Vec::new();
-                                if let Some(group) = group.as_object() {
-                                    for (key, entry) in group {
-                                        out.push((
-                                            format!("{category}.{key}"),
-                                            entry.as_str().unwrap_or_default().to_owned(),
-                                        ));
-                                    }
-                                }
-                                out
-                            })
-                            .collect()
+        // Reuse the strict catalog reader from `locale.rs`: duplicate categories or
+        // keys and non-string values are rejected here too instead of last-wins.
+        match crate::locale::read_catalog(&path) {
+            Ok(catalog) => {
+                let entries: Vec<(String, String)> = catalog
+                    .into_iter()
+                    .flat_map(|(category, group)| {
+                        group
+                            .into_iter()
+                            .map(move |(key, value)| (format!("{category}.{key}"), value))
                     })
-                    .unwrap_or_default();
+                    .collect();
                 catalogs.push((locale.clone(), entries));
             }
             Err(error) => errors.push(format!("Invalid locale catalog {locale}: {error}")),
@@ -1029,6 +1056,94 @@ mod tests {
         assert_eq!(check_language_mix(&catalogs, &english, &[], &mut errors), 0);
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("de-DE/settings.OpenPanel"), "{errors:?}");
+    }
+
+    #[test]
+    fn allowlist_only_accepts_the_reviewed_value() {
+        let allowlist =
+            HashMap::from([(("xx-XX", "common.Title"), debt_allowlist::fnv1a("Start"))]);
+        let mut errors = Vec::new();
+        check_allowlisted_value(
+            &allowlist,
+            Some("Start"),
+            "xx-XX",
+            "common.Title",
+            "Start",
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        // The en-US source changed: the approval no longer covers the value.
+        check_allowlisted_value(
+            &allowlist,
+            Some("Launch"),
+            "xx-XX",
+            "common.Title",
+            "Launch",
+            &mut errors,
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0].contains("reviewed for a different value"),
+            "{errors:?}"
+        );
+        // The translation changed: the entry is stale.
+        errors.clear();
+        check_allowlisted_value(
+            &allowlist,
+            Some("Start"),
+            "xx-XX",
+            "common.Title",
+            "Starte",
+            &mut errors,
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0].contains("no longer en-US-identical"),
+            "{errors:?}"
+        );
+        // Keys outside the allowlist are not judged here.
+        errors.clear();
+        check_allowlisted_value(
+            &allowlist,
+            Some("Start"),
+            "yy-YY",
+            "common.Title",
+            "Start",
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn allowlist_entries_are_unique() {
+        let mut seen = HashSet::new();
+        for &(locale, key, _) in debt_allowlist::ALLOWED_IDENTICAL {
+            assert!(
+                seen.insert((locale, key)),
+                "duplicate allowlist entry {locale}/{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn short_foreign_script_values_are_reported() {
+        let english = vec![("common.Title".to_owned(), "Settings".to_owned())];
+        let catalogs = vec![(
+            "de-DE".to_owned(),
+            vec![("common.Title".to_owned(), "設定".to_owned())],
+        )];
+        let mut errors = Vec::new();
+        check_language_mix(&catalogs, &english, &[], &mut errors);
+        assert!(
+            errors.iter().any(|error| error.contains("CJK ideograph")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn fnv1a_matches_known_answers() {
+        assert_eq!(debt_allowlist::fnv1a(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(debt_allowlist::fnv1a("a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]

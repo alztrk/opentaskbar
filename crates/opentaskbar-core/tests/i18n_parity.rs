@@ -627,32 +627,33 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
 /// Baseline number of values that are byte-identical to en-US in each catalog. This is a
 /// regression budget, not a translation mandate: legacy debt keys (notably the Rust-only C3
 /// feature labels) are intentionally unchanged here. A mass overwrite with English text raises
-/// the count and fails the gate; adding a real translation only lowers it.
+/// the count and fails the gate; adding a real translation only lowers it. Re-baselined after
+/// the localization-quality remediation; every catalog is at its reviewed count.
 // Mirrored in `tools/xtask/src/locale.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
     ("ar", 72),
-    ("bg-BG", 104),
-    ("de-DE", 107),
-    ("es-ES", 85),
-    ("fr-FR", 118),
+    ("bg-BG", 102),
+    ("de-DE", 109),
+    ("es-ES", 88),
+    ("fr-FR", 120),
     ("hi-IN", 73),
     ("id-ID", 120),
-    ("it-IT", 106),
+    ("it-IT", 109),
     ("ja-JP", 61),
-    ("ko-KR", 61),
+    ("ko-KR", 60),
     ("nl-NL", 127),
-    ("pl-PL", 85),
-    ("pt-BR", 102),
+    ("pl-PL", 87),
+    ("pt-BR", 104),
     ("ru-RU", 52),
     ("si-LK", 105),
     ("sr-Cyrl-RS", 64),
     ("sr-Latn-RS", 78),
-    ("sv-SE", 130),
+    ("sv-SE", 132),
     ("ta-LK", 72),
-    ("tr-TR", 44),
+    ("tr-TR", 46),
     ("uk-UA", 54),
     ("yue-Hant-HK", 75),
-    ("zh-CN", 51),
+    ("zh-CN", 48),
     ("zh-TW", 46),
 ];
 

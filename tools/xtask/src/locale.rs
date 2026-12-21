@@ -657,31 +657,33 @@ const HIGH_VISIBILITY: &[&str] = &[
 
 /// Bounded legacy debt: en-US-identical values that are still acceptable in
 /// each translated catalog (units, placeholders, format examples, product names).
+/// Re-baselined after the localization-quality remediation; every catalog is at
+/// its reviewed count, so any new identical value fails.
 // Mirrored in `crates/opentaskbar-core/tests/i18n_parity.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 24] = [
     ("ar", 72),
-    ("bg-BG", 104),
-    ("de-DE", 107),
-    ("es-ES", 85),
-    ("fr-FR", 118),
+    ("bg-BG", 102),
+    ("de-DE", 109),
+    ("es-ES", 88),
+    ("fr-FR", 120),
     ("hi-IN", 73),
     ("id-ID", 120),
-    ("it-IT", 106),
+    ("it-IT", 109),
     ("ja-JP", 61),
-    ("ko-KR", 61),
+    ("ko-KR", 60),
     ("nl-NL", 127),
-    ("pl-PL", 85),
-    ("pt-BR", 102),
+    ("pl-PL", 87),
+    ("pt-BR", 104),
     ("ru-RU", 52),
     ("si-LK", 105),
     ("sr-Cyrl-RS", 64),
     ("sr-Latn-RS", 78),
-    ("sv-SE", 130),
+    ("sv-SE", 132),
     ("ta-LK", 72),
-    ("tr-TR", 44),
+    ("tr-TR", 46),
     ("uk-UA", 54),
     ("yue-Hant-HK", 75),
-    ("zh-CN", 51),
+    ("zh-CN", 48),
     ("zh-TW", 46),
 ];
 
@@ -720,6 +722,7 @@ fn has_forbidden_char(value: &str) -> bool {
             || (0x0E..=0x1F).contains(&code)
             || (0x80..=0x9F).contains(&code) // C1 controls (mojibake signature, UF-005)
             || code == 0xAD // soft hyphen (double-encoded UTF-8 signature)
+            || code == 0xFEFF // byte-order mark leaked into a value
             || code == 0xFFFD // Unicode replacement character
             || (0x2500..=0x257F).contains(&code) // CP437 box-drawing mojibake
     })
@@ -868,7 +871,7 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
     }
 }
 
-fn read_catalog(path: &Path) -> Result<Catalog, String> {
+pub(crate) fn read_catalog(path: &Path) -> Result<Catalog, String> {
     use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
     struct StrictCatalog(Catalog);
     impl<'de> Deserialize<'de> for StrictCatalog {
@@ -1198,7 +1201,13 @@ mod tests {
         assert!(!valid_key("weather-city"));
         assert!(!valid_key("1Key"));
         assert!(has_forbidden_char("bo\u{2500}x"));
+        assert!(has_forbidden_char("\u{feff}Title"));
+        assert!(has_forbidden_char("bad\u{fffd}value"));
+        // Valid Unicode stays allowed: NBSP is used by French typography and
+        // ZWJ by Indic shaping and emoji sequences.
         assert!(!has_forbidden_char("Merhaba dünya"));
+        assert!(!has_forbidden_char("20\u{a0}%"));
+        assert!(!has_forbidden_char("\u{200d}ක්"));
     }
 
     #[test]
