@@ -968,12 +968,13 @@ impl DcompEngine {
         })
     }
 
-    /// Tooltip pill height in DIPs for `text`, from the same DirectWrite
-    /// metrics the in-window surface uses (no wrapping; explicit lines kept).
-    /// The dock tooltip popup shares it so both renderers agree exactly.
-    pub(crate) fn tooltip_height_dips(&self, text: &str) -> Option<f32> {
+    /// Shaped tooltip layout for `text`, reused by height measurement and drawing.
+    fn tooltip_layout(&self, text: &str) -> Result<IDWriteTextLayout> {
+        if let Some(layout) = self.tooltip_layouts.borrow_mut().get_mut(text) {
+            return Ok(layout.clone());
+        }
         let wide: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: COM calls on live factory/format; the layout is local.
+        // SAFETY: the factory and tooltip format are live COM objects owned by this engine.
         let layout = unsafe {
             self.dwrite_factory.CreateTextLayout(
                 &wide,
@@ -981,9 +982,26 @@ impl DcompEngine {
                 TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0,
                 TOOLTIP_PROBE_H_DIPS,
             )
+        }?;
+        self.tooltip_layouts
+            .borrow_mut()
+            .insert(text.to_owned(), layout.clone());
+        Ok(layout)
+    }
+
+    /// Tooltip pill height in DIPs for `text`, from the same DirectWrite
+    /// metrics the in-window surface uses (no wrapping; explicit lines kept).
+    /// The dock tooltip popup shares it so both renderers agree exactly.
+    pub(crate) fn tooltip_height_dips(&self, text: &str) -> Option<f32> {
+        let layout = self.tooltip_layout(text).ok()?;
+        // Re-apply the probe constraints: a cached layout may have been resized
+        // for drawing since it was shaped.
+        unsafe {
+            let _ = layout.SetMaxWidth(TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0);
+            let _ = layout.SetMaxHeight(TOOLTIP_PROBE_H_DIPS);
         }
-        .ok()?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: the layout is live and the metrics struct is local.
         unsafe {
             layout.GetMetrics(&mut metrics).ok()?;
         }
@@ -1003,15 +1021,12 @@ impl DcompEngine {
         border_rgb: Rgb,
         border_width_dips: f32,
     ) -> Result<(IDCompositionSurface, f32, f32)> {
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        let layout = unsafe {
-            self.dwrite_factory.CreateTextLayout(
-                &wide,
-                &self.tooltip_format,
-                TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0,
-                TOOLTIP_PROBE_H_DIPS,
-            )?
-        };
+        let layout = self.tooltip_layout(text)?;
+        // Measure at the probe constraints, whatever the cached layout was last used for.
+        unsafe {
+            let _ = layout.SetMaxWidth(TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0);
+            let _ = layout.SetMaxHeight(TOOLTIP_PROBE_H_DIPS);
+        }
         // Multi-line labels read as a list: keep every line on the same left
         // edge instead of centering each one. Single-line pills hug their text,
         // so their look is unchanged.

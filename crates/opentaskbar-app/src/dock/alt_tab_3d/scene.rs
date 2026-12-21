@@ -347,7 +347,7 @@ fn draw_text_surface(
     let height = height.max(12.0);
     let mut metrics = DWRITE_TEXT_METRICS::default();
     // SAFETY: text and font outlive the synchronous DirectWrite measurement.
-    unsafe {
+    let layout = unsafe {
         let layout = engine
             .dwrite_factory
             .CreateTextLayout(&text, &font, max_width, height)?;
@@ -357,7 +357,8 @@ fn draw_text_surface(
             DWRITE_TEXT_ALIGNMENT_LEADING
         });
         layout.GetMetrics(&raw mut metrics)?;
-    }
+        layout
+    };
     let width = if centered {
         max_width.ceil()
     } else {
@@ -370,12 +371,10 @@ fn draw_text_surface(
                 std::ptr::from_ref(&color_rgba(rgb.0, rgb.1, rgb.2, alpha)),
                 None,
             )?;
-            let layout = engine.dwrite_factory.CreateTextLayout(&text, &font, w, h)?;
-            let _ = layout.SetTextAlignment(if centered {
-                DWRITE_TEXT_ALIGNMENT_CENTER
-            } else {
-                DWRITE_TEXT_ALIGNMENT_LEADING
-            });
+            // Reuse the measured layout: constraints are re-applied to the
+            // actual surface size instead of shaping the same string twice.
+            let _ = layout.SetMaxWidth(w);
+            let _ = layout.SetMaxHeight(h);
             dc.DrawTextLayout(
                 Vector2 { X: 0.0, Y: 0.0 },
                 &layout,

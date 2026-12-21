@@ -988,3 +988,47 @@ fn chip_layout_cache_reuses_layouts_per_text_and_format() {
     let after_clear = engine.cached_chip_layout("100%", &fmt).expect("layout");
     assert_ne!(first.as_raw(), after_clear.as_raw());
 }
+
+#[test]
+fn measuring_and_drawing_share_one_shaped_chip_layout() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let fmt = engine.cached_text_format(11.0, true, 1).expect("format");
+    let measured = engine.measure_chip_text("12:34", &fmt, 38.0);
+    let layout = engine.cached_chip_layout("12:34", &fmt).expect("layout");
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    unsafe { layout.GetMetrics(&raw mut metrics) }.expect("metrics");
+    assert_eq!(measured, metrics.widthIncludingTrailingWhitespace.ceil());
+    // Measuring again reuses the same shaped layout.
+    let again = engine.cached_chip_layout("12:34", &fmt).expect("layout");
+    assert_eq!(layout.as_raw(), again.as_raw());
+    assert_eq!(measured, engine.measure_chip_text("12:34", &fmt, 38.0));
+}
+
+#[test]
+fn tooltip_height_and_surface_share_one_shaped_layout() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let text = "Tooltip layout reuse";
+    let height = engine.tooltip_height_dips(text).expect("height");
+    let measured = engine
+        .tooltip_layouts
+        .borrow_mut()
+        .get_mut(text)
+        .cloned()
+        .expect("cached layout");
+    let (_, width, surface_height) = engine
+        .create_tooltip_surface(text, 1.0, true, (0, 0, 0), 1.0)
+        .expect("tooltip surface");
+    assert!(width > 0.0);
+    assert_eq!(height, surface_height);
+    let drawn = engine
+        .tooltip_layouts
+        .borrow_mut()
+        .get_mut(text)
+        .cloned()
+        .expect("cached layout");
+    assert_eq!(
+        measured.as_raw(),
+        drawn.as_raw(),
+        "drawing must reuse the measured layout"
+    );
+}

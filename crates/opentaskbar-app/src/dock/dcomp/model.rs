@@ -557,6 +557,8 @@ pub struct DcompEngine {
     /// Cached DirectWrite layouts keyed by format identity then text. Cleared with the
     /// formats so a font/size/locale change can never reuse a stale layout.
     pub(crate) chip_text_layouts: RefCell<ChipTextLayoutCache>,
+    /// Shaped tooltip layouts shared by height measurement and surface drawing.
+    pub(crate) tooltip_layouts: RefCell<TextCache<String, IDWriteTextLayout, 8>>,
     /// Cached OpenType `tnum` (tabular lining figures) typography, immutable for factory lifetime.
     pub(crate) tnum_typo: windows::Win32::Graphics::DirectWrite::IDWriteTypography,
     /// Cached round-cap/round-join stroke style, immutable for D2D factory lifetime.

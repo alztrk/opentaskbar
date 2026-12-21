@@ -199,6 +199,7 @@ impl DcompEngine {
             text_formats: RefCell::default(),
             chip_text_widths: RefCell::default(),
             chip_text_layouts: RefCell::default(),
+            tooltip_layouts: RefCell::default(),
             tnum_typo,
             round_stroke,
             dcomp_device,
@@ -643,6 +644,7 @@ impl DcompEngine {
         self.chip_text_widths.borrow_mut().clear();
         self.text_formats.borrow_mut().clear();
         self.chip_text_layouts.borrow_mut().clear();
+        self.tooltip_layouts.borrow_mut().clear();
         // The tooltip and fallback formats are created once per engine, so a
         // runtime language switch must refresh their base direction here
         // instead of leaving them shaped for the previous language.

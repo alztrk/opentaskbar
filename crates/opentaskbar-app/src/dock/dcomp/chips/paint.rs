@@ -752,18 +752,18 @@ impl DcompEngine {
         if text.is_empty() {
             return 0.0;
         }
-        let wtxt: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: the factory and typography are live COM objects owned by this engine.
-        unsafe {
-            if let Ok(layout) =
-                self.dwrite_factory
-                    .CreateTextLayout(&wtxt, fmt, 400.0, height.max(16.0))
-            {
+        // Shares shaped layouts with the draw path: measuring then drawing the
+        // same label no longer shapes it twice.
+        if let Some(layout) = self.cached_chip_layout(text, fmt) {
+            // SAFETY: the layout is a live COM object owned by this engine.
+            unsafe {
+                let _ = layout.SetMaxWidth(400.0);
+                let _ = layout.SetMaxHeight(height.max(16.0));
                 let _ = layout.SetTypography(
                     &self.tnum_typo,
                     windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
                         startPosition: 0,
-                        length: wtxt.len() as u32,
+                        length: text.encode_utf16().count() as u32,
                     },
                 );
                 let mut metrics = DWRITE_TEXT_METRICS::default();
