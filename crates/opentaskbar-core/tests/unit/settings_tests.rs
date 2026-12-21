@@ -3171,3 +3171,64 @@ fn overflow_targets_respect_explicit_modes_and_legacy_settings() {
         .insert("secondary_light_strip".into(), serde_json::json!(false));
     assert!(settings.monitor_accepts_widget_overflow("screen"));
 }
+
+#[test]
+fn opencode_settings_roundtrip_defaults_aliases_and_validation() {
+    let defaults = DockSettings::default();
+    assert_eq!(defaults.opencode_appearance, OpenCodeAppearance::Bars);
+    assert_eq!(defaults.opencode_focus_period, OpenCodeFocusPeriod::Highest);
+    assert_eq!(defaults.opencode_warning_threshold, 75);
+    assert!(defaults.opencode_show_reset);
+    assert!(!defaults.opencode_compact);
+    assert!(defaults.validate().is_empty());
+
+    for appearance in OpenCodeAppearance::ALL {
+        assert_eq!(
+            OpenCodeAppearance::parse(appearance.as_str()),
+            Some(appearance)
+        );
+    }
+    for period in OpenCodeFocusPeriod::ALL {
+        assert_eq!(OpenCodeFocusPeriod::parse(period.as_str()), Some(period));
+    }
+
+    let raw = r#"{
+        "OpenCodeAppearance": "filled-capsule",
+        "OpenCodeFocusPeriod": "30d",
+        "OpenCodeWarningThreshold": 80,
+        "OpenCodeShowReset": false,
+        "OpenCodeCompact": true
+    }"#;
+    let parsed: DockSettings = serde_json::from_str(raw).expect("parse opencode settings");
+    assert_eq!(parsed.opencode_appearance, OpenCodeAppearance::Capsules);
+    assert_eq!(parsed.opencode_focus_period, OpenCodeFocusPeriod::Monthly);
+    assert_eq!(parsed.opencode_warning_threshold, 80);
+    assert!(!parsed.opencode_show_reset);
+    assert!(parsed.opencode_compact);
+    assert!(parsed.validate().is_empty());
+
+    let serialized = serde_json::to_string(&parsed).expect("serialize opencode settings");
+    let restored: DockSettings =
+        serde_json::from_str(&serialized).expect("re-parse opencode settings");
+    assert_eq!(restored, parsed);
+
+    let unknown_raw = r#"{
+        "OpenCodeAppearance": "future-style",
+        "OpenCodeFocusPeriod": "future-period",
+        "OpenCodeWarningThreshold": 55
+    }"#;
+    let unknown: DockSettings = serde_json::from_str(unknown_raw).expect("parse unknown");
+    assert_eq!(
+        unknown.opencode_appearance.resolved(),
+        OpenCodeAppearance::Bars
+    );
+    assert_eq!(
+        unknown.opencode_focus_period.resolved(),
+        OpenCodeFocusPeriod::Highest
+    );
+    assert!(
+        unknown
+            .validate()
+            .contains(&"OpenCodeWarningThresholdInvalid")
+    );
+}

@@ -443,6 +443,198 @@ pub enum AiUsageRing {
     Unknown,
 }
 
+/// Dock chip visual appearance for the OpenCode usage widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OpenCodeAppearance {
+    /// Three periods with percentages and hairline progress bars (existing default layout).
+    #[default]
+    #[serde(alias = "bars", alias = "classic", alias = "default")]
+    Bars,
+    /// Single highest/priority period with a prominent bar, reset time and overflow badge.
+    #[serde(
+        alias = "focus",
+        alias = "single-focus",
+        alias = "single_focus",
+        alias = "singlefocus"
+    )]
+    Focus,
+    /// Circular progress ring per period with inner percentage and reset readout.
+    #[serde(alias = "rings", alias = "ring")]
+    Rings,
+    /// Logo paired with vertical quota columns and primary percentage readout.
+    #[serde(
+        alias = "columns",
+        alias = "compact-columns",
+        alias = "compact_columns",
+        alias = "compactcolumns"
+    )]
+    Columns,
+    /// Period capsule chambers filled horizontally to each usage level.
+    #[serde(
+        alias = "capsules",
+        alias = "filled-capsule",
+        alias = "filled_capsule",
+        alias = "filledcapsule"
+    )]
+    Capsules,
+    /// Priority quota percentage paired with a reset-countdown pill and secondary dots.
+    #[serde(
+        alias = "reset",
+        alias = "reset-timer",
+        alias = "reset_timer",
+        alias = "resettimer"
+    )]
+    Reset,
+    /// Unrecognised value written by another build; behaves as [`Self::Bars`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl OpenCodeAppearance {
+    /// Ordered user-selectable appearances shown in the Settings drawer picker.
+    pub const ALL: [Self; 6] = [
+        Self::Bars,
+        Self::Focus,
+        Self::Rings,
+        Self::Columns,
+        Self::Capsules,
+        Self::Reset,
+    ];
+
+    /// Resolves `Unknown` to [`Self::Bars`].
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Bars,
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self.resolved() {
+            Self::Bars | Self::Unknown => "bars",
+            Self::Focus => "focus",
+            Self::Rings => "rings",
+            Self::Columns => "columns",
+            Self::Capsules => "capsules",
+            Self::Reset => "reset",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "bars" | "classic" | "default" => Some(Self::Bars),
+            "focus" | "single-focus" | "single_focus" | "singlefocus" => Some(Self::Focus),
+            "rings" | "ring" => Some(Self::Rings),
+            "columns" | "compact-columns" | "compact_columns" | "compactcolumns" => {
+                Some(Self::Columns)
+            }
+            "capsules" | "filled-capsule" | "filled_capsule" | "filledcapsule" => {
+                Some(Self::Capsules)
+            }
+            "reset" | "reset-timer" | "reset_timer" | "resettimer" => Some(Self::Reset),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Bars | Self::Unknown => "OpenCodeAppearanceBars",
+            Self::Focus => "OpenCodeAppearanceFocus",
+            Self::Rings => "OpenCodeAppearanceRings",
+            Self::Columns => "OpenCodeAppearanceColumns",
+            Self::Capsules => "OpenCodeAppearanceCapsules",
+            Self::Reset => "OpenCodeAppearanceReset",
+        }
+    }
+
+    #[must_use]
+    pub const fn desc_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Bars | Self::Unknown => "OpenCodeAppearanceBarsDesc",
+            Self::Focus => "OpenCodeAppearanceFocusDesc",
+            Self::Rings => "OpenCodeAppearanceRingsDesc",
+            Self::Columns => "OpenCodeAppearanceColumnsDesc",
+            Self::Capsules => "OpenCodeAppearanceCapsulesDesc",
+            Self::Reset => "OpenCodeAppearanceResetDesc",
+        }
+    }
+}
+
+/// Priority quota period highlighted by OpenCode focus views and compact mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OpenCodeFocusPeriod {
+    /// Highlight whichever period is closest to its limit.
+    #[default]
+    #[serde(alias = "highest", alias = "closest")]
+    Highest,
+    /// 5-hour session window.
+    #[serde(alias = "session", alias = "5h")]
+    Session,
+    /// 7-day weekly window.
+    #[serde(alias = "weekly", alias = "7d")]
+    Weekly,
+    /// 30-day monthly window.
+    #[serde(alias = "monthly", alias = "30d")]
+    Monthly,
+    /// Unrecognised value written by another build; behaves as [`Self::Highest`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl OpenCodeFocusPeriod {
+    pub const ALL: [Self; 4] = [Self::Highest, Self::Session, Self::Weekly, Self::Monthly];
+
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Highest,
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self.resolved() {
+            Self::Highest | Self::Unknown => "highest",
+            Self::Session => "session",
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "highest" | "closest" => Some(Self::Highest),
+            "session" | "5h" => Some(Self::Session),
+            "weekly" | "7d" => Some(Self::Weekly),
+            "monthly" | "30d" => Some(Self::Monthly),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Highest | Self::Unknown => "OpenCodeFocusHighest",
+            Self::Session => "OpenCodeFocusSession",
+            Self::Weekly => "OpenCodeFocusWeekly",
+            Self::Monthly => "OpenCodeFocusMonthly",
+        }
+    }
+}
+
+pub const DEFAULT_OPENCODE_WARNING_THRESHOLD: u8 = 75;
+pub const OPENCODE_WARNING_THRESHOLDS: [u8; 4] = [70, 75, 80, 90];
+
+fn default_opencode_warning_threshold() -> u8 {
+    DEFAULT_OPENCODE_WARNING_THRESHOLD
+}
+
 /// Visual layout and animation style of the opt-in Alt+Tab window switcher.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AltTabStyle {
@@ -1431,6 +1623,28 @@ pub struct DockSettings {
     #[serde(deserialize_with = "deserialize_null_default")]
     pub dock_item_order: Vec<String>,
     pub ai_usage_ring: AiUsageRing,
+    #[serde(rename = "OpenCodeAppearance", alias = "opencode_appearance", default)]
+    pub opencode_appearance: OpenCodeAppearance,
+    #[serde(
+        rename = "OpenCodeFocusPeriod",
+        alias = "opencode_focus_period",
+        default
+    )]
+    pub opencode_focus_period: OpenCodeFocusPeriod,
+    #[serde(
+        rename = "OpenCodeWarningThreshold",
+        alias = "opencode_warning_threshold",
+        default = "default_opencode_warning_threshold"
+    )]
+    pub opencode_warning_threshold: u8,
+    #[serde(
+        rename = "OpenCodeShowReset",
+        alias = "opencode_show_reset",
+        default = "default_true"
+    )]
+    pub opencode_show_reset: bool,
+    #[serde(rename = "OpenCodeCompact", alias = "opencode_compact", default)]
+    pub opencode_compact: bool,
     #[serde(default = "default_true")]
     pub show_start_button: bool,
     pub show_search_button: bool,
@@ -1680,6 +1894,11 @@ impl Default for DockSettings {
             widget_density_overrides: BTreeMap::new(),
             dock_item_order: Vec::new(),
             ai_usage_ring: AiUsageRing::Highest,
+            opencode_appearance: OpenCodeAppearance::Bars,
+            opencode_focus_period: OpenCodeFocusPeriod::Highest,
+            opencode_warning_threshold: DEFAULT_OPENCODE_WARNING_THRESHOLD,
+            opencode_show_reset: true,
+            opencode_compact: false,
             show_start_button: true,
             show_search_button: true,
             show_task_view_button: true,

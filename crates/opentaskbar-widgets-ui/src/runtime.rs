@@ -2071,6 +2071,11 @@ impl WidgetRuntime {
                 widget_descriptor(canonical).map_or(96.0, |d| d.width_dips)
                     + opentaskbar_ui::chip_spec::ai_dual_percent_dips()
             }
+            "aiusage_opencode" => crate::opencode::opencode_width_dips(
+                settings.opencode_appearance,
+                settings.opencode_compact,
+                settings.opencode_show_reset,
+            ),
             "social_youtube" | "social_twitch" | "social_kick" | "social_instagram"
             | "social_x" => self.social_widget_width_dips(canonical, settings),
             _ => widget_descriptor(canonical).map_or(96.0, |d| d.width_dips),

@@ -558,10 +558,14 @@ pub enum WidgetChipSpec {
         /// Percent column drawn beside each bar.
         percent: opentaskbar_widgets::telemetry::AiPercentMode,
     },
-    /// `AiUsageWidget.cs` triple-column OpenCode layout (`1h | 7d | 30d`)
+    /// `AiUsageWidget.cs` OpenCode layout with 6 configurable appearances.
     AiOpenCode {
         /// `(short_label, pct_text, used_01, bar_color, reset_text)`
         columns: Vec<(String, String, Option<f32>, Rgb, String)>,
+        appearance: opentaskbar_core::settings::OpenCodeAppearance,
+        warning_threshold: u8,
+        show_reset: bool,
+        compact: bool,
     },
     /// `AiUsageWidget.cs` Copilot inline layout (`Logo + Copilot | Value/Meta + 31x4 mini bar`)
     AiCopilot {
@@ -1262,7 +1266,7 @@ impl WidgetChipSpec {
                     line(name, format!("{pct} · {reset}"))
                 })
                 .collect(),
-            Self::AiOpenCode { columns } => columns
+            Self::AiOpenCode { columns, .. } => columns
                 .iter()
                 .map(|(name, pct, _, _, reset)| line(name, format!("{pct} · {reset}")))
                 .collect(),

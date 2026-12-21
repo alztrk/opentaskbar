@@ -84,6 +84,12 @@ fn preview_width_for_spec(
             resolve_widget_density(settings, "storage") == WidgetDensityMode::Compact,
         ),
         WidgetChipSpec::Bluetooth { devices } => widgets::bluetooth_width_dips(devices.len()),
+        WidgetChipSpec::AiOpenCode {
+            appearance,
+            show_reset,
+            compact,
+            ..
+        } => widgets::opencode::opencode_width_dips(*appearance, *compact, *show_reset),
         WidgetChipSpec::Brightness { show_percent, .. } => {
             let w = widgets::brightness_width_dips(*show_percent) * density;
             return if *show_percent { w } else { w.max(48.0) };
@@ -189,19 +195,36 @@ pub(crate) struct WidgetPreviews {
     original: DockSettings,
     expanded: DockSettings,
     dark: bool,
+    theme_generation: u64,
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
 }
 
+impl WidgetPreviews {
+    fn matches(
+        &self,
+        settings: &DockSettings,
+        dark: bool,
+        theme_generation: u64,
+        scale: f32,
+    ) -> bool {
+        self.dark == dark
+            && self.theme_generation == theme_generation
+            && self.scale == scale
+            && &self.original == settings
+    }
+}
+
 impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
+        let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
         if gallery
             && self
                 .widget_previews
                 .as_ref()
-                .is_some_and(|p| p.dark == dark && p.scale == scale && p.original == self.settings)
+                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
         {
             return;
         }
@@ -219,6 +242,7 @@ impl SettingsView {
                 original: self.settings.clone(),
                 expanded: expanded_settings(&self.settings),
                 dark,
+                theme_generation,
                 scale,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
@@ -229,17 +253,50 @@ impl SettingsView {
     }
 
     pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+        self.render_chip_preview_inner(id, id, None)
+    }
+
+    /// Renders a miniature D2D preview chip for an OpenCode appearance picker card.
+    pub(crate) fn render_opencode_appearance_preview(
+        &self,
+        key: &'static str,
+        appearance: opentaskbar_core::settings::OpenCodeAppearance,
+    ) -> AnyElement {
+        self.render_chip_preview_inner("aiusage_opencode", key, Some(appearance))
+    }
+
+    fn render_chip_preview_inner(
+        &self,
+        id: &'static str,
+        cache_key: &'static str,
+        opencode_override: Option<opentaskbar_core::settings::OpenCodeAppearance>,
+    ) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(id)
+            .entry(cache_key)
             .or_insert_with(|| {
                 let settings = &previews.expanded;
                 let profile = opentaskbar_ui::layout::size_profile(settings);
-                let (spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
+                let (mut spec, data) =
+                    preview_spec(&self.widget_runtime, id, settings, previews.dark);
+                if let (
+                    Some(choice),
+                    WidgetChipSpec::AiOpenCode {
+                        appearance,
+                        show_reset,
+                        compact,
+                        ..
+                    },
+                ) = (opencode_override, &mut spec)
+                {
+                    *appearance = choice;
+                    *show_reset = false;
+                    *compact = false;
+                }
                 let base = self
                     .widget_runtime
                     .widget_width_dips_for_density(id, settings, 1.0);
@@ -253,7 +310,11 @@ impl SettingsView {
                 })
             })
             .clone();
-        let fit = previews.fit;
+        let fit = if opencode_override.is_some() {
+            0.72
+        } else {
+            previews.fit
+        };
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -592,14 +653,15 @@ fn with_preview_fixtures(
                 }
             }
         }
-        WidgetChipSpec::AiOpenCode { columns } => {
-            for (_, value, used, color, reset) in columns {
-                if used.is_none() {
-                    *value = widgets::format_percent(58);
-                    *used = Some(0.42);
-                    *color = pal.accent;
-                    "2h".clone_into(reset);
-                }
+        WidgetChipSpec::AiOpenCode {
+            columns,
+            warning_threshold,
+            ..
+        } => {
+            if columns.iter().all(|(_, _, used, _, _)| used.is_none()) {
+                let focus = widgets::opencode::opencode_effective_focus_period(settings);
+                *columns =
+                    widgets::opencode::sample_opencode_columns(focus, *warning_threshold, &pal);
             }
         }
         WidgetChipSpec::AiCopilot {
@@ -1167,5 +1229,78 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn opencode_preview_cache_tracks_appearance_options_theme_and_scale() {
+        use opentaskbar_core::settings::{OpenCodeAppearance, OpenCodeFocusPeriod};
+        let mut settings = DockSettings::default();
+        let cache = WidgetPreviews {
+            original: settings.clone(),
+            expanded: expanded_settings(&settings),
+            dark: true,
+            theme_generation: 7,
+            scale: 1.0,
+            fit: 1.0,
+            chips: RefCell::new(HashMap::new()),
+        };
+        assert!(cache.matches(&settings, true, 7, 1.0));
+        assert!(!cache.matches(&settings, false, 7, 1.0));
+        assert!(!cache.matches(&settings, true, 8, 1.0));
+        assert!(!cache.matches(&settings, true, 7, 1.5));
+
+        let runtime = preview_runtime(&settings);
+        for choice in OpenCodeAppearance::ALL {
+            settings.opencode_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 7, 1.0),
+                choice == OpenCodeAppearance::Bars
+            );
+            for dark in [false, true] {
+                let (spec, _) = preview_spec(
+                    &runtime,
+                    "aiusage_opencode",
+                    &expanded_settings(&settings),
+                    dark,
+                );
+                assert!(matches!(
+                    spec,
+                    WidgetChipSpec::AiOpenCode {
+                        appearance,
+                        ref columns,
+                        warning_threshold: 75,
+                        show_reset: true,
+                        compact: false,
+                    } if appearance == choice && columns.len() == 3 && columns.iter().all(|c| c.2.is_some())
+                ));
+            }
+        }
+
+        settings.opencode_appearance = OpenCodeAppearance::Bars;
+        settings.opencode_focus_period = OpenCodeFocusPeriod::Monthly;
+        settings.opencode_warning_threshold = 90;
+        settings.opencode_show_reset = false;
+        settings.opencode_compact = true;
+        assert!(!cache.matches(&settings, true, 7, 1.0));
+        let (spec, _) = preview_spec(
+            &runtime,
+            "aiusage_opencode",
+            &expanded_settings(&settings),
+            true,
+        );
+        let WidgetChipSpec::AiOpenCode {
+            columns,
+            warning_threshold,
+            show_reset,
+            compact,
+            ..
+        } = spec
+        else {
+            panic!("expected AiOpenCode preview spec");
+        };
+        assert_eq!(columns[0].0, "30d");
+        assert_eq!(warning_threshold, 90);
+        assert!(!show_reset);
+        assert!(compact);
     }
 }

@@ -41,6 +41,7 @@ pub mod custom_widgets;
 pub mod focus_break;
 mod local_store;
 pub mod local_widgets;
+pub mod opencode;
 pub mod power_mode;
 pub mod registry;
 pub mod reminders;

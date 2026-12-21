@@ -1689,28 +1689,29 @@ impl DcompEngine {
                         }
                     }
                 }
-                WidgetChipSpec::AiOpenCode { columns } => {
-                    let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark);
-                    draw_brand("aiusage_opencode", rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_col)?;
-                    draw_vdiv(32.0, 18.0);
-                    let (start_x, col_gap) = (39.0, 7.0);
-                    let col_w = ai_opencode_column_width(width_dips);
-                    let top_y = cy - 28.0_f32.min(height_dips - 6.0) * 0.5;
-                    for (ci, (lbl, pct_txt, used, bar_col, reset_txt)) in columns.iter().take(3).enumerate() {
-                        let cx_l = start_x + ci as f32 * (col_w + col_gap);
-                        // Value first: the percentage keeps its measured width, the label
-                        // gets what is left instead of a fixed 45% split.
-                        let pct_w = measure_text_w(pct_txt, &fmt_11_b_r) + 2.0;
-                        let pct_l = (cx_l + col_w - pct_w).max(cx_l + 12.0).min(cx_l + col_w);
-                        let lbl_r = (pct_l - 1.0).max(cx_l);
-                        draw_text(lbl, &fmt_10_l, rect(cx_l, top_y, lbl_r, top_y + 12.0), &s_brush);
-                        draw_text(pct_txt, &fmt_11_b_r, rect(pct_l, top_y, cx_l + col_w, top_y + 12.0), &p_brush);
-                        let by = top_y + 13.5;
-                        if let Some(used) = used {
-                            draw_bar(dc, cx_l, by, col_w, 3.0, 1.5, design::remaining_quota_ratio(*used), 1.0, &tr_brush, *bar_col, 0.98)?;
-                        }
-                        draw_text(reset_txt, &fmt_9_l, rect(cx_l, by + 4.0, cx_l + col_w, (by + 15.0).min(height_dips - 2.0)), &s_brush);
-                    }
+                WidgetChipSpec::AiOpenCode {
+                    columns,
+                    appearance,
+                    warning_threshold,
+                    show_reset,
+                    compact,
+                } => {
+                    self.paint_opencode_chip(
+                        dc,
+                        columns,
+                        *appearance,
+                        *warning_threshold,
+                        *show_reset,
+                        *compact,
+                        width_dips,
+                        height_dips,
+                        is_dark,
+                        &p_brush,
+                        &s_brush,
+                        &tr_brush,
+                        &div_brush,
+                        &tnum_typo,
+                    )?;
                 }
                 WidgetChipSpec::AiCopilot {
                     value_text,

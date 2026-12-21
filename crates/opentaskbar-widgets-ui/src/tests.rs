@@ -1284,6 +1284,7 @@ fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
     settings.ai_usage_ring = AiUsageRing::Highest;
     let WidgetChipSpec::AiOpenCode {
         columns: highest_cols,
+        ..
     } = runtime.chip_spec("aiusage_opencode", &settings, true)
     else {
         panic!("expected AiOpenCode");
@@ -1356,7 +1357,7 @@ fn ai_quota_missing_window_is_distinct_from_zero_usage() {
         panic!("expected AiDual");
     };
     assert!(rows.iter().all(|row| row.1.is_none()));
-    let WidgetChipSpec::AiOpenCode { columns } =
+    let WidgetChipSpec::AiOpenCode { columns, .. } =
         runtime.chip_spec("aiusage_opencode", &settings, true)
     else {
         panic!("expected AiOpenCode");

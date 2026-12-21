@@ -232,6 +232,13 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             if id == "aiusage_claude" {
                 s.extra.remove(ai::AI_CLAUDE_OPEN_APP_SETTING);
             }
+            if id == "aiusage_opencode" {
+                s.opencode_appearance = defaults.opencode_appearance;
+                s.opencode_focus_period = defaults.opencode_focus_period;
+                s.opencode_warning_threshold = defaults.opencode_warning_threshold;
+                s.opencode_show_reset = defaults.opencode_show_reset;
+                s.opencode_compact = defaults.opencode_compact;
+            }
             &[]
         }
         _ => &[],
@@ -773,5 +780,33 @@ mod tests {
     fn backdrop_click_yields_to_open_dropdown_before_dismissing_editor() {
         assert!(!should_dismiss_widget_panel_on_backdrop_click(true));
         assert!(should_dismiss_widget_panel_on_backdrop_click(false));
+    }
+
+    #[test]
+    fn reset_opencode_restores_defaults_without_touching_other_ai_providers() {
+        use opentaskbar_core::settings::{OpenCodeAppearance, OpenCodeFocusPeriod};
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled("aiusage_opencode", true);
+        settings.extra.insert(
+            "AiUsageRingOverrides".into(),
+            serde_json::json!({
+                "aiusage_claude": "Weekly",
+                "aiusage_opencode": "Session"
+            }),
+        );
+        let mut expected = settings.clone();
+        expected.extra.insert(
+            "AiUsageRingOverrides".into(),
+            serde_json::json!({ "aiusage_claude": "Weekly" }),
+        );
+
+        settings.opencode_appearance = OpenCodeAppearance::Reset;
+        settings.opencode_focus_period = OpenCodeFocusPeriod::Monthly;
+        settings.opencode_warning_threshold = 90;
+        settings.opencode_show_reset = false;
+        settings.opencode_compact = true;
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("aiusage_opencode"));
+        assert_eq!(settings, expected);
     }
 }
