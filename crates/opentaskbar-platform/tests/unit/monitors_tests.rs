@@ -163,8 +163,10 @@ fn stable_monitor_ids_can_be_queried_across_apartment_lifetimes() {
     // Use a fresh thread so each call can initialize and uninitialize its own STA.
     // A headless session or unavailable display API may legitimately return no IDs.
     std::thread::spawn(|| {
-        let _ = super::stable_monitor_ids();
-        let _ = super::stable_monitor_ids();
+        // An empty request never short-circuits on the session cache, so each
+        // call still acquires a fresh factory in its own apartment lifetime.
+        let _ = super::stable_monitor_ids(&[]);
+        let _ = super::stable_monitor_ids(&[]);
     })
     .join()
     .unwrap();
@@ -585,4 +587,42 @@ fn click_through_transparent_overlays_do_not_trigger_capture_passthrough() {
         full,
         &mon
     ));
+}
+
+#[test]
+fn stable_id_cache_skips_the_winrt_query_when_every_path_is_known() {
+    use std::collections::HashMap;
+
+    let mut cache = HashMap::from([("path-a".to_owned(), "id-a".to_owned())]);
+    let resolved = cached_stable_ids(&mut cache, &["path-a".to_owned()], || {
+        panic!("a fully cached request must not query WinRT")
+    });
+    assert_eq!(resolved["path-a"], "id-a");
+
+    let resolved = cached_stable_ids(
+        &mut cache,
+        &["path-a".to_owned(), "path-b".to_owned()],
+        || HashMap::from([("path-b".to_owned(), "id-b".to_owned())]),
+    );
+    assert_eq!(resolved["path-b"], "id-b");
+    assert_eq!(
+        resolved["path-a"], "id-a",
+        "existing entries survive a merge"
+    );
+}
+
+#[test]
+fn stable_id_cache_retries_paths_a_failed_query_could_not_resolve() {
+    use std::collections::HashMap;
+
+    let mut cache = HashMap::new();
+    let first = cached_stable_ids(&mut cache, &["path-a".to_owned()], HashMap::new);
+    assert!(first.is_empty());
+    let mut queried = false;
+    let second = cached_stable_ids(&mut cache, &["path-a".to_owned()], || {
+        queried = true;
+        HashMap::from([("path-a".to_owned(), "id-a".to_owned())])
+    });
+    assert!(queried, "an unresolved path must be retried");
+    assert_eq!(second["path-a"], "id-a");
 }

@@ -18,6 +18,7 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use opentaskbar_core::dynamic_island::{
@@ -291,7 +292,12 @@ fn monitor_targets() -> std::collections::HashMap<String, Vec<MonitorTarget>> {
 pub fn enumerate_display_monitors() -> Vec<MonitorInfo> {
     let mut monitors = enumerate_monitors();
     let targets = monitor_targets();
-    let stable_ids = stable_monitor_ids();
+    let target_paths: Vec<String> = targets
+        .values()
+        .flatten()
+        .map(|target| target.device_path.to_ascii_lowercase())
+        .collect();
+    let stable_ids = stable_monitor_ids(&target_paths);
     for monitor in &mut monitors {
         if let Some(entries) = targets.get(&monitor.device_name.to_ascii_lowercase())
             && let [entry] = entries.as_slice()
@@ -321,7 +327,36 @@ pub fn enumerate_display_monitors() -> Vec<MonitorInfo> {
     monitors
 }
 
-fn stable_monitor_ids() -> std::collections::HashMap<String, String> {
+/// Device-interface path -> stable monitor ID, resolved through WinRT once per
+/// path and kept for the session. A stable ID belongs to the physical monitor's
+/// device path, so an entry stays valid across topology changes; a path whose
+/// query failed is absent and retried by the next enumeration.
+static STABLE_MONITOR_IDS: LazyLock<Mutex<std::collections::HashMap<String, String>>> =
+    LazyLock::new(Mutex::default);
+
+/// Returns cached stable IDs, resolving only when a requested path is unknown.
+fn stable_monitor_ids(device_paths: &[String]) -> std::collections::HashMap<String, String> {
+    let mut cache = STABLE_MONITOR_IDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    cached_stable_ids(&mut cache, device_paths, query_stable_monitor_ids)
+}
+
+/// Cache policy for [`stable_monitor_ids`]: a fully cached request runs no
+/// query; otherwise the resolver runs once and its results are merged.
+fn cached_stable_ids(
+    cache: &mut std::collections::HashMap<String, String>,
+    device_paths: &[String],
+    resolve: impl FnOnce() -> std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    if !device_paths.is_empty() && device_paths.iter().all(|path| cache.contains_key(path)) {
+        return cache.clone();
+    }
+    cache.extend(resolve());
+    cache.clone()
+}
+
+fn query_stable_monitor_ids() -> std::collections::HashMap<String, String> {
     use windows::Devices::Display::Core::{
         DisplayManager, DisplayManagerOptions, IDisplayManagerStatics,
     };

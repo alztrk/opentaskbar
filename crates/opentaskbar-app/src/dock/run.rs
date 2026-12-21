@@ -2358,15 +2358,20 @@ impl Drop for DockUiComGuard {
     }
 }
 
-/// Runs the dock on the startup snapshot.
-///
-/// `settings` is the running copy (possibly consent-updated); `startup` is the
-/// untouched snapshot loaded from disk, used as the merge baseline and for the
-/// unreadable flag, so the startup path never re-reads `settings.json` just to
-/// recover the same values.
 pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
+    // Display enumeration (GDI + CCD + WinRT) touches no UI-thread state, so it
+    // runs on a worker while the UI thread initializes OLE and registers its
+    // window class and messages; the result is joined before migrations need it.
+    let monitors_worker = std::thread::Builder::new()
+        .name("otb-monitors".to_owned())
+        .spawn(win32::enumerate_display_monitors)
+        .ok();
     let _com_guard = DockUiComGuard::init();
-    let mut all_monitors = win32::enumerate_display_monitors();
+    // Overlapped enumeration result; a failed worker falls back to enumerating
+    // here so startup still gets the same monitor snapshot.
+    let mut all_monitors = monitors_worker
+        .and_then(|worker| worker.join().ok())
+        .unwrap_or_else(win32::enumerate_display_monitors);
     // Migrate the in-memory snapshot first: only a snapshot that actually holds
     // legacy bindings takes the write lock and re-reads the file.
     monitors::migrate_reloaded_monitor_bindings(
