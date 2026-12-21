@@ -6,10 +6,8 @@
 #![allow(
     clippy::borrow_as_ptr,
     clippy::too_many_arguments,
-    clippy::undocumented_unsafe_blocks,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    unsafe_op_in_unsafe_fn
+    clippy::cast_sign_loss
 )]
 
 use crate::dock::dcomp::*;
@@ -35,34 +33,43 @@ unsafe fn draw_ring_gauge(
     } else {
         color_rgba(0x00, 0x00, 0x00, 0.12)
     };
-    let track_b = dc.CreateSolidColorBrush(&track_col, None)?;
-    dc.DrawEllipse(
-        &D2D1_ELLIPSE {
-            point: Vector2 { X: cx, Y: cy },
-            radiusX: radius,
-            radiusY: radius,
-        },
-        &track_b,
-        stroke_w,
-        None,
-    );
-
-    let clamped = ratio.clamp(0.0, 1.0);
-    if clamped <= 0.005 {
-        return Ok(());
-    }
-    let fill_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.98), None)?;
-    if clamped >= 0.995 {
+    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+    let track_b = unsafe { dc.CreateSolidColorBrush(&track_col, None)? };
+    // SAFETY: `dc` and `track_b` are live Direct2D COM objects on the active render target.
+    unsafe {
         dc.DrawEllipse(
             &D2D1_ELLIPSE {
                 point: Vector2 { X: cx, Y: cy },
                 radiusX: radius,
                 radiusY: radius,
             },
-            &fill_b,
+            &track_b,
             stroke_w,
             None,
         );
+    }
+
+    let clamped = ratio.clamp(0.0, 1.0);
+    if clamped <= 0.005 {
+        return Ok(());
+    }
+    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+    let fill_b =
+        unsafe { dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.98), None)? };
+    if clamped >= 0.995 {
+        // SAFETY: `dc` and `fill_b` are live Direct2D COM objects on the active render target.
+        unsafe {
+            dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &fill_b,
+                stroke_w,
+                None,
+            );
+        }
         return Ok(());
     }
 
@@ -77,26 +84,29 @@ unsafe fn draw_ring_gauge(
         X: cx + end_angle.cos() * radius,
         Y: cy + end_angle.sin() * radius,
     };
-    let path = factory.CreatePathGeometry()?;
-    let sink = path.Open()?;
-    sink.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-    sink.AddArc(&D2D1_ARC_SEGMENT {
-        point: p1,
-        size: D2D_SIZE_F {
-            width: radius,
-            height: radius,
-        },
-        rotationAngle: 0.0,
-        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-        arcSize: if sweep > std::f32::consts::PI {
-            D2D1_ARC_SIZE_LARGE
-        } else {
-            D2D1_ARC_SIZE_SMALL
-        },
-    });
-    sink.EndFigure(D2D1_FIGURE_END_OPEN);
-    sink.Close()?;
-    dc.DrawGeometry(&path, &fill_b, stroke_w, Some(round_stroke));
+    // SAFETY: `factory`, `dc`, `fill_b`, and `round_stroke` are valid Direct2D COM objects.
+    unsafe {
+        let path = factory.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        sink.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: p1,
+            size: D2D_SIZE_F {
+                width: radius,
+                height: radius,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: if sweep > std::f32::consts::PI {
+                D2D1_ARC_SIZE_LARGE
+            } else {
+                D2D1_ARC_SIZE_SMALL
+            },
+        });
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        dc.DrawGeometry(&path, &fill_b, stroke_w, Some(round_stroke));
+    }
     Ok(())
 }
 
@@ -135,40 +145,43 @@ unsafe fn draw_mini_sparkline(
         vec![Vector2 { X: x, Y: py }, Vector2 { X: x + w, Y: py }]
     };
 
-    let area_path = factory.CreatePathGeometry()?;
-    let area_sink = area_path.Open()?;
-    area_sink.BeginFigure(
-        pts[0],
-        windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED,
-    );
-    for &p in &pts[1..] {
-        area_sink.AddLine(p);
-    }
-    if let Some(&last) = pts.last() {
+    // SAFETY: `factory`, `dc`, and `round_stroke` are valid Direct2D COM objects inside an active draw session.
+    unsafe {
+        let area_path = factory.CreatePathGeometry()?;
+        let area_sink = area_path.Open()?;
+        area_sink.BeginFigure(
+            pts[0],
+            windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED,
+        );
+        for &p in &pts[1..] {
+            area_sink.AddLine(p);
+        }
+        if let Some(&last) = pts.last() {
+            area_sink.AddLine(Vector2 {
+                X: last.X,
+                Y: y + h,
+            });
+        }
         area_sink.AddLine(Vector2 {
-            X: last.X,
+            X: pts[0].X,
             Y: y + h,
         });
-    }
-    area_sink.AddLine(Vector2 {
-        X: pts[0].X,
-        Y: y + h,
-    });
-    area_sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
-    area_sink.Close()?;
-    let area_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.18), None)?;
-    dc.FillGeometry(&area_path, &area_b, None);
+        area_sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
+        area_sink.Close()?;
+        let area_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.18), None)?;
+        dc.FillGeometry(&area_path, &area_b, None);
 
-    let line_path = factory.CreatePathGeometry()?;
-    let line_sink = line_path.Open()?;
-    line_sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
-    for &p in &pts[1..] {
-        line_sink.AddLine(p);
+        let line_path = factory.CreatePathGeometry()?;
+        let line_sink = line_path.Open()?;
+        line_sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+        for &p in &pts[1..] {
+            line_sink.AddLine(p);
+        }
+        line_sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        line_sink.Close()?;
+        let line_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.96), None)?;
+        dc.DrawGeometry(&line_path, &line_b, 1.5, Some(round_stroke));
     }
-    line_sink.EndFigure(D2D1_FIGURE_END_OPEN);
-    line_sink.Close()?;
-    let line_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.96), None)?;
-    dc.DrawGeometry(&line_path, &line_b, 1.5, Some(round_stroke));
     Ok(())
 }
 
@@ -198,11 +211,14 @@ unsafe fn draw_temp_chip(
     } else {
         color_rgba(0x00, 0x00, 0x00, 0.10)
     };
-    let bg_b = dc.CreateSolidColorBrush(&bg_col, None)?;
-    let rim_b = dc.CreateSolidColorBrush(&border_col, None)?;
     let rr = rrect(x, top, x + w, top + chip_h, 4.5);
-    dc.FillRoundedRectangle(&rr, &bg_b);
-    dc.DrawRoundedRectangle(&rr, &rim_b, 0.8, None);
+    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+    unsafe {
+        let bg_b = dc.CreateSolidColorBrush(&bg_col, None)?;
+        let rim_b = dc.CreateSolidColorBrush(&border_col, None)?;
+        dc.FillRoundedRectangle(&rr, &bg_b);
+        dc.DrawRoundedRectangle(&rr, &rim_b, 0.8, None);
+    }
     let fg_rgb = if alert_colors {
         match temp_alert {
             2 => pal.danger,
@@ -212,7 +228,9 @@ unsafe fn draw_temp_chip(
     } else {
         pal.text_primary
     };
-    let fg_b = dc.CreateSolidColorBrush(&color_rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, 0.94), None)?;
+    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+    let fg_b =
+        unsafe { dc.CreateSolidColorBrush(&color_rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, 0.94), None)? };
     draw_text(
         text,
         fmt,
@@ -229,15 +247,18 @@ unsafe fn draw_inline_dot(dc: &ID2D1RenderTarget, cx: f32, cy: f32, is_dark: boo
     } else {
         color_rgba(0x00, 0x00, 0x00, 0.22)
     };
-    let dot_b = dc.CreateSolidColorBrush(&dot_col, None)?;
-    dc.FillEllipse(
-        &D2D1_ELLIPSE {
-            point: Vector2 { X: cx, Y: cy },
-            radiusX: 1.5,
-            radiusY: 1.5,
-        },
-        &dot_b,
-    );
+    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+    unsafe {
+        let dot_b = dc.CreateSolidColorBrush(&dot_col, None)?;
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            },
+            &dot_b,
+        );
+    }
     Ok(())
 }
 
@@ -256,14 +277,19 @@ unsafe fn draw_capsule_fill(
         return Ok(());
     }
     let clip_rc = rect(0.5, 0.5, fill_w.min(width_dips - 0.5), height_dips - 0.5);
-    dc.PushAxisAlignedClip(&clip_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     let alpha = if is_dark { 0.26 } else { 0.18 };
-    let fill_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, alpha), None)?;
-    dc.FillRoundedRectangle(
-        &rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, radius),
-        &fill_b,
-    );
-    dc.PopAxisAlignedClip();
+    // SAFETY: `dc` is a valid Direct2D render target; `PushAxisAlignedClip` is paired with `PopAxisAlignedClip`.
+    let fill_b =
+        unsafe { dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, alpha), None)? };
+    // SAFETY: `dc` and `fill_b` are live COM objects; clip push and pop are balanced.
+    unsafe {
+        dc.PushAxisAlignedClip(&clip_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc.FillRoundedRectangle(
+            &rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, radius),
+            &fill_b,
+        );
+        dc.PopAxisAlignedClip();
+    }
     Ok(())
 }
 
@@ -354,10 +380,13 @@ pub(super) unsafe fn paint_system_stats_style(
                     s_brush,
                 );
                 let val_b = if alert_colors && col.warm_text {
-                    Some(dc.CreateSolidColorBrush(
-                        &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
-                        None,
-                    )?)
+                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                    Some(unsafe {
+                        dc.CreateSolidColorBrush(
+                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            None,
+                        )?
+                    })
                 } else {
                     None
                 };
@@ -367,34 +396,40 @@ pub(super) unsafe fn paint_system_stats_style(
                     rect(x + col_w * 0.35, top_y - 1.0, x + col_w, top_y + 13.0),
                     val_b.as_ref().unwrap_or(p_brush),
                 );
-                draw_bar(
-                    dc,
-                    x,
-                    bar_y,
-                    col_w,
-                    2.5,
-                    1.25,
-                    col.ratio,
-                    1.5,
-                    tr_brush,
-                    col.bar_color,
-                    0.96,
-                )?;
+                // SAFETY: `dc` and `tr_brush` are live Direct2D COM objects on the active render target.
+                unsafe {
+                    draw_bar(
+                        dc,
+                        x,
+                        bar_y,
+                        col_w,
+                        2.5,
+                        1.25,
+                        col.ratio,
+                        1.5,
+                        tr_brush,
+                        col.bar_color,
+                        0.96,
+                    )?;
+                }
             }
             if let (Some(temp), Some(tw)) = (temp_text, temp_chip_w) {
-                draw_temp_chip(
-                    dc,
-                    temp,
-                    &temp_fmt,
-                    width_dips - pad_x - tw,
-                    tw,
-                    cy,
-                    temp_alert,
-                    alert_colors,
-                    pal,
-                    is_dark,
-                    draw_text,
-                )?;
+                // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                unsafe {
+                    draw_temp_chip(
+                        dc,
+                        temp,
+                        &temp_fmt,
+                        width_dips - pad_x - tw,
+                        tw,
+                        cy,
+                        temp_alert,
+                        alert_colors,
+                        pal,
+                        is_dark,
+                        draw_text,
+                    )?;
+                }
             }
         }
         SystemStatsAppearance::Sparklines => {
@@ -410,26 +445,32 @@ pub(super) unsafe fn paint_system_stats_style(
             for (i, col) in columns.iter().take(visible).enumerate() {
                 let x = pad_x + i as f32 * (slot_w + gap);
                 let hist = histories.get(i).map_or(&[][..], Vec::as_slice);
-                draw_mini_sparkline(
-                    &engine.d2d_factory,
-                    dc,
-                    &engine.round_stroke,
-                    x,
-                    spark_y,
-                    spark_w,
-                    spark_h,
-                    hist,
-                    col.ratio,
-                    col.bar_color,
-                )?;
+                // SAFETY: `engine` Direct2D factory/stroke and `dc` are valid COM objects in an active draw session.
+                unsafe {
+                    draw_mini_sparkline(
+                        &engine.d2d_factory,
+                        dc,
+                        &engine.round_stroke,
+                        x,
+                        spark_y,
+                        spark_w,
+                        spark_h,
+                        hist,
+                        col.ratio,
+                        col.bar_color,
+                    )?;
+                }
                 let tx = x + spark_w + 4.0;
                 let tr = (x + slot_w).max(tx + 18.0);
                 draw_text(&col.label, &tag_fmt, rect(tx, cy - 10.5, tr, cy), s_brush);
                 let val_b = if alert_colors && col.warm_text {
-                    Some(dc.CreateSolidColorBrush(
-                        &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
-                        None,
-                    )?)
+                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                    Some(unsafe {
+                        dc.CreateSolidColorBrush(
+                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            None,
+                        )?
+                    })
                 } else {
                     None
                 };
@@ -441,19 +482,22 @@ pub(super) unsafe fn paint_system_stats_style(
                 );
             }
             if let (Some(temp), Some(tw)) = (temp_text, temp_chip_w) {
-                draw_temp_chip(
-                    dc,
-                    temp,
-                    &temp_fmt,
-                    width_dips - pad_x - tw,
-                    tw,
-                    cy,
-                    temp_alert,
-                    alert_colors,
-                    pal,
-                    is_dark,
-                    draw_text,
-                )?;
+                // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                unsafe {
+                    draw_temp_chip(
+                        dc,
+                        temp,
+                        &temp_fmt,
+                        width_dips - pad_x - tw,
+                        tw,
+                        cy,
+                        temp_alert,
+                        alert_colors,
+                        pal,
+                        is_dark,
+                        draw_text,
+                    )?;
+                }
             }
         }
         SystemStatsAppearance::Rings => {
@@ -465,26 +509,32 @@ pub(super) unsafe fn paint_system_stats_style(
             for (i, col) in columns.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (slot_w + gap);
                 let rcx = x + ring_r + 1.0;
-                draw_ring_gauge(
-                    &engine.d2d_factory,
-                    dc,
-                    &engine.round_stroke,
-                    rcx,
-                    cy,
-                    ring_r,
-                    2.2,
-                    col.ratio,
-                    col.bar_color,
-                    is_dark,
-                )?;
+                // SAFETY: `engine` Direct2D factory/stroke and `dc` are valid COM objects in an active draw session.
+                unsafe {
+                    draw_ring_gauge(
+                        &engine.d2d_factory,
+                        dc,
+                        &engine.round_stroke,
+                        rcx,
+                        cy,
+                        ring_r,
+                        2.2,
+                        col.ratio,
+                        col.bar_color,
+                        is_dark,
+                    )?;
+                }
                 let tx = rcx + ring_r + 4.5;
                 let tr = (x + slot_w).max(tx + 16.0);
                 draw_text(&col.label, &tag_fmt, rect(tx, cy - 10.5, tr, cy), s_brush);
                 let val_b = if alert_colors && col.warm_text {
-                    Some(dc.CreateSolidColorBrush(
-                        &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
-                        None,
-                    )?)
+                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                    Some(unsafe {
+                        dc.CreateSolidColorBrush(
+                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            None,
+                        )?
+                    })
                 } else {
                     None
                 };
@@ -496,19 +546,22 @@ pub(super) unsafe fn paint_system_stats_style(
                 );
             }
             if let (Some(temp), Some(tw)) = (temp_text, temp_chip_w) {
-                draw_temp_chip(
-                    dc,
-                    temp,
-                    &temp_fmt,
-                    width_dips - pad_x - tw,
-                    tw,
-                    cy,
-                    temp_alert,
-                    alert_colors,
-                    pal,
-                    is_dark,
-                    draw_text,
-                )?;
+                // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                unsafe {
+                    draw_temp_chip(
+                        dc,
+                        temp,
+                        &temp_fmt,
+                        width_dips - pad_x - tw,
+                        tw,
+                        cy,
+                        temp_alert,
+                        alert_colors,
+                        pal,
+                        is_dark,
+                        draw_text,
+                    )?;
+                }
             }
         }
         SystemStatsAppearance::InlineCompact => {
@@ -527,7 +580,8 @@ pub(super) unsafe fn paint_system_stats_style(
                     break;
                 }
                 if i > 0 {
-                    draw_inline_dot(dc, x + 2.0, cy, is_dark)?;
+                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
                     x += 8.0;
                 }
                 let lbl_w = measure_text_w(&col.label, fmt_10_l) + 2.0;
@@ -540,10 +594,13 @@ pub(super) unsafe fn paint_system_stats_style(
                 x += lbl_w + 1.5;
                 let val_w = measure_text_w(&col.value_text, fmt_11_b_l) + 2.0;
                 let val_b = if alert_colors && col.warm_text {
-                    Some(dc.CreateSolidColorBrush(
-                        &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
-                        None,
-                    )?)
+                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                    Some(unsafe {
+                        dc.CreateSolidColorBrush(
+                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            None,
+                        )?
+                    })
                 } else {
                     None
                 };
@@ -558,7 +615,8 @@ pub(super) unsafe fn paint_system_stats_style(
             if let Some(temp) = temp_text
                 && x + 28.0 <= max_x
             {
-                draw_inline_dot(dc, x + 2.0, cy, is_dark)?;
+                // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
                 x += 8.0;
                 draw_text(temp, fmt_10_l, rect(x, 0.0, max_x, height_dips), s_brush);
             }
@@ -582,19 +640,22 @@ pub(super) unsafe fn paint_system_stats_style(
                     rect(pad_x, ry, pad_x + lbl_w, ry + row_h),
                     s_brush,
                 );
-                draw_bar(
-                    dc,
-                    bar_l,
-                    rcy - 1.75,
-                    bar_r - bar_l,
-                    3.5,
-                    1.75,
-                    col.ratio,
-                    1.5,
-                    tr_brush,
-                    col.bar_color,
-                    0.96,
-                )?;
+                // SAFETY: `dc` and `tr_brush` are live Direct2D COM objects on the active render target.
+                unsafe {
+                    draw_bar(
+                        dc,
+                        bar_l,
+                        rcy - 1.75,
+                        bar_r - bar_l,
+                        3.5,
+                        1.75,
+                        col.ratio,
+                        1.5,
+                        tr_brush,
+                        col.bar_color,
+                        0.96,
+                    )?;
+                }
                 draw_text(
                     &col.value_text,
                     &row_num_fmt,
@@ -609,15 +670,18 @@ pub(super) unsafe fn paint_system_stats_style(
                 .enumerate()
                 .max_by(|(_, a), (_, b)| a.ratio.total_cmp(&b.ratio))
                 .unwrap_or((0, &columns[0]));
-            draw_capsule_fill(
-                dc,
-                width_dips,
-                height_dips,
-                card_radius,
-                dom.ratio,
-                dom.bar_color,
-                is_dark,
-            )?;
+            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+            unsafe {
+                draw_capsule_fill(
+                    dc,
+                    width_dips,
+                    height_dips,
+                    card_radius,
+                    dom.ratio,
+                    dom.bar_color,
+                    is_dark,
+                )?;
+            }
             let dom_lbl_w = measure_text_w(&dom.label, &tag_fmt) + 3.0;
             draw_text(
                 &dom.label,
@@ -729,22 +793,28 @@ pub(super) unsafe fn paint_storage_style(
                 ((avail_w - gap * (shown.saturating_sub(1) as f32)) / shown as f32).max(46.0);
             let top_y = (cy - 9.5).max(3.0);
             let bar_y = (cy + 6.0).min(height_dips - 5.5);
-            let badge_bg = dc.CreateSolidColorBrush(
-                &if is_dark {
-                    color_rgba(0xff, 0xff, 0xff, 0.10)
-                } else {
-                    color_rgba(0x00, 0x00, 0x00, 0.08)
-                },
-                None,
-            )?;
+            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+            let badge_bg = unsafe {
+                dc.CreateSolidColorBrush(
+                    &if is_dark {
+                        color_rgba(0xff, 0xff, 0xff, 0.10)
+                    } else {
+                        color_rgba(0x00, 0x00, 0x00, 0.08)
+                    },
+                    None,
+                )?
+            };
             for (i, entry) in source.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (col_w + gap);
                 let badge_w = 18.0_f32;
                 let badge_h = 13.0_f32;
-                dc.FillRoundedRectangle(
-                    &rrect(x, top_y, x + badge_w, top_y + badge_h, 3.5),
-                    &badge_bg,
-                );
+                // SAFETY: `dc` and `badge_bg` are live Direct2D COM objects on the active render target.
+                unsafe {
+                    dc.FillRoundedRectangle(
+                        &rrect(x, top_y, x + badge_w, top_y + badge_h, 3.5),
+                        &badge_bg,
+                    );
+                }
                 draw_text(
                     &entry.letter,
                     &badge_fmt,
@@ -762,19 +832,22 @@ pub(super) unsafe fn paint_storage_style(
                     rect(x + badge_w + 3.0, top_y - 0.5, x + col_w, top_y + 13.5),
                     p_brush,
                 );
-                draw_bar(
-                    dc,
-                    x,
-                    bar_y,
-                    col_w,
-                    2.5,
-                    1.25,
-                    entry.used_ratio,
-                    1.5,
-                    tr_brush,
-                    tone_for(entry.used_ratio),
-                    0.96,
-                )?;
+                // SAFETY: `dc` and `tr_brush` are live Direct2D COM objects on the active render target.
+                unsafe {
+                    draw_bar(
+                        dc,
+                        x,
+                        bar_y,
+                        col_w,
+                        2.5,
+                        1.25,
+                        entry.used_ratio,
+                        1.5,
+                        tr_brush,
+                        tone_for(entry.used_ratio),
+                        0.96,
+                    )?;
+                }
             }
         }
         StorageAppearance::RingGauge => {
@@ -787,18 +860,21 @@ pub(super) unsafe fn paint_storage_style(
             for (i, entry) in source.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (slot_w + gap);
                 let rcx = x + ring_r + 1.0;
-                draw_ring_gauge(
-                    &engine.d2d_factory,
-                    dc,
-                    &engine.round_stroke,
-                    rcx,
-                    cy,
-                    ring_r,
-                    2.2,
-                    entry.used_ratio,
-                    tone_for(entry.used_ratio),
-                    is_dark,
-                )?;
+                // SAFETY: `engine` Direct2D factory/stroke and `dc` are valid COM objects in an active draw session.
+                unsafe {
+                    draw_ring_gauge(
+                        &engine.d2d_factory,
+                        dc,
+                        &engine.round_stroke,
+                        rcx,
+                        cy,
+                        ring_r,
+                        2.2,
+                        entry.used_ratio,
+                        tone_for(entry.used_ratio),
+                        is_dark,
+                    )?;
+                }
                 let tx = rcx + ring_r + 5.0;
                 let tr = (x + slot_w).max(tx + 20.0);
                 draw_text(
@@ -834,7 +910,8 @@ pub(super) unsafe fn paint_storage_style(
                     break;
                 }
                 if i > 0 {
-                    draw_inline_dot(dc, x + 2.0, cy, is_dark)?;
+                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
                     x += 8.0;
                 }
                 let lbl_w = measure_text_w(&entry.letter, fmt_10_l) + 2.0;
@@ -871,12 +948,17 @@ pub(super) unsafe fn paint_storage_style(
             for (i, entry) in source.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (slot_w + gap);
                 let tone = tone_for(entry.used_ratio);
-                let tone_b =
-                    dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, 0.98), None)?;
-                dc.FillRoundedRectangle(
-                    &rrect(x, cy - bar_h * 0.5, x + 3.0, cy + bar_h * 0.5, 1.5),
-                    &tone_b,
-                );
+                // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                let tone_b = unsafe {
+                    dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, 0.98), None)?
+                };
+                // SAFETY: `dc` and `tone_b` are live Direct2D COM objects on the active render target.
+                unsafe {
+                    dc.FillRoundedRectangle(
+                        &rrect(x, cy - bar_h * 0.5, x + 3.0, cy + bar_h * 0.5, 1.5),
+                        &tone_b,
+                    );
+                }
                 let tx = x + 7.5;
                 let tr = (x + slot_w).max(tx + 24.0);
                 let letter_w = measure_text_w(&entry.letter, &val_l_fmt) + 3.0;
@@ -918,25 +1000,31 @@ pub(super) unsafe fn paint_storage_style(
             let track_top = cy - track_h * 0.5;
             for (i, entry) in list.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (slot_w + gap);
-                dc.FillRoundedRectangle(
-                    &rrect(x, track_top, x + track_w, track_top + track_h, 2.2),
-                    tr_brush,
-                );
+                // SAFETY: `dc` and `tr_brush` are live Direct2D COM objects on the active render target.
+                unsafe {
+                    dc.FillRoundedRectangle(
+                        &rrect(x, track_top, x + track_w, track_top + track_h, 2.2),
+                        tr_brush,
+                    );
+                }
                 let fill_h = (track_h * entry.used_ratio.clamp(0.0, 1.0)).max(2.0);
                 let tone = tone_for(entry.used_ratio);
                 let alpha = if entry.focused { 0.98 } else { 0.55 };
-                let fill_b =
-                    dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, alpha), None)?;
-                dc.FillRoundedRectangle(
-                    &rrect(
-                        x,
-                        track_top + track_h - fill_h,
-                        x + track_w,
-                        track_top + track_h,
-                        2.2,
-                    ),
-                    &fill_b,
-                );
+                // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+                unsafe {
+                    let fill_b =
+                        dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, alpha), None)?;
+                    dc.FillRoundedRectangle(
+                        &rrect(
+                            x,
+                            track_top + track_h - fill_h,
+                            x + track_w,
+                            track_top + track_h,
+                            2.2,
+                        ),
+                        &fill_b,
+                    );
+                }
                 let tx = x + track_w + 4.5;
                 let tr = (x + slot_w).max(tx + 16.0);
                 draw_text(
@@ -961,15 +1049,18 @@ pub(super) unsafe fn paint_storage_style(
         StorageAppearance::FillCapsule => {
             let primary = &source[0];
             let tone = tone_for(primary.used_ratio);
-            draw_capsule_fill(
-                dc,
-                width_dips,
-                height_dips,
-                card_radius,
-                primary.used_ratio,
-                tone,
-                is_dark,
-            )?;
+            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+            unsafe {
+                draw_capsule_fill(
+                    dc,
+                    width_dips,
+                    height_dips,
+                    card_radius,
+                    primary.used_ratio,
+                    tone,
+                    is_dark,
+                )?;
+            }
             let mut x = pad_x;
             draw_glyph(
                 "\u{EDA2}",
@@ -1007,8 +1098,10 @@ pub(super) unsafe fn paint_storage_style(
                 rect(x, 0.0, right_l - 4.0, height_dips),
                 p_brush,
             );
-            let tone_b =
-                dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, 0.96), None)?;
+            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
+            let tone_b = unsafe {
+                dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, 0.96), None)?
+            };
             draw_text(
                 &right_note,
                 &right_fmt,
