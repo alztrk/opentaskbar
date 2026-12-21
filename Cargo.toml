@@ -39,6 +39,11 @@ raw-window-handle = "0.6"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
+# Preserve object key order: settings, theme packs, widget manifests and
+# backups round-trip through serde_json::Value and are written back to disk,
+# so reordering a user's file by key would be a visible change. The feature
+# cannot be scoped to one crate - Cargo unifies features across the workspace,
+# and serde_json::Map is either ordered everywhere or nowhere.
 serde_json = { version = "1", features = ["preserve_order"] }
 winreg = "0.56"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
