@@ -7445,8 +7445,6 @@ impl FlyoutState<'_> {
                             dpi,
                             is_dark,
                             &pal,
-                            hovered_id,
-                            focused_id,
                         );
                     }
                     other => {
