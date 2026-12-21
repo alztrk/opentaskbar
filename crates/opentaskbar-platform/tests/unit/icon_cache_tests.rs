@@ -756,6 +756,112 @@ fn concurrent_disk_cache_writes_publish_one_intact_entry() {
 }
 
 #[test]
+fn write_locks_are_per_cache_entry() {
+    let dir = std::env::temp_dir().join(format!("opentaskbar-icon-locks-{}", std::process::id()));
+    let first = dir.join("first_40.oticon");
+    let second = dir.join("second_40.oticon");
+    let first_lock = write_lock_for(&first);
+    let held = first_lock.lock().unwrap();
+
+    // The same destination shares one lock, so its writes stay serialized...
+    let same = write_lock_for(&first);
+    assert!(Arc::ptr_eq(&first_lock, &same));
+    assert!(
+        same.try_lock().is_err(),
+        "a second writer of the same icon must wait"
+    );
+    drop(same);
+
+    // ...while a different icon never waits for it.
+    let other = write_lock_for(&second);
+    assert!(!Arc::ptr_eq(&first_lock, &other));
+    assert!(
+        other.try_lock().is_ok(),
+        "a different icon must not share the write lock"
+    );
+
+    drop(held);
+}
+
+#[test]
+fn write_lock_registry_reclaims_finished_entries() {
+    let dir = std::env::temp_dir().join(format!(
+        "opentaskbar-icon-lock-registry-{}",
+        std::process::id()
+    ));
+    let finished = dir.join("finished_40.oticon");
+    drop(write_lock_for(&finished));
+
+    // Creating a lock for another key reaps slots whose writers are gone.
+    let live_path = dir.join("live_40.oticon");
+    let live = write_lock_for(&live_path);
+    let locks = WRITE_LOCKS
+        .get()
+        .expect("registry initialized")
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        !locks.contains_key(&finished),
+        "a finished writer's lock must not stay in the registry"
+    );
+    assert!(locks.contains_key(&live_path));
+    drop(locks);
+    drop(live);
+}
+
+#[test]
+fn disk_cache_write_of_one_icon_does_not_block_another() {
+    let dir = std::env::temp_dir().join(format!(
+        "opentaskbar-icon-write-parallel-{}-{:x}",
+        std::process::id(),
+        hash_key(&format!("{:?}", std::time::SystemTime::now()))
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let first_exe = dir.join("first.exe");
+    let second_exe = dir.join("second.exe");
+    fs::write(&first_exe, b"payload").unwrap();
+    fs::write(&second_exe, b"payload").unwrap();
+    let first_spec = first_exe.to_string_lossy().into_owned();
+    let second_spec = second_exe.to_string_lossy().into_owned();
+    let icon = RawIcon {
+        width: 16,
+        height: 16,
+        pixels: Arc::from(vec![255u8; 16 * 16 * 4]),
+    };
+
+    // Simulate a slow writer that is mid-write for the first icon.
+    let first_lock = write_lock_for(&cache_path_for_size(&first_spec, 16));
+    let held = first_lock.lock().unwrap();
+    let blocked_icon = icon.clone();
+    let blocked_spec = first_spec.clone();
+    let blocked = std::thread::spawn(move || write_cached_sized(&blocked_spec, 16, &blocked_icon));
+    let (done_tx, done_rx) = mpsc::channel();
+    let other_icon = icon;
+    let other_spec = second_spec.clone();
+    let other = std::thread::spawn(move || {
+        write_cached_sized(&other_spec, 16, &other_icon);
+        let _ = done_tx.send(());
+    });
+
+    let finished = done_rx.recv_timeout(Duration::from_secs(10)).is_ok();
+    drop(held);
+    blocked.join().unwrap();
+    other.join().unwrap();
+
+    assert!(
+        finished,
+        "writing one icon must not wait for another icon's writer"
+    );
+    assert!(read_cached_sized(&first_spec, 16).is_some());
+    assert!(read_cached_sized(&second_spec, 16).is_some());
+    for spec in [&first_spec, &second_spec] {
+        let _ = fs::remove_file(cache_path_for_size(spec, 16));
+        let _ = fs::remove_file(cache_path_for_size(spec, 16).with_extension("tmp"));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn normalize_square_removes_asymmetric_transparent_padding() {
     // Content fills its bounding box except one quadrant, so the cropped
     // coverage (0.75) stays below the opaque-square padding threshold and

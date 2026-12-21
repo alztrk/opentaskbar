@@ -33,7 +33,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock, Weak, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::com::ComApartment;
@@ -883,11 +883,32 @@ fn read_cached_sized(spec: &str, size: u32) -> Option<RawIcon> {
     decode_cache_bytes(bytes, expected_fp, Some(size))
 }
 
-/// Serializes the shared temp-file write/rename pair in [`write_cached_sized`]:
-/// concurrent resolvers (UI thread and background batches) writing the same
-/// entry share one `<hash>.tmp` path, and an interleaved truncate/write/rename
-/// would leave a torn or mixed OTICON07 payload in the persistent cache.
-static WRITE_TMP_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+/// Per-destination write locks for [`write_cached_sized`].
+///
+/// Concurrent resolvers (UI thread and background batches) can write the same
+/// entry: they share one `<hash>.tmp` path, and an interleaved
+/// truncate/write/rename would leave a torn or mixed OTICON07 payload in the
+/// persistent cache. Locks are keyed by destination path, so writers of
+/// different icons run in parallel while writers of one icon stay serialized
+/// and ordered. Weak values let the registry shrink back to empty once the
+/// last writer of a key finishes.
+static WRITE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+
+fn write_lock_for(dst: &Path) -> Arc<Mutex<()>> {
+    let locks = WRITE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut locks = locks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(lock) = locks.get(dst).and_then(Weak::upgrade) {
+        return lock;
+    }
+    // Reclaim slots whose writers are gone before adding a new key, keeping the
+    // registry bounded by the writers actually in flight.
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(dst.to_path_buf(), Arc::downgrade(&lock));
+    lock
+}
 
 fn write_cached_sized(spec: &str, size: u32, icon: &RawIcon) {
     if !has_visible_pixels(&icon.pixels, icon.width, icon.height) {
@@ -905,8 +926,8 @@ fn write_cached_sized(spec: &str, size: u32, icon: &RawIcon) {
     }
     let dst = cache_path_for_size(spec, size);
     let tmp = dst.with_extension("tmp");
-    let _guard = WRITE_TMP_LOCK
-        .get_or_init(|| Mutex::new(()))
+    let write_lock = write_lock_for(&dst);
+    let _guard = write_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if fs::write(&tmp, &out).is_ok() {
