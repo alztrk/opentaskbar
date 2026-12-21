@@ -5,7 +5,7 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
-use super::archive::file_hash;
+use super::artifact_cache::file_hash;
 use super::artifact_cache::{self, add_directory, add_field};
 
 // Exercise the same input selection used by the Cargo build script.

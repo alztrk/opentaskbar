@@ -2,36 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 
-fn hash(mut reader: impl Read) -> Result<String, String> {
-    let mut digest = Sha256::new();
-    let mut buffer = vec![0_u8; 64 * 1024];
-    loop {
-        let count = reader
-            .read(&mut buffer)
-            .map_err(|error| error.to_string())?;
-        if count == 0 {
-            break;
-        }
-        digest.update(&buffer[..count]);
-    }
-    use std::fmt::Write as _;
-    let mut hex = String::with_capacity(64);
-    for byte in digest.finalize() {
-        write!(&mut hex, "{byte:02x}").map_err(|error| error.to_string())?;
-    }
-    Ok(hex)
-}
-
-pub(super) fn file_hash(path: &Path) -> Result<String, String> {
-    hash(File::open(path).map_err(|error| format!("{}: {error}", path.display()))?)
-}
+use super::artifact_cache::{file_hash, hash};
 
 fn archive(path: &Path, entries: &[(&str, &Path)]) -> Result<(), String> {
     let mut writer = zip::ZipWriter::new(File::create(path).map_err(|e| e.to_string())?);

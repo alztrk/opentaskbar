@@ -35,6 +35,9 @@ const MSIX: &[&str] = &[
     "src/release/msix_cache.rs",
 ];
 
+const ARCHIVE_SOURCE: &str = "src/release/archive.rs";
+const ARTIFACT_CACHE_SOURCE: &str = "src/release/artifact_cache.rs";
+
 fn add_field(hash: &mut Sha256, value: &[u8]) {
     hash.update((value.len() as u64).to_le_bytes());
     hash.update(value);
@@ -81,6 +84,7 @@ fn fingerprint(
         if contains_path(SOURCE_GATES, source)
             || contains_path(MSI, source)
             || contains_path(MSIX, source)
+            || Path::new(ARCHIVE_SOURCE) == source
         {
             continue;
         }
@@ -92,6 +96,16 @@ fn fingerprint(
         write!(&mut digest, "{byte:02x}")?;
     }
     Ok(digest)
+}
+
+fn archive_fingerprint(directory: &Path, context: &Sha256) -> Result<String, Box<dyn Error>> {
+    // Include any new local helpers used to create or verify ZIP entries.
+    fingerprint(
+        directory,
+        context,
+        &[],
+        &[ARCHIVE_SOURCE, ARTIFACT_CACHE_SOURCE],
+    )
 }
 
 #[cfg(not(test))]
@@ -138,11 +152,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         add_field(&mut context, value.as_encoded_bytes());
     }
 
-    // Keep the two generators independent. Their input lists must include every
+    // Keep the generators independent. Their input lists must include every
     // source module that can change package generation or validation.
     let msi = fingerprint(&directory, &context, &sources, MSI)?;
     let msix = fingerprint(&directory, &context, &sources, MSIX)?;
-    let archive = fingerprint(&directory, &context, &[], &["src/release/archive.rs"])?;
+    let archive = archive_fingerprint(&directory, &context)?;
     println!("cargo:rustc-env=OPENTASKBAR_MSI_GENERATOR_HASH={msi}");
     println!("cargo:rustc-env=OPENTASKBAR_MSIX_GENERATOR_HASH={msix}");
     println!("cargo:rustc-env=OPENTASKBAR_ARCHIVE_GENERATOR_HASH={archive}");
@@ -154,14 +168,14 @@ mod tests {
     use super::*;
     use crate::release::workspace::Stage;
 
-    fn fingerprints(directory: &Path) -> [String; 2] {
+    fn fingerprints(directory: &Path, context: &Sha256) -> [String; 3] {
         let mut sources = Vec::new();
         source_files(directory, &directory.join("src"), &mut sources).expect("sources");
         sources.sort();
-        let context = Sha256::new();
         [
-            fingerprint(directory, &context, &sources, MSI).expect("MSI fingerprint"),
-            fingerprint(directory, &context, &sources, MSIX).expect("MSIX fingerprint"),
+            fingerprint(directory, context, &sources, MSI).expect("MSI fingerprint"),
+            fingerprint(directory, context, &sources, MSIX).expect("MSIX fingerprint"),
+            archive_fingerprint(directory, context).expect("archive fingerprint"),
         ]
     }
 
@@ -171,25 +185,54 @@ mod tests {
             Stage::new(&std::env::temp_dir(), "package-fingerprint-test").expect("test directory");
         let directory = stage.path().join("tools/xtask");
         std::fs::create_dir_all(&directory).expect("manifest directory");
-        for name in COMMON.iter().chain(SOURCE_GATES).chain(MSI).chain(MSIX) {
+        for name in COMMON
+            .iter()
+            .chain(SOURCE_GATES)
+            .chain(MSI)
+            .chain(MSIX)
+            .chain([&ARCHIVE_SOURCE, &ARTIFACT_CACHE_SOURCE])
+        {
             let path = directory.join(name);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("input directory");
             std::fs::write(path, name).expect("input");
         }
-        let initial = fingerprints(&directory);
+        let context = Sha256::new();
+        let initial = fingerprints(&directory, &context);
         std::fs::write(directory.join("src/gate_batch.rs"), "changed gate").expect("gate");
-        assert_eq!(initial, fingerprints(&directory));
+        assert_eq!(initial, fingerprints(&directory, &context));
         std::fs::write(directory.join("src/release/installer.rs"), "changed MSI").expect("MSI");
-        let msi = fingerprints(&directory);
+        let msi = fingerprints(&directory, &context);
         assert_ne!(initial[0], msi[0]);
         assert_eq!(initial[1], msi[1]);
+        assert_eq!(initial[2], msi[2]);
         std::fs::write(directory.join("src/release/store.rs"), "changed MSIX").expect("MSIX");
-        let msix = fingerprints(&directory);
+        let msix = fingerprints(&directory, &context);
         assert_eq!(msi[0], msix[0]);
         assert_ne!(msi[1], msix[1]);
+        assert_eq!(msi[2], msix[2]);
+        std::fs::write(directory.join(ARCHIVE_SOURCE), "changed ZIP").expect("ZIP");
+        let archive = fingerprints(&directory, &context);
+        assert_eq!(msix[0], archive[0]);
+        assert_eq!(msix[1], archive[1]);
+        assert_ne!(msix[2], archive[2]);
         std::fs::write(directory.join("src/new_module.rs"), "new shared input").expect("module");
-        let shared = fingerprints(&directory);
-        assert_ne!(msix[0], shared[0]);
-        assert_ne!(msix[1], shared[1]);
+        let shared = fingerprints(&directory, &context);
+        assert_ne!(archive[0], shared[0]);
+        assert_ne!(archive[1], shared[1]);
+        assert_eq!(archive[2], shared[2]);
+        std::fs::write(directory.join(ARTIFACT_CACHE_SOURCE), "changed hashing").expect("hashing");
+        let hashing = fingerprints(&directory, &context);
+        for index in 0..3 {
+            assert_ne!(shared[index], hashing[index]);
+        }
+        std::fs::write(directory.join("../../Cargo.lock"), "changed lock").expect("lock");
+        let lock = fingerprints(&directory, &context);
+        let mut changed_context = context.clone();
+        add_field(&mut changed_context, b"changed compiler or flags");
+        let compiler = fingerprints(&directory, &changed_context);
+        for index in 0..3 {
+            assert_ne!(hashing[index], lock[index]);
+            assert_ne!(lock[index], compiler[index]);
+        }
     }
 }

@@ -6,7 +6,24 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::archive::file_hash;
+pub(super) fn hash(mut reader: impl Read) -> Result<String, String> {
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let count = reader
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    key(digest)
+}
+
+pub(super) fn file_hash(path: &Path) -> Result<String, String> {
+    hash(fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?)
+}
 
 pub(super) fn add_field(hash: &mut Sha256, value: &[u8]) {
     hash.update((value.len() as u64).to_le_bytes());
