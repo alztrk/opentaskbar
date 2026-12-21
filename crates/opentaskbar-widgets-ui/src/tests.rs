@@ -1615,7 +1615,7 @@ fn semantic_compact_widgets_do_not_double_compact_under_compact_density() {
     for (id, expected) in [
         ("weather", 120.0_f32),
         ("prayer", 90.0_f32),
-        ("netspeed", 106.0_f32),
+        ("netspeed", 88.0_f32),
     ] {
         let density = opentaskbar_core::settings::widget_density_for(&settings, id);
         let width = runtime.widget_width_dips_for_density(id, &settings, density);
@@ -1624,15 +1624,30 @@ fn semantic_compact_widgets_do_not_double_compact_under_compact_density() {
             "{id} should keep semantic compact width {expected}, got {width}"
         );
     }
-    let no_icon_net = DockSettings {
-        net_speed_show_icon: false,
+    // Opt-in NetSpeed appearances still honor the leading icon toggle without double-compacting.
+    let stacked_with_icon = DockSettings {
+        net_speed_appearance: opentaskbar_core::settings::NetSpeedAppearance::Stacked,
+        net_speed_show_icon: true,
         ..settings.clone()
     };
     assert!(
         (runtime.widget_width_dips_for_density(
             "netspeed",
-            &no_icon_net,
-            opentaskbar_core::settings::widget_density_for(&no_icon_net, "netspeed"),
+            &stacked_with_icon,
+            opentaskbar_core::settings::widget_density_for(&stacked_with_icon, "netspeed"),
+        ) - 106.0)
+            .abs()
+            < 0.001
+    );
+    let stacked_no_icon = DockSettings {
+        net_speed_show_icon: false,
+        ..stacked_with_icon
+    };
+    assert!(
+        (runtime.widget_width_dips_for_density(
+            "netspeed",
+            &stacked_no_icon,
+            opentaskbar_core::settings::widget_density_for(&stacked_no_icon, "netspeed"),
         ) - 88.0)
             .abs()
             < 0.001
@@ -5330,4 +5345,125 @@ fn only_the_exempt_flyouts_keep_a_surface_atmosphere() {
         true,
     );
     assert!(calendar.atmosphere.is_some());
+}
+
+#[test]
+fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
+    use opentaskbar_core::settings::{
+        ClockAppearance, MediaChipStyle, NetSpeedAppearance, OpenCodeAppearance,
+        PowerModeAppearance, ScreenTimeChipStyle, StorageAppearance, SystemStatsAppearance,
+    };
+
+    let settings: DockSettings = serde_json::from_str(
+        r#"{
+            "Clock24Hour": true,
+            "ClockShowSeconds": false,
+            "ClockDateLayout": "Beside",
+            "DateStyle": "ShortDate",
+            "WeatherUnit": "Celsius",
+            "SystemMeters": 3
+        }"#,
+    )
+    .expect("legacy JSON should deserialize");
+    let runtime = WidgetRuntime::default();
+
+    // 1. NetSpeed: 156 DIPs normal, 88 DIPs compact, Original appearance.
+    assert!((runtime.widget_width_dips_with_settings("netspeed", &settings) - 156.0).abs() < 0.001);
+    let compact_net = DockSettings {
+        global_widget_density: WidgetDensityMode::Compact,
+        ..settings.clone()
+    };
+    assert!(
+        (runtime.widget_width_dips_for_density(
+            "netspeed",
+            &compact_net,
+            opentaskbar_core::settings::widget_density_for(&compact_net, "netspeed"),
+        ) - 88.0)
+            .abs()
+            < 0.001
+    );
+    assert!(matches!(
+        runtime.chip_spec("netspeed", &settings, true),
+        WidgetChipSpec::NetSpeed {
+            appearance: NetSpeedAppearance::Original,
+            compact: false,
+            ..
+        }
+    ));
+
+    // 2. Weather: 120 DIPs normal, style == None (uses original paint.rs path).
+    assert!((runtime.widget_width_dips_with_settings("weather", &settings) - 120.0).abs() < 0.001);
+    assert!(matches!(
+        runtime.chip_spec("weather", &settings, true),
+        WidgetChipSpec::Weather { style: None, .. }
+    ));
+
+    // 3. Clock: Original appearance and exact baseline width.
+    assert!(matches!(
+        runtime.chip_spec("clock", &settings, true),
+        WidgetChipSpec::Clock {
+            appearance: ClockAppearance::Original,
+            ..
+        }
+    ));
+
+    // 4. Power Mode: GaugeLabel appearance and color_emphasis == false.
+    assert!(matches!(
+        runtime.chip_spec("powermode", &settings, true),
+        WidgetChipSpec::PowerMode {
+            appearance: PowerModeAppearance::GaugeLabel,
+            color_emphasis: false,
+            ..
+        }
+    ));
+
+    // 5. Media: 244 DIPs and Original style.
+    assert!((runtime.widget_width_dips_with_settings("media", &settings) - 244.0).abs() < 0.001);
+    assert_eq!(settings.media_chip_style(), MediaChipStyle::Original);
+    assert!(matches!(
+        runtime.chip_spec("media", &settings, true),
+        WidgetChipSpec::Media { .. }
+    ));
+
+    // 6. System Stats: Original appearance.
+    assert!(matches!(
+        runtime.chip_spec("stats", &settings, true),
+        WidgetChipSpec::SystemStats {
+            appearance: SystemStatsAppearance::Original,
+            ..
+        }
+    ));
+
+    // 7. Storage: Original appearance.
+    assert!(matches!(
+        runtime.chip_spec("storage", &settings, true),
+        WidgetChipSpec::Storage {
+            appearance: StorageAppearance::Original,
+            ..
+        }
+    ));
+
+    // 8. Screen Time: AppStack style.
+    assert!(matches!(
+        runtime.chip_spec("screentime", &settings, true),
+        WidgetChipSpec::ScreenTime {
+            style: ScreenTimeChipStyle::AppStack,
+            ..
+        }
+    ));
+
+    // 9. OpenCode: 216 DIPs, Bars appearance, non-compact, show_reset == false.
+    assert!(
+        (runtime.widget_width_dips_with_settings("aiusage_opencode", &settings) - 216.0).abs()
+            < 0.001
+    );
+    assert!(matches!(
+        runtime.chip_spec("aiusage_opencode", &settings, true),
+        WidgetChipSpec::AiOpenCode {
+            appearance: OpenCodeAppearance::Bars,
+            compact: false,
+            show_reset: false,
+            ..
+        }
+    ));
 }

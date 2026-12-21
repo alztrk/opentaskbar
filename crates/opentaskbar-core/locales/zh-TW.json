@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "緊湊天氣小工具",
     "StorageCompactMode": "緊湊儲存小工具",
     "NetSpeedAppearance": "外觀",
+    "NetSpeedAppearanceOriginal": "原始樣式",
+    "NetSpeedAppearanceOriginalDesc": "經典折線圖與下載及上傳速度",
     "NetSpeedAppearanceStacked": "雙行堆疊",
     "NetSpeedAppearanceStackedDesc": "上下兩行顯示下載與上傳",
     "NetSpeedAppearanceHorizontal": "橫向排列",

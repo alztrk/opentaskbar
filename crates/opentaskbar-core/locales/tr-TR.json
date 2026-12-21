@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Kompakt hava durumu çipi",
     "StorageCompactMode": "Kompakt depolama çipi",
     "NetSpeedAppearance": "Görünüm",
+    "NetSpeedAppearanceOriginal": "Orijinal",
+    "NetSpeedAppearanceOriginalDesc": "İndirme ve yükleme hızlarıyla klasik grafik görünümü",
     "NetSpeedAppearanceStacked": "Çift Satır",
     "NetSpeedAppearanceStackedDesc": "Alt alta indirme ve yükleme",
     "NetSpeedAppearanceHorizontal": "Yatay Akış",

@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Компактний віджет погоди",
     "StorageCompactMode": "Компактний віджет сховища",
     "NetSpeedAppearance": "Вигляд",
+    "NetSpeedAppearanceOriginal": "Оригінальний",
+    "NetSpeedAppearanceOriginalDesc": "Класичні графіки зі швидкістю завантаження й віддачі",
     "NetSpeedAppearanceStacked": "Два рядки",
     "NetSpeedAppearanceStackedDesc": "Завантаження й віддача одне під одним",
     "NetSpeedAppearanceHorizontal": "Горизонтально",

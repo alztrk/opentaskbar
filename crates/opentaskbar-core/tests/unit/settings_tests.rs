@@ -3175,7 +3175,8 @@ fn overflow_targets_respect_explicit_modes_and_legacy_settings() {
 #[test]
 fn net_speed_settings_default_round_trip_and_fallback() {
     let defaults = DockSettings::default();
-    assert_eq!(defaults.net_speed_appearance, NetSpeedAppearance::Stacked);
+    assert_eq!(defaults.net_speed_appearance, NetSpeedAppearance::Original);
+    assert!(defaults.net_speed_appearance.is_original());
     assert_eq!(defaults.net_speed_unit, NetSpeedUnit::Bytes);
     assert_eq!(defaults.net_speed_poll_seconds, 1);
     assert_eq!(defaults.net_speed_poll_interval_seconds(), 1);
@@ -3193,7 +3194,7 @@ fn net_speed_settings_default_round_trip_and_fallback() {
     }
     assert_eq!(
         NetSpeedAppearance::Unknown.resolved(),
-        NetSpeedAppearance::Stacked
+        NetSpeedAppearance::Original
     );
     assert_eq!(NetSpeedUnit::Unknown.resolved(), NetSpeedUnit::Bytes);
 
@@ -3235,7 +3236,7 @@ fn net_speed_settings_default_round_trip_and_fallback() {
     .unwrap();
     assert_eq!(
         from_unknown.net_speed_appearance.resolved(),
-        NetSpeedAppearance::Stacked
+        NetSpeedAppearance::Original
     );
     assert_eq!(from_unknown.net_speed_unit.resolved(), NetSpeedUnit::Bytes);
     assert_eq!(from_unknown.net_speed_poll_interval_seconds(), 1);
@@ -3660,4 +3661,59 @@ fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
             serde_json::from_str(&json).expect("deserialize power mode label mode");
         assert_eq!(parsed, mode);
     }
+}
+
+#[test]
+fn legacy_pre_redesign_json_preserves_original_defaults_for_all_nine_widgets() {
+    // Representative pre-redesign (9603262c) settings.json containing none of the new
+    // per-widget appearance/style keys. Every one of the 9 widgets must preserve its exact
+    // original appearance, measurements, and saved toggles.
+    let legacy_json = r#"{
+        "Clock24Hour": true,
+        "ClockShowSeconds": false,
+        "ClockDateLayout": "Beside",
+        "DateStyle": "ShortDate",
+        "WeatherUnit": "Celsius",
+        "WeatherCompactMode": false,
+        "SystemMeters": 3,
+        "NetSpeedCompactMode": false,
+        "StorageCompactMode": false,
+        "EnabledWidgets": [
+            "clock", "powermode", "weather", "media", "stats",
+            "storage", "screentime", "aiusage_opencode", "netspeed"
+        ]
+    }"#;
+    let s: DockSettings = serde_json::from_str(legacy_json).expect("legacy JSON must load");
+
+    // 1. Clock
+    assert_eq!(s.clock_appearance, ClockAppearance::Original);
+    assert_eq!(s.clock_appearance.resolved(), ClockAppearance::Original);
+    // 2. Power Mode
+    assert_eq!(s.power_mode_appearance, PowerModeAppearance::GaugeLabel);
+    assert_eq!(s.power_mode_label_mode, PowerModeLabelMode::Short);
+    assert!(!s.power_mode_color_emphasis);
+    // 3. Weather
+    assert_eq!(s.weather_appearance, WeatherAppearance::Original);
+    assert!(s.weather_appearance.is_original());
+    assert_eq!(s.weather_detail_mode, WeatherDetailMode::City);
+    // 4. Media
+    assert_eq!(s.media_chip_style(), MediaChipStyle::Original);
+    // 5. System Stats
+    assert_eq!(s.stats_appearance, SystemStatsAppearance::Original);
+    assert!(s.stats_appearance.is_original());
+    // 6. Storage
+    assert_eq!(s.storage_appearance, StorageAppearance::Original);
+    assert!(s.storage_appearance.is_original());
+    assert_eq!(s.normalized_storage_drive_filter(), None);
+    // 7. Screen Time
+    assert_eq!(s.screen_time_chip_style(), ScreenTimeChipStyle::AppStack);
+    // 8. OpenCode
+    assert_eq!(s.opencode_appearance, OpenCodeAppearance::Bars);
+    assert!(!s.opencode_compact);
+    assert!(!s.opencode_show_reset);
+    // 9. NetSpeed
+    assert_eq!(s.net_speed_appearance, NetSpeedAppearance::Original);
+    assert!(s.net_speed_appearance.is_original());
+    assert_eq!(s.net_speed_unit, NetSpeedUnit::Bytes);
+    assert_eq!(s.net_speed_poll_interval_seconds(), 1);
 }

@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Puce météo compacte",
     "StorageCompactMode": "Puce de stockage compacte",
     "NetSpeedAppearance": "Apparence",
+    "NetSpeedAppearanceOriginal": "Classique",
+    "NetSpeedAppearanceOriginalDesc": "Courbes classiques avec débits entrant et sortant",
     "NetSpeedAppearanceStacked": "Deux lignes",
     "NetSpeedAppearanceStackedDesc": "Réception et envoi superposés",
     "NetSpeedAppearanceHorizontal": "Flux horizontal",

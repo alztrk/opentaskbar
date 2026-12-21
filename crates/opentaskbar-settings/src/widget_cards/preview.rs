@@ -413,7 +413,11 @@ impl SettingsView {
                         s.weather_appearance = appearance;
                         (id, &*settings_override.insert(s))
                     }
-                    PreviewKey::NetSpeedAppearance(_) => ("netspeed", &previews.expanded),
+                    PreviewKey::NetSpeedAppearance(choice) => {
+                        let mut s = previews.expanded.clone();
+                        s.net_speed_appearance = choice;
+                        ("netspeed", &*settings_override.insert(s))
+                    }
                     PreviewKey::OpenCodeAppearance(_) => ("aiusage_opencode", &previews.expanded),
                     PreviewKey::ClockAppearance(choice) => {
                         let mut s = previews.expanded.clone();
@@ -1717,7 +1721,7 @@ mod tests {
             settings.net_speed_appearance = choice;
             assert_eq!(
                 cache.matches(&settings, true, 3, 1.0),
-                choice == Look::Stacked
+                choice == Look::Original
             );
             let (spec, _) = preview_spec(&runtime, "netspeed", &expanded_settings(&settings), true);
             assert!(matches!(

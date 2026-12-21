@@ -106,7 +106,8 @@ where
     let avail_w = (right_edge - content_x).max(12.0);
 
     match appearance.resolved() {
-        NetSpeedAppearance::Stacked | NetSpeedAppearance::Unknown => {
+        NetSpeedAppearance::Original | NetSpeedAppearance::Unknown => {}
+        NetSpeedAppearance::Stacked => {
             let num_x = content_x + 12.5;
             let (unit_x, num_fmt) = if compact {
                 let unit_w =

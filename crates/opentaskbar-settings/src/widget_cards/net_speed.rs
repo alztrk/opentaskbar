@@ -11,6 +11,12 @@ impl SettingsView {
 
         let options = [
             (
+                Look::Original,
+                "NetSpeedAppearanceOriginal",
+                loc::t("NetSpeedAppearanceOriginal"),
+                loc::t("NetSpeedAppearanceOriginalDesc"),
+            ),
+            (
                 Look::Stacked,
                 "NetSpeedAppearanceStacked",
                 loc::t("NetSpeedAppearanceStacked"),
@@ -65,8 +71,9 @@ impl SettingsView {
             }
         }));
 
+        let count = options.len();
         let mut grid = div().w_full().flex().flex_col().gap(px(7.));
-        for (row_index, pair) in options.as_chunks::<2>().0.iter().enumerate() {
+        for (row_index, pair) in options.chunks(2).enumerate() {
             let mut row = div().w_full().flex().gap(px(7.));
             for (column, (choice, key, title, description)) in pair.iter().enumerate() {
                 let index = row_index * 2 + column;
@@ -192,12 +199,12 @@ impl SettingsView {
                     }
                     let next = match event.keystroke.key.as_str() {
                         "space" | "enter" => index,
-                        "left" => (index + 5) % 6,
-                        "right" => (index + 1) % 6,
-                        "up" => (index + 4) % 6,
-                        "down" => (index + 2) % 6,
+                        "left" => (index + count - 1) % count,
+                        "right" => (index + 1) % count,
+                        "up" => (index + count - 2) % count,
+                        "down" => (index + 2) % count,
                         "home" => 0,
-                        "end" => 5,
+                        "end" => count - 1,
                         _ => return,
                     };
                     key_select(&next, win, app);

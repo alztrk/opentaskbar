@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "紧凑天气小组件",
     "StorageCompactMode": "紧凑存储小组件",
     "NetSpeedAppearance": "外观",
+    "NetSpeedAppearanceOriginal": "原始样式",
+    "NetSpeedAppearanceOriginalDesc": "经典折线图与下载和上传速度",
     "NetSpeedAppearanceStacked": "双行叠放",
     "NetSpeedAppearanceStackedDesc": "上下两行显示下载与上传",
     "NetSpeedAppearanceHorizontal": "横向排列",

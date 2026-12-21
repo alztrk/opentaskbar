@@ -3309,42 +3309,215 @@ impl DcompEngine {
                 WidgetChipSpec::NetSpeed {
                     down,
                     up,
+                    down_history,
+                    up_history,
                     compact,
                     appearance,
                     show_icon,
                     down_ratio,
                     up_ratio,
                     down_dominant,
-                    ..
                 } => {
                     draw_card(border_rgb)?;
-                    super::net_speed::paint_net_speed_chip(
-                        dc,
-                        *appearance,
-                        down,
-                        up,
-                        *down_ratio,
-                        *up_ratio,
-                        *down_dominant,
-                        *show_icon,
-                        *compact,
-                        width_dips,
-                        height_dips,
-                        is_dark,
-                        &pal,
-                        &p_brush,
-                        &s_brush,
-                        &tr_brush,
-                        &fmt_11_b_l,
-                        &fmt_11_b_r,
-                        &fmt_10_b_l,
-                        &fmt_10_l,
-                        &fmt_9_l,
-                        &draw_glyph,
-                        &draw_vdiv,
-                        &measure_text_w,
-                        &draw_text,
-                    )?;
+                    if appearance.resolved().is_original() {
+                        // Pre-redesign default: emerald green Download (bottom lane) and pink Upload (top lane)
+                        // with sparkline lanes when non-compact.
+                        let down_col: (u8, u8, u8) = (0x22, 0xc5, 0x5e);
+                        let up_col: (u8, u8, u8) = (0xec, 0x48, 0x99);
+                        let rx = if !*compact {
+                            let sx = 8.0_f32;
+                            let sw = (width_dips * 0.30).clamp(32.0, 44.0);
+                            let lane_gap = 2.5_f32;
+                            let top_pad = 5.0_f32;
+                            let lh = ((height_dips - top_pad * 2.0 - lane_gap) * 0.5).max(8.0);
+                            let draw_lane = |samples: &[f32],
+                                             ly: f32,
+                                             col: (u8, u8, u8)|
+                             -> Result<()> {
+                                let lane_rr = rrect(sx, ly, sx + sw, ly + lh, 3.0);
+                                let lane_bg = dc.CreateSolidColorBrush(
+                                    &if is_dark {
+                                        color_rgba(0xff, 0xff, 0xff, 0.045)
+                                    } else {
+                                        color_rgba(0x00, 0x00, 0x00, 0.04)
+                                    },
+                                    None,
+                                )?;
+                                dc.FillRoundedRectangle(&lane_rr, &lane_bg);
+
+                                if samples.is_empty() {
+                                    return Ok(());
+                                }
+
+                                let pts: Vec<Vector2> = if samples.len() >= 2 {
+                                    let n = samples.len();
+                                    samples
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(i, &v)| Vector2 {
+                                            X: sx + 1.5 + (i as f32 / (n - 1) as f32) * (sw - 3.0),
+                                            Y: (ly + lh - 1.5) - v.clamp(0.0, 1.0) * (lh - 3.5),
+                                        })
+                                        .collect()
+                                } else {
+                                    let y = (ly + lh - 1.5) - samples[0].clamp(0.0, 1.0) * (lh - 3.5);
+                                    vec![
+                                        Vector2 { X: sx + 1.5, Y: y },
+                                        Vector2 { X: sx + sw - 1.5, Y: y },
+                                    ]
+                                };
+                                let build_path = |closed: bool| -> Result<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
+                                    let path = self.d2d_factory.CreatePathGeometry()?;
+                                    let sink = path.Open()?;
+                                    sink.BeginFigure(
+                                        pts[0],
+                                        if closed {
+                                            windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED
+                                        } else {
+                                            D2D1_FIGURE_BEGIN_HOLLOW
+                                        },
+                                    );
+                                    for pair in pts.windows(2) {
+                                        let (p0, p1) = (pair[0], pair[1]);
+                                        let mx = (p0.X + p1.X) * 0.5;
+                                        sink.AddBezier(&windows::Win32::Graphics::Direct2D::Common::D2D1_BEZIER_SEGMENT {
+                                            point1: Vector2 { X: mx, Y: p0.Y },
+                                            point2: Vector2 { X: mx, Y: p1.Y },
+                                            point3: p1,
+                                        });
+                                    }
+                                    if closed {
+                                        let tip = *pts.last().unwrap_or(&pts[0]);
+                                        sink.AddLine(Vector2 { X: tip.X, Y: ly + lh - 1.5 });
+                                        sink.AddLine(Vector2 { X: pts[0].X, Y: ly + lh - 1.5 });
+                                        sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
+                                    } else {
+                                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                                    }
+                                    sink.Close()?;
+                                    Ok(path.into())
+                                };
+
+                                let area = build_path(true)?;
+                                let area_b = linear_grad_brush(
+                                    dc,
+                                    (sx, ly),
+                                    (sx, ly + lh),
+                                    &[
+                                        (0.0, color_rgba(col.0, col.1, col.2, 0.34)),
+                                        (1.0, color_rgba(col.0, col.1, col.2, 0.03)),
+                                    ],
+                                )?;
+                                dc.FillGeometry(&area, &area_b, None);
+
+                                let line = build_path(false)?;
+                                let line_b = dc.CreateSolidColorBrush(
+                                    &color_rgba(col.0, col.1, col.2, 0.98),
+                                    None,
+                                )?;
+                                dc.DrawGeometry(&line, &line_b, 1.35, Some(&stroke));
+                                if let Some(&tip) = pts.last() {
+                                    dc.FillEllipse(
+                                        &D2D1_ELLIPSE {
+                                            point: tip,
+                                            radiusX: 1.4,
+                                            radiusY: 1.4,
+                                        },
+                                        &line_b,
+                                    );
+                                }
+                                Ok(())
+                            };
+
+                            draw_lane(up_history, top_pad, up_col)?;
+                            draw_lane(down_history, top_pad + lh + lane_gap, down_col)?;
+                            draw_vdiv(sx + sw + 5.5, (height_dips - 12.0).max(16.0));
+                            sx + sw + 11.5
+                        } else {
+                            8.0
+                        };
+
+                        let mid = height_dips * 0.5;
+                        let num_x = rx + 12.5;
+                        let (unit_x, num_fmt) = if *compact {
+                            let unit_w = measure_text_w("Mbit/s", &fmt_10_l)
+                                .max(design::fonts::scaled_size(30.0));
+                            let num_w = compact_netspeed_number_width(width_dips, unit_w);
+                            (num_x + num_w + 2.0, &fmt_11_b_r)
+                        } else {
+                            let unit_w = [down.as_str(), up.as_str()]
+                                .iter()
+                                .map(|t| {
+                                    t.rsplit_once(' ')
+                                        .map_or(0.0, |(_, unit)| measure_text_w(unit, &fmt_10_l))
+                                })
+                                .fold(0.0_f32, f32::max);
+                            ((width_dips - 7.0 - unit_w).max(rx + 36.0), &fmt_11_b_l)
+                        };
+                        for (glyph, col, text, y_top, y_bot, num_top, num_bot) in [
+                            (
+                                "\u{E74A}",
+                                up_col,
+                                up.as_str(),
+                                (mid - 14.0).max(2.0),
+                                mid,
+                                (mid - 15.0).max(2.0),
+                                mid + 1.0,
+                            ),
+                            (
+                                "\u{E74B}",
+                                down_col,
+                                down.as_str(),
+                                mid,
+                                (mid + 14.0).min(height_dips - 2.0),
+                                mid - 1.0,
+                                (mid + 15.0).min(height_dips - 2.0),
+                            ),
+                        ] {
+                            let (num, unit) = text.rsplit_once(' ').unwrap_or((text, ""));
+                            draw_glyph(glyph, rect(rx, y_top, rx + 11.0, y_bot), 9.5, col, 0.98)?;
+                            draw_text(
+                                num,
+                                num_fmt,
+                                rect(num_x, num_top, unit_x - 2.0, num_bot),
+                                &p_brush,
+                            );
+                            draw_text(
+                                unit,
+                                &fmt_10_l,
+                                rect(unit_x, y_top, width_dips - 5.0, num_bot.min(y_bot + 1.0)),
+                                &s_brush,
+                            );
+                        }
+                    } else {
+                        super::net_speed::paint_net_speed_chip(
+                            dc,
+                            *appearance,
+                            down,
+                            up,
+                            *down_ratio,
+                            *up_ratio,
+                            *down_dominant,
+                            *show_icon,
+                            *compact,
+                            width_dips,
+                            height_dips,
+                            is_dark,
+                            &pal,
+                            &p_brush,
+                            &s_brush,
+                            &tr_brush,
+                            &fmt_11_b_l,
+                            &fmt_11_b_r,
+                            &fmt_10_b_l,
+                            &fmt_10_l,
+                            &fmt_9_l,
+                            &draw_glyph,
+                            &draw_vdiv,
+                            &measure_text_w,
+                            &draw_text,
+                        )?;
+                    }
                 }
                 WidgetChipSpec::BatteryLiquid {
                     present,

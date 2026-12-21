@@ -1396,9 +1396,14 @@ pub fn netspeed_width_dips_for(
     show_icon: bool,
 ) -> f32 {
     use opentaskbar_core::settings::NetSpeedAppearance as Look;
+    let resolved = appearance.resolved();
+    if matches!(resolved, Look::Original | Look::Unknown) {
+        return netspeed_width_dips(compact);
+    }
     let icon_extra = if show_icon { 18.0 } else { 0.0 };
-    let base = match appearance.resolved() {
-        Look::Stacked | Look::Unknown => {
+    let base = match resolved {
+        Look::Original | Look::Unknown => return netspeed_width_dips(compact),
+        Look::Stacked => {
             if compact {
                 88.0
             } else {

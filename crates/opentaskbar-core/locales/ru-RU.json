@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Компактный виджет погоды",
     "StorageCompactMode": "Компактный виджет хранилища",
     "NetSpeedAppearance": "Оформление",
+    "NetSpeedAppearanceOriginal": "Оригинальный",
+    "NetSpeedAppearanceOriginalDesc": "Классические графики со скоростью загрузки и отдачи",
     "NetSpeedAppearanceStacked": "Две строки",
     "NetSpeedAppearanceStackedDesc": "Загрузка и отдача друг под другом",
     "NetSpeedAppearanceHorizontal": "Горизонтально",

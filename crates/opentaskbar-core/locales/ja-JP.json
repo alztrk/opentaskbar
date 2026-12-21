@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "コンパクト天気チップ",
     "StorageCompactMode": "コンパクトストレージチップ",
     "NetSpeedAppearance": "外観",
+    "NetSpeedAppearanceOriginal": "オリジナル",
+    "NetSpeedAppearanceOriginalDesc": "従来のスパークラインと送受信速度表示",
     "NetSpeedAppearanceStacked": "2行表示",
     "NetSpeedAppearanceStackedDesc": "下りと上りを上下2行で表示",
     "NetSpeedAppearanceHorizontal": "横並び",

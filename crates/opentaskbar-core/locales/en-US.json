@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Compact weather chip",
     "StorageCompactMode": "Compact storage chip",
     "NetSpeedAppearance": "Appearance",
+    "NetSpeedAppearanceOriginal": "Original",
+    "NetSpeedAppearanceOriginalDesc": "Classic sparkline lanes with download and upload speeds",
     "NetSpeedAppearanceStacked": "Stacked Rows",
     "NetSpeedAppearanceStackedDesc": "Download and upload stacked vertically",
     "NetSpeedAppearanceHorizontal": "Horizontal Flow",

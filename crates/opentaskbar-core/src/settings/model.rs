@@ -254,9 +254,12 @@ pub enum TemperatureUnit {
 /// Dock chip visual appearance for the Network Speed widget.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NetSpeedAppearance {
-    /// Two stacked rows for download and upload speeds (default).
+    /// Pre-redesign sparkline lanes + download/upload speeds (or compact speeds-only).
     #[default]
-    #[serde(alias = "stacked", alias = "default")]
+    #[serde(alias = "original", alias = "default", alias = "classic")]
+    Original,
+    /// Two stacked rows for download and upload speeds.
+    #[serde(alias = "stacked")]
     Stacked,
     /// Single-line horizontal download and upload flow separated by a divider.
     #[serde(alias = "horizontal")]
@@ -293,14 +296,15 @@ pub enum NetSpeedAppearance {
         alias = "singlefocus"
     )]
     SingleFocus,
-    /// Unrecognised value written by another build; behaves as [`Self::Stacked`].
+    /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
 }
 
 impl NetSpeedAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
+        Self::Original,
         Self::Stacked,
         Self::Horizontal,
         Self::DirectionBars,
@@ -309,19 +313,26 @@ impl NetSpeedAppearance {
         Self::SingleFocus,
     ];
 
-    /// Resolves `Unknown` to [`Self::Stacked`].
+    /// Resolves `Unknown` to [`Self::Original`].
     #[must_use]
     pub const fn resolved(self) -> Self {
         match self {
-            Self::Unknown => Self::Stacked,
+            Self::Unknown => Self::Original,
             other => other,
         }
+    }
+
+    /// Returns `true` when this appearance preserves the pre-redesign default layout.
+    #[must_use]
+    pub const fn is_original(self) -> bool {
+        matches!(self.resolved(), Self::Original)
     }
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self.resolved() {
-            Self::Stacked | Self::Unknown => "stacked",
+            Self::Original | Self::Unknown => "original",
+            Self::Stacked => "stacked",
             Self::Horizontal => "horizontal",
             Self::DirectionBars => "bars",
             Self::CompactColumns => "columns",
@@ -333,7 +344,8 @@ impl NetSpeedAppearance {
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "stacked" | "default" => Some(Self::Stacked),
+            "original" | "default" | "classic" => Some(Self::Original),
+            "stacked" => Some(Self::Stacked),
             "horizontal" => Some(Self::Horizontal),
             "bars" | "direction-bars" | "direction_bars" | "directionbars" => {
                 Some(Self::DirectionBars)
@@ -352,7 +364,8 @@ impl NetSpeedAppearance {
     #[must_use]
     pub const fn label_key(self) -> &'static str {
         match self.resolved() {
-            Self::Stacked | Self::Unknown => "NetSpeedAppearanceStacked",
+            Self::Original | Self::Unknown => "NetSpeedAppearanceOriginal",
+            Self::Stacked => "NetSpeedAppearanceStacked",
             Self::Horizontal => "NetSpeedAppearanceHorizontal",
             Self::DirectionBars => "NetSpeedAppearanceDirectionBars",
             Self::CompactColumns => "NetSpeedAppearanceCompactColumns",
@@ -364,7 +377,8 @@ impl NetSpeedAppearance {
     #[must_use]
     pub const fn desc_key(self) -> &'static str {
         match self.resolved() {
-            Self::Stacked | Self::Unknown => "NetSpeedAppearanceStackedDesc",
+            Self::Original | Self::Unknown => "NetSpeedAppearanceOriginalDesc",
+            Self::Stacked => "NetSpeedAppearanceStackedDesc",
             Self::Horizontal => "NetSpeedAppearanceHorizontalDesc",
             Self::DirectionBars => "NetSpeedAppearanceDirectionBarsDesc",
             Self::CompactColumns => "NetSpeedAppearanceCompactColumnsDesc",
@@ -2505,7 +2519,7 @@ impl Default for DockSettings {
             ignored_wireless_devices: Vec::new(),
             wireless_device_aliases: BTreeMap::new(),
             wireless_battery_listen_only: false,
-            net_speed_appearance: NetSpeedAppearance::Stacked,
+            net_speed_appearance: NetSpeedAppearance::Original,
             net_speed_unit: NetSpeedUnit::Bytes,
             net_speed_poll_seconds: default_net_speed_poll_seconds(),
             net_speed_show_icon: true,

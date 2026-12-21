@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Chip de clima compacto",
     "StorageCompactMode": "Chip de armazenamento compacto",
     "NetSpeedAppearance": "Aparência",
+    "NetSpeedAppearanceOriginal": "Clássico",
+    "NetSpeedAppearanceOriginalDesc": "Gráficos clássicos com velocidades de download e upload",
     "NetSpeedAppearanceStacked": "Duas linhas",
     "NetSpeedAppearanceStackedDesc": "Download e upload empilhados",
     "NetSpeedAppearanceHorizontal": "Fluxo horizontal",

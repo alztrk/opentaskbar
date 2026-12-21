@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Kompaktowy chip pogody",
     "StorageCompactMode": "Kompaktowy chip pamięci",
     "NetSpeedAppearance": "Wygląd",
+    "NetSpeedAppearanceOriginal": "Oryginalny",
+    "NetSpeedAppearanceOriginalDesc": "Klasyczne wykresy z prędkością pobierania i wysyłania",
     "NetSpeedAppearanceStacked": "Dwa wiersze",
     "NetSpeedAppearanceStackedDesc": "Pobieranie i wysyłanie jeden pod drugim",
     "NetSpeedAppearanceHorizontal": "Układ poziomy",

@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "Compacte weerchip",
     "StorageCompactMode": "Compacte opslagchip",
     "NetSpeedAppearance": "Weergave",
+    "NetSpeedAppearanceOriginal": "Origineel",
+    "NetSpeedAppearanceOriginalDesc": "Klassieke sparklines met download- en uploadsnelheid",
     "NetSpeedAppearanceStacked": "Twee regels",
     "NetSpeedAppearanceStackedDesc": "Download en upload onder elkaar",
     "NetSpeedAppearanceHorizontal": "Horizontaal",

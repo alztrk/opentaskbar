@@ -1841,6 +1841,8 @@
     "WeatherCompactMode": "컴팩트 날씨 칩",
     "StorageCompactMode": "컴팩트 저장소 칩",
     "NetSpeedAppearance": "모양",
+    "NetSpeedAppearanceOriginal": "기본 원본",
+    "NetSpeedAppearanceOriginalDesc": "기존 스파크라인과 다운로드·업로드 속도",
     "NetSpeedAppearanceStacked": "두 줄",
     "NetSpeedAppearanceStackedDesc": "다운로드와 업로드를 위아래로 표시",
     "NetSpeedAppearanceHorizontal": "가로 흐름",

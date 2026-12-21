@@ -168,7 +168,8 @@ unsafe fn draw_mini_sparkline(
         });
         area_sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
         area_sink.Close()?;
-        let area_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.18), None)?;
+        let area_b =
+            dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.18), None)?;
         dc.FillGeometry(&area_path, &area_b, None);
 
         let line_path = factory.CreatePathGeometry()?;
@@ -179,7 +180,8 @@ unsafe fn draw_mini_sparkline(
         }
         line_sink.EndFigure(D2D1_FIGURE_END_OPEN);
         line_sink.Close()?;
-        let line_b = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.96), None)?;
+        let line_b =
+            dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.96), None)?;
         dc.DrawGeometry(&line_path, &line_b, 1.5, Some(round_stroke));
     }
     Ok(())

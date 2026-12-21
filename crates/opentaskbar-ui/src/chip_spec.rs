@@ -981,23 +981,38 @@ impl WidgetChipSpec {
         if let Self::NetSpeed {
             down,
             up,
+            down_history,
+            up_history,
             compact,
             appearance,
             show_icon,
             down_ratio,
             up_ratio,
             down_dominant,
-            ..
         } = self
         {
             use opentaskbar_core::settings::NetSpeedAppearance as Look;
             let resolved = appearance.resolved();
+            let icon_flag = if resolved.is_original() {
+                0
+            } else {
+                u8::from(*show_icon)
+            };
             let _ = write!(
                 out,
-                "NetSpeed|{resolved:?}|{}|{}|{down}|{up}",
+                "NetSpeed|{resolved:?}|{}|{icon_flag}|{down}|{up}",
                 u8::from(*compact),
-                u8::from(*show_icon),
             );
+            if resolved.is_original() && !*compact {
+                out.push_str("|dh=");
+                for &v in down_history {
+                    let _ = write!(out, "{},", (v.clamp(0.0, 1.0) * 100.0).round() as u32);
+                }
+                out.push_str("|uh=");
+                for &v in up_history {
+                    let _ = write!(out, "{},", (v.clamp(0.0, 1.0) * 100.0).round() as u32);
+                }
+            }
             if matches!(
                 resolved,
                 Look::DirectionBars
@@ -2726,6 +2741,43 @@ mod count_chip_layout_tests {
         use opentaskbar_core::settings::{
             NetSpeedAppearance, OpenCodeAppearance, ScreenTimeChipStyle,
         };
+
+        // NetSpeed Original invalidates on history changes when non-compact and ignores show_icon.
+        let mut orig_a = WidgetChipSpec::NetSpeed {
+            down: "12.4 MB/s".into(),
+            up: "3.2 MB/s".into(),
+            down_history: vec![0.1, 0.2],
+            up_history: vec![0.3, 0.4],
+            compact: false,
+            appearance: NetSpeedAppearance::Original,
+            show_icon: false,
+            down_ratio: 0.25,
+            up_ratio: 0.10,
+            down_dominant: true,
+        };
+        let mut orig_b = orig_a.clone();
+        if let WidgetChipSpec::NetSpeed { show_icon, .. } = &mut orig_b {
+            *show_icon = true;
+        }
+        let (mut koa, mut kob) = (String::new(), String::new());
+        orig_a.write_cache_key(&mut koa);
+        orig_b.write_cache_key(&mut kob);
+        assert_eq!(koa, kob);
+        if let WidgetChipSpec::NetSpeed { down_history, .. } = &mut orig_b {
+            *down_history = vec![0.9, 0.8];
+        }
+        orig_a.write_cache_key(&mut koa);
+        orig_b.write_cache_key(&mut kob);
+        assert_ne!(koa, kob);
+        if let WidgetChipSpec::NetSpeed { compact, .. } = &mut orig_a {
+            *compact = true;
+        }
+        if let WidgetChipSpec::NetSpeed { compact, .. } = &mut orig_b {
+            *compact = true;
+        }
+        orig_a.write_cache_key(&mut koa);
+        orig_b.write_cache_key(&mut kob);
+        assert_eq!(koa, kob);
 
         // NetSpeed Stacked ignores history vectors and ratios when text is unchanged.
         let mut net_a = WidgetChipSpec::NetSpeed {
