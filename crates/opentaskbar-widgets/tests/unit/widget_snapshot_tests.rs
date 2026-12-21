@@ -118,12 +118,28 @@ fn shared_refresh_samples_a_stale_input_once() {
     let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), String::new(), now);
     let later = now + POLL_TTL;
 
-    // Drive sampling is real, so only the shared stamp is asserted: the first
-    // caller refreshes, the second one reuses that sample.
-    snap.refresh_shared_for(true, false, later);
+    // Keyboard sampling is synchronous: the first caller refreshes, the second
+    // one reuses that sample.
+    snap.refresh_shared_for(false, true, later);
     assert_eq!(snap.sampled_at(), Some(later));
-    snap.refresh_shared_for(true, false, later + Duration::from_millis(200));
+    snap.refresh_shared_for(false, true, later + Duration::from_millis(200));
     assert_eq!(snap.sampled_at(), Some(later));
+}
+
+#[test]
+fn shared_refresh_copies_the_published_drive_listing() {
+    let now = Instant::now();
+    let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), String::new(), now);
+    // The shared refresh never scans drives itself: it takes the worker's
+    // published generation. Simulate one having been published.
+    if let Ok(mut sample) = DRIVE_SAMPLE.lock() {
+        sample.generation = sample.generation.wrapping_add(1);
+    }
+
+    snap.refresh_shared_for(true, false, now + POLL_TTL);
+    assert_eq!(snap.sampled_at(), Some(now + POLL_TTL));
+    snap.refresh_shared_for(true, false, now + POLL_TTL + Duration::from_millis(200));
+    assert_eq!(snap.sampled_at(), Some(now + POLL_TTL));
 }
 
 #[test]

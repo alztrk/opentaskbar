@@ -85,7 +85,7 @@ fn request_drive_scan_with(in_flight: &AtomicBool, send: impl FnOnce() -> bool) 
 /// touches a drive on the calling thread.
 fn request_drive_scan() {
     request_drive_scan_with(&DRIVE_SCAN_IN_FLIGHT, || {
-        drive_worker_sender().is_none_or(|worker| {
+        drive_worker_sender().is_some_and(|worker| {
             !matches!(worker.try_send(()), Err(TrySendError::Disconnected(())))
         })
     });
@@ -255,10 +255,17 @@ impl WidgetPollSnapshot {
             |at: Option<Instant>| at.is_none_or(|at| now.saturating_duration_since(at) >= POLL_TTL);
         let mut sampled = false;
         if need_drives && stale(self.drives_at) {
-            self.drives = sample_drives();
-            self.fixed_ready_drives = fixed_ready(&self.drives);
-            self.drives_at = Some(now);
-            sampled = true;
+            // Never scan drives on the UI thread: wake the parked worker and
+            // copy its latest published listing; a scan still running is
+            // picked up on the next tick.
+            request_drive_scan();
+            let applied = DRIVE_SAMPLE
+                .lock()
+                .is_ok_and(|sample| self.apply_drive_sample(&sample));
+            if applied {
+                self.drives_at = Some(now);
+                sampled = true;
+            }
         }
         if need_keyboard && stale(self.keyboard_at) {
             self.keyboard_code = active_keyboard_code();
