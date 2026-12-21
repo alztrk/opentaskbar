@@ -1643,7 +1643,7 @@ impl WidgetRuntime {
             return format!("{} · {status}", analytics.name);
         }
         if let Some(ai) = telemetry::ai_provider_meta(id) {
-            let status = if telemetry::ai_provider_detected(ai.id) {
+            let status = if self.cached_ai_provider_detected(ai.id) {
                 loc::t("AiUsageAccountConnected")
             } else {
                 loc::t("AiUsageStatusSignIn")

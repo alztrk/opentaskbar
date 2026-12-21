@@ -1022,8 +1022,9 @@ impl WidgetRuntime {
                 retry_at.clear();
                 retry_at.shrink_to_fit();
             }
-            self.ai_detected_cache.clear();
-            self.ai_detected_cache.shrink_to_fit();
+            let mut cache = self.ai_detected_cache.borrow_mut();
+            cache.clear();
+            cache.shrink_to_fit();
         }
         if released & REL_ANALYTICS != 0 {
             if let Ok(mut cache) = self.analytics.lock() {

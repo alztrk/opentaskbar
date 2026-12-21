@@ -571,7 +571,8 @@ pub struct WidgetRuntime {
     pub tooltip_text: Option<TooltipTextCache>,
     /// 5 s TTL cache for `ai_provider_detected` so Dynamic Island detail frames never
     /// repeat PATH scans or DPAPI/filesystem credential probes at VSync frequency.
-    pub ai_detected_cache: HashMap<&'static str, (Instant, bool)>,
+    /// Interior-mutable so `&self` consumers (hover tooltips) share the same memo.
+    pub ai_detected_cache: std::cell::RefCell<HashMap<&'static str, (Instant, bool)>>,
     /// 1 s TTL cache for `(default_output_device_name, mic_state)` so `island_detail_spec("audio")`
     /// never initializes COM + `MMDeviceEnumerator` on every frame.
     pub audio_detail_cache: Option<AudioDetailCache>,
@@ -1277,7 +1278,7 @@ impl WidgetRuntime {
             force_poll: false,
             last_night_light_check: None,
             tooltip_text: None,
-            ai_detected_cache: HashMap::new(),
+            ai_detected_cache: std::cell::RefCell::new(HashMap::new()),
             audio_detail_cache: None,
             keyboard_layouts_cache: None,
             lyrics: None,

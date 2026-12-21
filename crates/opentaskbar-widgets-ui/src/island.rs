@@ -441,15 +441,16 @@ impl WidgetRuntime {
         }
     }
 
-    pub fn cached_ai_provider_detected(&mut self, provider_id: &'static str) -> bool {
+    pub fn cached_ai_provider_detected(&self, provider_id: &'static str) -> bool {
         const AI_DETECT_TTL: Duration = Duration::from_secs(5);
-        if let Some(&(checked, detected)) = self.ai_detected_cache.get(provider_id)
+        if let Some(&(checked, detected)) = self.ai_detected_cache.borrow().get(provider_id)
             && checked.elapsed() < AI_DETECT_TTL
         {
             return detected;
         }
         let detected = telemetry::ai_provider_detected(provider_id);
         self.ai_detected_cache
+            .borrow_mut()
             .insert(provider_id, (Instant::now(), detected));
         detected
     }

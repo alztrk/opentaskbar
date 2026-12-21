@@ -5414,3 +5414,23 @@ fn only_the_exempt_flyouts_keep_a_surface_atmosphere() {
     );
     assert!(calendar.atmosphere.is_some());
 }
+
+#[test]
+fn tooltip_reuses_the_shared_ai_detection_memo() {
+    let provider = &telemetry::AI_PROVIDERS[0];
+    let runtime = WidgetRuntime::default();
+    runtime
+        .ai_detected_cache
+        .borrow_mut()
+        .insert(provider.id, (Instant::now(), true));
+    // The tooltip path reads the same memo as the island instead of probing again.
+    let connected = runtime.build_hover_tooltip(provider.id, None, &DockSettings::default());
+    runtime
+        .ai_detected_cache
+        .borrow_mut()
+        .insert(provider.id, (Instant::now(), false));
+    let signed_out = runtime.build_hover_tooltip(provider.id, None, &DockSettings::default());
+    assert_ne!(connected, signed_out);
+    assert!(connected.contains(&loc::t("AiUsageAccountConnected")));
+    assert!(signed_out.contains(&loc::t("AiUsageStatusSignIn")));
+}
