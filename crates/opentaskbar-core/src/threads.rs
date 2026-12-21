@@ -5,8 +5,10 @@
 //! detach the handle when the deadline expires. [`StopSignal`] is the matching
 //! wake source for parking workers.
 
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -151,3 +153,254 @@ impl<J> WorkerSlot<J> {
 #[cfg(test)]
 #[path = "../tests/unit/threads_tests.rs"]
 mod tests;
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// Maximum workers the shared pool keeps alive at once.
+const SHARED_MAX_WORKERS: usize = 8;
+/// Explicit stack reservation for pooled workers (Rust's default is 2 MiB).
+const SHARED_STACK_BYTES: usize = 1024 * 1024;
+/// Parked workers exit after this long without a job.
+const SHARED_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+static SHARED: OnceLock<WorkerPool> = OnceLock::new();
+
+fn shared_pool() -> &'static WorkerPool {
+    SHARED.get_or_init(|| {
+        WorkerPool::new(SHARED_MAX_WORKERS, SHARED_STACK_BYTES, SHARED_IDLE_TIMEOUT)
+    })
+}
+
+/// Runs `work` on a reusable worker of the shared pool when one is parked (or
+/// can be started below the cap); otherwise on a dedicated thread. Never blocks
+/// the caller and never drops the job. `Err` only when even the fallback thread
+/// could not be spawned.
+pub fn spawn_shared(work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    shared_pool().spawn(work)
+}
+
+/// Stops the shared pool and joins its workers within `timeout`.
+///
+/// Idempotent and no-op when the pool was never used. Returns `true` when every
+/// worker exited in time; a worker still blocked in a job is detached so
+/// shutdown stays bounded.
+pub fn shutdown_shared(timeout: Duration) -> bool {
+    SHARED.get().is_none_or(|pool| pool.shutdown(timeout))
+}
+
+struct PoolState {
+    jobs: VecDeque<Job>,
+    /// Live worker threads (parked or running).
+    workers: usize,
+    /// Workers parked on the condvar.
+    parked: usize,
+    /// Queued jobs that a parked worker is already promised to.
+    reserved: usize,
+    shutdown: bool,
+    handles: Vec<std::thread::JoinHandle<()>>,
+    next_id: u64,
+}
+
+struct PoolInner {
+    state: Mutex<PoolState>,
+    wake: Condvar,
+    max_workers: usize,
+    stack_bytes: usize,
+    idle_timeout: Duration,
+}
+
+/// A bounded pool of reusable workers for short on-demand jobs.
+///
+/// Workers park on a condvar between jobs and exit after the idle timeout.
+/// When every worker is busy and the cap is reached, [`Self::spawn`] falls back
+/// to a dedicated thread, so a blocked job can never delay another action.
+/// A panicking job is contained and leaves the worker reusable.
+pub struct WorkerPool {
+    inner: Arc<PoolInner>,
+}
+
+impl WorkerPool {
+    pub fn new(max_workers: usize, stack_bytes: usize, idle_timeout: Duration) -> Self {
+        Self {
+            inner: Arc::new(PoolInner {
+                state: Mutex::new(PoolState {
+                    jobs: VecDeque::new(),
+                    workers: 0,
+                    parked: 0,
+                    reserved: 0,
+                    shutdown: false,
+                    handles: Vec::new(),
+                    next_id: 0,
+                }),
+                wake: Condvar::new(),
+                max_workers: max_workers.max(1),
+                stack_bytes,
+                idle_timeout,
+            }),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, PoolState> {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Runs `work` on a parked worker, a new worker below the cap, or a
+    /// dedicated thread - in that order. Never blocks the caller.
+    pub fn spawn(&self, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+        let mut state = self.state();
+        if !state.shutdown {
+            if state.parked > state.reserved {
+                // Hand the job to a parked worker; the reservation keeps a
+                // second dispatcher from promising the same worker.
+                state.reserved += 1;
+                state.jobs.push_back(Box::new(work));
+                drop(state);
+                self.inner.wake.notify_one();
+                return Ok(());
+            }
+            if state.workers < self.inner.max_workers {
+                state.workers += 1;
+                state.jobs.push_back(Box::new(work));
+                drop(state);
+                self.start_worker();
+                return Ok(());
+            }
+        }
+        drop(state);
+        self.spawn_dedicated(Box::new(work))
+    }
+
+    fn start_worker(&self) {
+        let inner = Arc::clone(&self.inner);
+        let id = {
+            let mut state = self.state();
+            state.next_id += 1;
+            state.next_id
+        };
+        let spawned = std::thread::Builder::new()
+            .name(format!("otb-worker-{id}"))
+            .stack_size(self.inner.stack_bytes)
+            .spawn(move || worker(inner));
+        if let Ok(handle) = spawned {
+            let mut state = self.state();
+            reap_finished(&mut state);
+            state.handles.push(handle);
+        } else {
+            // No worker will drain the job we queued for it: hand one queued
+            // job to a dedicated thread so the action is not lost.
+            let fallback = {
+                let mut state = self.state();
+                state.workers = state.workers.saturating_sub(1);
+                state.jobs.pop_front()
+            };
+            if let Some(job) = fallback
+                && let Err(error) = self.spawn_dedicated(job)
+            {
+                crate::log::warn(format!("Worker fallback spawn failed: {error}"));
+            }
+        }
+    }
+
+    fn spawn_dedicated(&self, work: Job) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name("otb-worker-fallback".to_owned())
+            .stack_size(self.inner.stack_bytes)
+            .spawn(work)
+            .map(|_| ())
+    }
+
+    /// Stops accepting pooled work and joins every worker within `timeout`.
+    ///
+    /// Queued jobs are still drained first. Idempotent: later calls see no
+    /// workers and return immediately. Returns `false` when a worker was still
+    /// running a job at the deadline; it is detached so shutdown stays bounded.
+    /// Must not be called from a job running on this pool (it would wait for
+    /// itself until the deadline).
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let handles = {
+            let mut state = self.state();
+            state.shutdown = true;
+            self.inner.wake.notify_all();
+            while state.workers > 0 {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let (next, _) = self
+                    .inner
+                    .wake
+                    .wait_timeout(state, remaining)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state = next;
+            }
+            std::mem::take(&mut state.handles)
+        };
+        handles.into_iter().fold(true, |joined, handle| {
+            if handle.is_finished() {
+                // A panic inside a job is already contained by the worker; a
+                // join error here only means the worker's last job panicked.
+                let _joined = handle.join();
+                joined
+            } else {
+                false
+            }
+        })
+    }
+}
+
+fn worker(inner: Arc<PoolInner>) {
+    loop {
+        let job = {
+            let mut state = inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(job) = state.jobs.pop_front() {
+                state.reserved = state.reserved.saturating_sub(1);
+                job
+            } else {
+                state.parked += 1;
+                let job = loop {
+                    if let Some(job) = state.jobs.pop_front() {
+                        // A reservation was consumed with this job, if any.
+                        state.reserved = state.reserved.saturating_sub(1);
+                        break Some(job);
+                    }
+                    if state.shutdown {
+                        break None;
+                    }
+                    let (next, timeout) = inner
+                        .wake
+                        .wait_timeout(state, inner.idle_timeout)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state = next;
+                    if timeout.timed_out() && state.jobs.is_empty() {
+                        break None;
+                    }
+                };
+                state.parked -= 1;
+                if let Some(job) = job {
+                    job
+                } else {
+                    state.workers -= 1;
+                    reap_finished(&mut state);
+                    drop(state);
+                    inner.wake.notify_all();
+                    return;
+                }
+            }
+        };
+        // The panic hook already reported the payload; keep the worker alive.
+        let _outcome = catch_unwind(AssertUnwindSafe(job));
+    }
+}
+
+/// Drops handles of workers that already exited so the pool does not retain one
+/// `JoinHandle` per worker ever created. Live workers stay joinable at shutdown.
+fn reap_finished(state: &mut PoolState) {
+    state.handles.retain(|handle| !handle.is_finished());
+}

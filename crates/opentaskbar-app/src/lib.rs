@@ -726,6 +726,13 @@ pub fn run() {
         opentaskbar_widgets::telemetry::shutdown_media_worker(std::time::Duration::from_millis(
             500,
         ));
+        // Bounded, idempotent teardown of the shared on-demand worker pool.
+        // A worker still blocked in a job is detached at the deadline.
+        if !opentaskbar_core::threads::shutdown_shared(std::time::Duration::from_millis(250)) {
+            opentaskbar_core::log::warn(
+                "Shared worker pool did not stop within the shutdown budget; detaching.",
+            );
+        }
         drop(_lock);
         std::process::exit(if panicked { 1 } else { 0 });
     }

@@ -208,19 +208,17 @@ const fn bluetooth_device_type_key(kind: telemetry::BluetoothDeviceKind) -> &'st
 
 /// Resolve the visible session icons once per opening, outside the event loop.
 fn load_mixer_icons(update: flyout::LiveUpdateHandle) {
-    let _ = std::thread::Builder::new()
-        .name("mixer-icons".to_owned())
-        .spawn(move || {
-            for session in media_ext::list_app_sessions().into_iter().take(6) {
-                if update.is_closed() {
-                    return;
-                }
-                if let Some(path) = session.exe_path {
-                    let _ = opentaskbar_platform::icon_cache::extract_process_icon_cached(&path);
-                }
+    let _ = opentaskbar_core::threads::spawn_shared(move || {
+        for session in media_ext::list_app_sessions().into_iter().take(6) {
+            if update.is_closed() {
+                return;
             }
-            update.notify();
-        });
+            if let Some(path) = session.exe_path {
+                let _ = opentaskbar_platform::icon_cache::extract_process_icon_cached(&path);
+            }
+        }
+        update.notify();
+    });
 }
 
 fn wifi_network_detail_label(network: &quick_network::WifiNetwork) -> String {
@@ -2258,12 +2256,10 @@ impl WidgetRuntime {
                         let delay = Duration::from_millis(1800);
                         feedback_until = Some(Instant::now() + delay);
                         let notify = update.clone();
-                        let _ = std::thread::Builder::new()
-                            .name("clipboard-feedback".into())
-                            .spawn(move || {
-                                std::thread::sleep(delay);
-                                notify.notify();
-                            });
+                        let _ = opentaskbar_core::threads::spawn_shared(move || {
+                            std::thread::sleep(delay);
+                            notify.notify();
+                        });
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
                             local_widgets::clipboard_history_spec(
                                 &store,
