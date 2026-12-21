@@ -350,6 +350,9 @@ pub(crate) const WM_APP_SHELL_RESTARTED: u32 = WM_APP + 0x36;
 /// existing Genie engine can animate the operation on the UI thread.
 pub(crate) const WM_APP_SHOW_DESKTOP: u32 = WM_APP + 0x37;
 pub(crate) const WM_APP_SHELL_WINDOW_EVENT: u32 = WM_APP + 0x38;
+/// First message-loop turn after the dock painted: applies startup work that
+/// was kept out of the first frame (Dynamic Island windows).
+pub(crate) const WM_APP_STARTUP_DEFERRED: u32 = WM_APP + 0x3C;
 
 /// Only the main dock registers the shell hook. Relay window lifecycle events
 /// so secondary docks run the same creation follow-ups and reconciliation.
@@ -2804,6 +2807,9 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                         // Kick off the initial widget poll immediately instead of
                         // waiting 2 s for the first periodic timer tick.
                         let _ = PostMessageW(hwnd, WM_TIMER, TIMER_WIDGETS, 0);
+                        // Create the Dynamic Island windows only after the dock's
+                        // first frame is on screen.
+                        let _ = PostMessageW(hwnd, WM_APP_STARTUP_DEFERRED, 0, 0);
                     }
                     created.push((hwnd, ptr));
                     if is_main && crate::taskbar_consent::replacement_enabled() {

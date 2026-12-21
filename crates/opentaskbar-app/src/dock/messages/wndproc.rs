@@ -613,6 +613,14 @@ unsafe extern "system" fn dock_wnd_proc(
             state.reload_settings_live();
             0
         }
+        WM_APP_STARTUP_DEFERRED => {
+            // First message-loop turn after the dock painted: create the
+            // Dynamic Island windows now, with final dock/monitor geometry.
+            if let Some(ref mut island) = state.dynamic_island {
+                island.apply(&state.settings, &state.all_monitors, state.is_dark);
+            }
+            0
+        }
         WM_NCHITTEST => {
             let mut pt = POINT {
                 x: loword_i16(lparam) as i32,

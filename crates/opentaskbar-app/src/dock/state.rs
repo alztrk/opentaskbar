@@ -1914,8 +1914,10 @@ impl DockState {
             // next to the manager, which is declared (and therefore dropped) first; both
             // live on this UI thread.
             let shared = unsafe { dynamic_island::SharedRuntime::new(&mut widget_runtime) };
-            let mut mgr = dynamic_island::DynamicIslandManager::new(shared);
-            mgr.apply(&settings, &all_monitors, is_dark);
+            let mgr = dynamic_island::DynamicIslandManager::new(shared);
+            // Island windows (HWND + DComp engine + surfaces) are created from the
+            // first message-loop turn (`WM_APP_STARTUP_DEFERRED`) so they never
+            // delay the dock's first paint; the geometry read there is final.
             sync_island_alert_forwarding(&settings);
             sync_radio_state_monitor(&settings);
             Some(mgr)
