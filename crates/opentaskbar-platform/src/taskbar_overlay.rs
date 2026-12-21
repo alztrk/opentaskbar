@@ -69,7 +69,8 @@ mod imp {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::mem::size_of;
-    use std::sync::{LazyLock, Mutex, PoisonError, mpsc};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, LazyLock, Mutex, PoisonError};
     use std::thread::JoinHandle;
 
     use opentaskbar_core::wide;
@@ -215,15 +216,25 @@ mod imp {
         SHARED.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Window handle and stop flag shared with the tap thread after `start`
+    /// returned, so the handshake never blocks the dock's pre-loop.
+    #[derive(Default)]
+    struct TapLifecycle {
+        hwnd: AtomicUsize,
+        stop: AtomicBool,
+    }
+
     /// Owns the tap thread; dropping it hands `TaskbandHWND` back to Explorer.
     pub struct OverlayIconTap {
-        hwnd: usize,
+        lifecycle: Arc<TapLifecycle>,
         thread: Option<JoinHandle<()>>,
     }
 
     impl OverlayIconTap {
-        /// Starts the tap thread. `notify` runs on that thread whenever an overlay appears,
-        /// changes or disappears; it must only post a repaint request to the dock.
+        /// Starts the tap thread without waiting for its window. `notify` runs
+        /// on that thread whenever an overlay appears, changes or disappears;
+        /// it must only post a repaint request to the dock. A startup failure
+        /// is logged by the thread instead of delaying the dock's pre-loop.
         pub fn start(notify: fn()) -> Result<Self, String> {
             // The tap relays arbitrary pointer-shaped operands from any sender
             // into Explorer. An elevated dock must never be that relay: leave
@@ -235,30 +246,22 @@ mod imp {
                      (or elevation is unknown); ITaskbarList messages stay with Explorer.",
                 );
                 return Ok(Self {
-                    hwnd: 0,
+                    lifecycle: Arc::default(),
                     thread: None,
                 });
             }
-            let (ready, started) = mpsc::channel();
+            shared().notify = Some(notify);
+            let lifecycle = Arc::new(TapLifecycle::default());
+            let tap_lifecycle = Arc::clone(&lifecycle);
             let thread = std::thread::Builder::new()
                 .name("opentaskbar-overlay-tap".into())
-                .spawn(move || run_tap(&ready))
-                .map_err(|err| format!("starting the overlay icon tap thread failed: {err}"))?;
-            // The thread reports once its window exists; if it dies first, the sender is dropped.
-            let hwnd = match started.recv() {
-                Ok(Ok(hwnd)) => hwnd,
-                Ok(Err(err)) => {
-                    let _ = thread.join();
-                    return Err(err);
-                }
-                Err(_) => {
-                    let _ = thread.join();
-                    return Err("the overlay icon tap thread stopped while starting".into());
-                }
-            };
-            shared().notify = Some(notify);
+                .spawn(move || run_tap(&tap_lifecycle))
+                .map_err(|err| {
+                    shared().notify = None;
+                    format!("starting the overlay icon tap thread failed: {err}")
+                })?;
             Ok(Self {
-                hwnd,
+                lifecycle,
                 thread: Some(thread),
             })
         }
@@ -266,17 +269,23 @@ mod imp {
 
     impl Drop for OverlayIconTap {
         fn drop(&mut self) {
-            if self.hwnd != 0 {
+            // SeqCst pairs the stop flag with the published handle: either this
+            // side sees the handle and posts `WM_CLOSE`, or the thread sees the
+            // stop flag after publishing and tears itself down.
+            self.lifecycle.stop.store(true, Ordering::SeqCst);
+            let hwnd = self.lifecycle.hwnd.load(Ordering::SeqCst);
+            {
                 let mut shared = shared();
                 shared.notify = None;
                 shared.store = OverlayStore::default();
-                drop(shared);
+            }
+            if hwnd != 0 {
                 // SAFETY: posting to the tap window; its thread uninstalls and destroys it on `WM_CLOSE`.
-                let posted = unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) } != 0;
+                let posted = unsafe { PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0) } != 0;
                 if !posted {
                     // The tap thread may have exited without its `WM_CLOSE`; hand the
                     // property back ourselves so it never names the dead window.
-                    uninstall_stale(self.hwnd);
+                    uninstall_stale(hwnd);
                 }
             }
             if let Some(thread) = self.thread.take() {
@@ -286,7 +295,7 @@ mod imp {
     }
 
     /// Creates the tap window, installs it and pumps its messages until `WM_CLOSE`.
-    fn run_tap(ready: &mpsc::Sender<Result<usize, String>>) {
+    fn run_tap(lifecycle: &TapLifecycle) {
         let class_name = wide(TAP_CLASS);
         // SAFETY: plain window class/creation calls; the class name buffer outlives both calls
         // and `tap_wnd_proc` matches `WNDPROC`. Re-registering an existing class fails
@@ -319,10 +328,10 @@ mod imp {
             )
         };
         if hwnd.is_null() {
-            let _ = ready.send(Err(format!(
-                "creating the overlay icon tap window failed: {}",
+            opentaskbar_core::log::warn(format!(
+                "App overlay badges unavailable: creating the overlay icon tap window failed: {}",
                 std::io::Error::last_os_error()
-            )));
+            ));
             return;
         }
         for msg in TASKBAR_LIST_MESSAGES {
@@ -352,7 +361,13 @@ mod imp {
         if installation.is_none() {
             schedule_reinstall(hwnd);
         }
-        let _ = ready.send(Ok(hwnd as usize));
+        lifecycle.hwnd.store(hwnd as usize, Ordering::SeqCst);
+        if lifecycle.stop.load(Ordering::SeqCst) {
+            // The dock dropped the tap while this thread was starting: undo the
+            // installation instead of pumping messages nobody will close.
+            close_tap(hwnd);
+            return;
+        }
         // SAFETY: standard message loop for this thread's window.
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
