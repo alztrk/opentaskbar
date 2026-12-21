@@ -2543,7 +2543,7 @@ pub(crate) fn profile_max_scale_with_animations(
 pub fn compute_window_rect_with(
     settings: &DockSettings,
     slot_count: usize,
-    monitor: MonitorInfo,
+    monitor: &MonitorInfo,
     effective: &EffectiveMetrics,
 ) -> (i32, i32, i32, i32) {
     let dpi = monitor.dpi_scale;

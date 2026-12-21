@@ -758,7 +758,7 @@ impl DockState {
         let (x, y, w, h) = compute_window_rect_with(
             &self.settings,
             self.slots.len(),
-            self.monitor.clone(),
+            &self.monitor,
             &self.effective,
         );
         (x, y, w, h)

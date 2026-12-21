@@ -111,7 +111,7 @@ pub(crate) const fn zoomed_window_matches_monitor(
 #[must_use]
 pub(crate) fn cursor_at_monitor_edge(
     edge: DockEdge,
-    monitor: MonitorInfo,
+    monitor: &MonitorInfo,
     x: i32,
     y: i32,
     dpi: f32,
@@ -777,7 +777,7 @@ impl DockState {
         let mut pt = POINT { x: 0, y: 0 };
         let at_edge = !suppress_launcher_edge
             && unsafe { GetCursorPos(&mut pt) != 0 }
-            && cursor_at_monitor_edge(edge, self.monitor.clone(), pt.x, pt.y, self.dpi);
+            && cursor_at_monitor_edge(edge, &self.monitor, pt.x, pt.y, self.dpi);
         let overlap = if self.settings.auto_hide == AutoHideMode::Smart {
             if allow_cross_process {
                 // `dirty` comes only from a real shell/foreground change; even then
@@ -1193,7 +1193,7 @@ impl DockState {
         let rect = compute_window_rect_with(
             &self.settings,
             self.slots.len(),
-            self.monitor.clone(),
+            &self.monitor,
             &self.effective,
         );
         let edge = effective_edge(&self.settings);
@@ -1263,7 +1263,7 @@ impl DockState {
                     zoomed_window_matches_monitor(window_monitor, self.monitor.handle);
                 if is_full_screen_on_monitor(
                     (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top),
-                    self.monitor.clone(),
+                    &self.monitor,
                     2,
                 ) || (on_this_monitor && IsZoomed(hwnd) != 0)
                 {
@@ -1533,35 +1533,35 @@ mod tests {
 
         assert!(cursor_at_monitor_edge(
             DockEdge::Bottom,
-            primary.clone(),
+            &primary,
             960,
             1079,
             1.0
         ));
         assert!(!cursor_at_monitor_edge(
             DockEdge::Bottom,
-            primary,
+            &primary,
             960,
             900,
             1.0
         ));
         assert!(cursor_at_monitor_edge(
             DockEdge::Bottom,
-            left_secondary.clone(),
+            &left_secondary,
             -960,
             1077,
             1.0
         ));
         assert!(cursor_at_monitor_edge(
             DockEdge::Left,
-            left_secondary,
+            &left_secondary,
             -1918,
             540,
             1.0
         ));
         assert!(cursor_at_monitor_edge(
             DockEdge::Bottom,
-            top_secondary,
+            &top_secondary,
             960,
             -2,
             1.0
@@ -1829,21 +1829,21 @@ mod tests {
         // Edge hit on left vertical monitor does not trigger primary, and vice versa.
         assert!(cursor_at_monitor_edge(
             DockEdge::Left,
-            left_vertical.clone(),
+            &left_vertical,
             -1079,
             500,
             1.0
         ));
         assert!(!cursor_at_monitor_edge(
             DockEdge::Bottom,
-            primary.clone(),
+            &primary,
             -1079,
             500,
             1.5
         ));
         assert!(cursor_at_monitor_edge(
             DockEdge::Bottom,
-            primary,
+            &primary,
             1280,
             1439,
             1.5

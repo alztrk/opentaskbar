@@ -2549,12 +2549,8 @@ pub fn run(mut settings: DockSettings) {
                 monitor.width() as f32 / dpi_scale,
                 dpi_scale,
             );
-            let rect = compute_window_rect_with(
-                &settings,
-                initial_count,
-                monitor.clone(),
-                &monitor_effective,
-            );
+            let rect =
+                compute_window_rect_with(&settings, initial_count, &monitor, &monitor_effective);
             let create_param: *const std::ffi::c_void = if is_main {
                 std::ptr::dangling::<std::ffi::c_void>()
             } else {

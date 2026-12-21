@@ -1119,7 +1119,7 @@ unsafe extern "system" fn dock_wnd_proc(
             let (x, y) = layout::unpack_cursor_point(lparam);
             let at_edge = layout::is_at_edge_trigger(
                 effective_edge(&state.settings),
-                state.monitor.clone(),
+                &state.monitor,
                 x,
                 y,
                 state.dpi,

@@ -25,7 +25,7 @@ fn compute_window_rect(
     slot_count: usize,
     monitor: MonitorInfo,
 ) -> (i32, i32, i32, i32) {
-    compute_window_rect_with(settings, slot_count, monitor, &EffectiveMetrics::default())
+    compute_window_rect_with(settings, slot_count, &monitor, &EffectiveMetrics::default())
 }
 
 fn widget_has_flyout_ci(id: &str) -> bool {
@@ -570,7 +570,7 @@ fn side_dock_gaps_change_the_available_window_geometry() {
     let with_gaps = compute_window_rect_with(
         &settings,
         8,
-        monitor.clone(),
+        &monitor,
         &EffectiveMetrics {
             top_gap_dips: Some(40),
             bottom_gap_dips: Some(20),
@@ -605,7 +605,7 @@ fn full_height_side_dock_respects_top_and_bottom_gaps() {
     let rect = compute_window_rect_with(
         &settings,
         8,
-        monitor.clone(),
+        &monitor,
         &EffectiveMetrics {
             top_gap_dips: Some(40),
             bottom_gap_dips: Some(20),

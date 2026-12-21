@@ -437,7 +437,7 @@ pub fn horizontal_dock_origin_x(
 /// `cross_dips` is its thickness (height on Bottom, width on Left/Right).
 pub fn window_rect_for_edge(
     edge: DockEdge,
-    monitor: MonitorInfo,
+    monitor: &MonitorInfo,
     position: DockPosition,
     along_dips: f32,
     cross_dips: f32,
@@ -454,7 +454,7 @@ pub fn window_rect_for_edge(
 #[allow(clippy::too_many_arguments)]
 pub fn window_rect_for_edge_with_ratio(
     edge: DockEdge,
-    monitor: MonitorInfo,
+    monitor: &MonitorInfo,
     position: DockPosition,
     horizontal_ratio: Option<f32>,
     along_dips: f32,
@@ -496,7 +496,7 @@ pub fn window_rect_for_edge_with_ratio(
         };
         let h = cross_px;
         let ratio = horizontal_ratio.unwrap_or_else(|| position.horizontal_ratio());
-        let x = horizontal_dock_origin_x(&monitor, w, margin_px, ratio);
+        let x = horizontal_dock_origin_x(monitor, w, margin_px, ratio);
         (x, monitor.bottom - h, w, h)
     }
 }
@@ -553,7 +553,7 @@ pub fn show_desktop_strip_rect(
 }
 
 /// True when a cursor (physical pixels) lies in the auto-hide edge-trigger strip.
-pub fn is_at_edge_trigger(edge: DockEdge, monitor: MonitorInfo, x: i32, y: i32, dpi: f32) -> bool {
+pub fn is_at_edge_trigger(edge: DockEdge, monitor: &MonitorInfo, x: i32, y: i32, dpi: f32) -> bool {
     let in_monitor =
         x >= monitor.left && x <= monitor.right && y >= monitor.top && y <= monitor.bottom;
     if !in_monitor {
@@ -749,7 +749,7 @@ pub fn anchor_from_window_rect(
 /// Fullscreen detection used to suppress the secondary strip / island on a game.
 pub fn is_full_screen_on_monitor(
     win: (i32, i32, i32, i32),
-    monitor: MonitorInfo,
+    monitor: &MonitorInfo,
     tolerance_px: i32,
 ) -> bool {
     let (x, y, w, h) = win;

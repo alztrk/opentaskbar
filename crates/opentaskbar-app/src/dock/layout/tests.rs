@@ -37,7 +37,7 @@ fn vertical_dock_flag_defaults_true_and_can_be_disabled() {
 fn side_edges_swap_along_and_cross_axes() {
     let rect = window_rect_for_edge(
         DockEdge::Left,
-        monitor(),
+        &monitor(),
         DockPosition::Center,
         700.0,
         60.0,
@@ -47,7 +47,7 @@ fn side_edges_swap_along_and_cross_axes() {
     assert_eq!(rect, (12, 190, 60, 700));
     let rect = window_rect_for_edge(
         DockEdge::Right,
-        monitor(),
+        &monitor(),
         DockPosition::Center,
         700.0,
         60.0,
@@ -116,7 +116,7 @@ fn vertical_widget_cells_keep_the_reference_38_by_60_dip_geometry() {
 fn bottom_edge_stays_bottom_and_honours_position() {
     let rect = window_rect_for_edge(
         DockEdge::Bottom,
-        monitor(),
+        &monitor(),
         DockPosition::Right,
         600.0,
         60.0,
@@ -126,7 +126,7 @@ fn bottom_edge_stays_bottom_and_honours_position() {
     assert_eq!(rect, (1920 - 600 - 12, 1020, 600, 60));
     let rect = window_rect_for_edge(
         DockEdge::Bottom,
-        monitor(),
+        &monitor(),
         DockPosition::Left,
         600.0,
         60.0,
@@ -152,7 +152,7 @@ fn display_dock_scale_composes_with_dpi_without_scaling_physical_origin() {
 
     let rect = window_rect_for_edge(
         DockEdge::Bottom,
-        MonitorInfo {
+        &MonitorInfo {
             dpi_scale: dock_scale,
             ..display.clone()
         },
@@ -172,7 +172,7 @@ fn display_dock_scale_preserves_each_dock_edge_geometry() {
 
     let bottom = window_rect_for_edge(
         DockEdge::Bottom,
-        display.clone(),
+        &display,
         DockPosition::Center,
         600.0,
         60.0,
@@ -183,7 +183,7 @@ fn display_dock_scale_preserves_each_dock_edge_geometry() {
 
     let left = window_rect_for_edge(
         DockEdge::Left,
-        display.clone(),
+        &display,
         DockPosition::Center,
         600.0,
         60.0,
@@ -194,7 +194,7 @@ fn display_dock_scale_preserves_each_dock_edge_geometry() {
 
     let right = window_rect_for_edge(
         DockEdge::Right,
-        display.clone(),
+        &display,
         DockPosition::Center,
         600.0,
         60.0,
@@ -208,7 +208,7 @@ fn display_dock_scale_preserves_each_dock_edge_geometry() {
 fn full_width_side_dock_fills_monitor_height() {
     let rect = window_rect_for_edge(
         DockEdge::Left,
-        monitor(),
+        &monitor(),
         DockPosition::Center,
         700.0,
         60.0,
@@ -247,15 +247,9 @@ fn show_desktop_strip_and_edge_trigger_follow_edge() {
     assert_eq!(bottom, (1910, 1014, 10, 66));
     let left = show_desktop_strip_rect(DockEdge::Left, m.clone(), 10.0, 40.0, 1.0);
     assert_eq!(left, (0, 1070, 40, 10));
-    assert!(is_at_edge_trigger(DockEdge::Left, m.clone(), 3, 500, 1.0));
-    assert!(is_at_edge_trigger(
-        DockEdge::Bottom,
-        m.clone(),
-        900,
-        1078,
-        1.0
-    ));
-    assert!(!is_at_edge_trigger(DockEdge::Right, m, 900, 500, 1.0));
+    assert!(is_at_edge_trigger(DockEdge::Left, &m, 3, 500, 1.0));
+    assert!(is_at_edge_trigger(DockEdge::Bottom, &m, 900, 1078, 1.0));
+    assert!(!is_at_edge_trigger(DockEdge::Right, &m, 900, 500, 1.0));
 }
 
 #[test]
@@ -2549,7 +2543,7 @@ fn horizontal_dock_origin_x_interpolates_and_clamps_inside_monitor() {
     };
     let (x, _, w, _) = window_rect_for_edge_with_ratio(
         DockEdge::Bottom,
-        left_mon.clone(),
+        &left_mon,
         DockPosition::Center,
         Some(0.25),
         600.0,
