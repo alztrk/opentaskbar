@@ -179,11 +179,11 @@ pub const TIMER_OVERLAY: usize = 5;
 pub const TIMER_HOVER_EXPAND: usize = 6;
 /// One-shot: auto-collapse after the pointer left (`DynamicIslandAutoCloseSecs`).
 pub const TIMER_AUTO_CLOSE: usize = 7;
-/// 15 Hz waveform, armed only while a visible waveform slot has a playing session.
+/// 10 Hz waveform, armed only while a visible waveform slot has a playing session.
 pub const TIMER_WAVEFORM: usize = 8;
 /// Advances both the entrance fade and the expand/collapse morph.
 pub const TIMER_TRANSITION: usize = 10;
-/// ~30 Hz atmospheric particle/sky layer for Weather & Clock when visible and animated.
+/// ~15 Hz atmospheric particle/sky layer for Weather & Clock when visible and animated.
 pub const TIMER_ATMOSPHERE: usize = 11;
 /// Height multiplier for the functional Maximized host state relative to Expanded.
 pub const MAXIMIZED_HEIGHT_FACTOR: f32 = 1.45;
@@ -235,8 +235,12 @@ pub(crate) const PAUSABLE_TIMERS: [usize; 9] = [
     TIMER_OVERLAY,
 ];
 
-pub const WAVEFORM_INTERVAL_MS: u32 = 66;
-pub const ATMOSPHERE_INTERVAL_MS: u32 = 33;
+/// 10 Hz waveform; the bars are smoothed toward their target, so a slower
+/// cadence changes smoothness, not the motion itself.
+pub const WAVEFORM_INTERVAL_MS: u32 = 100;
+/// ~15 Hz atmospheric particle/sky layer; it is a slow ambient drift, so half
+/// the frames are visually indistinguishable while halving the wakes.
+pub const ATMOSPHERE_INTERVAL_MS: u32 = 66;
 /// Minimal (slim resting) capsule geometry.
 pub const MINIMAL_HEIGHT_DIPS: f32 = 30.0;
 pub const MINIMAL_MIN_WIDTH_DIPS: f32 = 120.0;
