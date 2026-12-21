@@ -983,18 +983,35 @@ pub fn spawn_drive_cleanup_scan(
         });
 }
 
+/// Reads drives after a cleanup through the shared poll snapshot: the cleanup
+/// invalidated the free-space readings, and the snapshot's freshness check
+/// decides whether a sample is needed or a concurrent one can be reused.
+fn drives_after_cleanup(snapshot: &Arc<Mutex<WidgetPollSnapshot>>) -> Vec<telemetry::DriveSpace> {
+    let mut snap = snapshot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    snap.invalidate();
+    snap.refresh_if_stale(true, false);
+    snap.fixed_drives().to_vec()
+}
+
 /// Spawns a non-blocking confirmed cleanup worker for the selected categories on `letter`.
 pub fn spawn_drive_cleanup_execute(
     shared: Arc<Mutex<StorageFlyoutState>>,
     letter: char,
     kinds: Vec<telemetry::CleanupCategoryKind>,
     notify: LiveUpdateHandle,
+    snapshot: Arc<Mutex<WidgetPollSnapshot>>,
 ) {
     let _ = std::thread::Builder::new()
         .name("otb-storage-clean".to_owned())
         .spawn(move || {
             let result = telemetry::clean_drive_categories(letter, &kinds);
-            let fresh_drives = telemetry::sample_drives();
+            // The cleanup changed free space, so the shared poll snapshot is
+            // invalidated and re-read through its own freshness check instead
+            // of a private disk scan: dock chips and island see the new values
+            // too, and a concurrent sample is reused.
+            let fresh_drives = drives_after_cleanup(&snapshot);
             let fresh_scan = telemetry::scan_drive_cleanup(letter);
             if let Ok(mut guard) = shared.lock() {
                 if !fresh_drives.is_empty() {
@@ -1016,6 +1033,27 @@ pub fn spawn_drive_cleanup_execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_drive_read_goes_through_the_shared_snapshot() {
+        // WIDGET-12: the flyout used to run its own `sample_drives()` scan. It
+        // now invalidates and refreshes the shared snapshot, so the dock chips
+        // and the flyout read the same post-cleanup values.
+        let snapshot = Arc::new(Mutex::new(WidgetPollSnapshot::with_samples(
+            Vec::new(),
+            "EN".to_owned(),
+            Instant::now(),
+        )));
+        let before = snapshot.lock().unwrap().sampled_at();
+        let drives = drives_after_cleanup(&snapshot);
+        let shared = snapshot.lock().unwrap();
+        let sampled = shared.sampled_at();
+        let expected: Vec<char> = shared.fixed_drives().iter().map(|d| d.letter).collect();
+        drop(shared);
+        let actual: Vec<char> = drives.iter().map(|d| d.letter).collect();
+        assert_ne!(sampled, before, "cleanup forces a re-read");
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn stats_session_tab_switch_sort_toggle_and_pause_work() {

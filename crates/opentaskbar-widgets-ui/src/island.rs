@@ -2222,7 +2222,7 @@ impl WidgetRuntime {
                 )
             }
             "storage" => {
-                let drives = self.poll_snapshot.fixed_drives();
+                let drives = self.poll_snapshot().fixed_drives().to_vec();
                 let headline = drives.first().map_or_else(
                     || loc::t("StorageNoFixedDrives"),
                     |d| format!("{}: {}", d.letter, d.format_capacity_pair()),
@@ -3229,7 +3229,11 @@ impl WidgetRuntime {
                 true
             }
             ("storage", "disk_cleanup") => {
-                let first_drive = self.poll_snapshot.fixed_drives().first().map(|d| d.letter);
+                let first_drive = self
+                    .poll_snapshot()
+                    .fixed_drives()
+                    .first()
+                    .map(|d| d.letter);
                 pins::launch_disk_cleanup(first_drive);
                 true
             }

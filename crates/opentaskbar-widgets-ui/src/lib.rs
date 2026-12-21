@@ -175,7 +175,7 @@ pub use telemetry::{
     sample_battery, sample_drives, set_audio_volume, set_audio_volume_preserving_mute,
     toggle_audio_mute, weekday_short_name,
 };
-pub use widget_snapshot::{POLL_TTL, WidgetPollSnapshot};
+pub use widget_snapshot::{POLL_TTL, SNAPSHOT_TTL, WidgetPollSnapshot};
 
 mod chips;
 pub use chips::clock_chip_spec;

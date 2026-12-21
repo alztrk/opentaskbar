@@ -525,7 +525,7 @@ impl WidgetRuntime {
             "storage" => (
                 SystemCard::Storage {
                     drives: self
-                        .poll_snapshot
+                        .poll_snapshot()
                         .fixed_drives()
                         .iter()
                         .take(4)
@@ -738,8 +738,7 @@ impl WidgetRuntime {
                 SystemPill::Wireless(self.wireless_rows(settings).into_iter().next())
             }
             "storage" => {
-                let drives = self.poll_snapshot.fixed_drives();
-                let drive = drives.first()?;
+                let drive = self.poll_snapshot().fixed_drives().first().cloned()?;
                 SystemPill::Storage {
                     label: format!("{}:", drive.letter),
                     capacity: drive.format_capacity_pair(),

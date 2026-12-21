@@ -1,17 +1,61 @@
 use super::*;
 
 #[test]
-fn snapshot_expires_after_one_second() {
+fn snapshot_outlives_the_poll_gate() {
+    // WIDGET-12: the TTL must be strictly longer than the 1 s poll gate, or it
+    // expires exactly when the next poll is accepted and never dedupes.
+    assert!(SNAPSHOT_TTL > POLL_TTL);
     let now = Instant::now();
     let snap = WidgetPollSnapshot::with_samples(Vec::new(), "TR".to_owned(), now);
     assert!(snap.is_fresh(now));
     assert!(snap.is_fresh(now + Duration::from_millis(999)));
-    assert!(!snap.is_fresh(now + Duration::from_secs(1)));
+    // Still fresh at the poll gate: the next accepted poll reuses the sample.
+    assert!(snap.is_fresh(now + POLL_TTL));
+    assert!(!snap.is_fresh(now + SNAPSHOT_TTL));
 }
 
 #[test]
 fn empty_snapshot_is_never_fresh() {
     assert!(!WidgetPollSnapshot::default().is_fresh(Instant::now()));
+}
+
+#[test]
+fn stale_gated_refresh_reuses_a_fresh_sample() {
+    let now = Instant::now();
+    let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), now);
+    snap.refresh_if_stale(true, false);
+    assert_eq!(snap.sampled_at(), Some(now), "fresh sample is reused");
+
+    let expired_at = now.checked_sub(SNAPSHOT_TTL).expect("instant arithmetic");
+    let mut expired = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), expired_at);
+    expired.refresh_if_stale(true, false);
+    assert!(
+        expired.sampled_at().is_some_and(|at| at > expired_at),
+        "an expired sample is renewed"
+    );
+}
+
+#[test]
+fn releasing_readings_invalidates_the_sample() {
+    let now = Instant::now();
+    let mut snap = WidgetPollSnapshot::with_samples(
+        vec![DriveSpace {
+            letter: 'C',
+            free_gb: 1.0,
+            total_gb: 2.0,
+        }],
+        "EN".to_owned(),
+        now,
+    );
+    snap.release_unused(false, true);
+    assert!(
+        !snap.is_fresh(now),
+        "a cleared reading must not stay cached"
+    );
+    // Nothing retained means nothing to invalidate.
+    let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), now);
+    snap.release_unused(true, true);
+    assert!(snap.is_fresh(now));
 }
 
 #[test]

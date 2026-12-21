@@ -1324,25 +1324,20 @@ impl WidgetRuntime {
         }
     }
 
-    /// Refreshes the 1 s poll snapshot. With a process-wide hub the first dock samples
-    /// drives/keyboard and every other dock copies the same reading; private runtimes
-    /// (previews, tests) sample directly as before.
+    /// Refreshes the poll snapshot. Sampling is per input and TTL-gated: the poll
+    /// gate is 1 s while the snapshot TTL is longer, so hover/click bursts and an
+    /// open flyout reuse one drive/keyboard reading.
     fn refresh_poll_snapshot(&mut self, need_drives: bool, need_keyboard: bool, now: Instant) {
-        let Some(shared) = self.poll_snapshot_shared.clone() else {
-            self.poll_snapshot.refresh_for(need_drives, need_keyboard);
-            return;
-        };
-        {
-            let mut snapshot = shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            snapshot.refresh_shared_for(need_drives, need_keyboard, now);
-            self.poll_snapshot = snapshot.clone();
+        let mut snapshot = self
+            .poll_snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        snapshot.refresh_shared_for(need_drives, need_keyboard, now);
+        // Demand-gating applies to a private snapshot only: the process-wide hub
+        // must keep samples that another dock still reads.
+        if !self.poll_snapshot_shared {
+            snapshot.release_unused(need_drives, need_keyboard);
         }
-        // Keep the local demand-gating: a dock without Storage/Keyboard retains no reading
-        // even though the hub keeps the sample for the dock that needs it.
-        self.poll_snapshot
-            .release_unused(need_drives, need_keyboard);
     }
 
     /// Delay until the earliest poll deadline, for the dock's widget timer. Returns
@@ -1422,6 +1417,14 @@ impl WidgetRuntime {
         }
     }
 
+    /// Cached expensive chip inputs (drives / keyboard layout). Readers lock
+    /// only for the short field read; the poll gate refreshes it.
+    pub fn poll_snapshot(&self) -> std::sync::MutexGuard<'_, WidgetPollSnapshot> {
+        self.poll_snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
@@ -1461,8 +1464,12 @@ impl WidgetRuntime {
 
         let need_drives = settings.is_widget_enabled("storage");
         let need_keyboard = settings.is_widget_enabled("keyboard");
-        self.poll_snapshot
-            .release_unused(need_drives, need_keyboard);
+        // A shared hub keeps samples another dock still reads; a private snapshot
+        // is demand-gated immediately.
+        if !self.poll_snapshot_shared {
+            self.poll_snapshot()
+                .release_unused(need_drives, need_keyboard);
+        }
         if !need_keyboard {
             self.keyboard_override = None;
         }
@@ -1492,8 +1499,9 @@ impl WidgetRuntime {
         let storage_density_compact =
             opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                 == WidgetDensityMode::Compact;
+        let storage_drive_count = self.poll_snapshot().fixed_drives().len();
         self.storage_width = storage_width_dips_for(
-            self.poll_snapshot.fixed_drives().len(),
+            storage_drive_count,
             storage_primary_only,
             storage_density_compact,
         );
@@ -1540,8 +1548,9 @@ impl WidgetRuntime {
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
         if due.contains(PollSource::Sensors) {
             self.refresh_poll_snapshot(need_drives, need_keyboard, now);
+            let storage_drive_count = self.poll_snapshot().fixed_drives().len();
             self.storage_width = storage_width_dips_for(
-                self.poll_snapshot.fixed_drives().len(),
+                storage_drive_count,
                 storage_primary_only,
                 storage_density_compact,
             );
@@ -2198,7 +2207,7 @@ impl WidgetRuntime {
             return code.clone();
         }
         // Cached by `tick` behind the 1 s poll gate; a freshly booted runtime falls back once.
-        let cached = self.poll_snapshot.keyboard_code.clone();
+        let cached = self.poll_snapshot().keyboard_code.clone();
         if cached.is_empty() {
             active_keyboard_code()
         } else {
@@ -2236,7 +2245,7 @@ impl WidgetRuntime {
                     opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                         == WidgetDensityMode::Compact;
                 storage_width_dips_for(
-                    self.poll_snapshot.fixed_drives().len(),
+                    self.poll_snapshot().fixed_drives().len(),
                     primary_only,
                     density_compact,
                 )
@@ -3748,10 +3757,7 @@ mod release_tests {
         let settings = DockSettings::default();
         let mut first = WidgetRuntime::with_shared_telemetry(&settings);
         let mut second = WidgetRuntime::with_shared_telemetry(&settings);
-        let shared = first
-            .poll_snapshot_shared
-            .clone()
-            .expect("shared poll source");
+        let shared = Arc::clone(&first.poll_snapshot);
         let stamp = Instant::now();
         let seeded = WidgetPollSnapshot::with_samples(
             vec![telemetry::DriveSpace {
@@ -3774,17 +3780,17 @@ mod release_tests {
                 .map(|drive| drive.letter)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(letters(&first.poll_snapshot), ['Q']);
-        assert_eq!(letters(&second.poll_snapshot), ['Q']);
-        assert_eq!(second.poll_snapshot.keyboard_code, "ZZ");
+        assert_eq!(letters(&first.poll_snapshot()), ['Q']);
+        assert_eq!(letters(&second.poll_snapshot()), ['Q']);
+        assert_eq!(second.poll_snapshot().keyboard_code, "ZZ");
         assert_eq!(shared.lock().unwrap().sampled_at(), Some(stamp));
 
-        // A dock that needs neither input keeps the shared reading for the other dock,
-        // while its own copy still honours demand-gating.
+        // A dock that needs neither input leaves the shared reading intact for the
+        // other dock: the hub is never demand-gated from one dock.
         second.refresh_poll_snapshot(false, false, stamp + Duration::from_secs(5));
         assert_eq!(letters(&shared.lock().unwrap()), ['Q']);
-        assert!(second.poll_snapshot.drives.is_empty());
-        assert_eq!(second.poll_snapshot.keyboard_code, "");
+        assert_eq!(letters(&second.poll_snapshot()), ['Q']);
+        assert_eq!(second.poll_snapshot().keyboard_code, "ZZ");
     }
 
     #[test]

@@ -1098,7 +1098,7 @@ impl WidgetRuntime {
                     opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                         == WidgetDensityMode::Compact;
                 let (drives, ratios) = build_storage_chip_drives(
-                    self.poll_snapshot.fixed_drives(),
+                    self.poll_snapshot().fixed_drives(),
                     primary_only,
                     density_compact,
                 );
@@ -1970,7 +1970,7 @@ impl WidgetRuntime {
             }
             "keyboard" => loc::t_fmt("KeyboardLayoutTooltip", &[&self.current_keyboard_code()]),
             "storage" => self
-                .poll_snapshot
+                .poll_snapshot()
                 .fixed_drives()
                 .iter()
                 .take(3)

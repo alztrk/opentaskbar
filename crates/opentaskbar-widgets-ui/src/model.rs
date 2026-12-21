@@ -516,10 +516,10 @@ pub struct WidgetRuntime {
     /// Monotonic epoch backing every `MediaTimeline` timestamp.
     pub timeline_epoch: Instant,
     /// 1 s TTL cache for disk / keyboard reads made by chip renderers on every VSync.
-    pub poll_snapshot: WidgetPollSnapshot,
-    /// Process-wide source of `poll_snapshot` when this runtime shares telemetry
-    /// with another dock; `None` in previews and tests, which sample privately.
-    pub(crate) poll_snapshot_shared: Option<Arc<Mutex<WidgetPollSnapshot>>>,
+    pub poll_snapshot: Arc<Mutex<WidgetPollSnapshot>>,
+    /// True when `poll_snapshot` is the process-wide hub: this dock must not
+    /// release samples that another dock still reads.
+    pub(crate) poll_snapshot_shared: bool,
     /// True when the top-process slots are the process-wide hub: disabling Stats
     /// then clears them in place instead of detaching this dock from the sweep.
     pub(crate) stats_shared: bool,
@@ -1034,10 +1034,7 @@ mod shared_telemetry_tests {
         assert!(Arc::ptr_eq(&first.bt_battery, &second.bt_battery));
         assert!(!first.night_light_on);
         // The expensive poll inputs and the top-process sweep are process-wide too.
-        assert!(Arc::ptr_eq(
-            first.poll_snapshot_shared.as_ref().unwrap(),
-            second.poll_snapshot_shared.as_ref().unwrap()
-        ));
+        assert!(Arc::ptr_eq(&first.poll_snapshot, &second.poll_snapshot));
         assert!(Arc::ptr_eq(&first.stats_top, &second.stats_top));
         assert!(Arc::ptr_eq(
             &first.stats_top_in_flight,
@@ -1047,7 +1044,7 @@ mod shared_telemetry_tests {
         // UI state and private runtimes stay independent.
         let private = WidgetRuntime::with_settings(&settings);
         assert!(!Arc::ptr_eq(&first.stats_top, &private.stats_top));
-        assert!(private.poll_snapshot_shared.is_none());
+        assert!(!Arc::ptr_eq(&first.poll_snapshot, &private.poll_snapshot));
         assert!(!Arc::ptr_eq(&first.weather, &private.weather));
         assert!(!Arc::ptr_eq(&first.brightness, &private.brightness));
     }
@@ -1247,8 +1244,8 @@ impl WidgetRuntime {
             media_seek: telemetry::SeekCoalescer::default(),
             last_media_session_identity: String::new(),
             timeline_epoch: Instant::now(),
-            poll_snapshot: WidgetPollSnapshot::default(),
-            poll_snapshot_shared: shared.map(|s| Arc::clone(&s.poll_snapshot)),
+            poll_snapshot: shared.map_or_else(Arc::default, |s| Arc::clone(&s.poll_snapshot)),
+            poll_snapshot_shared: shared.is_some(),
             stats_shared: shared.is_some(),
             clock_sample: telemetry::TtlMemo::new(CLOCK_SAMPLE_TTL),
             battery_sample: telemetry::TtlMemo::new(BATTERY_SAMPLE_TTL),

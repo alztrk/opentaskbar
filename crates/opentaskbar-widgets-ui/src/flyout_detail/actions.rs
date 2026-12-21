@@ -3632,7 +3632,7 @@ impl WidgetRuntime {
             }
             // `StorageWidget` expanded drives flyout with inline safe Disk Cleanup workflow.
             "storage" => {
-                let drives = self.poll_snapshot.fixed_drives().to_vec();
+                let drives = self.poll_snapshot().fixed_drives().to_vec();
                 let letters: Vec<char> = drives.iter().map(|d| d.letter).collect();
                 let live_handle = flyout::LiveUpdateHandle::new();
                 flyout::set_next_live_update_handle(Some(live_handle.clone()));
@@ -3677,6 +3677,7 @@ impl WidgetRuntime {
                                     letter,
                                     kinds,
                                     live_handle.clone(),
+                                    Arc::clone(&self.poll_snapshot),
                                 );
                                 LiveOutcome::Update(next_spec)
                             }

@@ -221,7 +221,7 @@ pub mod testing {
     }
 
     pub fn refresh_widget_poll_snapshot(runtime: &mut WidgetRuntime) {
-        runtime.poll_snapshot.refresh();
+        runtime.poll_snapshot().refresh();
     }
 
     pub fn widget_lazy_subsystems_allocated(runtime: &WidgetRuntime) -> usize {

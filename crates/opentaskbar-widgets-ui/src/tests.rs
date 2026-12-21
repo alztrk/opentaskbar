@@ -253,13 +253,16 @@ fn hover_does_not_request_settings_reload() {
 }
 
 #[test]
-fn widget_poll_snapshot_has_one_second_ttl() {
-    assert_eq!(POLL_TTL, std::time::Duration::from_secs(1));
+fn widget_poll_snapshot_ttl_outlives_the_poll_gate() {
+    // WIDGET-12: a TTL equal to the 1 s poll gate expired exactly when the next
+    // poll was accepted, so every poll re-sampled drives and keyboard layouts.
+    assert!(SNAPSHOT_TTL > POLL_TTL);
     let now = Instant::now();
-    let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), now);
-    assert!(snap.is_fresh(now + std::time::Duration::from_millis(900)));
-    assert!(!snap.is_fresh(now + POLL_TTL));
+    let snap = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), now);
+    assert!(snap.is_fresh(now + POLL_TTL));
+    assert!(!snap.is_fresh(now + SNAPSHOT_TTL));
     // A subsequent refresh produces an empty drive list without touching the cache timestamp.
+    let mut snap = snap;
     snap.drives.clear();
     assert_eq!(snap.keyboard_code, "EN");
 }
@@ -308,11 +311,11 @@ fn long_focus_pause_matches_regular_progression() {
 fn animation_tick_does_not_change_poll_snapshot() {
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
-    let before = runtime.poll_snapshot.sampled_at();
-    runtime.poll_snapshot.refresh();
-    let after = runtime.poll_snapshot.sampled_at();
+    let before = runtime.poll_snapshot().sampled_at();
+    runtime.poll_snapshot().refresh();
+    let after = runtime.poll_snapshot().sampled_at();
     assert!(!runtime.animation_tick(&settings));
-    assert_eq!(runtime.poll_snapshot.sampled_at(), after);
+    assert_eq!(runtime.poll_snapshot().sampled_at(), after);
     assert_ne!(before, after);
 }
 
@@ -1620,8 +1623,8 @@ fn battery_wave_obeys_focus_and_animation_settings() {
 
 #[test]
 fn per_widget_density_drives_weather_and_storage_compact_widths() {
-    let mut runtime = WidgetRuntime {
-        poll_snapshot: WidgetPollSnapshot::with_samples(
+    let runtime = WidgetRuntime {
+        poll_snapshot: Arc::new(Mutex::new(WidgetPollSnapshot::with_samples(
             vec![
                 telemetry::DriveSpace {
                     letter: 'C',
@@ -1636,11 +1639,15 @@ fn per_widget_density_drives_weather_and_storage_compact_widths() {
             ],
             "EN".to_owned(),
             Instant::now(),
-        ),
+        ))),
         ..Default::default()
     };
     // The fixture models two fixed drives even on hosts without a D: drive.
-    runtime.poll_snapshot.fixed_ready_drives = runtime.poll_snapshot.drives.clone();
+    {
+        let mut snapshot = runtime.poll_snapshot();
+        let drives = snapshot.drives.clone();
+        snapshot.fixed_ready_drives = drives;
+    }
     let mut settings = DockSettings::default();
     assert_eq!(
         runtime.widget_width_dips_with_settings("weather", &settings),

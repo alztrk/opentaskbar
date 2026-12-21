@@ -1,11 +1,12 @@
-//! One-second TTL snapshot for expensive per-chip inputs.
+//! One snapshot for expensive per-chip inputs.
 //!
 //! `WidgetRuntime::tick` is called on every dock frame (up to 144 Hz). Storage and keyboard
 //! chips used to call `sample_drives()` / `GetKeyboardLayout` directly from `chip_spec`,
 //! producing roughly 300 disk / locale queries per second on an idle dock. This module keeps a
-//! single immutable snapshot that `tick` refreshes behind the existing `last_poll` (1 s) gate;
-//! every chip renderer reads only that cached copy. Drive scans run on a parked worker because
-//! `GetDiskFreeSpaceExW` can block for seconds on a sleeping USB or disconnected network drive.
+//! single immutable snapshot that `tick` refreshes behind the poll gate and reuses while it is
+//! younger than [`SNAPSHOT_TTL`]; every chip renderer reads only that cached copy. Drive scans
+//! run on a parked worker because `GetDiskFreeSpaceExW` can block for seconds on a sleeping USB
+//! or disconnected network drive.
 #![allow(clippy::undocumented_unsafe_blocks)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,12 @@ use super::telemetry::{DriveSpace, active_keyboard_code, sample_drives};
 /// share [`WidgetPollSnapshot`]; the periodic widget tick runs on its own per-source
 /// deadlines.
 pub const POLL_TTL: Duration = Duration::from_secs(1);
+
+/// How long a sampled snapshot stays valid. Strictly longer than [`POLL_TTL`]:
+/// a TTL equal to the poll gate expires exactly when the next poll is accepted,
+/// so every poll re-sampled drives and keyboard layouts. With the longer TTL the
+/// 1 s poll gate (hover/click bursts, an open flyout) reuses every other sample.
+pub const SNAPSHOT_TTL: Duration = Duration::from_secs(2);
 
 /// `StorageWidget`: `DriveType.Fixed && IsReady`. Filtering happens once per snapshot, never
 /// inside a chip renderer (which runs at VSync frequency).
@@ -161,15 +168,29 @@ impl WidgetPollSnapshot {
         }
     }
 
-    /// True when the cached values are younger than `POLL_TTL`.
+    /// True when the cached values are younger than [`SNAPSHOT_TTL`].
     pub fn is_fresh(&self, now: Instant) -> bool {
         self.sampled_at
-            .is_some_and(|at| now.duration_since(at) < POLL_TTL)
+            .is_some_and(|at| now.duration_since(at) < SNAPSHOT_TTL)
+    }
+
+    /// Drops the sample timestamp so the next freshness check re-samples.
+    pub fn invalidate(&mut self) {
+        self.sampled_at = None;
     }
 
     /// Refreshes all snapshot fields from the real providers and stamps them atomically.
     pub fn refresh(&mut self) {
         self.refresh_for(true, true);
+    }
+
+    /// Refreshes only when the cached sample is no longer fresh, so repeated
+    /// polls inside [`SNAPSHOT_TTL`] reuse one drive/keyboard reading.
+    pub fn refresh_if_stale(&mut self, need_drives: bool, need_keyboard: bool) {
+        if self.is_fresh(Instant::now()) {
+            return;
+        }
+        self.refresh_for(need_drives, need_keyboard);
     }
 
     /// Demand-gated refresh: drive scans (`GetDiskFreeSpaceExW`) and keyboard-layout polling only
@@ -208,12 +229,20 @@ impl WidgetPollSnapshot {
     }
 
     pub fn release_unused(&mut self, need_drives: bool, need_keyboard: bool) {
+        let mut cleared = false;
         if !need_drives {
+            cleared = !self.drives.is_empty();
             self.drives = Vec::new();
             self.fixed_ready_drives = Vec::new();
         }
         if !need_keyboard {
+            cleared |= !self.keyboard_code.is_empty();
             self.keyboard_code = String::new();
+        }
+        // Re-enabling a widget must not wait out the TTL of a sample collected
+        // while it was off (which no longer holds its reading).
+        if cleared {
+            self.invalidate();
         }
     }
 
