@@ -1587,17 +1587,21 @@ fn ensure_request_worker(sidecar: &Arc<Sidecar>) {
     let spawned = std::thread::Builder::new()
         .name("otb-widget-worker".to_owned())
         .spawn(move || {
+            // Clears the flag if the loop unwinds (a panic in run_request), so the
+            // next request re-arms the worker instead of queuing behind a dead one.
+            let mut running = WorkerRunningGuard::new(&worker.worker_running);
             loop {
                 // Stop under the queue lock: a dispatcher either sees the running
                 // worker or enqueues after this store and starts a new one.
                 let next = {
-                    let Ok(mut pending) = worker.pending.lock() else {
-                        worker.worker_running.store(false, Ordering::Release);
-                        return;
-                    };
+                    let mut pending = worker
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if let Some(next) = pending.pop_front() {
                         Some(next)
                     } else {
+                        running.disarm();
                         worker.worker_running.store(false, Ordering::Release);
                         None
                     }
@@ -1611,6 +1615,31 @@ fn ensure_request_worker(sidecar: &Arc<Sidecar>) {
         .is_ok();
     if !spawned {
         sidecar.worker_running.store(false, Ordering::Release);
+    }
+}
+
+/// Releases `worker_running` when the request worker ends by unwinding. A normal
+/// exit disarms it first, so it can never clear the flag of a successor worker.
+struct WorkerRunningGuard<'a> {
+    flag: &'a AtomicBool,
+    armed: bool,
+}
+
+impl<'a> WorkerRunningGuard<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        Self { flag, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for WorkerRunningGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.flag.store(false, Ordering::Release);
+        }
     }
 }
 
