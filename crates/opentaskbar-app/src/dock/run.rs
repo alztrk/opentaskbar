@@ -2410,6 +2410,18 @@ pub fn run(mut settings: DockSettings) {
             })
             .ok();
 
+    // Warm the process-wide Direct3D/Direct2D device on a background thread:
+    // its first creation is the single most expensive step of the first frame
+    // (measured 177-263 ms), and it overlaps with pin resolution and window
+    // creation here. Both paths meet at the same mutex-guarded OnceLock, so
+    // whichever runs first publishes exactly one device generation.
+    let _graphics_warm = std::thread::Builder::new()
+        .name("otb-graphics-warm".to_owned())
+        .spawn(|| {
+            let _ = design::spatial_glass::shared_d3d11_device();
+            let _ = design::spatial_glass::shared_d2d_resources();
+        });
+
     loop {
         super::widget_overflow::clear();
         UPDATE_DOCK_READY.set(false);
