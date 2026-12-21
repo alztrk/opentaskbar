@@ -258,9 +258,10 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
     let output = root.join("artifacts/release");
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let destination = output.join(format!("OpenTaskbar-{}.exe", options.arch));
-    let upx = root.join("tools/upx/upx.exe");
-    let packer = upx.is_file().then_some(upx.as_path());
-    let inputs = portable_cache::Inputs::read(&source, packer)?;
+    // Distributed uncompressed: UPX costs +254 ms startup and +32.6 MB private
+    // bytes per process (measured), which contradicts the low-resource goals.
+    // The zip, MSI cab and MSIX carry their own compression.
+    let inputs = portable_cache::Inputs::read(&source, None)?;
     let stamp = root.join(format!("artifacts/portable-cache/{}.stamp", options.arch));
     if inputs.current(&stamp, &destination)? {
         validate(&destination, machine)?;
@@ -280,20 +281,8 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
         if !inputs.source_matches(&staging)? {
             return Err("portable source changed while copying".to_owned());
         }
-        if let Some(upx) = packer {
-            // UPX does not reliably accept Windows verbatim paths. Use the
-            // staging directory as cwd and pass only the local file name.
-            let payload = staging
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .ok_or("invalid UPX staging filename")?;
-            execute(&output, upx, &["--best", payload])?;
-            execute(&output, upx, &["-t", payload])?;
-        } else {
-            eprintln!("warning: UPX not found; skipping compression");
-        }
         validate(&staging, machine)?;
-        if portable_cache::Inputs::read(&source, packer)? != inputs {
+        if portable_cache::Inputs::read(&source, None)? != inputs {
             return Err("portable inputs changed during compression".to_owned());
         }
         std::fs::rename(&staging, &destination).map_err(|error| error.to_string())?;
