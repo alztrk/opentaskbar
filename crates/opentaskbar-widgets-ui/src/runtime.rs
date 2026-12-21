@@ -910,6 +910,7 @@ impl WidgetRuntime {
         if released & REL_MEDIA != 0 {
             // Media artwork and the track path live in the shared chip hint.
             set_chip_media_hint(MediaChipHint::default());
+            media_ext::clear_cover_art_cache();
             if let Ok(mut cache) = self.media_palette.lock() {
                 cache.clear();
             }
@@ -2016,7 +2017,7 @@ impl WidgetRuntime {
         }
         if due.contains(PollSource::Sensors) {
             if settings.is_widget_enabled("battery") {
-                let b = sample_battery();
+                let b = self.battery_info();
                 self.battery_charging = b.has_battery && b.charging;
             } else {
                 self.battery_charging = false;

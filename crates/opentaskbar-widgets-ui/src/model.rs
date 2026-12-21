@@ -285,6 +285,12 @@ pub type PostGenieCallback = Arc<dyn Fn(Option<usize>, GenieWindowAction) -> boo
 /// Host callback: wake dock windows after fresh telemetry lands.
 pub type NotifyDataReadyCallback = Arc<dyn Fn() + Send + Sync>;
 
+/// Clock chips render `HH:MM`, and the dock already polls telemetry at 1 Hz, so a
+/// one-second memo can never serve a visibly stale wall clock.
+const CLOCK_SAMPLE_TTL: Duration = Duration::from_secs(1);
+/// Battery percent / charging change slowly; the wave animation keeps its own clock.
+const BATTERY_SAMPLE_TTL: Duration = Duration::from_secs(1);
+
 pub struct WidgetRuntime {
     /// CPU/RAM sampler; clones of a shared runtime share one process-wide sampler.
     pub stats: telemetry::SystemStatsSampler,
@@ -513,6 +519,10 @@ pub struct WidgetRuntime {
     /// True when the top-process slots are the process-wide hub: disabling Stats
     /// then clears them in place instead of detaching this dock from the sweep.
     pub(crate) stats_shared: bool,
+    /// One wall-clock reading per refresh shared by every world-clock chip and tooltip.
+    pub clock_sample: telemetry::TtlMemo<telemetry::ClockSample>,
+    /// One battery reading per refresh shared by the battery chip, its tooltip and `tick`.
+    pub battery_sample: telemetry::TtlMemo<telemetry::BatteryInfo>,
     /// User-owned note and task records. Loading and writes happen outside render callbacks.
     pub local_widget_store: Mutex<super::local_widgets::LocalWidgetStore>,
     /// Calendar day reminders and the next one due.
@@ -1234,6 +1244,8 @@ impl WidgetRuntime {
             poll_snapshot: WidgetPollSnapshot::default(),
             poll_snapshot_shared: shared.map(|s| Arc::clone(&s.poll_snapshot)),
             stats_shared: shared.is_some(),
+            clock_sample: telemetry::TtlMemo::new(CLOCK_SAMPLE_TTL),
+            battery_sample: telemetry::TtlMemo::new(BATTERY_SAMPLE_TTL),
             local_widget_store: Mutex::new(super::local_widgets::LocalWidgetStore::default()),
             reminders: super::reminders::ReminderService::default(),
             system_info: shared.map_or_else(Arc::default, |s| Arc::clone(&s.system_info)),

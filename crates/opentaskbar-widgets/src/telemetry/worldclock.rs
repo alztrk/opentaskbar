@@ -670,25 +670,48 @@ pub fn resolve_city_offset_minutes(city: WorldCity, utc_unix_secs: i64) -> i32 {
     })
 }
 
+/// One wall-clock reading shared by every clock-derived chip in a refresh: the
+/// `GetLocalTime`/`GetSystemTime` pair is queried once instead of per widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockSample {
+    pub utc_unix_secs: i64,
+    pub local_offset_minutes: i32,
+}
+
+impl ClockSample {
+    #[must_use]
+    pub fn now() -> Self {
+        Self {
+            utc_unix_secs: current_utc_unix_secs(),
+            local_offset_minutes: local_utc_offset_minutes(),
+        }
+    }
+
+    /// City-local time for this reading; the time-zone registry read is cached per year.
+    #[must_use]
+    pub fn city_time(self, city: WorldCity) -> WorldCityTime {
+        let city_offset = resolve_city_offset_minutes(city, self.utc_unix_secs);
+        city_time_at_utc(
+            city,
+            self.utc_unix_secs,
+            self.local_offset_minutes,
+            city_offset,
+        )
+    }
+}
+
 /// Computes the live local date/time for `city` right now (100% offline).
 #[must_use]
 pub fn live_city_time(city: WorldCity) -> WorldCityTime {
-    let utc = current_utc_unix_secs();
-    let local_offset = local_utc_offset_minutes();
-    let city_offset = resolve_city_offset_minutes(city, utc);
-    city_time_at_utc(city, utc, local_offset, city_offset)
+    ClockSample::now().city_time(city)
 }
 
 /// Computes live local times for every tracked city in `settings` using one shared timestamp.
 #[must_use]
 pub fn live_tracked_city_times(settings: &DockSettings) -> Vec<WorldCityTime> {
-    let utc = current_utc_unix_secs();
-    let local_offset = local_utc_offset_minutes();
+    let sample = ClockSample::now();
     tracked_world_cities(settings)
         .into_iter()
-        .map(|city| {
-            let offset = resolve_city_offset_minutes(city, utc);
-            city_time_at_utc(city, utc, local_offset, offset)
-        })
+        .map(|city| sample.city_time(city))
         .collect()
 }

@@ -910,7 +910,70 @@ fn art_dir() -> PathBuf {
     opentaskbar_core::paths::shared_app_data_dir().join("Art")
 }
 
+/// How long a cover-art lookup may be reused. Art files can appear after the track
+/// starts (the player or our downloader writes them later), so misses expire too.
+const COVER_ART_CACHE_TTL: Duration = Duration::from_secs(5);
+
+/// Last cover-art lookup, keyed by the exact `(title, artist)` pair that determines the
+/// candidate paths. One entry is enough: every media surface reads the same session
+/// snapshot. A track change misses on the key, so no stale image is ever served.
+struct CoverArtLookup {
+    title: String,
+    artist: String,
+    checked: Instant,
+    path: Option<String>,
+}
+
+static COVER_ART_LOOKUP: OnceLock<Mutex<Option<CoverArtLookup>>> = OnceLock::new();
+
+fn cover_art_cached_at(
+    cache: &Mutex<Option<CoverArtLookup>>,
+    now: Instant,
+    title: &str,
+    artist: &str,
+    probe: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    {
+        let slot = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = slot.as_ref()
+            && entry.title == title
+            && entry.artist == artist
+            && now.saturating_duration_since(entry.checked) < COVER_ART_CACHE_TTL
+        {
+            return entry.path.clone();
+        }
+    }
+    let path = probe();
+    *cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CoverArtLookup {
+        title: title.to_owned(),
+        artist: artist.to_owned(),
+        checked: now,
+        path: path.clone(),
+    });
+    path
+}
+
+/// Drops the cached cover-art lookup (media source released / track cleared).
+pub fn clear_cover_art_cache() {
+    if let Some(cache) = COVER_ART_LOOKUP.get() {
+        *cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
 pub fn find_cover_art(title: &str, artist: &str) -> Option<String> {
+    let cache = COVER_ART_LOOKUP.get_or_init(|| Mutex::new(None));
+    cover_art_cached_at(cache, Instant::now(), title, artist, || {
+        find_cover_art_uncached(title, artist)
+    })
+}
+
+fn find_cover_art_uncached(title: &str, artist: &str) -> Option<String> {
     let stem = |s: &str| -> String {
         s.chars()
             .map(|c| {

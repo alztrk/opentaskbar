@@ -18,6 +18,89 @@ fn cover_art_uses_the_shared_art_folder() {
 }
 
 #[test]
+fn cover_art_lookup_is_shared_within_its_ttl() {
+    let cache = Mutex::new(None);
+    let now = Instant::now();
+    let probes = std::cell::Cell::new(0);
+    let probe = || {
+        probes.set(probes.get() + 1);
+        Some("art/shared.jpg".to_owned())
+    };
+    assert_eq!(
+        cover_art_cached_at(&cache, now, "Title", "Artist", probe),
+        Some("art/shared.jpg".to_owned())
+    );
+    // The media chip, its tooltip and the island details all read the same track.
+    assert_eq!(
+        cover_art_cached_at(
+            &cache,
+            now + Duration::from_secs(1),
+            "Title",
+            "Artist",
+            probe
+        ),
+        Some("art/shared.jpg".to_owned())
+    );
+    assert_eq!(probes.get(), 1);
+}
+
+#[test]
+fn cover_art_lookup_misses_when_the_track_identity_changes() {
+    let cache = Mutex::new(None);
+    let now = Instant::now();
+    let probe = |name: &'static str| move || Some(name.to_owned());
+    assert_eq!(
+        cover_art_cached_at(&cache, now, "Title", "Artist", probe("a.jpg")),
+        Some("a.jpg".to_owned())
+    );
+    // A different title, a different artist, and the original again all miss on the key.
+    assert_eq!(
+        cover_art_cached_at(&cache, now, "Other", "Artist", probe("b.jpg")),
+        Some("b.jpg".to_owned())
+    );
+    assert_eq!(
+        cover_art_cached_at(&cache, now, "Title", "Other", probe("c.jpg")),
+        Some("c.jpg".to_owned())
+    );
+    assert_eq!(
+        cover_art_cached_at(&cache, now, "Title", "Artist", probe("d.jpg")),
+        Some("d.jpg".to_owned())
+    );
+}
+
+#[test]
+fn cover_art_lookup_expires_after_its_ttl() {
+    let cache = Mutex::new(None);
+    let now = Instant::now();
+    let probes = std::cell::Cell::new(0);
+    let probe = || {
+        probes.set(probes.get() + 1);
+        None
+    };
+    // A miss is memoized too, but only for the TTL: the art file may appear later.
+    assert_eq!(
+        cover_art_cached_at(&cache, now, "Title", "Artist", probe),
+        None
+    );
+    assert_eq!(
+        cover_art_cached_at(
+            &cache,
+            now + Duration::from_secs(1),
+            "Title",
+            "Artist",
+            probe
+        ),
+        None
+    );
+    assert_eq!(probes.get(), 1);
+    assert_eq!(
+        cover_art_cached_at(&cache, now + COVER_ART_CACHE_TTL, "Title", "Artist", probe),
+        None
+    );
+    assert_eq!(probes.get(), 2);
+}
+
+#[test]
 fn media_time_formatting() {
     assert_eq!(format_time(0), "0:00");
     assert_eq!(format_time(65), "1:05");

@@ -1100,6 +1100,7 @@ pub fn empty_recycle_bin(owner_hwnd: usize, refresh_message: u32) {
 
 // --- Core Audio (Output & Microphone Input) ---
 
+#[derive(Clone, Copy, Debug)]
 pub struct BatteryInfo {
     pub has_battery: bool,
     pub percent: u32,

@@ -439,6 +439,19 @@ impl WidgetRuntime {
         }
     }
 
+    /// Shared per-refresh wall clock: every world-clock chip and tooltip in one refresh
+    /// reuses one `GetLocalTime`/`GetSystemTime` pair instead of re-querying per widget.
+    pub(crate) fn live_city_time(&self, city: telemetry::WorldCity) -> telemetry::WorldCityTime {
+        self.clock_sample
+            .get_or_sample(telemetry::ClockSample::now)
+            .city_time(city)
+    }
+
+    /// Shared per-refresh battery reading for the chip, its tooltip and `tick`.
+    pub(crate) fn battery_info(&self) -> telemetry::BatteryInfo {
+        self.battery_sample.get_or_sample(telemetry::sample_battery)
+    }
+
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
         let pal = opentaskbar_design::active_palette(is_dark);
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
@@ -698,7 +711,7 @@ impl WidgetRuntime {
         match id {
             "worldclock" => {
                 let city = self.worldclock_chip_city(raw_id, settings);
-                let now = telemetry::live_city_time(city);
+                let now = self.live_city_time(city);
                 WidgetChipSpec::WorldClock {
                     code: now.city.code.to_owned(),
                     city: now.city.name.to_owned(),
@@ -1026,7 +1039,7 @@ impl WidgetRuntime {
                 }
             }
             "battery" => {
-                let b = sample_battery();
+                let b = self.battery_info();
                 let wave_phase = battery_wave_phase(
                     settings,
                     b.has_battery,
@@ -1641,7 +1654,7 @@ impl WidgetRuntime {
         // so resolve them before the literal-id match below.
         if canonical_widget_id(id) == "worldclock" {
             let city = self.worldclock_chip_city(id, settings);
-            let now = telemetry::live_city_time(city);
+            let now = self.live_city_time(city);
             return format!(
                 "{} · {} ({}) · {}",
                 now.city.name,
@@ -1970,7 +1983,7 @@ impl WidgetRuntime {
                 network_speed_text(self.net.tx_bps)
             ),
             "battery" => {
-                let b = sample_battery();
+                let b = self.battery_info();
                 if !b.has_battery {
                     loc::t("BatteryUnavailable").to_owned()
                 } else if b.charging {
