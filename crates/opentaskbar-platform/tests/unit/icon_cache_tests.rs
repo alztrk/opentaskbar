@@ -639,7 +639,11 @@ fn instant_generic_icon_for_path_returns_visible_icons_without_touching_disk() {
     let fake_dir = Path::new(r"Z:\NonExistent\OneDriveCloudOnly\Folder");
     let folder = instant_generic_icon_for_path(fake_dir, true).expect("generic folder icon");
     assert_eq!((folder.width, folder.height), (ICON_PX, ICON_PX));
-    assert!(has_visible_pixels(&folder.pixels, folder.width, folder.height));
+    assert!(has_visible_pixels(
+        &folder.pixels,
+        folder.width,
+        folder.height
+    ));
 
     let fake_file = Path::new(r"Z:\NonExistent\OneDriveCloudOnly\document.txt");
     let file = instant_generic_icon_for_path(fake_file, false).expect("generic txt icon");
