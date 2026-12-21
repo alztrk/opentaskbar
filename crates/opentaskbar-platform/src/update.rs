@@ -1207,6 +1207,18 @@ pub fn apply_with_elevation(release: &DetailedRelease) -> UpdateOutcome {
 #[cfg(feature = "store")]
 pub fn start_background_watcher() {}
 
+/// Wake source for the background update watcher: its 15 s startup settle and
+/// 4 h check interval become interruptible waits instead of threads parked in
+/// `sleep`, so a shutdown request exits immediately.
+#[cfg(not(feature = "store"))]
+static UPDATE_WATCH_STOP: std::sync::OnceLock<opentaskbar_core::threads::StopSignal> =
+    std::sync::OnceLock::new();
+
+#[cfg(not(feature = "store"))]
+fn update_watch_stop() -> &'static opentaskbar_core::threads::StopSignal {
+    UPDATE_WATCH_STOP.get_or_init(opentaskbar_core::threads::StopSignal::new)
+}
+
 /// Starts the lightweight background update watcher thread (0% idle CPU).
 ///
 /// Checks shortly after startup and every 4 hours thereafter while `CheckUpdates` is enabled.
@@ -1224,11 +1236,14 @@ pub fn start_background_watcher() {
         .name("opentaskbar-updater".into())
         .spawn(|| {
             use std::time::Duration;
+            let stop = update_watch_stop();
             // Reclaim staging directories an aborted updater hand-off left in
             // the temp folder before this process starts a new attempt.
             cleanup_stale_update_dirs();
             // Let the dock settle on startup before hitting the network.
-            std::thread::sleep(Duration::from_secs(15));
+            if stop.wait_timeout(Duration::from_secs(15)) {
+                return;
+            }
             let mut last_notified_tag: Option<String> = None;
             loop {
                 let settings = opentaskbar_core::settings::try_load_from(
@@ -1248,7 +1263,9 @@ pub fn start_background_watcher() {
                                 "Native updater launched for {}; waiting for clean shutdown.",
                                 release.version
                             ));
-                            std::thread::sleep(Duration::from_secs(4 * 60 * 60));
+                            if stop.wait_timeout(Duration::from_secs(4 * 60 * 60)) {
+                                return;
+                            }
                             continue;
                         }
                         opentaskbar_core::log::warn(format!(
@@ -1266,7 +1283,9 @@ pub fn start_background_watcher() {
                         last_notified_tag = Some(release.tag);
                     }
                 }
-                std::thread::sleep(Duration::from_secs(4 * 60 * 60));
+                if stop.wait_timeout(Duration::from_secs(4 * 60 * 60)) {
+                    return;
+                }
             }
         });
 }

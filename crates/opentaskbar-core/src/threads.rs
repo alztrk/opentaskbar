@@ -2,8 +2,10 @@
 //!
 //! Teardown paths must confirm a worker exited without ever blocking on a
 //! wedged one: these helpers wait for the thread handle up to a deadline and
-//! detach the handle when the deadline expires.
+//! detach the handle when the deadline expires. [`StopSignal`] is the matching
+//! wake source for parking workers.
 
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -40,6 +42,52 @@ pub fn join_with_deadline(handle: JoinHandle<()>, timeout: Duration) -> bool {
         } else {
             false
         }
+    }
+}
+
+/// A stop flag paired with a condvar, for workers that park on a long sleep
+/// between periodic checks: a stop request wakes them immediately instead of
+/// waiting out the full interval.
+#[derive(Clone, Default)]
+pub struct StopSignal(Arc<(Mutex<bool>, Condvar)>);
+
+impl StopSignal {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requests a stop and wakes every waiter. Sticky: later waits return
+    /// immediately.
+    pub fn request(&self) {
+        let (flag, cvar) = &*self.0;
+        let mut stopped = flag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *stopped = true;
+        drop(stopped);
+        cvar.notify_all();
+    }
+
+    #[must_use]
+    pub fn is_requested(&self) -> bool {
+        let (flag, _) = &*self.0;
+        *flag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Waits up to `timeout` for a stop request. Returns `true` when one was
+    /// observed (immediately if already requested).
+    pub fn wait_timeout(&self, timeout: Duration) -> bool {
+        let (flag, cvar) = &*self.0;
+        let stopped = flag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (stopped, _) = cvar
+            .wait_timeout_while(stopped, timeout, |stopped| !*stopped)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *stopped
     }
 }
 
