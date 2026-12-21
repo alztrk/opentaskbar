@@ -365,6 +365,9 @@ pub(crate) fn apply_native_flyout_reposition(settings: &opentaskbar_core::settin
     let enabled = native_flyout_reposition_enabled(settings);
     opentaskbar_shell::flyout_writer::set_enabled(Some(enabled));
     opentaskbar_shell::flyout_reposition::set_enabled(Some(enabled));
+    // The Start/Search fast paths run on the UI thread before the worker is
+    // queued; hand them the edge from this snapshot instead of a disk read.
+    opentaskbar_shell::flyout_reposition::set_configured_edge(settings.edge);
 }
 
 /// Shared startup wiring for the Settings process and the dock process.
