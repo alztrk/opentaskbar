@@ -541,62 +541,7 @@ impl SettingsView {
                 ));
                 weather_rows
             }
-            "stats" => {
-                let meter_sw =
-                    |id: &'static str, mask: u32, cx: &mut Context<Self>| -> AnyElement {
-                        self.bool_switch(
-                            id,
-                            t,
-                            BoolSwitchBinding::Custom {
-                                checked: self.settings.stats_meters & mask != 0,
-                                on_toggle: std::rc::Rc::new(move |this, _win, cx| {
-                                    this.settings.stats_meters ^= mask;
-                                    this.auto_save(cx);
-                                }),
-                            },
-                            cx,
-                        )
-                        .into_any_element()
-                    };
-                vec![
-                    self.setting_row(
-                        Some("Cpu"),
-                        t,
-                        Some("\u{E950}"),
-                        loc::t("Cpu"),
-                        None,
-                        meter_sw("sw-meter-cpu", 1, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("Memory"),
-                        t,
-                        Some("\u{E964}"),
-                        loc::t("Memory"),
-                        None,
-                        meter_sw("sw-meter-mem", 2, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("Gpu"),
-                        t,
-                        Some("\u{E7F4}"),
-                        loc::t("Gpu"),
-                        None,
-                        meter_sw("sw-meter-gpu", 16, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("GpuTemperature"),
-                        t,
-                        Some("\u{E9CA}"),
-                        loc::t("GpuTemperature"),
-                        Some(loc::t("StatsAvailabilityNote").into()),
-                        meter_sw("sw-meter-gputemp", 32, cx),
-                        SettingRowLayout::Inline,
-                    ),
-                ]
-            }
+            "stats" => self.stats_drawer_rows(t, cx),
             "bluetoothbattery" => {
                 // Typed field is the single authority for the ignored list
                 // (legacy `extra` copies are retired on load).
@@ -762,23 +707,7 @@ impl SettingsView {
                     SettingRowLayout::Inline,
                 ),
             ],
-            "storage" => vec![self.setting_row(
-                Some("StorageCompactMode"),
-                t,
-                Some("\u{EDA2}"),
-                loc::t("StorageCompactMode"),
-                None,
-                self.bool_switch(
-                    "sw-storage-compact",
-                    t,
-                    BoolSwitchBinding::Extra {
-                        key: "StorageCompactMode".into(),
-                        default: false,
-                    },
-                    cx,
-                ),
-                SettingRowLayout::Inline,
-            )],
+            "storage" => self.storage_drawer_rows(t, cx),
             "media" => {
                 let adaptive_on = self.settings.media_adaptive_background_enabled();
                 let animated_on = self.settings.media_animated_gradient_enabled();

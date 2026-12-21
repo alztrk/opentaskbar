@@ -251,6 +251,258 @@ pub enum TemperatureUnit {
     Unknown,
 }
 
+/// Dock chip visual appearance for the System Resources (`stats`) widget.
+///
+/// `Original` preserves the pre-existing column layout, dimensions and typography.
+/// The six additional styles are opt-in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SystemStatsAppearance {
+    /// Original side-by-side monochrome columns with 2 px bottom hairline bars.
+    #[default]
+    #[serde(alias = "original", alias = "classic", alias = "default")]
+    Original,
+    /// Compact side-by-side columns with inline tag/value header, colored bar, and optional temperature chip.
+    #[serde(alias = "columns")]
+    Columns,
+    /// Live 60-sample sparklines paired with labels and percentages.
+    #[serde(alias = "sparklines")]
+    Sparklines,
+    /// Circular progress rings per meter with label and percentage.
+    #[serde(alias = "rings")]
+    Rings,
+    /// Single-line chip icon with dot-separated meter readings.
+    #[serde(alias = "inline-compact", alias = "inline_compact")]
+    InlineCompact,
+    /// Stacked horizontal thin progress bars with label and right-aligned value.
+    #[serde(alias = "stacked-bars", alias = "stacked_bars")]
+    StackedBars,
+    /// Capsule filled proportionally to the highest-load meter.
+    #[serde(alias = "dominant-capsule", alias = "dominant_capsule")]
+    DominantCapsule,
+    /// Unrecognised value written by another build; behaves as [`Self::Original`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl SystemStatsAppearance {
+    /// Ordered user-selectable appearances shown in the Settings drawer picker.
+    pub const ALL: [Self; 7] = [
+        Self::Original,
+        Self::Columns,
+        Self::Sparklines,
+        Self::Rings,
+        Self::InlineCompact,
+        Self::StackedBars,
+        Self::DominantCapsule,
+    ];
+
+    /// Resolves `Unknown` to [`Self::Original`].
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Original,
+            other => other,
+        }
+    }
+
+    /// True when this appearance uses the original pre-redesign drawing and width.
+    #[must_use]
+    pub const fn is_original(self) -> bool {
+        matches!(self.resolved(), Self::Original)
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Original | Self::Unknown => "StatsAppearanceOriginal",
+            Self::Columns => "StatsAppearanceColumns",
+            Self::Sparklines => "StatsAppearanceSparklines",
+            Self::Rings => "StatsAppearanceRings",
+            Self::InlineCompact => "StatsAppearanceInlineCompact",
+            Self::StackedBars => "StatsAppearanceStackedBars",
+            Self::DominantCapsule => "StatsAppearanceDominantCapsule",
+        }
+    }
+
+    #[must_use]
+    pub const fn desc_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Original | Self::Unknown => "StatsAppearanceOriginalDesc",
+            Self::Columns => "StatsAppearanceColumnsDesc",
+            Self::Sparklines => "StatsAppearanceSparklinesDesc",
+            Self::Rings => "StatsAppearanceRingsDesc",
+            Self::InlineCompact => "StatsAppearanceInlineCompactDesc",
+            Self::StackedBars => "StatsAppearanceStackedBarsDesc",
+            Self::DominantCapsule => "StatsAppearanceDominantCapsuleDesc",
+        }
+    }
+}
+
+/// Dock chip visual appearance for the Storage (`storage`) widget.
+///
+/// `Original` preserves the pre-existing drive list layout, dimensions and `StorageCompactMode`.
+/// The six additional styles are opt-in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StorageAppearance {
+    /// Original drive list with drive letter, percent, capacity pair and 2 px bar.
+    #[default]
+    #[serde(alias = "original", alias = "classic", alias = "default")]
+    Original,
+    /// Drive letter badge, selected capacity metric and bottom progress bar.
+    #[serde(alias = "drive-bar", alias = "drive_bar")]
+    DriveBar,
+    /// Circular usage ring paired with drive letter and capacity readout.
+    #[serde(alias = "ring-gauge", alias = "ring_gauge")]
+    RingGauge,
+    /// Drive icon with compact single-line capacity text.
+    #[serde(alias = "compact-badge", alias = "compact_badge")]
+    CompactBadge,
+    /// Vertical tone bar with two-line drive/usage and capacity pair layout.
+    #[serde(alias = "split-ratio", alias = "split_ratio")]
+    SplitRatio,
+    /// Vertical usage strips for multiple fixed drives side by side.
+    #[serde(alias = "multi-strip", alias = "multi_strip")]
+    MultiStrip,
+    /// Capsule filled proportionally to the primary drive's used percentage.
+    #[serde(alias = "fill-capsule", alias = "fill_capsule")]
+    FillCapsule,
+    /// Unrecognised value written by another build; behaves as [`Self::Original`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl StorageAppearance {
+    /// Ordered user-selectable appearances shown in the Settings drawer picker.
+    pub const ALL: [Self; 7] = [
+        Self::Original,
+        Self::DriveBar,
+        Self::RingGauge,
+        Self::CompactBadge,
+        Self::SplitRatio,
+        Self::MultiStrip,
+        Self::FillCapsule,
+    ];
+
+    /// Resolves `Unknown` to [`Self::Original`].
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Original,
+            other => other,
+        }
+    }
+
+    /// True when this appearance uses the original pre-redesign drawing and width.
+    #[must_use]
+    pub const fn is_original(self) -> bool {
+        matches!(self.resolved(), Self::Original)
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Original | Self::Unknown => "StorageAppearanceOriginal",
+            Self::DriveBar => "StorageAppearanceDriveBar",
+            Self::RingGauge => "StorageAppearanceRingGauge",
+            Self::CompactBadge => "StorageAppearanceCompactBadge",
+            Self::SplitRatio => "StorageAppearanceSplitRatio",
+            Self::MultiStrip => "StorageAppearanceMultiStrip",
+            Self::FillCapsule => "StorageAppearanceFillCapsule",
+        }
+    }
+
+    #[must_use]
+    pub const fn desc_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Original | Self::Unknown => "StorageAppearanceOriginalDesc",
+            Self::DriveBar => "StorageAppearanceDriveBarDesc",
+            Self::RingGauge => "StorageAppearanceRingGaugeDesc",
+            Self::CompactBadge => "StorageAppearanceCompactBadgeDesc",
+            Self::SplitRatio => "StorageAppearanceSplitRatioDesc",
+            Self::MultiStrip => "StorageAppearanceMultiStripDesc",
+            Self::FillCapsule => "StorageAppearanceFillCapsuleDesc",
+        }
+    }
+}
+
+/// Capacity metric shown by opt-in Storage widget appearances.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StorageMetric {
+    /// Free space remaining (e.g. `118 GB free`).
+    #[default]
+    #[serde(alias = "free")]
+    Free,
+    /// Used space consumed (e.g. `358 GB used`).
+    #[serde(alias = "used")]
+    Used,
+    /// Free / total capacity pair (e.g. `118 / 476 GB`).
+    #[serde(alias = "pair")]
+    Pair,
+    /// Used percentage (e.g. `75%`).
+    #[serde(alias = "percent")]
+    Percent,
+    /// Unrecognised value written by another build; behaves as [`Self::Free`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl StorageMetric {
+    pub const ALL: [Self; 4] = [Self::Free, Self::Used, Self::Pair, Self::Percent];
+
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Free,
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Free | Self::Unknown => "StorageMetricFree",
+            Self::Used => "StorageMetricUsed",
+            Self::Pair => "StorageMetricPair",
+            Self::Percent => "StorageMetricPercent",
+        }
+    }
+}
+
+/// Capacity unit mode for opt-in Storage widget appearances.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StorageCapacityUnit {
+    /// Automatically promote drives `>= 972.8 GiB` to TB.
+    #[default]
+    #[serde(alias = "auto")]
+    Auto,
+    /// Always format capacities in GB.
+    #[serde(alias = "gb", alias = "gb_only", alias = "gbonly")]
+    GbOnly,
+    /// Unrecognised value written by another build; behaves as [`Self::Auto`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl StorageCapacityUnit {
+    pub const ALL: [Self; 2] = [Self::Auto, Self::GbOnly];
+
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Auto,
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Auto | Self::Unknown => "StorageUnitAuto",
+            Self::GbOnly => "StorageUnitGbOnly",
+        }
+    }
+}
+
 /// Dock chip and Dynamic Island display mode for Period Progress widgets (`dayprogress`,
 /// `weekprogress`, `monthprogress`, `yearprogress`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1237,6 +1489,34 @@ pub struct DockSettings {
     /// `SystemMeters` bit flags: Cpu=1, Memory=2, Gpu=16, GpuTemperature=32.
     #[serde(deserialize_with = "deserialize_stats_meters")]
     pub stats_meters: u32,
+    /// Dock chip visual style for System Resources (`Original` preserves the pre-redesign layout).
+    #[serde(default)]
+    pub stats_appearance: SystemStatsAppearance,
+    /// Apply warning/critical load accent colors (`>= 80%` warning, `>= 90%` danger) in opt-in styles.
+    #[serde(default = "default_true")]
+    pub stats_alert_colors: bool,
+    /// Optional temperature unit override for System Resources GPU °C (`None` follows `weather_unit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats_temperature_unit: Option<TemperatureUnit>,
+    /// Dock chip visual style for Storage (`Original` preserves the pre-redesign layout).
+    #[serde(default)]
+    pub storage_appearance: StorageAppearance,
+    /// Drive letter filter for opt-in Storage styles (`""` or `"ALL"` = all fixed drives, `"C"` = C:).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub storage_drive_filter: String,
+    /// Space readout format for opt-in Storage styles (`Free`, `Used`, `Pair`, `Percent`).
+    #[serde(default)]
+    pub storage_metric: StorageMetric,
+    /// Capacity unit mode for opt-in Storage styles (`Auto` GB/TB or `GbOnly`).
+    #[serde(default)]
+    pub storage_capacity_unit: StorageCapacityUnit,
+    /// Apply warning/critical usage accent colors (`>= 75%` warning, `>= 90%` danger) in opt-in styles.
+    #[serde(default = "default_true")]
+    pub storage_alert_colors: bool,
     pub global_widget_density: WidgetDensityMode,
     #[serde(default)]
     pub widget_flyout_trigger: WidgetFlyoutTrigger,
@@ -1594,6 +1874,14 @@ impl Default for DockSettings {
             date_format: ClockDateFormat::System,
             clock_date_layout: ClockDateLayout::Beside,
             stats_meters: stats_meters::ALL as u32,
+            stats_appearance: SystemStatsAppearance::Original,
+            stats_alert_colors: true,
+            stats_temperature_unit: None,
+            storage_appearance: StorageAppearance::Original,
+            storage_drive_filter: String::new(),
+            storage_metric: StorageMetric::Free,
+            storage_capacity_unit: StorageCapacityUnit::Auto,
+            storage_alert_colors: true,
             global_widget_density: WidgetDensityMode::Auto,
             widget_flyout_trigger: WidgetFlyoutTrigger::Click,
             check_updates: true,
@@ -1752,6 +2040,36 @@ impl DockSettings {
     pub const fn record_taskbar_replacement_answer(&mut self, accepted: bool) {
         self.taskbar_replacement_consented = true;
         self.replace_windows_taskbar = accepted;
+    }
+
+    /// Resolves the temperature unit used by the System Resources widget,
+    /// falling back to `weather_unit` when no override is configured.
+    #[must_use]
+    pub const fn effective_stats_temperature_unit(&self) -> TemperatureUnit {
+        match self.stats_temperature_unit {
+            Some(TemperatureUnit::Fahrenheit) => TemperatureUnit::Fahrenheit,
+            Some(TemperatureUnit::Celsius) => TemperatureUnit::Celsius,
+            Some(TemperatureUnit::Unknown) | None => self.weather_unit,
+        }
+    }
+
+    /// Returns a normalized uppercase drive letter (`'A'..='Z'`) when a single drive
+    /// is targeted for opt-in Storage styles, or `None` for all drives.
+    #[must_use]
+    pub fn normalized_storage_drive_filter(&self) -> Option<char> {
+        let trimmed = self.storage_drive_filter.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("ALL") {
+            return None;
+        }
+        let mut chars = trimmed.chars();
+        let first = chars.next()?;
+        if !first.is_ascii_alphabetic() {
+            return None;
+        }
+        match chars.next() {
+            None | Some(':') if chars.next().is_none() => Some(first.to_ascii_uppercase()),
+            _ => None,
+        }
     }
 }
 

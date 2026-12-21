@@ -167,6 +167,11 @@ pub use registry::{
     weather_show_range, weather_width_dips, weather_width_dips_for, widget_descriptor,
     widget_has_flyout, widget_has_hover_flyout, widget_name,
 };
+pub use resource_styles::{
+    build_storage_entries, format_storage_metric, format_storage_pair, format_storage_value,
+    sample_stats_histories, stats_opt_in_tone, stats_width_dips_for_appearance,
+    storage_opt_in_tone, storage_width_dips_for_appearance,
+};
 pub use telemetry::{
     WeatherKind, active_keyboard_code, active_keyboard_hkl, adjust_audio_volume, day_progress_for,
     day_progress_metrics, empty_recycle_bin, get_audio_state, is_recycle_bin_non_empty,
@@ -192,6 +197,7 @@ pub mod island_system;
 mod live_card;
 mod model;
 mod net_monitor_client;
+pub mod resource_styles;
 mod runtime;
 pub use runtime::ChipSpecSource;
 mod stock_market;

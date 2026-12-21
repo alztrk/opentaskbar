@@ -938,64 +938,144 @@ impl WidgetRuntime {
             }
             "stats" => {
                 let pal = opentaskbar_design::active_palette(is_dark);
+                let appearance = settings.stats_appearance.resolved();
+                let alert_colors = settings.stats_alert_colors;
                 let show_cpu = settings.stats_meters & 1 != 0;
                 let show_ram = settings.stats_meters & 2 != 0;
                 let show_gpu = settings.stats_meters & 16 != 0;
                 let show_gpu_temp = settings.stats_meters & 32 != 0;
                 let gpu_ready = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
+                let unit = settings.effective_stats_temperature_unit();
                 let mut columns = Vec::with_capacity(4);
-                if show_cpu {
-                    columns.push(SystemStatColumn {
-                        label: loc::t("StatsCpuShort"),
-                        value_text: format_percent(self.cpu_pct),
-                        ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: threshold_color(&pal, self.cpu_pct, pal.widget_blue),
-                        warm_text: self.cpu_pct >= 85,
-                    });
-                }
-                if show_ram {
-                    columns.push(SystemStatColumn {
-                        label: loc::t("StatsRamShort"),
-                        value_text: format_percent(self.ram_pct),
-                        ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: threshold_color(&pal, self.ram_pct, pal.widget_accent),
-                        warm_text: self.ram_pct >= 85,
-                    });
-                }
-                if show_gpu && gpu_ready {
-                    columns.push(SystemStatColumn {
-                        label: loc::t("StatsGpuShort"),
-                        value_text: format_percent(self.gpu_pct),
-                        ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: threshold_color(&pal, self.gpu_pct, pal.success),
-                        warm_text: self.gpu_pct >= 85,
-                    });
-                }
-                if show_gpu_temp && let Some(c) = self.gpu_temp_c {
-                    let unit = weather_unit(settings);
-                    let unit_lbl = match unit {
-                        opentaskbar_core::settings::TemperatureUnit::Celsius
-                        | opentaskbar_core::settings::TemperatureUnit::Unknown => {
-                            loc::t("GpuCelsius")
+                let mut histories = Vec::new();
+                let mut temp_text = None;
+
+                if appearance.is_original() {
+                    if show_cpu {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsCpuShort"),
+                            value_text: format_percent(self.cpu_pct),
+                            ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: threshold_color(&pal, self.cpu_pct, pal.widget_blue),
+                            warm_text: self.cpu_pct >= 85,
+                        });
+                    }
+                    if show_ram {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsRamShort"),
+                            value_text: format_percent(self.ram_pct),
+                            ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: threshold_color(&pal, self.ram_pct, pal.widget_accent),
+                            warm_text: self.ram_pct >= 85,
+                        });
+                    }
+                    if show_gpu && gpu_ready {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsGpuShort"),
+                            value_text: format_percent(self.gpu_pct),
+                            ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: threshold_color(&pal, self.gpu_pct, pal.success),
+                            warm_text: self.gpu_pct >= 85,
+                        });
+                    }
+                    if show_gpu_temp && let Some(c) = self.gpu_temp_c {
+                        let unit_lbl = match unit {
+                            opentaskbar_core::settings::TemperatureUnit::Celsius
+                            | opentaskbar_core::settings::TemperatureUnit::Unknown => {
+                                loc::t("GpuCelsius")
+                            }
+                            opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
+                                loc::t("GpuFahrenheit")
+                            }
+                        };
+                        let temp_bar_color = match self.gpu_thermal_state {
+                            2 => pal.danger,
+                            1 => pal.warning,
+                            _ => pal.success,
+                        };
+                        columns.push(SystemStatColumn {
+                            label: unit_lbl,
+                            value_text: telemetry::format_temperature(f64::from(c), unit),
+                            ratio: (c as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: temp_bar_color,
+                            warm_text: self.gpu_thermal_state >= 1,
+                        });
+                    }
+                } else {
+                    let want_history =
+                        appearance == opentaskbar_core::settings::SystemStatsAppearance::Sparklines;
+                    let cpu_base = (0x3b, 0x8e, 0xf3);
+                    let ram_base = (0x2a, 0xb5, 0x8a);
+                    let gpu_base = (0x8b, 0x75, 0xf6);
+                    if show_cpu {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsCpuShort"),
+                            value_text: format_percent(self.cpu_pct),
+                            ratio: (self.cpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: resource_styles::stats_opt_in_tone(
+                                &pal,
+                                self.cpu_pct,
+                                cpu_base,
+                                alert_colors,
+                            ),
+                            warm_text: alert_colors && self.cpu_pct >= 80,
+                        });
+                        if want_history {
+                            histories.push(resource_styles::trailing_sparkline_samples(
+                                &self.stats.cpu_history.as_vec(),
+                            ));
                         }
-                        opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
-                            loc::t("GpuFahrenheit")
+                    }
+                    if show_ram {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsRamShort"),
+                            value_text: format_percent(self.ram_pct),
+                            ratio: (self.ram_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: resource_styles::stats_opt_in_tone(
+                                &pal,
+                                self.ram_pct,
+                                ram_base,
+                                alert_colors,
+                            ),
+                            warm_text: alert_colors && self.ram_pct >= 80,
+                        });
+                        if want_history {
+                            histories.push(resource_styles::trailing_sparkline_samples(
+                                &self.stats.ram_history.as_vec(),
+                            ));
                         }
-                    };
-                    let temp_bar_color = match self.gpu_thermal_state {
-                        2 => pal.danger,
-                        1 => pal.warning,
-                        _ => pal.success,
-                    };
-                    columns.push(SystemStatColumn {
-                        label: unit_lbl,
-                        value_text: telemetry::format_temperature(f64::from(c), unit),
-                        ratio: (c as f32 / 100.0).clamp(0.0, 1.0),
-                        bar_color: temp_bar_color,
-                        warm_text: self.gpu_thermal_state >= 1,
-                    });
+                    }
+                    if show_gpu && gpu_ready {
+                        columns.push(SystemStatColumn {
+                            label: loc::t("StatsGpuShort"),
+                            value_text: format_percent(self.gpu_pct),
+                            ratio: (self.gpu_pct as f32 / 100.0).clamp(0.0, 1.0),
+                            bar_color: resource_styles::stats_opt_in_tone(
+                                &pal,
+                                self.gpu_pct,
+                                gpu_base,
+                                alert_colors,
+                            ),
+                            warm_text: alert_colors && self.gpu_pct >= 80,
+                        });
+                        if want_history {
+                            histories.push(resource_styles::trailing_sparkline_samples(
+                                &self.stats.gpu_history.as_vec(),
+                            ));
+                        }
+                    }
+                    if show_gpu_temp && let Some(c) = self.gpu_temp_c {
+                        temp_text = Some(telemetry::format_temperature(f64::from(c), unit));
+                    }
                 }
-                WidgetChipSpec::SystemStats { columns }
+                WidgetChipSpec::SystemStats {
+                    columns,
+                    appearance,
+                    alert_colors,
+                    temp_text,
+                    temp_alert: self.gpu_thermal_state,
+                    histories,
+                }
             }
             "netspeed" => {
                 let down = network_speed_text(self.net.rx_bps);
@@ -1080,17 +1160,28 @@ impl WidgetRuntime {
                 WidgetChipSpec::Bluetooth { devices }
             }
             "storage" => {
+                let appearance = settings.storage_appearance.resolved();
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);
                 let density_compact =
                     opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                         == WidgetDensityMode::Compact;
-                let (drives, ratios) = build_storage_chip_drives(
-                    self.poll_snapshot.fixed_drives(),
-                    primary_only,
-                    density_compact,
-                );
+                let fixed = self.poll_snapshot.fixed_drives();
+                let (drives, ratios) =
+                    build_storage_chip_drives(fixed, primary_only, density_compact);
                 set_chip_storage_ratios(ratios);
-                WidgetChipSpec::Storage { drives }
+                let (entries, all_entries, show_all_drives) = if appearance.is_original() {
+                    (Vec::new(), Vec::new(), false)
+                } else {
+                    resource_styles::build_storage_entries(fixed, settings)
+                };
+                WidgetChipSpec::Storage {
+                    drives,
+                    appearance,
+                    entries,
+                    all_entries,
+                    alert_colors: settings.storage_alert_colors,
+                    show_all_drives,
+                }
             }
             "media" => {
                 let snap = self.media_snapshot();

@@ -391,7 +391,7 @@ fn vertical_widget_summary(
             },
             None,
         ),
-        WidgetChipSpec::SystemStats { columns } => columns.first().map_or_else(
+        WidgetChipSpec::SystemStats { columns, .. } => columns.first().map_or_else(
             || (unavailable(), String::new(), None),
             |column| {
                 (
@@ -430,7 +430,7 @@ fn vertical_widget_summary(
                 )
             },
         ),
-        WidgetChipSpec::Storage { drives } => drives.first().map_or_else(
+        WidgetChipSpec::Storage { drives, .. } => drives.first().map_or_else(
             || (unavailable(), String::new(), None),
             |(drive, usage)| (usage.clone(), drive.clone(), None),
         ),
@@ -3086,9 +3086,42 @@ impl DcompEngine {
                     };
                     self.draw_system_pill(dc, &pill, width_dips, height_dips, is_dark)?;
                 }
-                WidgetChipSpec::SystemStats { columns } => {
+                WidgetChipSpec::SystemStats {
+                    columns,
+                    appearance,
+                    alert_colors,
+                    temp_text,
+                    temp_alert,
+                    histories,
+                } => {
                     draw_card(border_rgb)?;
-                    if columns.is_empty() {
+                    if !appearance.is_original() {
+                        super::resources::paint_system_stats_style(
+                            self,
+                            dc,
+                            *appearance,
+                            columns,
+                            *alert_colors,
+                            temp_text.as_deref(),
+                            *temp_alert,
+                            histories,
+                            width_dips,
+                            height_dips,
+                            card_style.radius(height_dips),
+                            is_dark,
+                            &pal,
+                            &p_brush,
+                            &s_brush,
+                            &tr_brush,
+                            &fmt_11_b_l,
+                            &fmt_11_b_c,
+                            &fmt_10_b_l,
+                            &fmt_10_l,
+                            &draw_glyph,
+                            &measure_text_w,
+                            &draw_text,
+                        )?;
+                    } else if columns.is_empty() {
                         draw_text("—", &fmt_11_b_c, rect(8.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
                     } else {
                         let shown = columns.len().min(4);
@@ -3648,9 +3681,40 @@ impl DcompEngine {
                         }
                     }
                 }
-                WidgetChipSpec::Storage { drives } => {
+                WidgetChipSpec::Storage {
+                    drives,
+                    appearance,
+                    entries,
+                    all_entries,
+                    alert_colors,
+                    show_all_drives,
+                } => {
                     draw_card(border_rgb)?;
-                    if drives.is_empty() {
+                    if !appearance.is_original() {
+                        super::resources::paint_storage_style(
+                            self,
+                            dc,
+                            *appearance,
+                            entries,
+                            all_entries,
+                            *alert_colors,
+                            *show_all_drives,
+                            width_dips,
+                            height_dips,
+                            card_style.radius(height_dips),
+                            is_dark,
+                            &pal,
+                            &p_brush,
+                            &s_brush,
+                            &tr_brush,
+                            &fmt_11_b_l,
+                            &fmt_11_b_c,
+                            &fmt_10_l,
+                            &draw_glyph,
+                            &measure_text_w,
+                            &draw_text,
+                        )?;
+                    } else if drives.is_empty() {
                         draw_text("—", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
                     } else {
                         let count = drives.len().min(3);

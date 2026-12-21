@@ -12,6 +12,7 @@ mod git_status;
 mod github_activity;
 mod helpers;
 mod preview;
+mod resource_pickers;
 mod stock_market;
 
 pub use self::ai_drawer::*;

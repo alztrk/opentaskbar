@@ -1501,7 +1501,8 @@ fn per_widget_density_drives_weather_and_storage_compact_widths() {
         120.0
     );
     assert!(runtime.widget_width_dips_with_settings("storage", &settings) < full_storage);
-    let WidgetChipSpec::Storage { drives } = runtime.chip_spec("storage", &settings, true) else {
+    let WidgetChipSpec::Storage { drives, .. } = runtime.chip_spec("storage", &settings, true)
+    else {
         panic!("expected Storage chip");
     };
     assert_eq!(
@@ -1515,7 +1516,8 @@ fn per_widget_density_drives_weather_and_storage_compact_widths() {
     settings
         .extra
         .insert("StorageCompactMode".to_owned(), serde_json::json!(true));
-    let WidgetChipSpec::Storage { drives } = runtime.chip_spec("storage", &settings, true) else {
+    let WidgetChipSpec::Storage { drives, .. } = runtime.chip_spec("storage", &settings, true)
+    else {
         panic!("expected Storage chip");
     };
     assert_eq!(drives.len(), 1);

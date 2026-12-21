@@ -3171,3 +3171,105 @@ fn overflow_targets_respect_explicit_modes_and_legacy_settings() {
         .insert("secondary_light_strip".into(), serde_json::json!(false));
     assert!(settings.monitor_accepts_widget_overflow("screen"));
 }
+
+#[test]
+fn resource_widget_appearances_default_original_preserve_legacy_json_and_round_trip() {
+    let defaults = DockSettings::default();
+    assert_eq!(defaults.stats_appearance, SystemStatsAppearance::Original);
+    assert!(defaults.stats_alert_colors);
+    assert_eq!(defaults.stats_temperature_unit, None);
+    assert_eq!(
+        defaults.effective_stats_temperature_unit(),
+        TemperatureUnit::Celsius
+    );
+    assert_eq!(defaults.storage_appearance, StorageAppearance::Original);
+    assert_eq!(defaults.storage_drive_filter, "");
+    assert_eq!(defaults.normalized_storage_drive_filter(), None);
+    assert_eq!(defaults.storage_metric, StorageMetric::Free);
+    assert_eq!(defaults.storage_capacity_unit, StorageCapacityUnit::Auto);
+    assert!(defaults.storage_alert_colors);
+
+    // Legacy JSON without any of the new keys deserializes to Original defaults
+    // and preserves pre-existing personal settings like WeatherUnit.
+    let legacy: DockSettings =
+        serde_json::from_str(r#"{"WeatherUnit":"Fahrenheit","StatsMeters":3}"#).unwrap();
+    assert_eq!(legacy.stats_appearance, SystemStatsAppearance::Original);
+    assert!(legacy.stats_alert_colors);
+    assert_eq!(
+        legacy.effective_stats_temperature_unit(),
+        TemperatureUnit::Fahrenheit
+    );
+    assert_eq!(legacy.storage_appearance, StorageAppearance::Original);
+    assert_eq!(legacy.storage_metric, StorageMetric::Free);
+    assert_eq!(legacy.storage_capacity_unit, StorageCapacityUnit::Auto);
+    assert!(legacy.storage_alert_colors);
+
+    // Kebab-case aliases and forward-compatible Unknown variants resolve cleanly.
+    let aliased: DockSettings = serde_json::from_str(
+        r#"{
+            "StatsAppearance": "inline-compact",
+            "StorageAppearance": "multi-strip",
+            "StorageMetric": "pair",
+            "StorageCapacityUnit": "gb",
+            "StorageDriveFilter": "d:"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        aliased.stats_appearance,
+        SystemStatsAppearance::InlineCompact
+    );
+    assert_eq!(aliased.storage_appearance, StorageAppearance::MultiStrip);
+    assert_eq!(aliased.storage_metric, StorageMetric::Pair);
+    assert_eq!(aliased.storage_capacity_unit, StorageCapacityUnit::GbOnly);
+    assert_eq!(aliased.normalized_storage_drive_filter(), Some('D'));
+
+    let unknown: DockSettings = serde_json::from_str(
+        r#"{
+            "StatsAppearance": "future-style",
+            "StorageAppearance": "future-style",
+            "StorageMetric": "future-metric",
+            "StorageCapacityUnit": "future-unit"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        unknown.stats_appearance.resolved(),
+        SystemStatsAppearance::Original
+    );
+    assert_eq!(
+        unknown.storage_appearance.resolved(),
+        StorageAppearance::Original
+    );
+    assert_eq!(unknown.storage_metric.resolved(), StorageMetric::Free);
+    assert_eq!(
+        unknown.storage_capacity_unit.resolved(),
+        StorageCapacityUnit::Auto
+    );
+
+    // Full JSON round-trip preserves opt-in selections.
+    let customized = DockSettings {
+        stats_appearance: SystemStatsAppearance::Sparklines,
+        stats_alert_colors: false,
+        stats_temperature_unit: Some(TemperatureUnit::Fahrenheit),
+        storage_appearance: StorageAppearance::FillCapsule,
+        storage_drive_filter: "C".to_owned(),
+        storage_metric: StorageMetric::Used,
+        storage_capacity_unit: StorageCapacityUnit::GbOnly,
+        storage_alert_colors: false,
+        ..DockSettings::default()
+    };
+    let raw = serde_json::to_string(&customized).unwrap();
+    let reloaded: DockSettings = serde_json::from_str(&raw).unwrap();
+    assert_eq!(reloaded.stats_appearance, SystemStatsAppearance::Sparklines);
+    assert!(!reloaded.stats_alert_colors);
+    assert_eq!(
+        reloaded.stats_temperature_unit,
+        Some(TemperatureUnit::Fahrenheit)
+    );
+    assert_eq!(reloaded.storage_appearance, StorageAppearance::FillCapsule);
+    assert_eq!(reloaded.storage_drive_filter, "C");
+    assert_eq!(reloaded.storage_metric, StorageMetric::Used);
+    assert_eq!(reloaded.storage_capacity_unit, StorageCapacityUnit::GbOnly);
+    assert!(!reloaded.storage_alert_colors);
+}

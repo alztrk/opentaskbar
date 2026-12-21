@@ -127,6 +127,9 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         }
         "stats" => {
             s.stats_meters = defaults.stats_meters;
+            s.stats_appearance = defaults.stats_appearance;
+            s.stats_alert_colors = defaults.stats_alert_colors;
+            s.stats_temperature_unit = defaults.stats_temperature_unit;
             &[]
         }
         "bluetoothbattery" => {
@@ -161,7 +164,14 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             &["MarketsExtraSymbols"]
         }
         "screentime" => &[opentaskbar_core::settings::DockSettings::SCREEN_TIME_TRACKING_SETTING],
-        "storage" => &["StorageCompactMode"],
+        "storage" => {
+            s.storage_appearance = defaults.storage_appearance;
+            s.storage_drive_filter = defaults.storage_drive_filter;
+            s.storage_metric = defaults.storage_metric;
+            s.storage_capacity_unit = defaults.storage_capacity_unit;
+            s.storage_alert_colors = defaults.storage_alert_colors;
+            &["StorageCompactMode"]
+        }
         "netspeed" => &["NetSpeedCompactMode", "NetSpeedPerAppUsage"],
         "audio" => &[
             widgets::AUDIO_WHEEL_VOLUME_SETTING,
@@ -773,5 +783,38 @@ mod tests {
     fn backdrop_click_yields_to_open_dropdown_before_dismissing_editor() {
         assert!(!should_dismiss_widget_panel_on_backdrop_click(true));
         assert!(should_dismiss_widget_panel_on_backdrop_click(false));
+    }
+
+    #[test]
+    fn reset_restores_stats_and_storage_style_customizations_to_original() {
+        use opentaskbar_core::settings::{
+            StorageAppearance, StorageCapacityUnit, StorageMetric, SystemStatsAppearance,
+            TemperatureUnit,
+        };
+        let mut settings = DockSettings::default();
+        settings.weather_unit = TemperatureUnit::Fahrenheit;
+        settings.stats_appearance = SystemStatsAppearance::Rings;
+        settings.stats_alert_colors = false;
+        settings.stats_temperature_unit = Some(TemperatureUnit::Celsius);
+        settings.stats_meters = 1;
+        settings.storage_appearance = StorageAppearance::DriveBar;
+        settings.storage_drive_filter = "D".to_owned();
+        settings.storage_metric = StorageMetric::Percent;
+        settings.storage_capacity_unit = StorageCapacityUnit::GbOnly;
+        settings.storage_alert_colors = false;
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("stats"));
+        assert_eq!(settings.stats_appearance, SystemStatsAppearance::Original);
+        assert!(settings.stats_alert_colors);
+        assert_eq!(settings.stats_temperature_unit, None);
+        assert_eq!(settings.weather_unit, TemperatureUnit::Fahrenheit);
+        assert_eq!(settings.storage_appearance, StorageAppearance::DriveBar);
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("storage"));
+        assert_eq!(settings.storage_appearance, StorageAppearance::Original);
+        assert_eq!(settings.storage_drive_filter, "");
+        assert_eq!(settings.storage_metric, StorageMetric::Free);
+        assert_eq!(settings.storage_capacity_unit, StorageCapacityUnit::Auto);
+        assert!(settings.storage_alert_colors);
     }
 }

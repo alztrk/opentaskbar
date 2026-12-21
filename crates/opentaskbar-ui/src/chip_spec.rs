@@ -107,6 +107,23 @@ pub struct SystemStatColumn {
     pub warm_text: bool,
 }
 
+/// Rich per-drive readout used by opt-in `StorageAppearance` styles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StorageChipEntry {
+    /// Drive badge label (e.g. `"C:"`).
+    pub letter: String,
+    /// Full metric text for single-drive / roomy layouts (e.g. `"118 GB free"`).
+    pub metric_text: String,
+    /// Compact metric text for multi-drive or mini previews (e.g. `"118 GB"`).
+    pub compact_text: String,
+    /// Capacity pair text for `SplitRatio` (e.g. `"118 / 476 GB"`).
+    pub pair_text: String,
+    /// Used space ratio `0.0..=1.0`.
+    pub used_ratio: f32,
+    /// True when this drive is the user's focused drive (or all drives are active).
+    pub focused: bool,
+}
+
 /// What a compact productivity capsule shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProductivityChip {
@@ -465,8 +482,19 @@ pub enum WidgetChipSpec {
         running: bool,
         text: String,
     },
-    /// Calm monochrome System Stats columns (`CPU | RAM | GPU | GPU °C`) with 2px bottom hairline bars.
-    SystemStats { columns: Vec<SystemStatColumn> },
+    /// Calm monochrome System Stats columns (`CPU | RAM | GPU | GPU °C`) with 2px bottom hairline bars,
+    /// plus six opt-in visual appearances.
+    SystemStats {
+        columns: Vec<SystemStatColumn>,
+        appearance: opentaskbar_core::settings::SystemStatsAppearance,
+        alert_colors: bool,
+        /// Optional formatted GPU temperature chip text (e.g. `"62°C"`), used by opt-in styles.
+        temp_text: Option<String>,
+        /// Thermal band (`0` normal, `1` warning, `2` danger) for opt-in styles.
+        temp_alert: u8,
+        /// Recent normalized `[0.0..=1.0]` samples per utilization meter (populated only for `Sparklines`).
+        histories: Vec<Vec<f32>>,
+    },
     /// Frameless live-updating dual-channel sparkline + tabular download/upload speed rows.
     NetSpeed {
         down: String,
@@ -494,8 +522,17 @@ pub enum WidgetChipSpec {
             bool,
         )>,
     },
-    /// `StorageWidget.cs`: `"C: 213 / 476 GB | D: 1.2 / 1.8 TB"` (clean typographic, no bars)
-    Storage { drives: Vec<(String, String)> },
+    /// `StorageWidget.cs`: `"C: 213 / 476 GB | D: 1.2 / 1.8 TB"`, plus six opt-in visual appearances.
+    Storage {
+        drives: Vec<(String, String)>,
+        appearance: opentaskbar_core::settings::StorageAppearance,
+        /// Rich per-drive entries for opt-in styles (empty for `Original`).
+        entries: Vec<StorageChipEntry>,
+        /// All fixed drives for `MultiStrip` so unselected drives remain visible alongside focus.
+        all_entries: Vec<StorageChipEntry>,
+        alert_colors: bool,
+        show_all_drives: bool,
+    },
     /// `MediaWidget.xaml`: `[29x29 tinted Art] [Title / Artist] [Prev | PlayPause | Next]`
     Media {
         title: String,
@@ -873,7 +910,7 @@ impl WidgetChipSpec {
                 // spec is unchanged: dock atmosphere fills/borders/motifs follow it.
                 let _ = write!(out, "|pp={period:?}");
             }
-            Self::Storage { drives } => {
+            Self::Storage { drives, .. } => {
                 for (letter, _) in drives {
                     let r =
                         chip_storage_ratio(letter).map_or(255u32, |v| (v * 100.0).round() as u32);
@@ -1088,7 +1125,7 @@ impl WidgetChipSpec {
                     },
                 ),
             ],
-            Self::SystemStats { columns } => columns
+            Self::SystemStats { columns, .. } => columns
                 .iter()
                 .map(|c| line(&c.label, c.value_text.clone()))
                 .collect(),
@@ -1126,7 +1163,7 @@ impl WidgetChipSpec {
                     )
                 })
                 .collect(),
-            Self::Storage { drives } => drives
+            Self::Storage { drives, .. } => drives
                 .iter()
                 .map(|(name, usage)| line(name, usage.clone()))
                 .collect(),

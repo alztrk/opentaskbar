@@ -74,15 +74,48 @@ fn preview_width_for_spec(
             );
             widgets::prayer_width_dips_for(compact, hours)
         }
-        WidgetChipSpec::SystemStats { columns } => {
-            widgets::stats_width_dips(columns.len().clamp(1, 4) as u8)
+        WidgetChipSpec::SystemStats {
+            columns,
+            appearance,
+            temp_text,
+            ..
+        } => {
+            if appearance.is_original() {
+                widgets::stats_width_dips(columns.len().clamp(1, 4) as u8)
+            } else {
+                widgets::stats_width_dips_for_appearance(
+                    *appearance,
+                    columns.len().clamp(1, 3) as u8,
+                    temp_text.is_some(),
+                )
+            }
         }
         WidgetChipSpec::NetSpeed { compact, .. } => widgets::netspeed_width_dips(*compact),
-        WidgetChipSpec::Storage { drives } => widgets::storage_width_dips_for(
-            drives.len(),
-            widgets::setting_bool(settings, "StorageCompactMode", false),
-            resolve_widget_density(settings, "storage") == WidgetDensityMode::Compact,
-        ),
+        WidgetChipSpec::Storage {
+            drives,
+            appearance,
+            entries,
+            all_entries,
+            ..
+        } => {
+            if appearance.is_original() {
+                widgets::storage_width_dips_for(
+                    drives.len(),
+                    widgets::setting_bool(settings, "StorageCompactMode", false),
+                    resolve_widget_density(settings, "storage") == WidgetDensityMode::Compact,
+                )
+            } else {
+                let shown = entries.len().max(1);
+                let total = all_entries.len().max(shown);
+                widgets::storage_width_dips_for_appearance(
+                    *appearance,
+                    shown,
+                    total,
+                    widgets::setting_bool(settings, "StorageCompactMode", false),
+                    resolve_widget_density(settings, "storage") == WidgetDensityMode::Compact,
+                )
+            }
+        }
         WidgetChipSpec::Bluetooth { devices } => widgets::bluetooth_width_dips(devices.len()),
         WidgetChipSpec::Brightness { show_percent, .. } => {
             let w = widgets::brightness_width_dips(*show_percent) * density;
@@ -185,23 +218,46 @@ struct PreviewChip {
     image: OnceCell<Option<Arc<gpui::RenderImage>>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResourcePreviewOverride {
+    Stats(opentaskbar_core::settings::SystemStatsAppearance),
+    Storage(opentaskbar_core::settings::StorageAppearance),
+}
+
 pub(crate) struct WidgetPreviews {
     original: DockSettings,
     expanded: DockSettings,
     dark: bool,
+    theme_generation: u64,
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
 }
 
+impl WidgetPreviews {
+    fn matches(
+        &self,
+        settings: &DockSettings,
+        dark: bool,
+        theme_generation: u64,
+        scale: f32,
+    ) -> bool {
+        self.dark == dark
+            && self.theme_generation == theme_generation
+            && self.scale == scale
+            && &self.original == settings
+    }
+}
+
 impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
+        let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
         if gallery
             && self
                 .widget_previews
                 .as_ref()
-                .is_some_and(|p| p.dark == dark && p.scale == scale && p.original == self.settings)
+                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
         {
             return;
         }
@@ -219,6 +275,7 @@ impl SettingsView {
                 original: self.settings.clone(),
                 expanded: expanded_settings(&self.settings),
                 dark,
+                theme_generation,
                 scale,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
@@ -229,15 +286,47 @@ impl SettingsView {
     }
 
     pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+        self.render_chip_preview_with_override(id, id, None)
+    }
+
+    pub(super) fn render_resource_chip_preview(
+        &self,
+        id: &'static str,
+        cache_key: &'static str,
+        override_kind: ResourcePreviewOverride,
+    ) -> AnyElement {
+        self.render_chip_preview_with_override(id, cache_key, Some(override_kind))
+    }
+
+    fn render_chip_preview_with_override(
+        &self,
+        id: &'static str,
+        cache_key: &'static str,
+        override_kind: Option<ResourcePreviewOverride>,
+    ) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
+        let is_mini = override_kind.is_some();
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(id)
+            .entry(cache_key)
             .or_insert_with(|| {
-                let settings = &previews.expanded;
+                let mut settings_buf;
+                let settings = match override_kind {
+                    Some(ResourcePreviewOverride::Stats(appearance)) => {
+                        settings_buf = previews.expanded.clone();
+                        settings_buf.stats_appearance = appearance;
+                        &settings_buf
+                    }
+                    Some(ResourcePreviewOverride::Storage(appearance)) => {
+                        settings_buf = previews.expanded.clone();
+                        settings_buf.storage_appearance = appearance;
+                        &settings_buf
+                    }
+                    None => &previews.expanded,
+                };
                 let profile = opentaskbar_ui::layout::size_profile(settings);
                 let (spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
                 let base = self
@@ -248,12 +337,16 @@ impl SettingsView {
                     spec,
                     data,
                     width,
-                    height: profile.cell / previews.fit,
+                    height: if is_mini {
+                        40.0
+                    } else {
+                        profile.cell / previews.fit
+                    },
                     image: OnceCell::new(),
                 })
             })
             .clone();
-        let fit = previews.fit;
+        let fit = if is_mini { 0.78 } else { previews.fit };
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -330,8 +423,9 @@ fn preview_spec(
     // artwork and drive ratios local, including while the editor is open.
     match id {
         "storage" => {
-            let (drives, ratios) = widgets::build_storage_chip_drives(
-                &[
+            let appearance = settings.storage_appearance.resolved();
+            let sample = if appearance.is_original() {
+                vec![
                     widgets::telemetry::DriveSpace {
                         letter: 'C',
                         free_gb: 100.0,
@@ -342,12 +436,41 @@ fn preview_spec(
                         free_gb: 302.0,
                         total_gb: 512.0,
                     },
-                ],
-                false,
-                false,
-            );
+                ]
+            } else {
+                vec![
+                    widgets::telemetry::DriveSpace {
+                        letter: 'C',
+                        free_gb: 118.4,
+                        total_gb: 476.0,
+                    },
+                    widgets::telemetry::DriveSpace {
+                        letter: 'D',
+                        free_gb: 1126.4,
+                        total_gb: 1863.0,
+                    },
+                    widgets::telemetry::DriveSpace {
+                        letter: 'E',
+                        free_gb: 82.0,
+                        total_gb: 931.5,
+                    },
+                ]
+            };
+            let (drives, ratios) = widgets::build_storage_chip_drives(&sample, false, false);
+            let (entries, all_entries, show_all_drives) = if appearance.is_original() {
+                (Vec::new(), Vec::new(), false)
+            } else {
+                widgets::build_storage_entries(&sample, settings)
+            };
             return (
-                WidgetChipSpec::Storage { drives },
+                WidgetChipSpec::Storage {
+                    drives,
+                    appearance,
+                    entries,
+                    all_entries,
+                    alert_colors: settings.storage_alert_colors,
+                    show_all_drives,
+                },
                 ChipPaintData::Storage(ratios),
             );
         }
@@ -521,7 +644,13 @@ fn with_preview_fixtures(
             ));
         }
 
-        WidgetChipSpec::SystemStats { columns } => {
+        WidgetChipSpec::SystemStats {
+            columns,
+            appearance,
+            temp_text,
+            histories,
+            ..
+        } => {
             use opentaskbar_ui::chip_spec::SystemStatColumn;
             if stats_preview_needs_fixture(columns) {
                 let show_cpu = settings.stats_meters & 1 != 0;
@@ -546,24 +675,33 @@ fn with_preview_fixtures(
                         }
                     }
                     if show_gpu_temp {
-                        let unit = widgets::weather_unit(settings);
-                        columns.push(SystemStatColumn {
-                            label: loc::t(match unit {
-                                opentaskbar_core::settings::TemperatureUnit::Celsius
-                                | opentaskbar_core::settings::TemperatureUnit::Unknown => {
-                                    "GpuCelsius"
-                                }
-                                opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
-                                    "GpuFahrenheit"
-                                }
-                            }),
-                            value_text: widgets::telemetry::format_temperature(68.0, unit),
-                            ratio: 0.68,
-                            bar_color: pal.success,
-                            warm_text: false,
-                        });
+                        let unit = settings.effective_stats_temperature_unit();
+                        if appearance.is_original() {
+                            columns.push(SystemStatColumn {
+                                label: loc::t(match unit {
+                                    opentaskbar_core::settings::TemperatureUnit::Celsius
+                                    | opentaskbar_core::settings::TemperatureUnit::Unknown => {
+                                        "GpuCelsius"
+                                    }
+                                    opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
+                                        "GpuFahrenheit"
+                                    }
+                                }),
+                                value_text: widgets::telemetry::format_temperature(68.0, unit),
+                                ratio: 0.68,
+                                bar_color: pal.success,
+                                warm_text: false,
+                            });
+                        } else if temp_text.is_none() {
+                            *temp_text = Some(widgets::telemetry::format_temperature(68.0, unit));
+                        }
                     }
                 }
+            }
+            if *appearance == opentaskbar_core::settings::SystemStatsAppearance::Sparklines
+                && (histories.is_empty() || histories.iter().all(Vec::is_empty))
+            {
+                *histories = widgets::sample_stats_histories(columns.len());
             }
         }
         WidgetChipSpec::NetSpeed {
@@ -836,7 +974,7 @@ mod tests {
             WidgetChipSpec::BatteryLiquid { present: true, .. }
         ));
         assert!(
-            matches!(spec("stats"), WidgetChipSpec::SystemStats { columns } if columns.iter().any(|c| c.ratio > 0.0))
+            matches!(spec("stats"), WidgetChipSpec::SystemStats { columns, .. } if columns.iter().any(|c| c.ratio > 0.0))
         );
         assert!(
             matches!(spec("currency"), WidgetChipSpec::Currency { pair, rate: None, .. } if pair == "USD/TRY")
@@ -883,7 +1021,7 @@ mod tests {
     fn preview_supplies_the_painters_drive_and_media_data() {
         let settings = DockSettings::default();
         let runtime = preview_runtime(&settings);
-        let (WidgetChipSpec::Storage { drives }, ChipPaintData::Storage(ratios)) =
+        let (WidgetChipSpec::Storage { drives, .. }, ChipPaintData::Storage(ratios)) =
             preview_spec(&runtime, "storage", &settings, true)
         else {
             panic!("missing drives")
@@ -947,7 +1085,14 @@ mod tests {
                 warm_text: false,
             })
             .collect();
-        let stats = WidgetChipSpec::SystemStats { columns };
+        let stats = WidgetChipSpec::SystemStats {
+            columns,
+            appearance: opentaskbar_core::settings::SystemStatsAppearance::Original,
+            alert_colors: true,
+            temp_text: None,
+            temp_alert: 0,
+            histories: Vec::new(),
+        };
         // Cached `stats_col_count` is 2 while settings can render four meters.
         assert_eq!(
             preview_width_for_spec(&stats, 114.0, &settings, 1.0),
@@ -1165,6 +1310,75 @@ mod tests {
                     (width - expected_w).abs() < f32::EPSILON,
                     "{id} {mode:?} preview width: {width}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn resource_preview_cache_and_all_appearances_render_valid_specs() {
+        use opentaskbar_core::settings::{StorageAppearance, SystemStatsAppearance};
+        let mut settings = DockSettings::default();
+        let cache = WidgetPreviews {
+            original: settings.clone(),
+            expanded: expanded_settings(&settings),
+            dark: true,
+            theme_generation: 3,
+            scale: 1.0,
+            fit: 1.0,
+            chips: RefCell::new(HashMap::new()),
+        };
+        assert!(cache.matches(&settings, true, 3, 1.0));
+        assert!(!cache.matches(&settings, false, 3, 1.0));
+        assert!(!cache.matches(&settings, true, 4, 1.0));
+        assert!(!cache.matches(&settings, true, 3, 1.25));
+
+        let runtime = preview_runtime(&settings);
+        for choice in SystemStatsAppearance::ALL {
+            settings.stats_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 3, 1.0),
+                choice == SystemStatsAppearance::Original
+            );
+            for dark in [false, true] {
+                let (spec, _) =
+                    preview_spec(&runtime, "stats", &expanded_settings(&settings), dark);
+                assert!(matches!(
+                    spec,
+                    WidgetChipSpec::SystemStats {
+                        appearance,
+                        ref columns,
+                        ref histories,
+                        ..
+                    } if appearance == choice
+                        && !columns.is_empty()
+                        && (choice != SystemStatsAppearance::Sparklines || !histories.is_empty())
+                ));
+                assert!(preview_width_for_spec(&spec, 114.0, &settings, 1.0) >= 64.0);
+            }
+        }
+
+        settings.stats_appearance = SystemStatsAppearance::Original;
+        for choice in StorageAppearance::ALL {
+            settings.storage_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 3, 1.0),
+                choice == StorageAppearance::Original
+            );
+            for dark in [false, true] {
+                let (spec, _) =
+                    preview_spec(&runtime, "storage", &expanded_settings(&settings), dark);
+                assert!(matches!(
+                    spec,
+                    WidgetChipSpec::Storage {
+                        appearance,
+                        ref drives,
+                        ref entries,
+                        ..
+                    } if appearance == choice
+                        && !drives.is_empty()
+                        && (choice.is_original() || !entries.is_empty())
+                ));
+                assert!(preview_width_for_spec(&spec, 104.0, &settings, 1.0) >= 76.0);
             }
         }
     }

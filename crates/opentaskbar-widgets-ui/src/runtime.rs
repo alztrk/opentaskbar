@@ -1372,8 +1372,17 @@ impl WidgetRuntime {
         let storage_density_compact =
             opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                 == WidgetDensityMode::Compact;
-        self.storage_width = storage_width_dips_for(
-            self.poll_snapshot.fixed_drives().len(),
+        let storage_all_count = self.poll_snapshot.fixed_drives().len();
+        let storage_shown_count =
+            if settings.normalized_storage_drive_filter().is_some() || storage_primary_only {
+                storage_all_count.min(1)
+            } else {
+                storage_all_count.min(3)
+            };
+        self.storage_width = storage_width_dips_for_appearance(
+            settings.storage_appearance,
+            storage_shown_count,
+            storage_all_count,
             storage_primary_only,
             storage_density_compact,
         );
@@ -1417,8 +1426,17 @@ impl WidgetRuntime {
         // Single cached read of the expensive chip inputs. Every renderer below (including the
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
         self.poll_snapshot.refresh_for(need_drives, need_keyboard);
-        self.storage_width = storage_width_dips_for(
-            self.poll_snapshot.fixed_drives().len(),
+        let storage_all_count = self.poll_snapshot.fixed_drives().len();
+        let storage_shown_count =
+            if settings.normalized_storage_drive_filter().is_some() || storage_primary_only {
+                storage_all_count.min(1)
+            } else {
+                storage_all_count.min(3)
+            };
+        self.storage_width = storage_width_dips_for_appearance(
+            settings.storage_appearance,
+            storage_shown_count,
+            storage_all_count,
             storage_primary_only,
             storage_density_compact,
         );
@@ -2042,14 +2060,38 @@ impl WidgetRuntime {
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 period_progress_width_dips(settings.period_progress_chip_mode(canonical))
             }
-            "stats" => stats_width_dips(self.stats_col_count),
+            "stats" => {
+                let appearance = settings.stats_appearance.resolved();
+                if appearance.is_original() {
+                    stats_width_dips(self.stats_col_count)
+                } else {
+                    let show_cpu = settings.stats_meters & 1 != 0;
+                    let show_ram = settings.stats_meters & 2 != 0;
+                    let show_gpu = settings.stats_meters & 16 != 0;
+                    let show_gpu_temp = settings.stats_meters & 32 != 0;
+                    let gpu_ready = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
+                    let meters =
+                        u8::from(show_cpu) + u8::from(show_ram) + u8::from(show_gpu && gpu_ready);
+                    let has_temp = show_gpu_temp && self.gpu_temp_c.is_some();
+                    stats_width_dips_for_appearance(appearance, meters.max(1), has_temp)
+                }
+            }
             "storage" => {
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);
                 let density_compact =
                     opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                         == WidgetDensityMode::Compact;
-                storage_width_dips_for(
-                    self.poll_snapshot.fixed_drives().len(),
+                let all_count = self.poll_snapshot.fixed_drives().len();
+                let shown_count =
+                    if settings.normalized_storage_drive_filter().is_some() || primary_only {
+                        all_count.min(1)
+                    } else {
+                        all_count.min(3)
+                    };
+                storage_width_dips_for_appearance(
+                    settings.storage_appearance,
+                    shown_count,
+                    all_count,
                     primary_only,
                     density_compact,
                 )
