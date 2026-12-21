@@ -331,7 +331,7 @@ const WM_APP_DOCK_ESCAPE: u32 = WM_APP + 0x26;
 const WM_APP_WINKEY_START_TOGGLE: u32 = WM_APP + 0x30;
 /// GPU fault reported by a failed graphics call: the dock classifies it and
 /// either rebuilds, backs off or shuts down safely.
-const WM_APP_GRAPHICS_FAULT: u32 = WM_APP + 0x3A;
+const WM_APP_GRAPHICS_FAULT: u32 = WM_APP + 0x3D;
 const WM_APP_TRAY_ACTIVATE: u32 = WM_APP + 0x2E;
 /// Rebuild theme-dependent surfaces outside the synchronous Windows broadcast.
 const WM_APP_SYSTEM_THEME_CHANGED: u32 = WM_APP + 0x2F;

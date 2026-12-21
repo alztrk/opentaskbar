@@ -847,13 +847,38 @@ pub fn paired_feature_exchange(
     None
 }
 
+fn wlmouse_response(
+    session: &HidSession,
+    budget: &Budget,
+    cancel: &AtomicBool,
+) -> Option<[u8; 65]> {
+    use crate::wireless_vendors_ext::WLMOUSE_BUSY;
+
+    // One request, with one extra read only when the receiver is waking.
+    for attempt in 0..2 {
+        let wait = Duration::from_millis(100);
+        if cancel.load(Ordering::Relaxed) || Instant::now() + wait >= budget.deadline {
+            return None;
+        }
+        std::thread::sleep(wait);
+        let mut reply = [0; 65];
+        if budget.expired(cancel) || !session.get_feature(&mut reply) {
+            return None;
+        }
+        if reply[1] != WLMOUSE_BUSY || attempt == 1 {
+            return Some(reply);
+        }
+    }
+    None
+}
+
 pub(crate) fn wlmouse_shape(device: &HidDevice) -> Result<(), &'static str> {
     if device.vid != crate::wireless_vendors_ext::WLMOUSE_VID {
         Err("vid")
     } else if !matches!(device.usage_page, 0xFFFF | 0xFF00..=0xFF02) {
         Err("usage_page")
-    } else if device.feature_len < 64 {
-        Err("feature_len<64")
+    } else if !matches!(device.feature_len, 64 | 65) {
+        Err("feature_len")
     } else {
         Ok(())
     }
@@ -981,7 +1006,14 @@ pub fn probe_compx_and_mice(
         }
     }
 
-    for device in devices {
+    let preferred = |d: &&HidDevice| {
+        d.usage_page == 0xFFFF && d.usage == 0 && d.feature_len == 65 && wlmouse_shape(d).is_ok()
+    };
+    for device in devices
+        .iter()
+        .filter(preferred)
+        .chain(devices.iter().filter(|d| !preferred(d)))
+    {
         if budget.expired(cancel) {
             break;
         }
@@ -1008,12 +1040,19 @@ pub fn probe_compx_and_mice(
         if wlmouse_shape(device).is_ok()
             && let Some(session) = HidSession::open(&device.path, true)
         {
-            let feat_len = (device.feature_len as usize).max(65);
-            let req = build_wlmouse_request(feat_len);
-            if session.set_feature(&req) {
-                unsafe { Sleep(30) };
-                let mut resp = vec![0u8; feat_len];
-                if session.get_feature(&mut resp)
+            let req = build_wlmouse_request(65);
+            if session.set_feature(&req)
+                && let Some(resp) = wlmouse_response(&session, &budget, cancel)
+            {
+                if matches!(
+                    resp[1],
+                    crate::wireless_vendors_ext::WLMOUSE_ASLEEP
+                        | crate::wireless_vendors_ext::WLMOUSE_BUSY
+                ) {
+                    seen.insert(device.id("hid"));
+                    continue;
+                }
+                if resp[0] == 0
                     && let Some(parsed) =
                         parse_wlmouse_reply(&resp, device.pid, &id, &device.product)
                 {
@@ -1469,20 +1508,17 @@ pub fn probe_keyboard_24g(
 }
 
 pub fn default_gamepad_name(vid: u16, pid: u16) -> &'static str {
+    if is_playstation_pid(vid, pid) {
+        return playstation_default_name(pid);
+    }
     match (vid, pid) {
-        (0x054C, 0x0CE6) => "DualSense Wireless Controller",
-        (0x054C, 0x0DF2) => "DualSense Edge Wireless Controller",
-        (0x054C, 0x05C4 | 0x09CC) => "DUALSHOCK 4 Wireless Controller",
         (0x057E, 0x2009) => "Switch Pro Controller",
         _ => "Wireless Controller",
     }
 }
 
 pub fn is_supported_gamepad_pid(vid: u16, pid: u16) -> bool {
-    matches!(
-        (vid, pid),
-        (0x054C, 0x0CE6 | 0x0DF2 | 0x05C4 | 0x09CC) | (0x057E, 0x2009)
-    )
+    is_playstation_pid(vid, pid) || matches!((vid, pid), (0x057E, 0x2009))
 }
 
 pub fn probe_gamepad_hid(
@@ -1494,14 +1530,17 @@ pub fn probe_gamepad_hid(
         return Vec::new();
     }
     let budget = Budget::new(800);
-    let mut result = Vec::new();
     let mut seen = HashSet::new();
+    let mut result = probe_playstation_hid(devices, cancel, policy, &budget, &mut seen, |d| {
+        HidSession::open_read_only(&d.path)
+    });
 
     for device in devices {
         if budget.expired(cancel) {
             break;
         }
-        if !is_supported_gamepad_pid(device.vid, device.pid)
+        if is_playstation_pid(device.vid, device.pid)
+            || !is_supported_gamepad_pid(device.vid, device.pid)
             || device.usage_page != 0x0001
             || !matches!(device.usage, 0x0004 | 0x0005)
             || device.input_len < 16
@@ -1511,9 +1550,7 @@ pub fn probe_gamepad_hid(
             continue;
         }
         // Strictly read-only HID access (safe even in listen_only mode).
-        let Some(session) = HidSession::open_read_only(&device.path)
-            .or_else(|| HidSession::open(&device.path, true))
-        else {
+        let Some(session) = HidSession::open_read_only(&device.path) else {
             continue;
         };
         let in_len = device.input_len as usize;
@@ -1525,25 +1562,9 @@ pub fn probe_gamepad_hid(
         };
 
         let mut buffer = vec![0u8; in_len];
-        let mut parsed = session
+        let parsed = session
             .read_report(&mut buffer, 120)
             .and_then(|bytes| parse_gamepad(device.vid, device.pid, &buffer[..bytes], &id, &name));
-
-        // DualSense / DS4 over Bluetooth may start in short 0x01 mode until a read-only
-        // calibration feature (0x05) or explicit 0x31 / 0x11 input report is queried.
-        if parsed.is_none() && device.vid == 0x054C {
-            let feat_len = (device.feature_len as usize).max(41);
-            if feat_len <= 128 {
-                let mut cal = vec![0u8; feat_len];
-                cal[0] = 0x05;
-                let _ = session.get_feature(&mut cal);
-            }
-            if parsed.is_none()
-                && let Some(bytes) = session.read_report(&mut buffer, 120)
-            {
-                parsed = parse_gamepad(device.vid, device.pid, &buffer[..bytes], &id, &name);
-            }
-        }
 
         if let Some(parsed) = parsed {
             seen.insert(device.id("hid"));
@@ -1561,7 +1582,10 @@ pub fn probe_gamepad_hid(
     }
 
     let fallback = probe_standard_hid(devices, cancel, BatterySource::GamepadHid, |d| {
-        d.usage_page == 0x0001 && matches!(d.usage, 0x0004 | 0x0005) && !seen.contains(&d.id("hid"))
+        d.usage_page == 0x0001
+            && matches!(d.usage, 0x0004 | 0x0005)
+            && !is_playstation_bluetooth(d)
+            && !seen.contains(&d.id("hid"))
     });
     result.extend(fallback);
     result

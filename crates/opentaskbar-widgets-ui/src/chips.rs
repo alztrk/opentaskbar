@@ -1184,6 +1184,15 @@ impl WidgetRuntime {
                     show_percent: settings.brightness_show_percent(),
                 }
             }
+            "powermode" => self
+                .power_mode
+                .lock()
+                .map(|mut ctrl| ctrl.chip_spec())
+                .unwrap_or_else(|_| WidgetChipSpec::PowerMode {
+                    mode: opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced,
+                    label: "—".into(),
+                    available: false,
+                }),
             "quicksettings" => {
                 let (wifi, bt) = if self.radio_loading {
                     (false, false)
@@ -1968,6 +1977,11 @@ impl WidgetRuntime {
                     )
                 }
             }
+            "powermode" => self
+                .power_mode
+                .lock()
+                .map(|mut ctrl| ctrl.tooltip().to_owned())
+                .unwrap_or_else(|_| loc::t("PowerModeUnavailable")),
             "keyboard" => loc::t_fmt("KeyboardLayoutTooltip", &[&self.current_keyboard_code()]),
             "storage" => self
                 .poll_snapshot()
@@ -2498,6 +2512,7 @@ impl WidgetRuntime {
             | "worldclock"
             | "audio"
             | "brightness"
+            | "powermode"
             | "weather"
             // Finance chips answer `OpenFlyout`; the dock routes them through
             // `keeps_dock_flyout` to their dedicated single-instrument flyouts.
@@ -2550,6 +2565,16 @@ impl WidgetRuntime {
             return true;
         }
         match canonical_widget_id(id) {
+            "powermode" => {
+                let changed = self
+                    .power_mode
+                    .lock()
+                    .is_ok_and(|mut ctrl| ctrl.cycle().is_ok());
+                if changed {
+                    self.tooltip_text = None;
+                }
+                changed
+            }
             "audio" => {
                 toggle_audio_mute();
                 (self.audio_vol, self.audio_muted) = get_audio_state();
@@ -2757,6 +2782,10 @@ impl WidgetRuntime {
             }
             "brightness" => {
                 pins::launch("ms-settings:display".to_owned());
+                Some(DirectClickOutcome::Handled)
+            }
+            "powermode" => {
+                pins::launch("ms-settings:powersleep".to_owned());
                 Some(DirectClickOutcome::Handled)
             }
             "quicksettings" => {

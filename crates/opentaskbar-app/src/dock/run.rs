@@ -371,6 +371,8 @@ pub(crate) fn relay_shell_window_event(owner: usize, event: usize, hwnd: usize) 
         }
     });
 }
+/// Effective power mode or power plan changed via OS notification (`PowerModeWatcher`).
+pub(crate) const WM_APP_POWER_MODE_CHANGED: u32 = WM_APP + 0x3A;
 
 const EVENT_SYSTEM_MINIMIZESTART: u32 = 0x0016;
 const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x0017;
@@ -2781,6 +2783,7 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                         })
                         .ok();
                     }
+                    state.sync_power_mode_watcher();
                     if is_main {
                         state.sync_standalone_appbar(main_desired_total_px);
                         if settings.is_widget_enabled("stats") {
