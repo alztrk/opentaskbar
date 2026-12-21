@@ -21,7 +21,7 @@ use serde_json::Value;
 use opentaskbar_design::widget_pack::parse_json_lenient;
 use opentaskbar_ui::chip_spec::WidgetIcon;
 
-use super::catalog_ops::setting_value;
+use super::catalog_ops::setting_extra_value;
 
 const MAX_ICON_DIMENSION: u32 = 256;
 const MAX_DECODE_CACHE: usize = 64;
@@ -32,7 +32,14 @@ const MAX_ICON_CACHE: usize = 64;
 const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 
 struct CachedIcon {
-    fingerprint: String,
+    /// Raw `settings.theme_pack` the entry was resolved under.
+    theme_pack: String,
+    /// User icon override text, if any, at resolution time.
+    override_text: Option<String>,
+    /// Theme generation at resolution time.
+    pack_generation: u64,
+    /// Theme icon manifest modification time (ms since epoch) at resolution time.
+    pack_modified: Option<u128>,
     icon: WidgetIcon,
 }
 
@@ -174,18 +181,17 @@ fn icon_from_manifest(value: &Value, id: &str, dir: &Path) -> Option<WidgetIcon>
     None
 }
 
-fn user_override(settings: &DockSettings, id: &str) -> Option<String> {
-    setting_value(settings, "CustomWidgetIcons")?
+fn user_override<'a>(settings: &'a DockSettings, id: &str) -> Option<&'a str> {
+    setting_extra_value(settings, "CustomWidgetIcons")?
         .as_object()?
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(id))
         .and_then(|(_, v)| v.as_str())
-        .map(str::to_owned)
 }
 
 fn resolve_uncached(id: &str, settings: &DockSettings) -> Option<WidgetIcon> {
     if let Some(text) = user_override(settings, id)
-        && let Some(icon) = icon_from_text(&text)
+        && let Some(icon) = icon_from_text(text)
     {
         return Some(icon);
     }
@@ -218,30 +224,31 @@ fn resolve_uncached(id: &str, settings: &DockSettings) -> Option<WidgetIcon> {
     is_file.then_some(WidgetIcon::Asset(own))
 }
 
-/// Last manifest fingerprint: `(theme id, theme generation, fingerprint)`.
+/// Last manifest modification time: `(theme id, theme generation, mtime millis)`.
 ///
 /// The stat result is cached per theme generation instead of being queried on
 /// every chip paint. `invalidate()` drops it together with the icon cache, so
 /// the existing Reload/theme-change path still observes edited manifests.
-static PACK_FINGERPRINT: LazyLock<RwLock<Option<(String, u64, String)>>> =
-    LazyLock::new(|| RwLock::new(None));
+type PackFingerprint = Option<(String, u64, Option<u128>)>;
 
-/// Modification time of the active theme's icon manifest. Part of the cache fingerprint so
-/// editing `pack.json` (or reloading widgets) cannot keep serving a stale icon.
-fn pack_fingerprint(settings: &DockSettings) -> String {
-    let theme = settings.theme_pack.trim();
+static PACK_FINGERPRINT: LazyLock<RwLock<PackFingerprint>> = LazyLock::new(|| RwLock::new(None));
+
+/// Modification time of the active theme's icon manifest. Part of the cache
+/// validity check so editing `pack.json` (or reloading widgets) cannot keep
+/// serving a stale icon.
+fn pack_modified(theme_pack: &str, generation: u64) -> Option<u128> {
+    let theme = theme_pack.trim();
     if theme.is_empty() {
-        return String::new();
+        return None;
     }
-    let generation = opentaskbar_design::theme::ThemeManager::generation();
     if let Ok(cache) = PACK_FINGERPRINT.read()
-        && let Some((cached_theme, cached_generation, fingerprint)) = cache.as_ref()
+        && let Some((cached_theme, cached_generation, modified)) = cache.as_ref()
         && cached_theme == theme
         && *cached_generation == generation
     {
-        return fingerprint.clone();
+        return *modified;
     }
-    let fingerprint = paths::theme_root()
+    let modified = paths::theme_root()
         .join(theme)
         .join("widgets")
         .join("icons")
@@ -250,25 +257,42 @@ fn pack_fingerprint(settings: &DockSettings) -> String {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or_else(String::new, |age| age.as_millis().to_string());
+        .map(|age| age.as_millis());
     if let Ok(mut cache) = PACK_FINGERPRINT.write() {
-        *cache = Some((theme.to_owned(), generation, fingerprint.clone()));
+        *cache = Some((theme.to_owned(), generation, modified));
     }
-    fingerprint
+    modified
+}
+
+/// Whether a cached resolution is still valid for the current inputs.
+fn cache_entry_matches(
+    cached: &CachedIcon,
+    theme_pack: &str,
+    override_text: Option<&str>,
+    generation: u64,
+    pack_modified: Option<u128>,
+) -> bool {
+    cached.theme_pack == theme_pack
+        && cached.override_text.as_deref() == override_text
+        && cached.pack_generation == generation
+        && cached.pack_modified == pack_modified
 }
 
 /// Resolves the icon for `id`, falling back to `default`. Cached on the settings
 /// fingerprint so repeated `chip_spec()` calls during animation stay allocation-light.
 pub fn resolve_widget_icon(id: &str, settings: &DockSettings, default: WidgetIcon) -> WidgetIcon {
-    let fingerprint = format!(
-        "{}|{}|{}",
-        settings.theme_pack,
-        user_override(settings, id).unwrap_or_default(),
-        pack_fingerprint(settings)
-    );
+    let generation = opentaskbar_design::theme::ThemeManager::generation();
+    let override_text = user_override(settings, id);
+    let pack_modified = pack_modified(&settings.theme_pack, generation);
     if let Ok(cache) = ICON_CACHE.read()
         && let Some(cached) = cache.get(id)
-        && cached.fingerprint == fingerprint
+        && cache_entry_matches(
+            cached,
+            &settings.theme_pack,
+            override_text,
+            generation,
+            pack_modified,
+        )
     {
         return cached.icon.clone();
     }
@@ -282,7 +306,10 @@ pub fn resolve_widget_icon(id: &str, settings: &DockSettings, default: WidgetIco
         cache.insert(
             id.to_owned(),
             CachedIcon {
-                fingerprint,
+                theme_pack: settings.theme_pack.clone(),
+                override_text: override_text.map(str::to_owned),
+                pack_generation: generation,
+                pack_modified,
                 icon: icon.clone(),
             },
         );

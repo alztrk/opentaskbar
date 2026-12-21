@@ -151,7 +151,10 @@ fn invalidate_drops_cached_resolutions() {
     ICON_CACHE.write().unwrap().insert(
         "probe".to_owned(),
         CachedIcon {
-            fingerprint: "stale".to_owned(),
+            theme_pack: "stale".to_owned(),
+            override_text: None,
+            pack_generation: 0,
+            pack_modified: None,
             icon: WidgetIcon::Glyph(1),
         },
     );
@@ -167,6 +170,53 @@ fn invalidate_drops_cached_resolutions() {
     assert!(ICON_CACHE.read().unwrap().is_empty());
     assert!(DECODE_CACHE.read().unwrap().entries.is_empty());
     assert_eq!(DECODE_CACHE.read().unwrap().bytes, 0);
+}
+
+#[test]
+fn cache_entry_matches_every_input_and_rejects_each_change() {
+    let entry = CachedIcon {
+        theme_pack: "prism".to_owned(),
+        override_text: Some("M0 0 L1 1".to_owned()),
+        pack_generation: 7,
+        pack_modified: Some(1234),
+        icon: WidgetIcon::Glyph(1),
+    };
+    assert!(cache_entry_matches(
+        &entry,
+        "prism",
+        Some("M0 0 L1 1"),
+        7,
+        Some(1234)
+    ));
+    assert!(!cache_entry_matches(
+        &entry,
+        "nord",
+        Some("M0 0 L1 1"),
+        7,
+        Some(1234)
+    ));
+    assert!(!cache_entry_matches(&entry, "prism", None, 7, Some(1234)));
+    assert!(!cache_entry_matches(
+        &entry,
+        "prism",
+        Some("M0 0 L1 1"),
+        8,
+        Some(1234)
+    ));
+    assert!(!cache_entry_matches(
+        &entry,
+        "prism",
+        Some("M0 0 L1 1"),
+        7,
+        Some(4321)
+    ));
+    assert!(!cache_entry_matches(
+        &entry,
+        "prism",
+        Some("M0 0 L1 1"),
+        7,
+        None
+    ));
 }
 
 #[test]

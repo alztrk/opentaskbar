@@ -223,6 +223,25 @@ pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::V
     setting_value_from(&serde_json::to_value(settings).ok()?, key)
 }
 
+/// Borrowed counterpart of [`setting_value`] for keys stored in `extra`.
+///
+/// Uses the same exact-key-then-alias lookup as `setting_value` but returns a
+/// reference instead of cloning the JSON value, so hot render paths can compare
+/// a cached resolution against the live setting without allocating.
+pub fn setting_extra_value<'a>(
+    settings: &'a DockSettings,
+    key: &str,
+) -> Option<&'a serde_json::Value> {
+    if let Some(value) = settings.extra.get(key) {
+        return Some(value);
+    }
+    settings
+        .extra
+        .iter()
+        .find(|(k, _)| keys_match(k, key))
+        .map(|(_, value)| value)
+}
+
 pub fn setting_str(settings: &DockSettings, key: &str) -> Option<String> {
     setting_value(settings, key)
         .and_then(|v| v.as_str().map(str::to_owned))
