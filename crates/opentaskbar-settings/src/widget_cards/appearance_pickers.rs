@@ -1,0 +1,380 @@
+//! Accessible appearance picker grids with live miniature chip previews for the
+//! Date & Time (`clock`) and Power Mode (`powermode`) widgets.
+//!
+//! Follows the exact radio-group pattern established by Wireless Battery appearances:
+//! roving `tab_index`/`tab_stop`, arrow/Home/End navigation ignoring modifier chords,
+//! `SemanticRole::RadioGroup` / `SemanticRole::RadioButton` accessibility metadata,
+//! and cached offscreen D2D miniature previews.
+
+use std::rc::Rc;
+
+use opentaskbar_core::settings::{ClockAppearance, PowerModeAppearance};
+use plainui::accessibility::{
+    AccessibilityInfo, SemanticRole, wrap_accessible, wrap_accessible_with_actions,
+};
+use plainui::semantic_actions::{ActionError, SemanticAction};
+
+use crate::*;
+
+struct AppearanceOption {
+    key: &'static str,
+    title: String,
+    description: String,
+    preview: AnyElement,
+}
+
+impl SettingsView {
+    /// Renders an accessible stacked appearance picker row.
+    ///
+    /// When `lead_full_width` is true, index `0` renders as a full-width card above
+    /// the 2-column grid of remaining options (used by Clock so `Original` stands
+    /// cleanly above the 2x3 opt-in appearance grid).
+    #[allow(clippy::too_many_arguments)]
+    fn render_appearance_picker(
+        &self,
+        title: String,
+        glyph: &'static str,
+        options: Vec<AppearanceOption>,
+        active_index: usize,
+        lead_full_width: bool,
+        on_select: Rc<dyn Fn(&usize, &mut Window, &mut App)>,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = options.len();
+        let handles: Vec<gpui::FocusHandle> = options
+            .iter()
+            .enumerate()
+            .map(|(i, opt)| {
+                self.switch_focus_handle(&opt.key.into(), cx)
+                    .tab_index(0)
+                    .tab_stop(i == active_index)
+            })
+            .collect();
+        let focus_targets = handles.clone();
+        let select: Rc<dyn Fn(&usize, &mut Window, &mut App)> =
+            Rc::new(move |index: &usize, window: &mut Window, app: &mut App| {
+                if let Some(handle) = focus_targets.get(*index) {
+                    handle.focus(window, app);
+                }
+                on_select(index, window, app);
+            });
+
+        let build_card = |index: usize, opt: AppearanceOption| -> AnyElement {
+            let selected = index == active_index;
+            let focus = handles[index].clone();
+            let click = select.clone();
+            let key_select = select.clone();
+            let invoke = select.clone();
+            let hover = t.surface_hover;
+            let accent = t.accent;
+            let border = t.line_strong;
+            let selected_hover = t.accent_hover;
+
+            let indicator = div()
+                .size(px(15.0))
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .border_color(rgba(if selected { accent } else { t.switch_off }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |dot| {
+                    dot.bg(rgba(accent))
+                        .child(icon_glyph("\u{E73E}", 11.0, t.accent_fg))
+                });
+
+            let labels = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(fonts::scaled_size(12.0)))
+                        .line_height(px(fonts::scaled_size(15.0)))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgba(t.text_primary))
+                        .child(opt.title.clone()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(fonts::scaled_size(11.0)))
+                        .line_height(px(fonts::scaled_size(14.0)))
+                        .text_color(rgba(t.text_secondary))
+                        .child(opt.description.clone()),
+                );
+
+            let preview = div()
+                .w_full()
+                .h(px(46.0))
+                .px(px(6.0))
+                .rounded(px(7.0))
+                .bg(rgba(t.canvas_bg))
+                .border_1()
+                .border_color(rgba(t.separator))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .max_w_full()
+                        .min_w_0()
+                        .rounded(px(7.0))
+                        .bg(rgba(t.surface_muted))
+                        .overflow_hidden()
+                        .child(opt.preview),
+                );
+
+            let frame = apply_focus_ring(
+                div()
+                    .id(opt.key)
+                    .track_focus(&focus)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .py(px(7.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(rgba(if selected { accent } else { t.border }))
+                    .bg(rgba(if selected {
+                        t.accent_soft
+                    } else {
+                        t.surface_muted
+                    }))
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        if selected {
+                            style.border_color(rgba(selected_hover))
+                        } else {
+                            style.bg(rgba(hover)).border_color(rgba(border))
+                        }
+                    }),
+                t,
+                FocusPolicy::FocusVisible,
+            )
+            .child(preview)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(labels)
+                    .child(indicator),
+            )
+            .on_click(move |_, win, app| click(&index, win, app))
+            .on_key_down(move |event: &gpui::KeyDownEvent, win, app| {
+                let modifiers = &event.keystroke.modifiers;
+                if modifiers.control
+                    || modifiers.alt
+                    || modifiers.platform
+                    || modifiers.function
+                    || modifiers.shift
+                {
+                    return;
+                }
+                let next = match event.keystroke.key.as_str() {
+                    "space" | "enter" => index,
+                    "left" => (index + count - 1) % count,
+                    "right" => (index + 1) % count,
+                    "up" => {
+                        if lead_full_width && index <= 2 {
+                            0
+                        } else if index >= 2 {
+                            index - 2
+                        } else {
+                            count - 1
+                        }
+                    }
+                    "down" => {
+                        if lead_full_width && index == 0 {
+                            1.min(count - 1)
+                        } else if index + 2 < count {
+                            index + 2
+                        } else {
+                            0
+                        }
+                    }
+                    "home" => 0,
+                    "end" => count - 1,
+                    _ => return,
+                };
+                key_select(&next, win, app);
+                app.stop_propagation();
+            });
+
+            let mut info = AccessibilityInfo::for_role(SemanticRole::RadioButton);
+            info.name = Some(opt.title.into());
+            info.description = Some(opt.description.into());
+            info.checked = Some(selected);
+            info.selected = Some(selected);
+            wrap_accessible_with_actions(
+                frame.into_any_element(),
+                info,
+                Some(focus),
+                Rc::new(move |action, _, win, app| match action {
+                    SemanticAction::Select
+                    | SemanticAction::AddToSelection
+                    | SemanticAction::Invoke => {
+                        invoke(&index, win, app);
+                        Ok(())
+                    }
+                    _ => Err(ActionError::Unsupported),
+                }),
+            )
+        };
+
+        let mut grid = div().w_full().flex().flex_col().gap(px(7.0));
+        let mut iter = options.into_iter().enumerate();
+        if lead_full_width && let Some((idx, lead)) = iter.next() {
+            grid = grid.child(div().w_full().flex().child(build_card(idx, lead)));
+        }
+        while let Some((i0, opt0)) = iter.next() {
+            let mut row = div()
+                .w_full()
+                .flex()
+                .gap(px(7.0))
+                .child(build_card(i0, opt0));
+            if let Some((i1, opt1)) = iter.next() {
+                row = row.child(build_card(i1, opt1));
+            }
+            grid = grid.child(row);
+        }
+
+        let mut group_info = AccessibilityInfo::for_role(SemanticRole::RadioGroup);
+        group_info.name = Some(title.clone().into());
+        group_info.selection_required = true;
+        let group = wrap_accessible(grid.into_any_element(), group_info, None);
+
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .py(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .size(px(28.0))
+                            .rounded(px(7.0))
+                            .bg(rgba(t.accent_soft))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon_glyph(glyph, 14.0, t.accent)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(fonts::scaled_size(13.0)))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgba(t.text_primary))
+                            .child(title),
+                    ),
+            )
+            .child(group)
+            .into_any_element()
+    }
+
+    /// Appearance picker for the Date & Time (`clock`) widget:
+    /// `Original` (default) + the six opt-in appearances from `clock.html`.
+    pub(crate) fn clock_appearance_picker(
+        &self,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = self.settings.clock_appearance.resolved();
+        let active_index = ClockAppearance::ALL
+            .iter()
+            .position(|&c| c == active)
+            .unwrap_or(0);
+        let options: Vec<AppearanceOption> = ClockAppearance::ALL
+            .into_iter()
+            .map(|choice| AppearanceOption {
+                key: choice.label_key(),
+                title: loc::t(choice.label_key()),
+                description: loc::t(choice.desc_key()),
+                preview: self.render_clock_appearance_preview(choice),
+            })
+            .collect();
+        let on_select = Rc::new(cx.listener(|this, index: &usize, _, cx| {
+            let Some(&next) = ClockAppearance::ALL.get(*index) else {
+                return;
+            };
+            if this.settings.clock_appearance != next {
+                this.settings.clock_appearance = next;
+                this.auto_save(cx);
+                cx.notify();
+            }
+        }));
+        self.render_appearance_picker(
+            loc::t("ClockAppearance"),
+            "\u{E790}",
+            options,
+            active_index,
+            true,
+            on_select,
+            t,
+            cx,
+        )
+    }
+
+    /// Appearance picker for the Power Mode (`powermode`) widget:
+    /// six approved appearances from `power.html`.
+    pub(crate) fn power_mode_appearance_picker(
+        &self,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = self.settings.power_mode_appearance.resolved();
+        let active_index = PowerModeAppearance::ALL
+            .iter()
+            .position(|&c| c == active)
+            .unwrap_or(0);
+        let options: Vec<AppearanceOption> = PowerModeAppearance::ALL
+            .into_iter()
+            .map(|choice| AppearanceOption {
+                key: choice.label_key(),
+                title: loc::t(choice.label_key()),
+                description: loc::t(choice.desc_key()),
+                preview: self.render_power_mode_appearance_preview(choice),
+            })
+            .collect();
+        let on_select = Rc::new(cx.listener(|this, index: &usize, _, cx| {
+            let Some(&next) = PowerModeAppearance::ALL.get(*index) else {
+                return;
+            };
+            if this.settings.power_mode_appearance != next {
+                this.settings.power_mode_appearance = next;
+                this.auto_save(cx);
+                cx.notify();
+            }
+        }));
+        self.render_appearance_picker(
+            loc::t("PowerModeAppearance"),
+            "\u{E790}",
+            options,
+            active_index,
+            false,
+            on_select,
+            t,
+            cx,
+        )
+    }
+}

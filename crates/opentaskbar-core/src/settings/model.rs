@@ -1486,6 +1486,14 @@ pub struct DockSettings {
     pub date_style: ClockDateStyle,
     pub date_format: ClockDateFormat,
     pub clock_date_layout: ClockDateLayout,
+    #[serde(default)]
+    pub clock_appearance: ClockAppearance,
+    #[serde(default)]
+    pub power_mode_appearance: PowerModeAppearance,
+    #[serde(default)]
+    pub power_mode_label_mode: PowerModeLabelMode,
+    #[serde(default)]
+    pub power_mode_color_emphasis: bool,
     /// `SystemMeters` bit flags: Cpu=1, Memory=2, Gpu=16, GpuTemperature=32.
     #[serde(deserialize_with = "deserialize_stats_meters")]
     pub stats_meters: u32,
@@ -1877,6 +1885,10 @@ impl Default for DockSettings {
             date_style: ClockDateStyle::DayAndShortDate,
             date_format: ClockDateFormat::System,
             clock_date_layout: ClockDateLayout::Beside,
+            clock_appearance: ClockAppearance::Original,
+            power_mode_appearance: PowerModeAppearance::GaugeLabel,
+            power_mode_label_mode: PowerModeLabelMode::Short,
+            power_mode_color_emphasis: false,
             stats_meters: stats_meters::ALL as u32,
             stats_appearance: SystemStatsAppearance::Original,
             stats_alert_colors: true,

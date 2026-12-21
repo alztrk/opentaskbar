@@ -1279,10 +1279,13 @@ impl WidgetRuntime {
             "powermode" => self
                 .power_mode
                 .lock()
-                .map(|mut ctrl| ctrl.chip_spec())
+                .map(|mut ctrl| ctrl.chip_spec_for(settings))
                 .unwrap_or_else(|_| WidgetChipSpec::PowerMode {
                     mode: opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced,
+                    appearance: settings.power_mode_appearance.resolved(),
+                    color_emphasis: settings.power_mode_color_emphasis,
                     label: "—".into(),
+                    source_label: "".into(),
                     available: false,
                 }),
             "quicksettings" => {
@@ -2897,6 +2900,14 @@ impl WidgetRuntime {
     }
 }
 
+/// Pure day-of-week index (`0 = Sunday ..= 6 = Saturday`) from Gregorian `(year, month, day)`.
+fn gregorian_weekday(year: i32, month: u32, day: u32) -> u32 {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let m = month.clamp(1, 12) as usize;
+    let y = if m < 3 { year - 1 } else { year };
+    ((y + y / 4 - y / 100 + y / 400 + OFFSETS[m - 1] + day as i32).rem_euclid(7)) as u32
+}
+
 /// The Clock chip, which needs nothing but the settings and the local time, so
 /// the dock can repaint it while a widget flyout holds the widget runtime.
 pub fn clock_chip_spec(settings: &DockSettings) -> WidgetChipSpec {
@@ -2911,12 +2922,24 @@ pub fn clock_chip_spec(settings: &DockSettings) -> WidgetChipSpec {
     } else {
         info.weekday_short
     };
+    let month_short: String = telemetry::month_name(info.month).chars().take(3).collect();
+    let weekday_full = telemetry::weekday_name(gregorian_weekday(info.year, info.month, info.day));
     WidgetChipSpec::Clock {
         layout: settings.clock_date_layout,
+        appearance: settings.clock_appearance.resolved(),
         sky_time: SkyTime::from_minutes(info.hour * 60 + info.minute),
         time,
         date,
         weekday,
+        hour: info.hour.min(23) as u8,
+        minute: info.minute.min(59) as u8,
+        day: info.day.clamp(1, 31) as u8,
+        month_short,
+        weekday_full,
+        year: info.year,
+        tz_label: info.tz_label,
+        numeric_date: settings.date_style
+            == opentaskbar_core::settings::ClockDateStyle::NumericDate,
     }
 }
 

@@ -1,10 +1,12 @@
 use crate::dock::dcomp::*;
 
+mod clock_styles;
 mod geometry;
 mod ghost;
 mod helpers;
 mod media_styles;
 mod paint;
+mod power_mode_styles;
 mod productivity;
 mod resources;
 mod text;

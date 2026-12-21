@@ -27,6 +27,7 @@ mod model;
 mod schema;
 mod validate;
 mod weather;
+mod widget_appearances;
 
 pub use self::animation::*;
 pub use self::app_groups::*;
@@ -37,6 +38,7 @@ pub use self::model::*;
 pub use self::schema::*;
 pub use self::validate::*;
 pub use self::weather::*;
+pub use self::widget_appearances::*;
 
 #[cfg(test)]
 #[path = "../tests/unit/settings_tests.rs"]

@@ -358,6 +358,26 @@ impl PowerModeChipLevel {
             Self::Performance => 0.88,
         }
     }
+
+    /// 1-based tier index (`1` = Efficiency, `2` = Balanced, `3` = Performance).
+    #[must_use]
+    pub const fn tier(self) -> u8 {
+        match self {
+            Self::Efficiency => 1,
+            Self::Balanced => 2,
+            Self::Performance => 3,
+        }
+    }
+
+    /// Fill proportion for capsule appearance (`34%` / `67%` / `100%`).
+    #[must_use]
+    pub const fn fill_ratio(self) -> f32 {
+        match self {
+            Self::Efficiency => 0.34,
+            Self::Balanced => 0.67,
+            Self::Performance => 1.0,
+        }
+    }
 }
 
 /// Exact reference 1-to-1 dock widget specs ported from `Widgets/*.xaml` and `Widgets/*.cs`.
@@ -372,13 +392,22 @@ pub enum WidgetChipSpec {
     /// Dynamic Island capsule of a productivity widget (World Clock, Sticky Notes,
     /// Clipboard History, Keep Awake).
     IslandProductivity(ProductivityChip),
-    /// Clock chip with configurable date position and localized text.
+    /// Clock chip with configurable date position, opt-in appearance, and localized text.
     Clock {
         layout: opentaskbar_core::settings::ClockDateLayout,
+        appearance: opentaskbar_core::settings::ClockAppearance,
         sky_time: crate::atmosphere::SkyTime,
         time: String,
         date: String,
         weekday: String,
+        hour: u8,
+        minute: u8,
+        day: u8,
+        month_short: String,
+        weekday_full: String,
+        year: i32,
+        tz_label: String,
+        numeric_date: bool,
     },
     /// Offline World Clock atmospheric chip: sun/moon glyph + 3-letter city code + live time.
     WorldClock {
@@ -398,10 +427,13 @@ pub enum WidgetChipSpec {
         remaining: Option<String>,
         keep_display: bool,
     },
-    /// Power mode pill: compact vector gauge icon reflecting the active mode + short label.
+    /// Power mode pill: configurable appearance, active mode, label, and power source.
     PowerMode {
         mode: PowerModeChipLevel,
+        appearance: opentaskbar_core::settings::PowerModeAppearance,
+        color_emphasis: bool,
         label: std::sync::Arc<str>,
+        source_label: std::sync::Arc<str>,
         available: bool,
     },
     /// `WeatherWidget.cs`: `[Icon 20px] [18px Bold Temp] [Place / Condition] | [Today / High/Low]` or unavailable text
@@ -1650,9 +1682,45 @@ impl WidgetChipSpec {
                 let text_w = measure(&txt, 12.0, true, false)?;
                 Some(audio_chip_width(text_w))
             }
-            Self::PowerMode { label, .. } => {
+            Self::PowerMode {
+                appearance,
+                label,
+                source_label,
+                ..
+            } => {
+                use opentaskbar_core::settings::PowerModeAppearance as Look;
                 let text_w = measure(label, 12.0, true, false)?;
-                Some(power_mode_chip_width(text_w))
+                let opt_text_w = text_w.clamp(0.0, 140.0);
+                let width = match appearance.resolved() {
+                    Look::GaugeLabel | Look::Unknown => power_mode_chip_width(text_w),
+                    Look::IconOnly => 36.0,
+                    Look::StepBars => (POWER_MODE_CHIP_PAD
+                        + 15.0
+                        + POWER_MODE_CHIP_GAP
+                        + opt_text_w
+                        + POWER_MODE_CHIP_PAD)
+                        .max(82.0),
+                    Look::SegmentedTier => {
+                        let tier_w = measure("3/3", 10.0, false, false).unwrap_or(18.0);
+                        (POWER_MODE_CHIP_PAD + opt_text_w + 8.0 + tier_w + POWER_MODE_CHIP_PAD)
+                            .max(110.0)
+                    }
+                    Look::DualStack => {
+                        let sub_w = measure(source_label, 10.0, false, false)
+                            .unwrap_or(0.0)
+                            .clamp(0.0, 140.0);
+                        (9.0 + 22.0 + 7.5 + opt_text_w.max(sub_w) + POWER_MODE_CHIP_PAD).max(98.0)
+                    }
+                    Look::AccentCapsule => (POWER_MODE_CHIP_PAD
+                        + 15.0
+                        + 6.0
+                        + opt_text_w
+                        + 8.0
+                        + 21.0
+                        + POWER_MODE_CHIP_PAD)
+                        .max(118.0),
+                };
+                Some(width)
             }
             _ => None,
         }
@@ -2213,6 +2281,7 @@ impl PowerModeVisualState {
             mode,
             label,
             available,
+            ..
         } = spec
         else {
             return None;

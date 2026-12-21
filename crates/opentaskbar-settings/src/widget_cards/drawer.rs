@@ -407,6 +407,7 @@ impl SettingsView {
             "email" => self.render_email_drawer(t, window, cx),
             "worldclock" => self.render_worldclock_watchlist(t, cx),
             "clock" => vec![
+                self.clock_appearance_picker(t, cx),
                 self.setting_row(
                     Some("ClockFormat24Hour"),
                     t,
@@ -1897,6 +1898,58 @@ impl SettingsView {
                     ),
                 ]
             }
+            "powermode" => vec![
+                self.power_mode_appearance_picker(t, cx),
+                self.setting_row(
+                    Some("PowerModeLabelMode"),
+                    t,
+                    Some("\u{E8D2}"),
+                    loc::t("PowerModeLabelMode"),
+                    None,
+                    self.enum_dropdown(
+                        "power-mode-label-mode",
+                        t,
+                        vec![
+                            (
+                                loc::t("PowerModeLabelModeShort"),
+                                opentaskbar_core::settings::PowerModeLabelMode::Short,
+                            ),
+                            (
+                                loc::t("PowerModeLabelModeFull"),
+                                opentaskbar_core::settings::PowerModeLabelMode::Full,
+                            ),
+                            (
+                                loc::t("PowerModeLabelModePlan"),
+                                opentaskbar_core::settings::PowerModeLabelMode::Plan,
+                            ),
+                        ],
+                        self.settings.power_mode_label_mode.resolved(),
+                        |this, mode, cx| {
+                            this.settings.power_mode_label_mode = mode;
+                            this.auto_save(cx);
+                        },
+                        cx,
+                    ),
+                    SettingRowLayout::Inline,
+                ),
+                self.setting_row(
+                    Some("PowerModeColorEmphasis"),
+                    t,
+                    Some("\u{E790}"),
+                    loc::t("PowerModeColorEmphasis"),
+                    None,
+                    self.bool_switch(
+                        "sw-power-mode-emphasis",
+                        t,
+                        BoolSwitchBinding::Field {
+                            checked: self.settings.power_mode_color_emphasis,
+                            field: |s| &mut s.power_mode_color_emphasis,
+                        },
+                        cx,
+                    ),
+                    SettingRowLayout::Inline,
+                ),
+            ],
             "screentime" => {
                 let cleared = self
                     .screen_time_last_clear
