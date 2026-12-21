@@ -387,6 +387,32 @@ pub(crate) fn lookup_memory_cached_raw_sized(spec: &str, size: u32) -> Option<Ra
     lookup_memory_cached_raw(spec, size)
 }
 
+/// Non-blocking memory-cache lookup for a dock icon at [`ICON_PX`]: returns
+/// nothing instead of waiting while a writer holds the cache lock.
+pub(crate) fn try_dock_icon(spec: &str) -> Option<RawIcon> {
+    if spec.trim().is_empty() {
+        return None;
+    }
+    let key = memory_cache_key(spec, ICON_PX);
+    let guard = memory_cache().try_read().ok()?;
+    let entry = guard.entries.get(&key)?;
+    entry.last_used.store(
+        MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
+    let icon = entry.icon.clone();
+    drop(guard);
+    Some(icon)
+}
+
+/// Pre-extracts the executable's icon into the memory cache so a Screen Time
+/// preview row can paint it without a synchronous shell extraction.
+pub fn warm_preview_executable(path: &str) {
+    if let Some(icon) = extract_best_sized(path, ICON_PX) {
+        insert_memory_cache(path, ICON_PX, &icon);
+    }
+}
+
 /// Inserts a validated icon into the bounded in-memory LRU cache at `size`.
 pub(crate) fn insert_memory_cache_sized(spec: &str, size: u32, icon: &RawIcon) {
     insert_memory_cache(spec, size, icon);
@@ -1108,6 +1134,15 @@ fn maybe_prune_disk_cache() {
         .name("otb-icon-prune".to_owned())
         .stack_size(256 * 1024)
         .spawn(|| {
+            /// Clears the running flag even if the scan panics, so a failed
+            /// prune never disables pruning for the rest of the process.
+            struct PruneGuard;
+            impl Drop for PruneGuard {
+                fn drop(&mut self) {
+                    PRUNE_RUNNING.store(false, std::sync::atomic::Ordering::Release);
+                }
+            }
+            let _running = PruneGuard;
             let _ = prune_disk_cache_dir(
                 &cache_dir(),
                 DISK_CACHE_MAX_FILES,
@@ -1115,7 +1150,6 @@ fn maybe_prune_disk_cache() {
                 DISK_CACHE_MAX_AGE,
                 SystemTime::now(),
             );
-            PRUNE_RUNNING.store(false, std::sync::atomic::Ordering::Release);
         });
     if spawned.is_err() {
         // Best-effort: a process that cannot spawn threads retries at the
