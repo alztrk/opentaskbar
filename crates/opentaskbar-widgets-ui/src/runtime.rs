@@ -1374,9 +1374,9 @@ impl WidgetRuntime {
                 .into_iter()
                 .chain(self.weather_extra_retry.values().copied())
                 .min()
-                .unwrap_or(now),
+                .unwrap_or(now + LIVE_POLL_TTL),
             PollSource::Prayer => {
-                let mut at = self.prayer_retry_at.unwrap_or(now);
+                let mut at = self.prayer_retry_at.unwrap_or(now + LIVE_POLL_TTL);
                 if let Some(secs) = telemetry::now_unix_sec() {
                     at = at.min(now + Duration::from_secs((60 - secs % 60) as u64));
                 }

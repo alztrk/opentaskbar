@@ -1857,6 +1857,26 @@ fn lazy_subsystems_stay_unallocated_until_enabled_and_drop_when_disabled() {
 }
 
 #[test]
+fn ticks_within_the_poll_ttl_do_not_recompute_settings_derived_widths() {
+    let mut runtime = WidgetRuntime::default();
+    let mut settings = DockSettings::default();
+    runtime.tick(&settings);
+    let width = runtime.clock_width;
+    settings.clock_show_seconds = true;
+    assert_ne!(
+        clock_width_dips(&settings),
+        width,
+        "the setting must change the width when it is recomputed"
+    );
+    // A hover/media tick right after the poll must not redo the settings scan.
+    runtime.tick(&settings);
+    assert_eq!(
+        runtime.clock_width, width,
+        "an animation tick inside POLL_TTL must not recompute settings-derived widths"
+    );
+}
+
+#[test]
 fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
     let groups = vec![
         DockAppGroup {
