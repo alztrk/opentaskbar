@@ -638,3 +638,72 @@ fn artwork_is_replaced_including_transparent_frames_and_preserved_on_tooltip_cha
     store.clear();
     assert!(store.observed_pin_keys().is_empty());
 }
+
+#[test]
+fn validation_probes_run_without_the_store_lock_and_prune_dead_icons() {
+    use std::cell::Cell;
+    use std::sync::Mutex;
+
+    let mut store = LiveTrayStore::default();
+    store.apply(
+        parse_shell_tray_data(&build_shell_tray_packet(PacketSpec {
+            message: NIM_ADD,
+            hwnd: 0x1000,
+            uid: 7,
+            flags: NIF_MESSAGE,
+            callback_message: 0x8001,
+            ..Default::default()
+        }))
+        .unwrap(),
+        1234,
+        r"C:\Apps\Tray.exe".into(),
+    );
+    let store = Mutex::new(store);
+
+    let probed = Cell::new(0);
+    let icons = validated_visible_icons(&store, |candidate| {
+        probed.set(probed.get() + 1);
+        assert!(
+            store.try_lock().is_ok(),
+            "liveness probes must run without the store lock"
+        );
+        assert_eq!(candidate.hwnd, 0x1000);
+        false
+    });
+    assert_eq!(probed.get(), 1);
+    assert_eq!(icons, [] as [LiveTrayIcon; 0]);
+    let remaining = store.lock().unwrap().visible_icons();
+    assert_eq!(remaining, [] as [LiveTrayIcon; 0]);
+}
+
+#[test]
+fn a_registration_replaced_after_the_check_survives_pruning() {
+    let mut store = LiveTrayStore::default();
+    let packet = |hwnd| {
+        build_shell_tray_packet(PacketSpec {
+            message: NIM_ADD,
+            hwnd,
+            uid: 7,
+            flags: NIF_MESSAGE,
+            callback_message: 0x8001,
+            ..Default::default()
+        })
+    };
+    store.apply(
+        parse_shell_tray_data(&packet(0x1000)).unwrap(),
+        1234,
+        r"C:\Apps\Tray.exe".into(),
+    );
+    let candidates = store.validation_candidates();
+    // The HWND is recycled and re-registered by another process before the
+    // earlier check's result is applied.
+    store.apply(
+        parse_shell_tray_data(&packet(0x1000)).unwrap(),
+        5678,
+        r"C:\Apps\New.exe".into(),
+    );
+    store.prune_failed(&candidates);
+    let icons = store.visible_icons();
+    assert_eq!(icons.len(), 1);
+    assert_eq!(icons[0].pid, 5678);
+}

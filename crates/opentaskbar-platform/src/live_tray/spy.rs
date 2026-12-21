@@ -39,8 +39,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    LiveTrayIcon, LiveTrayStore, SHELL_TRAY_MIN_BYTES, is_live_icon_valid, parse_shell_tray_data,
-    process_image_path,
+    LiveTrayIcon, LiveTrayStore, SHELL_TRAY_MIN_BYTES, TrayValidationCandidate,
+    parse_shell_tray_data, process_image_path, validated_visible_icons,
 };
 use crate::win32_helpers::wide;
 
@@ -841,12 +841,12 @@ pub fn is_running() -> bool {
 }
 
 /// Returns a validated snapshot of all currently active, visible live tray
-/// icons, pruning any dead/recycled HWNDs or exited processes on demand.
+/// icons, pruning any dead/recycled HWNDs or exited processes on demand. The
+/// Win32 validation runs outside the store lock: the table is copied under
+/// the lock, probed unlocked, and only the failed entries are pruned.
 #[must_use]
 pub fn snapshot() -> Vec<LiveTrayIcon> {
-    let mut guard = store().lock().unwrap_or_else(PoisonError::into_inner);
-    guard.prune_invalid(is_live_icon_valid);
-    guard.visible_icons()
+    validated_visible_icons(store(), TrayValidationCandidate::is_valid)
 }
 
 // Registry entries last beyond icon removal. Only use them as fallback for

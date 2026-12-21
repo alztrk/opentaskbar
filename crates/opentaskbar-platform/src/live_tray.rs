@@ -12,6 +12,7 @@
 #![cfg(windows)]
 
 use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HWND, POINT};
 use windows_sys::Win32::System::Threading::{
@@ -556,9 +557,33 @@ impl LiveTrayStore {
         }
     }
 
-    /// Removes entries that fail liveness/ownership validation.
-    pub fn prune_invalid(&mut self, mut is_valid: impl FnMut(&LiveTrayIcon) -> bool) {
-        self.icons.retain(|_, icon| is_valid(icon));
+    /// Copies the identity of every tracked icon so liveness validation can
+    /// run without holding the store lock.
+    pub(crate) fn validation_candidates(&self) -> Vec<TrayValidationCandidate> {
+        self.icons
+            .iter()
+            .map(|(key, icon)| TrayValidationCandidate {
+                key: key.clone(),
+                hwnd: icon.hwnd,
+                pid: icon.pid,
+                exe_path: icon.exe_path.clone(),
+            })
+            .collect()
+    }
+
+    /// Drops entries that failed an out-of-lock validation. An entry whose
+    /// identity changed since the check (a recycled handle re-registered with
+    /// a new owner) is kept and validated again on the next round.
+    pub(crate) fn prune_failed(&mut self, failed: &[TrayValidationCandidate]) {
+        for candidate in failed {
+            if self
+                .icons
+                .get(&candidate.key)
+                .is_some_and(|icon| candidate.matches(icon))
+            {
+                self.icons.remove(&candidate.key);
+            }
+        }
     }
 
     /// Clears all entries (used when Explorer restarts and re-emits `TaskbarCreated`).
@@ -684,10 +709,14 @@ pub(crate) fn process_image_path(pid: u32) -> String {
 }
 
 fn is_live_icon_valid(icon: &LiveTrayIcon) -> bool {
-    if icon.hwnd == 0 {
+    is_live_window_valid(icon.hwnd, icon.pid, &icon.exe_path)
+}
+
+fn is_live_window_valid(hwnd_raw: usize, pid: u32, exe_path: &str) -> bool {
+    if hwnd_raw == 0 {
         return false;
     }
-    let hwnd = icon.hwnd as HWND;
+    let hwnd = hwnd_raw as HWND;
     // SAFETY: `IsWindow` and `GetWindowThreadProcessId` validate the handle safely.
     let alive = unsafe { IsWindow(hwnd) != 0 };
     if !alive {
@@ -699,16 +728,61 @@ fn is_live_icon_valid(icon: &LiveTrayIcon) -> bool {
     if current_pid == 0 || current_pid == std::process::id() {
         return false;
     }
-    if icon.pid != 0 && current_pid != icon.pid {
+    if pid != 0 && current_pid != pid {
         return false;
     }
-    if !icon.exe_path.is_empty() {
+    if !exe_path.is_empty() {
         let current_path = process_image_path(current_pid);
-        if !current_path.is_empty() && !current_path.eq_ignore_ascii_case(&icon.exe_path) {
+        if !current_path.is_empty() && !current_path.eq_ignore_ascii_case(exe_path) {
             return false;
         }
     }
     true
+}
+
+/// Identity of one stored live tray icon, copied out so the Win32 liveness
+/// probes can run without the store lock. Liveness is a function of exactly
+/// these fields, so a concurrent tooltip/state update must not keep a dead
+/// registration alive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrayValidationCandidate {
+    key: LiveTrayKey,
+    hwnd: usize,
+    pid: u32,
+    exe_path: String,
+}
+
+impl TrayValidationCandidate {
+    /// Runs the Win32 liveness checks; never call it with the store locked.
+    pub(crate) fn is_valid(&self) -> bool {
+        is_live_window_valid(self.hwnd, self.pid, &self.exe_path)
+    }
+
+    /// Whether the stored icon still has the identity this candidate checked.
+    fn matches(&self, icon: &LiveTrayIcon) -> bool {
+        self.hwnd == icon.hwnd && self.pid == icon.pid && self.exe_path == icon.exe_path
+    }
+}
+
+/// Validates the stored icons outside the store lock, prunes the failed ones
+/// and returns the visible icons. The lock is only held to copy the
+/// validation identities and to drop entries that are still unchanged and
+/// failed, so the Win32 probes never block registrations or other readers.
+pub(crate) fn validated_visible_icons(
+    store: &Mutex<LiveTrayStore>,
+    is_valid: impl Fn(&TrayValidationCandidate) -> bool,
+) -> Vec<LiveTrayIcon> {
+    let candidates = store
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .validation_candidates();
+    let failed: Vec<TrayValidationCandidate> = candidates
+        .into_iter()
+        .filter(|candidate| !is_valid(candidate))
+        .collect();
+    let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.prune_failed(&failed);
+    guard.visible_icons()
 }
 
 /// Delivers a native Windows notification-icon right-click to `icon`'s owner
