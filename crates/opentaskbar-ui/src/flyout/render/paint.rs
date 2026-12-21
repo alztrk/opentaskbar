@@ -84,6 +84,8 @@ impl FlyoutState<'_> {
         let strip_scroll_x = self.strip_scroll_x;
         let max_strip_sx = self.max_strip_scroll_x();
         let strip_content_w_px = self.strip_content_w_px;
+        let process_bounds = self.process_bounds;
+        let process_scroll_y = self.process_scroll_y;
         let spatial_glass = &mut self.spatial_glass;
         let icon_bitmaps = &mut self.icon_bitmaps;
         let screen_time_anim = self.screen_time_anim.as_deref();
@@ -2872,9 +2874,30 @@ impl FlyoutState<'_> {
                         let row_hover_fill =
                             d2d_rgba(if is_dark { (255, 255, 255) } else { (0, 0, 0) }, 0.03);
                         let load_fill = d2d_rgba(accent_rgb, if is_dark { 0.14 } else { 0.13 });
-                        let mut cy = yf + header_h;
+                        let row_h = sf(PROCESS_TABLE_ROW_HEIGHT_DIPS);
+                        let visible_h = process_bounds.map_or(0, |b| b.visible_h_px);
+                        let max_process_s = process_bounds.map_or(0, |b| b.max_scroll_px());
+                        let body_top = yf + header_h;
+                        let body_bottom = body_top + visible_h as f32;
+                        if visible_h > 0 {
+                            // Only the row window scrolls; the header above stays fixed.
+                            // SAFETY: balances the pop after the row loop.
+                            unsafe {
+                                d2d.target().PushAxisAlignedClip(
+                                    &d2d_rect(pad_f, body_top, pad_f + content_wf, body_bottom),
+                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                );
+                            }
+                        }
+                        let mut cy = body_top - process_scroll_y as f32;
                         for row in rows {
-                            let row_h = sf(PROCESS_TABLE_ROW_HEIGHT_DIPS);
+                            if cy + row_h <= body_top {
+                                cy += row_h;
+                                continue;
+                            }
+                            if cy >= body_bottom {
+                                break;
+                            }
                             d2d.draw_line(pad_f, cy, pad_f + content_wf, cy, row_sep, 1.0);
                             if hover_pt.is_some_and(|(hx, hy)| {
                                 hx >= pad_f
@@ -2984,6 +3007,39 @@ impl FlyoutState<'_> {
                                 true,
                             );
                             cy += row_h;
+                        }
+                        if visible_h > 0 {
+                            // SAFETY: balances the clip above.
+                            unsafe {
+                                d2d.target().PopAxisAlignedClip();
+                            }
+                        }
+                        if max_process_s > 0 {
+                            let track_h = visible_h as f32;
+                            let content_h =
+                                process_bounds.map_or(track_h, |b| b.content_h_px as f32);
+                            // A work-area-capped window can be shorter than the
+                            // 24 DIP minimum thumb; `clamp` panics when min > max.
+                            let thumb_h = (track_h * track_h / content_h)
+                                .clamp(sf(24.0).min(track_h), track_h);
+                            let ratio = process_scroll_y as f32 / max_process_s as f32;
+                            let thumb_top = body_top + (track_h - thumb_h) * ratio;
+                            let sb_w = sf(4.0).max(3.0);
+                            let base_left = pad_f + content_wf - sb_w;
+                            let sb_left = crate::direction::inline_offset(
+                                crate::direction::direction(),
+                                wf,
+                                sb_w,
+                                base_left,
+                            );
+                            d2d.fill_rrect(
+                                sb_left,
+                                thumb_top,
+                                sb_left + sb_w,
+                                thumb_top + thumb_h,
+                                sb_w * 0.5,
+                                scroll_col,
+                            );
                         }
                         y += block_h;
                     }
@@ -7768,6 +7824,7 @@ pub fn render_flyout_spec_offscreen(
     let viewport_h_px = (height_px - content_top_px - pad).max(1);
     let (strip_viewport, strip_content_w_px) =
         image_strip_bounds(spec, width_px, safe_dpi).map_or((None, 0), |(vp, w)| (Some(vp), w));
+    let process_bounds = process_table_bounds(spec, width_px, safe_dpi);
 
     let mut border = BorderStyle::from_widget_settings(
         is_dark,
@@ -7829,6 +7886,8 @@ pub fn render_flyout_spec_offscreen(
         strip_viewport,
         strip_content_w_px,
         strip_scroll_x: 0,
+        process_bounds,
+        process_scroll_y: 0,
         targets,
         tray_click: TrayClickState::default(),
         hovered_id: None,
@@ -8205,6 +8264,8 @@ pub(crate) fn offscreen_state(
         strip_viewport,
         strip_content_w_px,
         strip_scroll_x: 0,
+        process_bounds: process_table_bounds(spec, width_px, safe_dpi),
+        process_scroll_y: 0,
         targets,
         tray_click: TrayClickState::default(),
         hovered_id,

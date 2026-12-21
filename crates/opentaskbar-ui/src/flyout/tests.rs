@@ -1390,6 +1390,71 @@ fn image_strip_horizontal_scroll_and_hit_testing_uses_entire_tile() {
 }
 
 #[test]
+fn process_table_caps_its_row_window_and_scrolls_internally() {
+    use super::{
+        PROCESS_TABLE_HEADER_HEIGHT_DIPS, PROCESS_TABLE_MAX_VISIBLE_ROWS,
+        PROCESS_TABLE_ROW_HEIGHT_DIPS, ProcessTableRow, ProcessTableSort, next_process_scroll_y,
+        process_table_bounds,
+    };
+
+    let rows: Vec<ProcessTableRow> = (0..20)
+        .map(|i| ProcessTableRow {
+            icon: None,
+            label: format!("process-{i}"),
+            cpu: None,
+            gpu: None,
+            memory: String::new(),
+            share: None,
+            fallback_glyph: None,
+            col1_color: None,
+            col2_color: None,
+        })
+        .collect();
+    let spec = FlyoutSpec {
+        atmosphere: None,
+        title: std::borrow::Cow::Borrowed(""),
+        subtitle: None,
+        width_dips: 420.0,
+        blocks: vec![FlyoutBlock::ProcessTable {
+            name_header_id: 1,
+            cpu_header_id: 2,
+            gpu_header_id: 3,
+            memory_header_id: 4,
+            name_header: "Process".to_owned(),
+            cpu_header: "CPU".to_owned(),
+            gpu_header: None,
+            memory_header: "Memory".to_owned(),
+            sorted: ProcessTableSort::Memory,
+            ascending: false,
+            accent: None,
+            rows,
+        }],
+    };
+    let dpi = 1.0_f32;
+    let width_px = 420;
+    let (_, content_h, _) = layout_flyout(&spec, width_px, dpi);
+    let visible = PROCESS_TABLE_MAX_VISIBLE_ROWS as i32;
+    let row_h = PROCESS_TABLE_ROW_HEIGHT_DIPS as i32;
+    // The flyout stays at seven rows even though the table holds twenty.
+    assert_eq!(
+        content_h,
+        (PROCESS_TABLE_HEADER_HEIGHT_DIPS as i32) + row_h * visible - 9
+    );
+
+    let bounds = process_table_bounds(&spec, width_px, dpi).expect("table bounds");
+    assert_eq!(bounds.visible_h_px, row_h * visible);
+    assert_eq!(bounds.content_h_px, row_h * 20);
+    let max_s = bounds.max_scroll_px();
+    assert_eq!(max_s, row_h * 13);
+    // Wheel down (negative delta) scrolls the rows, wheel up clamps at the top.
+    assert_eq!(next_process_scroll_y(0, max_s, -120, row_h), row_h);
+    assert_eq!(next_process_scroll_y(0, max_s, 120, row_h), 0);
+    assert_eq!(next_process_scroll_y(max_s, max_s, -120, row_h), max_s);
+    // A table that fits entirely never scrolls.
+    assert_eq!(next_process_scroll_y(0, 0, -120, row_h), 0);
+}
+
+#[test]
 fn button_bar_uses_31_dip_height_and_proportional_single_button_width() {
     use super::layout::{BUTTON_BAR_HEIGHT_DIPS, button_bar_button_width};
     use super::{FLYOUT_PAD_DIPS, FlyoutButton};

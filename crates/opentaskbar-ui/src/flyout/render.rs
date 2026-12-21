@@ -77,6 +77,10 @@ pub struct FlyoutState<'a> {
     pub(crate) strip_viewport: Option<RECT>,
     pub(crate) strip_content_w_px: i32,
     pub(crate) strip_scroll_x: i32,
+    /// Internally scrolling `ProcessTable` body: fixed row window, all-row
+    /// height and the current vertical offset (only that area scrolls).
+    pub(crate) process_bounds: Option<ProcessTableBounds>,
+    pub(crate) process_scroll_y: i32,
     pub(crate) targets: Vec<HitTarget>,
     pub(crate) tray_click: TrayClickState,
     pub(crate) hovered_id: Option<u32>,

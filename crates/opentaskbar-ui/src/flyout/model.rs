@@ -724,6 +724,9 @@ pub const PROCESS_TABLE_GPU_WIDTH_DIPS: f32 = 52.0;
 pub const PROCESS_TABLE_MEMORY_WIDTH_DIPS: f32 = 80.0;
 pub const PROCESS_TABLE_HEADER_HEIGHT_DIPS: f32 = 36.0;
 pub const PROCESS_TABLE_ROW_HEIGHT_DIPS: f32 = 44.0;
+/// Rows shown before the table body scrolls internally. The table keeps the
+/// header fixed and scrolls only its rows, never the whole flyout.
+pub const PROCESS_TABLE_MAX_VISIBLE_ROWS: usize = 7;
 
 /// Action returned by `show_flyout_interactive`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
