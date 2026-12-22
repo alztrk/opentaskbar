@@ -403,6 +403,7 @@ pub(super) fn persist(target: &Path, record: &Transaction) -> io::Result<()> {
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&temporary)
         {
@@ -652,7 +653,7 @@ mod tests {
         let valid_src = r"--src=C:\nonexistent\payload.exe";
         let valid_dst = r"--dst=C:\nonexistent\OpenTaskbar.exe";
         let valid_sha = format!("--sha256={zero_digest}");
-        let bad_arg_sets: [&[&str]; 9] = [
+        let bad_arg_sets: [&[&str]; 13] = [
             &["--pid=1", "--pid=2", valid_src, valid_dst, &valid_sha],
             &["--pid=042", valid_src, valid_dst, &valid_sha],
             &["--pid=abc", valid_src, valid_dst, &valid_sha],
@@ -674,6 +675,15 @@ mod tests {
             &[
                 "--pid=1",
                 r"--src=\\server\share\payload.exe",
+                valid_dst,
+                &valid_sha,
+            ],
+            &["--pid=1", valid_src, valid_dst, &valid_sha, "--unknown=1"],
+            &["--pid=1", valid_src, valid_dst, &valid_sha, "extra"],
+            &["--recover="],
+            &[
+                r"--recover=C:\nonexistent\OpenTaskbar.exe",
+                valid_src,
                 valid_dst,
                 &valid_sha,
             ],

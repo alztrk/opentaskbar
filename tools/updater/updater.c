@@ -88,7 +88,39 @@ static BOOL IsSafeDiskFile(HANDLE file) {
     return file != INVALID_HANDLE_VALUE &&
         GetFileType(file) == FILE_TYPE_DISK &&
         GetFileInformationByHandle(file, &info) &&
-        !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+        info.nNumberOfLinks == 1;
+}
+
+static BOOL ValidateNoReparseAncestors(LPCWSTR path) {
+    if (!path || !path[0]) return FALSE;
+    size_t len = wcsnlen(path, UPDATER_PATH_CAP);
+    if (len < 4 || len >= UPDATER_PATH_CAP) return FALSE;
+    WCHAR buf[UPDATER_PATH_CAP];
+    if (wcsncpy_s(buf, _countof(buf), path, _TRUNCATE)) return FALSE;
+    // Check each existing ancestor directory component from `<drive>:\` down (excluding final leaf).
+    for (size_t pos = 2; pos < len; ++pos) {
+        if (buf[pos] != L'\\') continue;
+        size_t cut = pos == 2 ? pos + 1 : pos;
+        WCHAR savedCut = buf[cut];
+        buf[cut] = L'\0';
+        HANDLE dir = CreateFileW(buf, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (dir == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+            buf[cut] = savedCut;
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return TRUE;
+            return FALSE;
+        }
+        BY_HANDLE_FILE_INFORMATION info;
+        BOOL ok = GetFileInformationByHandle(dir, &info) &&
+            !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        CloseHandle(dir);
+        buf[cut] = savedCut;
+        if (!ok) return FALSE;
+    }
+    return TRUE;
 }
 
 static BOOL IsReservedDeviceSegment(LPCWSTR start, size_t len) {
@@ -145,6 +177,8 @@ static BOOL ValidateLocalFilePath(LPCWSTR path, LPCWSTR requiredLeaf, BOOL requi
 }
 
 static BOOL IsSameNormalizedDirectory(LPCWSTR leftDir, LPCWSTR rightDir) {
+    if (!ValidateNoReparseAncestors(leftDir) || !ValidateNoReparseAncestors(rightDir))
+        return FALSE;
     HANDLE left = CreateFileW(leftDir, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     HANDLE right = CreateFileW(rightDir, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -222,7 +256,7 @@ static BOOL MatchesHandleHash(HANDLE file, const char *expected) {
 
 // Keep the bounded wire format and accepted outcomes identical to update_transaction.rs.
 static BOOL ReadTransaction(LPCWSTR path, UpdateRecord *record) {
-    if (!ValidateLocalFilePath(path, NULL, FALSE)) return FALSE;
+    if (!ValidateLocalFilePath(path, NULL, FALSE) || !ValidateNoReparseAncestors(path)) return FALSE;
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
@@ -271,8 +305,8 @@ static BOOL ReadTransaction(LPCWSTR path, UpdateRecord *record) {
 }
 
 static BOOL HashExecutable(LPCWSTR path, char output[65]) {
-    if (!ValidateLocalFilePath(path, NULL, FALSE)) return FALSE;
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+    if (!ValidateLocalFilePath(path, NULL, FALSE) || !ValidateNoReparseAncestors(path)) return FALSE;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
     BOOL ok = HashHandle(file, output);
@@ -307,16 +341,23 @@ static BOOL TransactionMayStart(LPCWSTR path) {
         !strcmp(record.phase, "Failed") || !strcmp(record.phase, "RolledBack"));
 }
 
-static BOOL InitializeTransaction(UpdateTransaction *transaction, LPCWSTR destination,
-    LPCWSTR current, LPCWSTR target, LPCWSTR digest, LPCWSTR id, DWORD pid) {
-    if (!CopyVersion(current, transaction->current) || !CopyVersion(target, transaction->target) ||
+static BOOL ValidateTransactionMetadata(LPCWSTR current, LPCWSTR target, LPCWSTR id,
+    char currentOut[81], char targetOut[81], char idOut[33]) {
+    if (!CopyVersion(current, currentOut) || !CopyVersion(target, targetOut) ||
         !id || wcslen(id) != 32) return FALSE;
     for (size_t i = 0; i < 32; ++i) {
         WCHAR c = id[i];
         if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return FALSE;
-        transaction->id[i] = (char)c;
+        idOut[i] = (char)c;
     }
-    transaction->id[32] = '\0';
+    idOut[32] = '\0';
+    return TRUE;
+}
+
+static BOOL InitializeTransaction(UpdateTransaction *transaction, LPCWSTR destination,
+    LPCWSTR current, LPCWSTR target, LPCWSTR digest, LPCWSTR id, DWORD pid) {
+    if (!ValidateTransactionMetadata(current, target, id,
+        transaction->current, transaction->target, transaction->id)) return FALSE;
     for (size_t i = 0; i < 64; ++i) transaction->digest[i] = (char)digest[i];
     transaction->digest[64] = '\0';
     transaction->backupPid = pid;
@@ -473,7 +514,8 @@ cleanup:
 // acknowledgement to the executable we just installed.
 static BOOL LaunchForVerification(LPCWSTR exePath, const char *digest, HANDLE desktopToken,
     HANDLE *ack, HANDLE *process, DWORD *pid) {
-    if (!ValidateLocalFilePath(exePath, NULL, TRUE)) return FALSE;
+    if (!ValidateLocalFilePath(exePath, NULL, TRUE) || !ValidateNoReparseAncestors(exePath))
+        return FALSE;
     HANDLE image = CreateFileW(exePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (image == INVALID_HANDLE_VALUE) return FALSE;
@@ -505,7 +547,8 @@ static BOOL LaunchForVerification(LPCWSTR exePath, const char *digest, HANDLE de
     if (desktopToken) si.StartupInfo.lpDesktop = L"winsta0\\default";
     DWORD flags = EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS | CREATE_DEFAULT_ERROR_MODE;
     BOOL ok = FALSE;
-    if (configured && formatted) {
+    // Re-check ancestor reparse points immediately before CreateProcess resolves exePath.
+    if (configured && formatted && ValidateNoReparseAncestors(exePath)) {
         if (desktopToken) {
             LPVOID environment = NULL;
             if (CreateEnvironmentBlock(&environment, desktopToken, FALSE)) {
@@ -570,9 +613,12 @@ static HANDLE CaptureDesktopToken(DWORD pid, LPCWSTR exePath) {
     DWORD length = _countof(image);
     HANDLE token = NULL, primary = NULL;
     TOKEN_ELEVATION elevation;
-    DWORD size = 0;
+    DWORD size = 0, targetSession = 0, currentSession = 0;
     if (QueryFullProcessImageNameW(process, 0, image, &length) &&
         CompareStringOrdinal(image, -1, exePath, -1, TRUE) == CSTR_EQUAL &&
+        ProcessIdToSessionId(pid, &targetSession) &&
+        ProcessIdToSessionId(GetCurrentProcessId(), &currentSession) &&
+        targetSession == currentSession &&
         OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &token) &&
         GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) &&
         !elevation.TokenIsElevated) {
@@ -612,7 +658,7 @@ static BOOL RecoveryPath(WCHAR path[UPDATER_PATH_CAP], LPCWSTR destination, cons
 
 // Hold a non-replaceable handle while verifying and deleting the same file.
 static BOOL DeleteVerified(LPCWSTR path, const char *digest) {
-    if (!ValidateLocalFilePath(path, NULL, FALSE)) return FALSE;
+    if (!ValidateLocalFilePath(path, NULL, FALSE) || !ValidateNoReparseAncestors(path)) return FALSE;
     HANDLE file = CreateFileW(path, GENERIC_READ | DELETE, FILE_SHARE_READ, NULL, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
@@ -632,13 +678,14 @@ static BOOL RemoveIfVerified(LPCWSTR path, const char *digest) {
 // A crash can leave a partial helper copy. Reclaim it only when it is a
 // non-empty exact prefix of the helper identified by the previous journal.
 static BOOL RemoveHelperStaging(LPCWSTR path, const char *digest) {
-    if (!ValidateLocalFilePath(path, NULL, FALSE)) return FALSE;
+    if (!ValidateLocalFilePath(path, NULL, FALSE) || !ValidateNoReparseAncestors(path)) return FALSE;
     DWORD attributes = GetFileAttributesW(path);
     if (attributes == INVALID_FILE_ATTRIBUTES) return GetLastError() == ERROR_FILE_NOT_FOUND;
     if (DeleteVerified(path, digest)) return TRUE;
     WCHAR module[UPDATER_PATH_CAP];
     DWORD length = GetModuleFileNameW(NULL, module, _countof(module));
-    if (!length || length >= _countof(module) || !ValidateLocalFilePath(module, NULL, TRUE))
+    if (!length || length >= _countof(module) || !ValidateLocalFilePath(module, NULL, TRUE) ||
+        !ValidateNoReparseAncestors(module))
         return FALSE;
     HANDLE source = CreateFileW(module, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
@@ -652,7 +699,7 @@ static BOOL RemoveHelperStaging(LPCWSTR path, const char *digest) {
         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (partial == INVALID_HANDLE_VALUE) { CloseHandle(source); return FALSE; }
     BOOL ok = IsSafeDiskFile(partial) && GetFileSizeEx(partial, &partialSize) &&
-        partialSize.QuadPart > 0 && partialSize.QuadPart <= MAX_PAYLOAD_SIZE;
+        partialSize.QuadPart >= 0 && partialSize.QuadPart <= MAX_PAYLOAD_SIZE;
     BYTE actual[16384], expected[16384];
     while (ok) {
         DWORD count = 0, read = 0;
@@ -692,6 +739,10 @@ static BOOL ReclaimPreviousTransaction(LPCWSTR destination) {
 }
 
 static BOOL CopyVerifiedImage(LPCWSTR sourcePath, LPCWSTR destination, const char *digest) {
+    if (!ValidateLocalFilePath(sourcePath, NULL, FALSE) ||
+        !ValidateLocalFilePath(destination, NULL, FALSE) ||
+        !ValidateNoReparseAncestors(sourcePath) ||
+        !ValidateNoReparseAncestors(destination)) return FALSE;
     HANDLE source = CreateFileW(sourcePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (source == INVALID_HANDLE_VALUE) return FALSE;
@@ -765,9 +816,10 @@ static BOOL VerifyRecoveryHelperLocation(LPCWSTR destination, LPCWSTR module) {
     if (wcsncpy_s(dstDir, _countof(dstDir), destination, _TRUNCATE) ||
         wcsncpy_s(modDir, _countof(modDir), module, _TRUNCATE)) return FALSE;
     WCHAR *dstSlash = wcsrchr(dstDir, L'\\'), *modSlash = wcsrchr(modDir, L'\\');
-    if (!dstSlash || !modSlash) return FALSE;
-    LPCWSTR dstLeaf = dstSlash + 1, modLeaf = modSlash + 1;
-    // Preserve drive-root backslash (`C:\`) instead of passing bare `C:`.
+    LPCWSTR dstOrigSlash = wcsrchr(destination, L'\\'), modOrigSlash = wcsrchr(module, L'\\');
+    if (!dstSlash || !modSlash || !dstOrigSlash || !modOrigSlash) return FALSE;
+    // Read leaf names from the unmodified inputs so drive-root NUL termination cannot truncate them.
+    LPCWSTR dstLeaf = dstOrigSlash + 1, modLeaf = modOrigSlash + 1;
     dstSlash[dstSlash == dstDir + 2 ? 1 : 0] = L'\0';
     modSlash[modSlash == modDir + 2 ? 1 : 0] = L'\0';
     if (!IsSameNormalizedDirectory(dstDir, modDir)) return FALSE;
@@ -795,9 +847,11 @@ static int RecoverUpdate(LPCWSTR destination) {
     WCHAR helper[UPDATER_PATH_CAP], backup[UPDATER_PATH_CAP], restore[UPDATER_PATH_CAP];
     WCHAR displaced[UPDATER_PATH_CAP];
     UpdateRecord record = {0};
-    if (!ValidateLocalFilePath(destination, NULL, TRUE)) return 2;
+    if (!ValidateLocalFilePath(destination, NULL, TRUE) ||
+        !ValidateNoReparseAncestors(destination)) return 2;
     DWORD length = GetModuleFileNameW(NULL, module, _countof(module));
     if (!length || length >= _countof(module) || !ValidateLocalFilePath(module, NULL, TRUE) ||
+        !ValidateNoReparseAncestors(module) ||
         !VerifyRecoveryHelperLocation(destination, module)) return 8;
     if (_snwprintf_s(journal, _countof(journal), _TRUNCATE, L"%ls.update-state", destination) < 0 ||
         _snwprintf_s(lockPath, _countof(lockPath), _TRUNCATE, L"%ls.update-lock", destination) < 0)
@@ -839,7 +893,9 @@ static int RecoverUpdate(LPCWSTR destination) {
         } else {
             if (GetFileAttributesW(displaced) != INVALID_FILE_ATTRIBUTES ||
                 GetLastError() != ERROR_FILE_NOT_FOUND ||
-                !ReplaceFileW(destination, restore, displaced, 0, NULL, NULL)) goto done;
+                !ValidateNoReparseAncestors(destination) ||
+                !ReplaceFileW(destination, restore, displaced, REPLACEFILE_WRITE_THROUGH, NULL, NULL))
+                goto done;
         }
     }
     if (!MatchesHash(destination, t->previousDigest)) goto done;
@@ -863,6 +919,8 @@ done:
 // A failed startup must not trigger the same automatic update on every launch.
 // Publish the digest only after the temporary record has been flushed.
 static BOOL RecordStartupFailure(LPCWSTR destination, LPCWSTR digest) {
+    if (!ValidateLocalFilePath(destination, NULL, TRUE) ||
+        !ValidateNoReparseAncestors(destination)) return FALSE;
     WCHAR path[UPDATER_PATH_CAP], temporary[UPDATER_PATH_CAP];
     if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%ls.update-failed", destination) < 0 ||
         _snwprintf_s(temporary, _countof(temporary), _TRUNCATE, L"%ls.update-failed.%lu",
@@ -939,6 +997,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
         } else if (wcsncmp(argv[i], L"--transaction-id=", 17) == 0) {
             if (transactionId) { LocalFree(argv); return 2; }
             transactionId = argv[i] + 17;
+        } else {
+            LocalFree(argv);
+            return 2;
         }
     }
 
@@ -965,6 +1026,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
         return 4;
     }
 
+    if (!ValidateNoReparseAncestors(dstPath) || !ValidateNoReparseAncestors(srcPath)) {
+        CloseHandle(stagingLease);
+        LocalFree(argv);
+        return 4;
+    }
+
     // Serialize all updaters for this destination, including Settings and the watcher.
     HANDLE lock = CreateFileW(lockPath, GENERIC_WRITE, 0, NULL, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
@@ -975,7 +1042,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     }
 
     UpdateTransaction transaction = {0};
-    if (!ReclaimPreviousTransaction(dstPath) ||
+    char validCurrent[81], validTarget[81], validId[33];
+    if (!ValidateTransactionMetadata(currentVersion, targetVersion, transactionId,
+            validCurrent, validTarget, validId) ||
+        !ReclaimPreviousTransaction(dstPath) ||
         !InitializeTransaction(&transaction, dstPath, currentVersion, targetVersion, sha256, transactionId, pid) ||
         !RecordTransaction(&transaction, "Verifying", "pending", "none")) {
         CloseHandle(lock);
@@ -1037,7 +1107,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     result = 5;
     if (!RecordTransaction(&transaction, "Installing", "pending", "none")) goto cleanup;
     for (int attempt = 0; attempt < SWAP_RETRIES; attempt++) {
-        if (ReplaceFileW(dstPath, newPath, bakPath, 0, NULL, NULL)) {
+        if (!ValidateNoReparseAncestors(dstPath) ||
+            GetFileAttributesW(bakPath) != INVALID_FILE_ATTRIBUTES ||
+            GetLastError() != ERROR_FILE_NOT_FOUND) {
+            result = 4;
+            goto cleanup;
+        }
+        if (ReplaceFileW(dstPath, newPath, bakPath, REPLACEFILE_WRITE_THROUGH, NULL, NULL)) {
             staged = FALSE;
             if (!MatchesHash(dstPath, transaction.digest)) { result = 8; goto cleanup; }
             BOOL safeToRestore = FALSE;
@@ -1074,10 +1150,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
             WCHAR restore[UPDATER_PATH_CAP], displaced[UPDATER_PATH_CAP];
             if (!RecoveryPath(restore, dstPath, transaction.id, L"update-restore") ||
                 !RecoveryPath(displaced, dstPath, transaction.id, L"update-displaced") ||
+                !ValidateNoReparseAncestors(dstPath) ||
                 GetFileAttributesW(displaced) != INVALID_FILE_ATTRIBUTES ||
                 GetLastError() != ERROR_FILE_NOT_FOUND ||
                 !CopyVerifiedImage(bakPath, restore, transaction.previousDigest) ||
-                !ReplaceFileW(dstPath, restore, displaced, 0, NULL, NULL) ||
+                !ReplaceFileW(dstPath, restore, displaced, REPLACEFILE_WRITE_THROUGH, NULL, NULL) ||
                 !MatchesHash(dstPath, transaction.previousDigest)) {
                 result = 8;
                 goto cleanup;
