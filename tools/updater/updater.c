@@ -894,7 +894,9 @@ static int RecoverUpdate(LPCWSTR destination) {
             if (GetFileAttributesW(displaced) != INVALID_FILE_ATTRIBUTES ||
                 GetLastError() != ERROR_FILE_NOT_FOUND ||
                 !ValidateNoReparseAncestors(destination) ||
-                !ReplaceFileW(destination, restore, displaced, REPLACEFILE_WRITE_THROUGH, NULL, NULL))
+                // REPLACEFILE_WRITE_THROUGH (0x1) is documented as unsupported on Windows;
+                // staged durability is provided by FlushFileBuffers before swap.
+                !ReplaceFileW(destination, restore, displaced, 0, NULL, NULL))
                 goto done;
         }
     }
@@ -1113,7 +1115,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
             result = 4;
             goto cleanup;
         }
-        if (ReplaceFileW(dstPath, newPath, bakPath, REPLACEFILE_WRITE_THROUGH, NULL, NULL)) {
+        // REPLACEFILE_WRITE_THROUGH (0x1) is documented as unsupported on Windows;
+        // staged durability is provided by FlushFileBuffers before swap.
+        if (ReplaceFileW(dstPath, newPath, bakPath, 0, NULL, NULL)) {
             staged = FALSE;
             if (!MatchesHash(dstPath, transaction.digest)) { result = 8; goto cleanup; }
             BOOL safeToRestore = FALSE;
@@ -1154,7 +1158,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
                 GetFileAttributesW(displaced) != INVALID_FILE_ATTRIBUTES ||
                 GetLastError() != ERROR_FILE_NOT_FOUND ||
                 !CopyVerifiedImage(bakPath, restore, transaction.previousDigest) ||
-                !ReplaceFileW(dstPath, restore, displaced, REPLACEFILE_WRITE_THROUGH, NULL, NULL) ||
+                // REPLACEFILE_WRITE_THROUGH (0x1) is documented as unsupported on Windows;
+                // staged durability is provided by FlushFileBuffers before swap.
+                !ReplaceFileW(dstPath, restore, displaced, 0, NULL, NULL) ||
                 !MatchesHash(dstPath, transaction.previousDigest)) {
                 result = 8;
                 goto cleanup;
