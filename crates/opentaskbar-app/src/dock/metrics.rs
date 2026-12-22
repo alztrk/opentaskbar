@@ -421,13 +421,13 @@ pub(crate) fn widget_needs_shrink(overflow_dips: f32) -> bool {
 /// lowest-priority widgets (`widget_shrink_priority`) are compacted first until the
 /// overflow is absorbed. `bias > 0` compacts harder and reaches higher priorities,
 /// `bias < 0` compacts gentler and protects more widgets; `0` uses the 0.84 scale.
-pub fn widget_shrink_factors<S: AsRef<str>>(
+pub fn widget_shrink_factors<S: AsRef<str> + Clone + Eq + std::hash::Hash>(
     widths: &[(S, f32)],
     overflow_dips: f32,
     bias: i32,
     widget_fit_scale: f32,
     clock_min_width_dips: f32,
-) -> HashMap<String, f32> {
+) -> HashMap<S, f32> {
     let mut out = HashMap::new();
     if !widget_needs_shrink(overflow_dips) || widths.is_empty() {
         return out;
@@ -469,7 +469,7 @@ pub fn widget_shrink_factors<S: AsRef<str>>(
         };
         if widget_scale < 1.0 {
             saved += *width * (1.0 - widget_scale);
-            out.insert(id.as_ref().to_owned(), widget_scale);
+            out.insert(id.clone(), widget_scale);
         }
     }
     out

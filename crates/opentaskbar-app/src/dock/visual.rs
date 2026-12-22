@@ -1506,7 +1506,17 @@ impl DockState {
                 clock_min_width,
             )
         };
-        self.widget_shrink = next;
+        // Preserve owned keys across refreshes. The calculation borrows visual IDs
+        // and only a newly compacted widget needs an owned key.
+        self.widget_shrink
+            .retain(|id, _| next.contains_key(id.as_str()));
+        for (id, factor) in next {
+            if let Some(current) = self.widget_shrink.get_mut(id) {
+                *current = factor;
+            } else {
+                self.widget_shrink.insert(id.to_owned(), factor);
+            }
+        }
         for (widget, width) in self.widget_visuals.iter().zip(&mut full) {
             *width *= self
                 .widget_shrink
