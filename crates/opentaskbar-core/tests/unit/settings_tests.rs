@@ -3717,3 +3717,60 @@ fn legacy_pre_redesign_json_preserves_original_defaults_for_all_nine_widgets() {
     assert_eq!(s.net_speed_unit, NetSpeedUnit::Bytes);
     assert_eq!(s.net_speed_poll_interval_seconds(), 1);
 }
+
+#[test]
+fn settings_read_cap_rejects_oversized_file_without_a_pre_stat() {
+    let dir = temp_dir("cfg-read-cap");
+    let path = dir.join("settings.json");
+    fs::write(&path, vec![b' '; MAX_SETTINGS_FILE_BYTES as usize + 1]).unwrap();
+    let err = read_to_string_with_retry(&path).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("read cap"), "{err}");
+
+    // Exactly at the cap is still readable; a normal document round-trips.
+    fs::write(&path, vec![b' '; MAX_SETTINGS_FILE_BYTES as usize]).unwrap();
+    assert_eq!(
+        read_to_string_with_retry(&path).unwrap().len() as u64,
+        MAX_SETTINGS_FILE_BYTES
+    );
+    fs::write(&path, "{}").unwrap();
+    assert_eq!(read_to_string_with_retry(&path).unwrap(), "{}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wireless_battery_appearance_defaults_to_classic_and_round_trips_all_variants() {
+    let legacy: DockSettings = serde_json::from_str(r#"{"Theme":"Dark"}"#).unwrap();
+    assert_eq!(
+        legacy.wireless_battery_appearance,
+        WirelessBatteryAppearance::Classic
+    );
+
+    for appearance in WirelessBatteryAppearance::ALL {
+        let settings = DockSettings {
+            wireless_battery_appearance: appearance,
+            ..DockSettings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let loaded: DockSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.wireless_battery_appearance, appearance);
+        assert_eq!(
+            WirelessBatteryAppearance::parse(appearance.as_str()),
+            Some(appearance)
+        );
+    }
+
+    let alias: DockSettings =
+        serde_json::from_str(r#"{"WirelessBatteryAppearance":"ring-pct"}"#).unwrap();
+    assert_eq!(
+        alias.wireless_battery_appearance,
+        WirelessBatteryAppearance::RingPercent
+    );
+
+    let unknown: DockSettings =
+        serde_json::from_str(r#"{"WirelessBatteryAppearance":"FutureMode"}"#).unwrap();
+    assert_eq!(
+        unknown.wireless_battery_appearance.resolved(),
+        WirelessBatteryAppearance::Classic
+    );
+}

@@ -14,6 +14,7 @@ mod resources;
 mod screen_time;
 mod text;
 pub(crate) mod weather;
+pub(crate) mod wireless_battery;
 
 pub use self::geometry::*;
 pub use self::ghost::*;

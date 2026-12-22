@@ -181,6 +181,12 @@ pub fn resolve_hit_target(
         return None;
     }
     let cy = y + scroll_y;
+    if let Some(target) = targets
+        .iter()
+        .find(|t| !t.in_header() && t.overlay && pt_in_rect(&t.rect, x, cy))
+    {
+        return Some(*target);
+    }
     targets
         .iter()
         .find(|t| {
@@ -261,6 +267,16 @@ pub fn next_strip_scroll_x(
     next.clamp(0, max_scroll)
 }
 
+/// Computes the next vertical offset of the internally scrolling
+/// `ProcessTable` body given wheel `delta` (negative scrolls down).
+#[must_use]
+pub fn next_process_scroll_y(current: i32, max_scroll: i32, delta: i16, step_px: i32) -> i32 {
+    if max_scroll <= 0 {
+        return 0;
+    }
+    (current - (i32::from(delta) * step_px) / 120).clamp(0, max_scroll)
+}
+
 /// Pure geometry test: whether client-space point `pt` sits over any
 /// `FlyoutBlock::InteractiveAreaPlot` graph area so live ticks pause while
 /// the pointer inspects historical samples.
@@ -323,10 +339,21 @@ impl FlyoutState<'_> {
         }
     }
 
-    /// Pointer x → slider ratio using the same thumb inset as the painter.
+    /// Pointer x → slider ratio using the same thumb inset and direction policy as the painter.
     fn slider_ratio(&self, x: i32, rect: RECT) -> f32 {
+        let is_seek = self.dragging_slider.is_some_and(|(_, _, seek)| seek);
+        let policy = if is_seek {
+            crate::direction::SliderDirectionPolicy::AlwaysLtr
+        } else {
+            crate::direction::SliderDirectionPolicy::LocaleInline
+        };
         let width = (rect.right - rect.left).max(1) as f32;
-        slider_ratio_at((x - rect.left) as f32, width, self.slider_hit_radius_px())
+        slider_ratio_at_with_policy(
+            (x - rect.left) as f32,
+            width,
+            self.slider_hit_radius_px(),
+            policy,
+        )
     }
 
     fn step_hover_animation(&mut self, now: Instant, snap: bool) {
@@ -522,6 +549,209 @@ impl FlyoutState<'_> {
         }
     }
 
+    pub(crate) fn wireless_battery_anim_active(&self) -> bool {
+        self.wireless_battery_anim
+            .as_ref()
+            .is_some_and(|anim| anim.is_active())
+    }
+
+    fn arm_wireless_battery_timer(&mut self) {
+        if self.closing || !self.wireless_battery_anim_active() {
+            return;
+        }
+        self.wireless_battery_frame = Instant::now();
+        if !self.animating
+            && !self.hover_anim
+            && self.height_anim.is_none()
+            && !self.screen_time_anim_active()
+            && unsafe { SetTimer(self.hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None) } == 0
+            && let Some(anim) = self.wireless_battery_anim.as_mut()
+        {
+            anim.snap_all();
+        }
+    }
+
+    pub(crate) fn sync_wireless_battery_interaction(&mut self) {
+        if self.closing {
+            return;
+        }
+        let hovered = self.hovered_id;
+        let pressed = self.pressed_id;
+        let focused = self
+            .keyboard_index
+            .and_then(|idx| self.targets.get(idx))
+            .map(|t| t.id);
+        let animate = decorative_motion_enabled();
+        let next_chart_hover = self.hover_pt.and_then(|pt| {
+            wireless_battery_chart_index_at(&self.spec, self.width_px, self.dpi, self.scroll_y, pt)
+        });
+        let hover_on_chart = hovered == Some(WIRELESS_BATTERY_CHART_ID);
+        let Some(anim) = self.wireless_battery_anim.as_mut() else {
+            return;
+        };
+        let mut changed = anim.set_interaction(hovered, pressed, focused, animate);
+        if hover_on_chart || self.hover_pt.is_some() {
+            changed |= anim.set_chart_hover_idx(next_chart_hover);
+        }
+        if changed {
+            if anim.is_active() {
+                self.arm_wireless_battery_timer();
+            }
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            }
+        }
+    }
+
+    fn step_wireless_battery_animation(&mut self, now: Instant) {
+        let dt = now
+            .saturating_duration_since(self.wireless_battery_frame)
+            .as_secs_f32();
+        self.wireless_battery_frame = now;
+        let Some(anim) = self.wireless_battery_anim.as_mut() else {
+            return;
+        };
+        if anim.is_active() {
+            let _ = anim.step(dt);
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            }
+        }
+    }
+
+    fn handle_wireless_battery_escape(&mut self) -> bool {
+        let Some(FlyoutBlock::WirelessBatteryPanel(panel)) = self.spec.blocks.first() else {
+            return false;
+        };
+        if !matches!(panel.view, WirelessFlyoutView::Detail(_)) {
+            return false;
+        }
+        if let Some(anim) = self.wireless_battery_anim.as_mut()
+            && anim.set_chart_hover_idx(None)
+        {
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            }
+            return true;
+        }
+        if self.on_live.is_some() {
+            self.dispatch_live(LiveEvent::Click(WIRELESS_BATTERY_BACK_ID));
+            return true;
+        }
+        false
+    }
+
+    fn handle_wireless_battery_key(&mut self, key: u16) -> bool {
+        let Some(FlyoutBlock::WirelessBatteryPanel(panel)) = self.spec.blocks.first() else {
+            return false;
+        };
+        let focused_id = self
+            .keyboard_index
+            .and_then(|idx| self.targets.get(idx))
+            .map(|t| t.id);
+
+        match panel.view {
+            WirelessFlyoutView::Detail(dev_idx) => {
+                if key == VK_BACK && self.on_live.is_some() {
+                    self.dispatch_live(LiveEvent::Click(WIRELESS_BATTERY_BACK_ID));
+                    return true;
+                }
+                if let Some(id) = focused_id
+                    && (WIRELESS_BATTERY_BUD_TAB_BASE..WIRELESS_BATTERY_BUD_TAB_BASE + 3)
+                        .contains(&id)
+                    && matches!(key, VK_LEFT | VK_RIGHT)
+                {
+                    let bud_count = panel
+                        .devices
+                        .get(dev_idx)
+                        .and_then(|d| d.earbuds.as_ref())
+                        .map_or(0, |parts| parts.len().min(3));
+                    if bud_count > 1 {
+                        let cur = (id - WIRELESS_BATTERY_BUD_TAB_BASE) as usize;
+                        let next = if key == VK_LEFT {
+                            cur.saturating_sub(1)
+                        } else {
+                            (cur + 1).min(bud_count - 1)
+                        };
+                        let next_id = WIRELESS_BATTERY_BUD_TAB_BASE + next as u32;
+                        if let Some(idx) = self.targets.iter().position(|t| t.id == next_id) {
+                            self.focus_target(Some(idx));
+                        }
+                        if next != cur && self.on_live.is_some() {
+                            self.dispatch_live(LiveEvent::Click(next_id));
+                        }
+                        return true;
+                    }
+                }
+                if matches!(key, VK_LEFT | VK_RIGHT | VK_HOME | VK_END)
+                    && (focused_id == Some(WIRELESS_BATTERY_CHART_ID) || focused_id.is_none())
+                {
+                    if let Some(chart_idx) = self
+                        .targets
+                        .iter()
+                        .position(|t| t.id == WIRELESS_BATTERY_CHART_ID)
+                    {
+                        self.focus_target(Some(chart_idx));
+                    }
+                    if let Some(anim) = self.wireless_battery_anim.as_mut() {
+                        let cur = anim.chart_hover_idx.unwrap_or(24);
+                        let next = match key {
+                            VK_LEFT => cur.saturating_sub(1),
+                            VK_RIGHT => (cur + 1).min(48),
+                            VK_HOME => 0,
+                            VK_END => 48,
+                            _ => cur,
+                        };
+                        if anim.set_chart_hover_idx(Some(next)) {
+                            unsafe {
+                                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+                            }
+                        }
+                    }
+                    return true;
+                }
+                false
+            }
+            WirelessFlyoutView::Grid => {
+                if !matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+                    return false;
+                }
+                let count = panel.devices.len().min(32);
+                if count == 0 {
+                    return false;
+                }
+                let cur_card = focused_id.and_then(|id| {
+                    if (WIRELESS_BATTERY_CARD_BASE..WIRELESS_BATTERY_CARD_BASE + count as u32)
+                        .contains(&id)
+                    {
+                        Some((id - WIRELESS_BATTERY_CARD_BASE) as usize)
+                    } else if (WIRELESS_BATTERY_HIDE_BASE
+                        ..WIRELESS_BATTERY_HIDE_BASE + count as u32)
+                        .contains(&id)
+                    {
+                        Some((id - WIRELESS_BATTERY_HIDE_BASE) as usize)
+                    } else {
+                        None
+                    }
+                });
+                let next_card = match (cur_card, key) {
+                    (None, _) => 0,
+                    (Some(i), VK_LEFT) => i.saturating_sub(1),
+                    (Some(i), VK_RIGHT) => (i + 1).min(count - 1),
+                    (Some(i), VK_UP) => i.saturating_sub(2),
+                    (Some(i), VK_DOWN) => (i + 2).min(count - 1),
+                    _ => return false,
+                };
+                let target_id = WIRELESS_BATTERY_CARD_BASE + next_card as u32;
+                if let Some(idx) = self.targets.iter().position(|t| t.id == target_id) {
+                    self.focus_target(Some(idx));
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
     fn handle_screen_time_key(&mut self, key: u16) -> bool {
         let Some(selected_day) = self.spec.blocks.iter().find_map(|block| match block {
             FlyoutBlock::ScreenTimePanel(panel) => Some(panel.selected_day.min(6)),
@@ -529,9 +759,16 @@ impl FlyoutState<'_> {
         }) else {
             return false;
         };
+        let dir = crate::direction::direction();
         let next_day = match key {
-            VK_LEFT => selected_day.saturating_sub(1),
-            VK_RIGHT => (selected_day + 1).min(6),
+            VK_LEFT => {
+                let delta = crate::direction::horizontal_step(dir, true);
+                (selected_day as i32 + delta).clamp(0, 6) as usize
+            }
+            VK_RIGHT => {
+                let delta = crate::direction::horizontal_step(dir, false);
+                (selected_day as i32 + delta).clamp(0, 6) as usize
+            }
             VK_HOME => 0,
             VK_END => 6,
             _ => return false,
@@ -720,6 +957,27 @@ impl FlyoutState<'_> {
         } else {
             self.screen_time_anim = None;
         }
+        let next_wireless = next.blocks.iter().find_map(|block| match block {
+            FlyoutBlock::WirelessBatteryPanel(panel) => Some(panel.as_ref()),
+            _ => None,
+        });
+        let wb_view_switched = if let Some(next_panel) = next_wireless {
+            let prev_view = self.spec.blocks.iter().find_map(|block| match block {
+                FlyoutBlock::WirelessBatteryPanel(panel) => Some(panel.view),
+                _ => None,
+            });
+            let animate = decorative_motion_enabled();
+            if let Some(anim) = self.wireless_battery_anim.as_mut() {
+                anim.sync_spec(next_panel, animate);
+            } else {
+                self.wireless_battery_anim =
+                    Some(Box::new(WirelessBatteryMotion::open(next_panel, animate)));
+            }
+            prev_view.is_some_and(|pv| pv != next_panel.view)
+        } else {
+            self.wireless_battery_anim = None;
+            false
+        };
         self.spec = next;
         self.content_top_px = ct;
         self.content_h_px = ch;
@@ -728,6 +986,8 @@ impl FlyoutState<'_> {
             .map_or((None, 0), |(vp, w)| (Some(vp), w));
         self.strip_viewport = strip_vp;
         self.strip_content_w_px = strip_w;
+        self.process_bounds = process_table_bounds(&self.spec, width_px, self.dpi);
+        self.process_scroll_y = self.process_scroll_y.clamp(0, self.max_process_scroll());
         self.targets = targets;
         self.keyboard_index = keyboard_index;
         if let Some(panel) = power_mode_panel(&self.spec) {
@@ -798,6 +1058,12 @@ impl FlyoutState<'_> {
         if self.screen_time_anim_active() {
             self.arm_screen_time_timer();
         }
+        if self.wireless_battery_anim_active() {
+            self.arm_wireless_battery_timer();
+        }
+        if wb_view_switched {
+            self.scroll_y = 0;
+        }
         unsafe {
             InvalidateRect(self.hwnd, std::ptr::null(), 0);
         }
@@ -805,11 +1071,16 @@ impl FlyoutState<'_> {
 
     pub(crate) fn dispatch_live(&mut self, event: LiveEvent) -> bool {
         let is_tick = matches!(event, LiveEvent::Update);
+        let is_closing = matches!(event, LiveEvent::Closing);
         let outcome = if let Some(cb) = self.on_live.as_deref_mut() {
             cb(event)
         } else {
             return false;
         };
+        if is_closing {
+            // A closing flush must never re-apply or reopen content.
+            return true;
+        }
         if matches!(outcome, LiveOutcome::KeepOpen) {
             return true;
         }
@@ -955,8 +1226,10 @@ impl FlyoutState<'_> {
         };
         let changed = self.editing.as_mut().is_some_and(|(_, buf)| {
             if is_number {
-                if ch.is_ascii_digit() && buf.chars().count() < 6 {
-                    buf.push(ch);
+                if let Some(digit) = crate::text_input::normalize_decimal_digit(ch)
+                    && crate::text_input::grapheme_count(buf) < 6
+                {
+                    buf.push(digit);
                     true
                 } else {
                     false
@@ -1031,11 +1304,13 @@ impl FlyoutState<'_> {
         })
     }
 
-    /// Backspace in the active C2 `TextInput` editor.
+    /// Backspace in the active C2 `TextInput` editor (grapheme-aware, UF-017).
     pub(crate) fn editing_backspace(&mut self) {
         if let Some((_, buf)) = self.editing.as_mut()
-            && buf.pop().is_some()
+            && !buf.is_empty()
         {
+            let cut = crate::text_input::prev_grapheme_boundary(buf, buf.len());
+            buf.truncate(cut);
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
             self.notify_editable_change();
         }
@@ -1095,9 +1370,15 @@ impl FlyoutState<'_> {
         if let Some(anim) = self.screen_time_anim.as_mut() {
             anim.snap_all();
         }
+        if let Some(anim) = self.wireless_battery_anim.as_mut() {
+            anim.snap_all();
+        }
         self.height_anim = None;
         self.close_from = self.opacity;
         self.closing = true;
+        // Last chance for a live handler to flush pending state (an unsaved
+        // note draft) before the timers and the callback are torn down.
+        self.dispatch_live(LiveEvent::Closing);
         self.cancel_tray_click();
         self.sync_dismiss_timer();
         unsafe {
@@ -1208,7 +1489,9 @@ impl FlyoutState<'_> {
             );
         }
         if let Some(ref mut glass) = self.spatial_glass {
-            glass.sync_rect(
+            // During a height animation the capsule is resized every frame; rebuild
+            // the glass surfaces only on the final frame (the dock does the same).
+            glass.sync_rect_quantized(
                 0.0,
                 0.0,
                 width_px as f32,
@@ -1217,6 +1500,7 @@ impl FlyoutState<'_> {
                 self.dpi,
                 0.0,
                 0.0,
+                self.height_anim.is_some(),
             );
         }
     }
@@ -1312,6 +1596,11 @@ impl FlyoutState<'_> {
         self.strip_viewport.map_or(0, |vp| {
             (self.strip_content_w_px - (vp.right - vp.left)).max(0)
         })
+    }
+
+    pub(crate) fn max_process_scroll(&self) -> i32 {
+        self.process_bounds
+            .map_or(0, |bounds| bounds.max_scroll_px())
     }
 
     pub(crate) fn hit_at(&self, x: i32, y: i32) -> Option<HitTarget> {
@@ -1466,6 +1755,7 @@ impl FlyoutState<'_> {
             self.pressed_id = Some(target.id);
             self.sync_screen_time_interaction();
             self.sync_power_mode_interaction();
+            self.sync_wireless_battery_interaction();
             if target.is_text {
                 // C2 TextInput: clicking the field starts in-place editing.
                 if self.editing.as_ref().is_none_or(|(id, _)| *id != target.id) {
@@ -1503,14 +1793,16 @@ impl FlyoutState<'_> {
             } else if self.editing.is_some() {
                 self.commit_editing();
             }
-        } else {
-            if self.pressed_id.take().is_some() {
-                self.sync_screen_time_interaction();
-                self.sync_power_mode_interaction();
-            }
-            if self.editing.is_some() {
-                self.commit_editing();
-            }
+        } else if self.editing.is_some() {
+            self.pressed_id = None;
+            self.sync_screen_time_interaction();
+            self.sync_power_mode_interaction();
+            self.sync_wireless_battery_interaction();
+            self.commit_editing();
+        } else if self.pressed_id.take().is_some() {
+            self.sync_screen_time_interaction();
+            self.sync_power_mode_interaction();
+            self.sync_wireless_battery_interaction();
         }
     }
 
@@ -1572,6 +1864,9 @@ impl FlyoutState<'_> {
             self.sync_screen_time_interaction();
             self.sync_power_mode_interaction();
         }
+        if changed || (pt_changed && self.wireless_battery_anim.is_some()) {
+            self.sync_wireless_battery_interaction();
+        }
         if (changed && !self.hover_t.is_empty())
             || hit.is_some_and(|t| t.is_slider && self.hover_t.get(&t.id) != Some(&1.0))
         {
@@ -1588,6 +1883,10 @@ impl FlyoutState<'_> {
                     | FlyoutBlock::ProcessTable { .. }
                     | FlyoutBlock::BarChart { .. }
                     | FlyoutBlock::TrafficSplit { .. }
+            ) || matches!(
+                b,
+                FlyoutBlock::WirelessBatteryPanel(panel)
+                    if matches!(panel.view, WirelessFlyoutView::Detail(_))
             )
         })
     }
@@ -1597,6 +1896,7 @@ impl FlyoutState<'_> {
         if pressed.is_some() {
             self.sync_power_mode_interaction();
             self.sync_screen_time_interaction();
+            self.sync_wireless_battery_interaction();
         }
         if let Some(drag) = self.row_drag.take() {
             // SAFETY: ReleaseCapture + InvalidateRect on this thread's HWND.
@@ -1669,7 +1969,12 @@ impl FlyoutState<'_> {
             return;
         }
         if let Some(panel) = power_mode_panel(&self.spec) {
-            if let Some((id, label)) = hit.and_then(|t| panel.pin_action(t.id)) {
+            // Own the label: it borrows `self.spec`, which must be released
+            // before dispatching the click mutably below.
+            let action = hit
+                .and_then(|t| panel.pin_action(t.id))
+                .map(|(id, label)| (id, label.to_owned()));
+            if let Some((id, label)) = action {
                 use crate::menu::{MenuEntry, MenuIcon, show_popup_menu_at_point};
                 let mut point = POINT { x, y };
                 // SAFETY: the point belongs to this live flyout.
@@ -1877,12 +2182,16 @@ impl FlyoutState<'_> {
         let Some(index) = index else {
             return;
         };
-        if self.tag == "tray" || is_screen_time_panel(&self.spec) {
+        if self.tag == "tray"
+            || is_screen_time_panel(&self.spec)
+            || is_wireless_battery_panel(&self.spec)
+        {
             // The tooltip follows the keyboard until the pointer moves again.
             self.tray_ui.keyboard_used();
             self.hovered_id = None;
             self.hover_pt = None;
         }
+        self.sync_wireless_battery_interaction();
         if accessible::mirrors_targets(&self.tag, &self.spec) {
             accessible::announce_focus(self.hwnd, self.targets[index].id);
         }
@@ -2011,14 +2320,20 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 glass.clear_pointer();
             }
             let cleared_hover_pt = state.hover_pt.take().is_some() && state.uses_pointer_position();
-            let cleared_press = state.pressed_id.take().is_some();
+            let cleared_pressed = state.pressed_id.take().is_some();
+            let cleared_wb_chart = state
+                .wireless_battery_anim
+                .as_mut()
+                .is_some_and(|anim| anim.set_chart_hover_idx(None));
             if (state.dragging_slider.is_none() && state.hovered_id.take().is_some())
                 || cleared_hover_pt
-                || cleared_press
+                || cleared_pressed
+                || cleared_wb_chart
             {
                 state.sync_hover_animation();
                 state.sync_power_mode_interaction();
                 state.sync_screen_time_interaction();
+                state.sync_wireless_battery_interaction();
                 unsafe {
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
@@ -2074,6 +2389,27 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                     }
                     return 0;
                 }
+            }
+            // The process table scrolls its own row window; the rest of the
+            // flyout must not move under it.
+            if let Some(bounds) = state.process_bounds
+                && bounds.max_scroll_px() > 0
+                && pt_in_rect(&bounds.viewport, pt.x, pt.y + state.scroll_at(pt.y))
+            {
+                let step = (PROCESS_TABLE_ROW_HEIGHT_DIPS * state.dpi).round() as i32 * 3;
+                let next = next_process_scroll_y(
+                    state.process_scroll_y,
+                    bounds.max_scroll_px(),
+                    delta,
+                    step,
+                );
+                if next != state.process_scroll_y {
+                    state.process_scroll_y = next;
+                    unsafe {
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    }
+                }
+                return 0;
             }
             let max_s = state.max_scroll();
             if max_s > 0 {
@@ -2147,12 +2483,16 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
             }
+            if state.wireless_battery_anim_active() {
+                state.step_wireless_battery_animation(now);
+            }
             if animation_idle(
                 state.animating,
                 state.hover_anim,
                 state.height_anim.is_some(),
             ) && !state.screen_time_anim_active()
                 && !state.power_mode_anim_active()
+                && !state.wireless_battery_anim_active()
             {
                 unsafe {
                     KillTimer(hwnd, TIMER_ANIM);
@@ -2293,6 +2633,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             if state.pressed_id.take().is_some() {
                 state.sync_screen_time_interaction();
                 state.sync_power_mode_interaction();
+                state.sync_wireless_battery_interaction();
             }
             // Capture lost mid-drag: the rows keep their order.
             if state.row_drag.take().is_some() {
@@ -2365,13 +2706,18 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_CHAR if state.editing.is_some() && !state.closing => {
-            if let Some(ch) = char::from_u32(wparam as u32) {
+            if let Some(ch) = opentaskbar_platform::win32_helpers::decode_wm_char(
+                &mut state.pending_surrogate,
+                wparam as u32,
+            ) {
                 state.editing_char(ch);
             }
             0
         }
         WM_KEYDOWN if wparam == VK_ESCAPE as usize => {
-            state.begin_close();
+            if !state.handle_wireless_battery_escape() {
+                state.begin_close();
+            }
             0
         }
         WM_KEYDOWN if state.keyboard_navigation && !state.closing => {
@@ -2392,6 +2738,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 key if state.move_power_mode_focus(key) => {}
                 key if state.move_grid_focus(key) => {}
                 key if state.handle_screen_time_key(key) => {}
+                key if state.handle_wireless_battery_key(key) => {}
                 // Ctrl+Up/Down moves a focused draggable row, as dragging it would.
                 key @ (VK_UP | VK_DOWN) if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 => {
                     state.move_focused_row(key == VK_UP);

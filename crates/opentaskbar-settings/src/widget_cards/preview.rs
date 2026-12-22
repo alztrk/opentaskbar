@@ -15,8 +15,8 @@ fn stats_preview_needs_fixture(columns: &[opentaskbar_ui::chip_spec::SystemStatC
 
 fn net_preview_needs_fixture(down: &str, up: &str, history_missing: bool) -> bool {
     history_missing
-        && down == loc::t("SystemDataUnavailable")
-        && up == loc::t("SystemDataUnavailable")
+        && down == loc::t(loc::Key::SystemDataUnavailable)
+        && up == loc::t(loc::Key::SystemDataUnavailable)
 }
 
 /// Preview chips use the same width helpers as the dock, evaluated against the
@@ -128,7 +128,11 @@ fn preview_width_for_spec(
                 )
             }
         }
-        WidgetChipSpec::Bluetooth { devices } => widgets::bluetooth_width_dips(devices.len()),
+        WidgetChipSpec::Bluetooth {
+            appearance,
+            tier,
+            devices,
+        } => opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(*appearance, *tier, devices),
         WidgetChipSpec::AiOpenCode {
             appearance,
             show_reset,
@@ -249,14 +253,15 @@ pub(super) enum ResourcePreviewOverride {
     Weather(opentaskbar_core::settings::WeatherAppearance),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum PreviewKey {
-    Widget(&'static str),
+    Widget(String),
     Override(&'static str, ResourcePreviewOverride),
     NetSpeedAppearance(opentaskbar_core::settings::NetSpeedAppearance),
     OpenCodeAppearance(opentaskbar_core::settings::OpenCodeAppearance),
     ClockAppearance(opentaskbar_core::settings::ClockAppearance),
     PowerModeAppearance(opentaskbar_core::settings::PowerModeAppearance),
+    WirelessBatteryAppearance(opentaskbar_core::settings::WirelessBatteryAppearance),
 }
 
 pub(crate) struct WidgetPreviews {
@@ -266,6 +271,7 @@ pub(crate) struct WidgetPreviews {
     theme_generation: u64,
     scale: f32,
     fit: f32,
+    custom_descriptors: Arc<Vec<widgets::WidgetDescriptorHandle>>,
     chips: RefCell<HashMap<PreviewKey, Rc<PreviewChip>>>,
     screen_time_styles: RefCell<HashMap<ScreenTimeChipStyle, Rc<PreviewChip>>>,
     media_style_chips:
@@ -291,11 +297,12 @@ impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
         let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
+        let custom_descriptors = widgets::custom_widgets::descriptors_arc();
         if gallery
-            && self
-                .widget_previews
-                .as_ref()
-                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
+            && self.widget_previews.as_ref().is_some_and(|p| {
+                p.matches(&self.settings, dark, theme_generation, scale)
+                    && Arc::ptr_eq(&p.custom_descriptors, &custom_descriptors)
+            })
         {
             return;
         }
@@ -321,6 +328,7 @@ impl SettingsView {
                 dark,
                 theme_generation,
                 scale,
+                custom_descriptors,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
                 ),
@@ -331,8 +339,20 @@ impl SettingsView {
         }
     }
 
-    pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
-        self.render_preview_entry(PreviewKey::Widget(id))
+    pub(crate) fn render_widget_preview(&self, id: &str) -> AnyElement {
+        self.render_preview_entry(PreviewKey::Widget(id.to_owned()))
+    }
+
+    pub(super) fn render_chip_preview(
+        &self,
+        id: &str,
+        _cache_key: &str,
+        appearance: Option<opentaskbar_core::settings::WirelessBatteryAppearance>,
+    ) -> AnyElement {
+        match appearance {
+            Some(choice) => self.render_preview_entry(PreviewKey::WirelessBatteryAppearance(choice)),
+            None => self.render_preview_entry(PreviewKey::Widget(id.to_owned())),
+        }
     }
 
     pub(crate) fn render_netspeed_appearance_preview(
@@ -390,50 +410,54 @@ impl SettingsView {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
+        let fit_kind = key.clone();
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| {
                 let mut settings_override = None;
-                let (id, settings): (&'static str, &DockSettings) = match key {
-                    PreviewKey::Widget(id) => (id, &previews.expanded),
+                let (id, settings): (&str, &DockSettings) = match &key {
+                    PreviewKey::Widget(id) => (id.as_str(), &previews.expanded),
                     PreviewKey::Override(id, ResourcePreviewOverride::Stats(appearance)) => {
                         let mut s = previews.expanded.clone();
-                        s.stats_appearance = appearance;
-                        (id, &*settings_override.insert(s))
+                        s.stats_appearance = *appearance;
+                        (*id, &*settings_override.insert(s))
                     }
                     PreviewKey::Override(id, ResourcePreviewOverride::Storage(appearance)) => {
                         let mut s = previews.expanded.clone();
-                        s.storage_appearance = appearance;
-                        (id, &*settings_override.insert(s))
+                        s.storage_appearance = *appearance;
+                        (*id, &*settings_override.insert(s))
                     }
                     PreviewKey::Override(id, ResourcePreviewOverride::Weather(appearance)) => {
                         let mut s = previews.expanded.clone();
-                        s.weather_appearance = appearance;
-                        (id, &*settings_override.insert(s))
+                        s.weather_appearance = *appearance;
+                        (*id, &*settings_override.insert(s))
                     }
                     PreviewKey::NetSpeedAppearance(choice) => {
                         let mut s = previews.expanded.clone();
-                        s.net_speed_appearance = choice;
+                        s.net_speed_appearance = *choice;
                         ("netspeed", &*settings_override.insert(s))
                     }
                     PreviewKey::OpenCodeAppearance(_) => ("aiusage_opencode", &previews.expanded),
                     PreviewKey::ClockAppearance(choice) => {
                         let mut s = previews.expanded.clone();
-                        s.clock_appearance = choice;
+                        s.clock_appearance = *choice;
                         ("clock", &*settings_override.insert(s))
                     }
                     PreviewKey::PowerModeAppearance(choice) => {
                         let mut s = previews.expanded.clone();
-                        s.power_mode_appearance = choice;
+                        s.power_mode_appearance = *choice;
                         ("powermode", &*settings_override.insert(s))
+                    }
+                    PreviewKey::WirelessBatteryAppearance(_) => {
+                        ("bluetoothbattery", &previews.expanded)
                     }
                 };
                 let profile = opentaskbar_ui::layout::size_profile(settings);
                 let (mut spec, data) =
                     preview_spec(&self.widget_runtime, id, settings, previews.dark);
-                match (key, &mut spec) {
+                match (&key, &mut spec) {
                     (
                         PreviewKey::NetSpeedAppearance(choice),
                         WidgetChipSpec::NetSpeed {
@@ -443,7 +467,7 @@ impl SettingsView {
                         },
                     ) => {
                         use opentaskbar_core::settings::NetSpeedAppearance as Look;
-                        *appearance = choice;
+                        *appearance = *choice;
                         // Match the prototype's mini-card density: keep icon on Stacked/SingleFocus
                         // when enabled, hide it on wider 2-column mini cards so they fit crisply.
                         *show_icon = settings.net_speed_show_icon
@@ -458,7 +482,7 @@ impl SettingsView {
                             ..
                         },
                     ) => {
-                        *appearance = choice;
+                        *appearance = *choice;
                         *show_reset = false;
                         *compact = false;
                     }
@@ -471,6 +495,22 @@ impl SettingsView {
                     ) => {
                         style_data.mini = true;
                     }
+                    (
+                        PreviewKey::WirelessBatteryAppearance(choice),
+                        WidgetChipSpec::Bluetooth {
+                            appearance,
+                            devices,
+                            tier,
+                        },
+                    ) => {
+                        *appearance = *choice;
+                        *tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::Compact;
+                        devices.truncate(2);
+                        if let Some(device) = devices.get_mut(1).filter(|d| d.id == "preview-bt") {
+                            device.percent = 62;
+                            device.state = opentaskbar_ui::chip_spec::WirelessChipState::Charging;
+                        }
+                    }
                     _ => {}
                 }
                 let base = self
@@ -481,9 +521,11 @@ impl SettingsView {
                     spec,
                     data,
                     width,
-                    height: match key {
+                    height: match &key {
                         PreviewKey::Override(_, ResourcePreviewOverride::Weather(_)) => 38.0,
-                        PreviewKey::Override(_, _) => 40.0,
+                        PreviewKey::Override(_, _) | PreviewKey::WirelessBatteryAppearance(_) => {
+                            40.0
+                        }
                         PreviewKey::Widget(_)
                         | PreviewKey::NetSpeedAppearance(_)
                         | PreviewKey::OpenCodeAppearance(_)
@@ -494,9 +536,11 @@ impl SettingsView {
                 })
             })
             .clone();
-        let fit = match key {
+        let fit = match fit_kind {
             PreviewKey::Widget(_) => previews.fit,
-            PreviewKey::Override(_, _) | PreviewKey::NetSpeedAppearance(_) => 0.78,
+            PreviewKey::Override(_, _)
+            | PreviewKey::NetSpeedAppearance(_)
+            | PreviewKey::WirelessBatteryAppearance(_) => 0.78,
             PreviewKey::OpenCodeAppearance(_) => 0.72,
             PreviewKey::ClockAppearance(_) | PreviewKey::PowerModeAppearance(_) => {
                 (34.0 / chip.height.max(1.0)).min(previews.fit).min(0.84)
@@ -878,7 +922,7 @@ fn with_preview_fixtures(
                     }
                     "gitstatus" => {
                         "main".clone_into(primary);
-                        *secondary = Some(loc::t_fmt("GitStatusChangedFiles", &["3"]));
+                        *secondary = Some(loc::t(loc::Key::GitStatusChangedFiles.arg("3")));
                     }
                     _ => {
                         let _ = icon;
@@ -940,7 +984,7 @@ fn with_preview_fixtures(
             *kind = opentaskbar_widgets_ui::WeatherKind::Clear;
             *temp = widgets::telemetry::format_temperature(22.0, unit);
             "Ankara".clone_into(place);
-            *condition = loc::t("WeatherClear");
+            loc::t(loc::Key::WeatherClear).clone_into(condition);
             *today_range = Some(match unit {
                 opentaskbar_core::settings::TemperatureUnit::Fahrenheit => "75° / 57°".to_owned(),
                 _ => "24° / 14°".to_owned(),
@@ -962,20 +1006,30 @@ fn with_preview_fixtures(
             *percent = 78;
             *charging = true;
         }
-        WidgetChipSpec::Bluetooth { devices } if devices.is_empty() => {
-            devices.push((
+        WidgetChipSpec::Bluetooth { devices, .. } if devices.is_empty() => {
+            use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
+            devices.push(BluetoothChipDevice::simple(
+                "preview-mouse",
+                loc::t("WirelessBatterySampleMouse"),
                 widgets::telemetry::BluetoothDeviceKind::Mouse,
                 84,
-                false,
-                false,
-                false,
+                WirelessChipState::Normal,
             ));
-            devices.push((
-                widgets::telemetry::BluetoothDeviceKind::Generic,
-                62,
-                false,
-                false,
-                false,
+            let mut earbuds = BluetoothChipDevice::simple(
+                "preview-bt",
+                loc::t("WirelessBatterySampleEarbuds"),
+                widgets::telemetry::BluetoothDeviceKind::Headphones,
+                76,
+                WirelessChipState::Normal,
+            );
+            earbuds.is_earbuds = true;
+            devices.push(earbuds);
+            devices.push(BluetoothChipDevice::simple(
+                "preview-keyboard",
+                loc::t("WirelessBatterySampleKeyboard"),
+                widgets::telemetry::BluetoothDeviceKind::Keyboard,
+                16,
+                WirelessChipState::Low,
             ));
         }
 
@@ -995,9 +1049,9 @@ fn with_preview_fixtures(
                 if show_cpu || show_ram || show_gpu || show_gpu_temp {
                     columns.clear();
                     for (show, key, pct, color) in [
-                        (show_cpu, "StatsCpuShort", 24, pal.widget_blue),
-                        (show_ram, "StatsRamShort", 50, pal.widget_accent),
-                        (show_gpu, "StatsGpuShort", 37, pal.success),
+                        (show_cpu, loc::Key::StatsCpuShort, 24, pal.widget_blue),
+                        (show_ram, loc::Key::StatsRamShort, 50, pal.widget_accent),
+                        (show_gpu, loc::Key::StatsGpuShort, 37, pal.success),
                     ] {
                         if show {
                             columns.push(SystemStatColumn {
@@ -1016,10 +1070,10 @@ fn with_preview_fixtures(
                                 label: loc::t(match unit {
                                     opentaskbar_core::settings::TemperatureUnit::Celsius
                                     | opentaskbar_core::settings::TemperatureUnit::Unknown => {
-                                        "GpuCelsius"
+                                        loc::Key::GpuCelsius
                                     }
                                     opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
-                                        "GpuFahrenheit"
+                                        loc::Key::GpuFahrenheit
                                     }
                                 }),
                                 value_text: widgets::telemetry::format_temperature(68.0, unit),
@@ -1230,7 +1284,7 @@ fn with_preview_fixtures(
         WidgetChipSpec::IslandProductivity(
             widgets::island_productivity::ProductivityChip::Notes { latest, count },
         ) => {
-            *latest = loc::t("CalendarSampleMeeting");
+            loc::t(loc::Key::CalendarSampleMeeting).clone_into(latest);
             *count = 3;
         }
         WidgetChipSpec::IslandProductivity(
@@ -1262,9 +1316,9 @@ fn with_preview_fixtures(
         } if !*available => {
             *available = true;
             *period = Some(opentaskbar_widgets::telemetry::PrayerPeriod::Asr);
-            *next_name = loc::t("PrayerMaghrib");
+            loc::t(loc::Key::PrayerMaghrib).clone_into(next_name);
             "17:41".clone_into(next_time);
-            *countdown = Some(loc::t_fmt("PrayerRemaining", &["42"]));
+            *countdown = Some(loc::t(loc::Key::PrayerRemaining.arg("42")));
             "Ankara".clone_into(city);
             *status = None;
         }
@@ -1298,6 +1352,45 @@ fn with_preview_fixtures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wireless_preview_cache_tracks_appearance_theme_and_scale() {
+        use opentaskbar_core::settings::WirelessBatteryAppearance as Look;
+        let mut settings = DockSettings::default();
+        let cache = WidgetPreviews {
+            original: settings.clone(),
+            expanded: expanded_settings(&settings),
+            dark: true,
+            theme_generation: 7,
+            scale: 1.0,
+            fit: 1.0,
+            custom_descriptors: Arc::default(),
+            chips: RefCell::new(HashMap::new()),
+        };
+        assert!(cache.matches(&settings, true, 7, 1.0));
+        assert!(!cache.matches(&settings, false, 7, 1.0));
+        assert!(!cache.matches(&settings, true, 8, 1.0));
+        assert!(!cache.matches(&settings, true, 7, 1.5));
+        let runtime = preview_runtime(&settings);
+        for choice in Look::ALL {
+            settings.wireless_battery_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 7, 1.0),
+                choice == Look::Classic
+            );
+            for dark in [false, true] {
+                let (spec, _) = preview_spec(
+                    &runtime,
+                    "bluetoothbattery",
+                    &expanded_settings(&settings),
+                    dark,
+                );
+                assert!(
+                    matches!(spec, WidgetChipSpec::Bluetooth { appearance, ref devices, .. } if appearance == choice && !devices.is_empty())
+                );
+            }
+        }
+    }
 
     #[test]
     fn gallery_uses_expanded_specs_without_changing_dock_settings() {
@@ -1428,7 +1521,7 @@ mod tests {
     #[test]
     fn preview_fixture_does_not_replace_valid_zero_telemetry() {
         let zero_stat = opentaskbar_ui::chip_spec::SystemStatColumn {
-            label: "CPU".to_owned(),
+            label: "CPU",
             value_text: "0%".to_owned(),
             ratio: 0.0,
             bar_color: (0, 0, 0),
@@ -1441,13 +1534,9 @@ mod tests {
     #[test]
     fn preview_fixture_fills_missing_stats_and_network_data() {
         assert!(stats_preview_needs_fixture(&[]));
-        let unavailable = loc::t("SystemDataUnavailable");
-        assert!(net_preview_needs_fixture(&unavailable, &unavailable, true));
-        assert!(!net_preview_needs_fixture(
-            &unavailable,
-            &unavailable,
-            false
-        ));
+        let unavailable = loc::t(loc::Key::SystemDataUnavailable);
+        assert!(net_preview_needs_fixture(unavailable, unavailable, true));
+        assert!(!net_preview_needs_fixture(unavailable, unavailable, false));
     }
 
     #[test]
@@ -1459,7 +1548,7 @@ mod tests {
         let columns = ["CPU", "RAM", "GPU", "GPU °C"]
             .into_iter()
             .map(|label| SystemStatColumn {
-                label: label.to_owned(),
+                label,
                 value_text: "100%".to_owned(),
                 ratio: 1.0,
                 bar_color: (0, 0, 0),
@@ -1480,20 +1569,22 @@ mod tests {
             widgets::stats_width_dips(4)
         );
         let bluetooth = WidgetChipSpec::Bluetooth {
+            appearance: opentaskbar_core::settings::WirelessBatteryAppearance::Classic,
+            tier: opentaskbar_ui::chip_spec::WirelessBatterySizeTier::Compact,
             devices: vec![
-                (
+                opentaskbar_ui::chip_spec::BluetoothChipDevice::simple(
+                    "m",
+                    "Mouse",
                     widgets::telemetry::BluetoothDeviceKind::Mouse,
                     84,
-                    false,
-                    false,
-                    false,
+                    opentaskbar_ui::chip_spec::WirelessChipState::Normal,
                 ),
-                (
+                opentaskbar_ui::chip_spec::BluetoothChipDevice::simple(
+                    "g",
+                    "Device",
                     widgets::telemetry::BluetoothDeviceKind::Generic,
                     62,
-                    false,
-                    false,
-                    false,
+                    opentaskbar_ui::chip_spec::WirelessChipState::Normal,
                 ),
             ],
         };

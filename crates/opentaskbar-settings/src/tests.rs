@@ -295,12 +295,12 @@ fn settings_chrome_draws_exactly_one_rounded_border() {
 fn every_catalog_widget_has_a_non_fallback_glyph() {
     for widget in opentaskbar_widgets_ui::catalog_widgets() {
         assert_ne!(
-            widget_glyph(widget.id),
+            widget_glyph(widget.id.as_ref()),
             FALLBACK_WIDGET_GLYPH,
             "missing glyph for catalog widget {}",
             widget.id
         );
-        assert_eq!(widget_glyph(widget.id).chars().count(), 1);
+        assert_eq!(widget_glyph(widget.id.as_ref()).chars().count(), 1);
     }
     assert_eq!(
         widget_glyph("aiusage_claude"),
@@ -686,7 +686,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         assert_eq!(hits.len(), 1, "expected one search entry for {row_id}");
         assert!(matches!(hits[0].page, SettingsPage::Dock));
         assert_eq!(hits[0].title, loc::t(row_id));
-        assert_eq!(hits[0].section, loc::t("SectionInteractions"));
+        assert_eq!(hits[0].section, loc::t(loc::Key::SectionInteractions));
     }
     for row_id in ["LauncherHotkey", "DockHotkey", "HotkeyIslandToggle"] {
         assert!(
@@ -700,7 +700,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         assert_eq!(hits.len(), 1, "expected one search entry for {row_id}");
         assert!(matches!(hits[0].page, SettingsPage::Preferences));
         assert_eq!(hits[0].title, loc::t(row_id));
-        assert_eq!(hits[0].section, loc::t("SectionHotkeys"));
+        assert_eq!(hits[0].section, loc::t(loc::Key::SectionHotkeys));
     }
 }
 
@@ -994,16 +994,17 @@ fn widget_has_card_drawer_matches_registry_settings_flag() {
         "WidgetCategoryDeveloper"
     );
     for widget in opentaskbar_widgets_ui::catalog_widgets() {
-        let expect_drawer = !EMPTY_DRAWER_WIDGETS.contains(&widget.id)
-            && !opentaskbar_widgets_ui::custom_widgets::is_custom(widget.id);
+        let expect_drawer = !EMPTY_DRAWER_WIDGETS.contains(&widget.id.as_ref())
+            && !opentaskbar_widgets_ui::custom_widgets::is_custom(widget.id.as_ref());
         assert_eq!(
-            super::widget_has_card_drawer(widget.id),
+            super::widget_has_card_drawer(widget.id.as_ref()),
             expect_drawer,
             "drawer/gear mismatch for catalog widget {}",
             widget.id
         );
         assert_eq!(
-            opentaskbar_widgets_ui::descriptor_for(widget.id).is_some_and(|w| w.has_settings),
+            opentaskbar_widgets_ui::descriptor_for(widget.id.as_ref())
+                .is_some_and(|w| w.has_settings),
             expect_drawer,
             "has_settings flag out of alignment for catalog widget {}",
             widget.id
@@ -1396,7 +1397,7 @@ fn widget_placement_targets_persist_with_canonical_widget_ids() {
 
     let unavailable = super::unavailable_widget_placement_label("both:\\\\.\\DISPLAY2");
     assert!(unavailable.contains("DISPLAY2"));
-    assert!(unavailable.contains(&loc::t("DynamicIslandDisplayDisconnected")));
+    assert!(unavailable.contains(loc::t(loc::Key::DynamicIslandDisplayDisconnected)));
     let uppercase_prefix = super::unavailable_widget_placement_label("BOTH:\\\\.\\DISPLAY2");
     assert_eq!(uppercase_prefix, unavailable);
     assert!(super::widget_placement_matches("all", "*"));
@@ -1417,7 +1418,7 @@ fn widget_placement_targets_persist_with_canonical_widget_ids() {
     super::preserve_unavailable_widget_placement(&mut choices, Some("all"));
     assert!(!choices.iter().any(|(value, label)| {
         value.as_deref() == Some("all")
-            && label.contains(&loc::t("DynamicIslandDisplayDisconnected"))
+            && label.contains(loc::t(loc::Key::DynamicIslandDisplayDisconnected))
     }));
     super::preserve_unavailable_widget_placement(&mut choices, Some(r"both:\\.\DISPLAY2"));
     assert!(choices.iter().any(|(value, label)| {
@@ -1583,9 +1584,9 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
         theme: true,
         deep_link: None,
     };
+    notify_window_change(display.clone());
     notify_window_change(display);
-    notify_window_change(display);
-    notify_window_change(theme);
+    notify_window_change(theme.clone());
     assert_eq!(
         fut.as_mut().poll(&mut cx),
         Poll::Ready(Some(WindowChanges {
@@ -1596,10 +1597,10 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
     );
     let mut theme_future = std::pin::pin!(next_window_change());
     assert_eq!(theme_future.as_mut().poll(&mut cx), Poll::Pending);
-    notify_window_change(theme);
+    notify_window_change(theme.clone());
     assert_eq!(
         theme_future.as_mut().poll(&mut cx),
-        Poll::Ready(Some(theme))
+        Poll::Ready(Some(theme.clone()))
     );
     let mut deep_link_future = std::pin::pin!(next_window_change());
     assert_eq!(deep_link_future.as_mut().poll(&mut cx), Poll::Pending);
@@ -1613,9 +1614,9 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
     notify_window_change(WindowChanges {
         display: true,
         theme: false,
-        deep_link: Some(second_link),
+        deep_link: Some(second_link.clone()),
     });
-    notify_window_change(theme);
+    notify_window_change(theme.clone());
     assert_eq!(
         deep_link_future.as_mut().poll(&mut cx),
         Poll::Ready(Some(WindowChanges {
@@ -1764,7 +1765,7 @@ fn social_youtube_widget_exposes_glyph_search_entries_and_descriptions() {
     assert!(
         yt_hits
             .iter()
-            .any(|e| e.expand_widget == Some("social_youtube")
+            .any(|e| e.expand_widget.as_deref() == Some("social_youtube")
                 || e.row_id == "widget-social_youtube"),
         "expected youtube search hit"
     );
@@ -2161,35 +2162,44 @@ fn deep_link_payload_round_trip_and_validation() {
     assert_eq!(
         parse_deep_link_payload(&to_utf16("v1\nextra=ignored\nwidget=Weather\nfoo=bar")),
         Some(DeepLink {
-            widget: Some("weather"),
+            widget: Some("weather".to_owned()),
             section: None,
         })
     );
 
     // Widget-only round-trip.
-    assert_eq!(parse_deep_link_payload(&valid_units), Some(widget_only));
+    assert_eq!(
+        parse_deep_link_payload(&valid_units),
+        Some(widget_only.clone())
+    );
     assert_eq!(
         parse_deep_link_bytes(&to_le_bytes(&valid_units)),
-        Some(widget_only)
+        Some(widget_only.clone())
     );
 
     // Section-only round-trip.
     let section_only = DeepLink::for_section(SettingsSection::Animations);
     let section_units = encode_deep_link_payload(&section_only);
-    assert_eq!(parse_deep_link_payload(&section_units), Some(section_only));
+    assert_eq!(
+        parse_deep_link_payload(&section_units),
+        Some(section_only.clone())
+    );
     assert_eq!(
         parse_deep_link_bytes(&to_le_bytes(&section_units)),
-        Some(section_only)
+        Some(section_only.clone())
     );
 
     // Both widget and section together round-trip.
     let both = DeepLink {
-        widget: Some("crypto"),
+        widget: Some("crypto".to_owned()),
         section: Some(SettingsSection::Widgets),
     };
     let both_units = encode_deep_link_payload(&both);
-    assert_eq!(parse_deep_link_payload(&both_units), Some(both));
-    assert_eq!(parse_deep_link_bytes(&to_le_bytes(&both_units)), Some(both));
+    assert_eq!(parse_deep_link_payload(&both_units), Some(both.clone()));
+    assert_eq!(
+        parse_deep_link_bytes(&to_le_bytes(&both_units)),
+        Some(both.clone())
+    );
 
     // CLI parser handles both `--settings-widget` and `--settings-section`.
     assert_eq!(
@@ -4063,4 +4073,185 @@ fn displays_dock_bar_drag_and_keyboard_update_horizontal_ratio(cx: &mut gpui::Te
         }),
         1.0
     );
+}
+
+#[gpui::test]
+fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::TestAppContext) {
+    use crate::{SettingsView, UiTheme};
+    use gpui::prelude::*;
+    use gpui::{Entity, FocusHandle, div, px};
+    use opentaskbar_core::settings::WirelessBatteryAppearance as Look;
+    use plainui::accessibility::{SemanticRole, accessibility_tree};
+    let _window_guard = crate::window_chrome::settings_view_test_guard();
+
+    struct PickerHost {
+        view: Entity<SettingsView>,
+        after: FocusHandle,
+    }
+
+    impl gpui::Render for PickerHost {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let picker = self.view.update(cx, |view, cx| {
+                let t = UiTheme::for_settings_background(
+                    true,
+                    view.settings.settings_background,
+                    view.settings.settings_opacity,
+                );
+                view.sync_widget_previews(true, true, window);
+                view.render_widget_inline_settings("bluetoothbattery", &t, window, cx)
+                    .into_iter()
+                    .next()
+                    .expect(
+                        "bluetoothbattery inline settings must start with the appearance picker",
+                    )
+            });
+            div()
+                .w(px(529.0))
+                .h(px(640.0))
+                .flex()
+                .flex_col()
+                .child(picker)
+                .child(div().id("after-picker").track_focus(&self.after))
+        }
+    }
+
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            SettingsView::new_with_recovery(
+                DockSettings::default(),
+                None,
+                gpui::size(px(565.0), px(640.0)),
+                window,
+                cx,
+            )
+        });
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        let after = cx.focus_handle().tab_stop(true);
+        PickerHost { view, after }
+    });
+    cx.run_until_parked();
+
+    let keys = [
+        "WirelessBatteryClassic",
+        "WirelessBatteryRing",
+        "WirelessBatteryRingPercent",
+        "WirelessBatterySingleFocus",
+        "WirelessBatteryCompactColumns",
+        "WirelessBatteryFilledCapsule",
+    ];
+    let handles: Vec<FocusHandle> = cx.update(|_, app| {
+        let view = host.read(app).view.read(app);
+        let map = view.switch_focus.borrow();
+        keys.iter()
+            .map(|key| {
+                map.get(&gpui::ElementId::from(*key))
+                    .cloned()
+                    .expect("every appearance card must register a focus handle")
+            })
+            .collect()
+    });
+    let after = cx.update(|_, app| host.read(app).after.clone());
+
+    // Accessibility tree exposes one required-selection RadioGroup with six RadioButtons.
+    let tree = cx.update(|window, _| accessibility_tree(window.window_handle().window_id()));
+    let groups: Vec<_> = tree
+        .iter()
+        .filter(|n| n.info.role == SemanticRole::RadioGroup)
+        .collect();
+    assert_eq!(groups.len(), 1);
+    assert!(groups[0].info.selection_required);
+    let radios: Vec<_> = tree
+        .iter()
+        .filter(|n| n.info.role == SemanticRole::RadioButton)
+        .collect();
+    assert_eq!(radios.len(), 6);
+    assert_eq!(
+        radios
+            .iter()
+            .filter(|n| n.info.checked == Some(true) && n.info.selected == Some(true))
+            .count(),
+        1
+    );
+
+    // Roving tabindex: Tab from the selected card skips all 5 unselected cards.
+    cx.update(|window, app| window.focus(&handles[0], app));
+    cx.run_until_parked();
+    cx.update(gpui::Window::focus_next);
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, _| after.is_focused(window)),
+        "Tab must leave the radio group instead of stepping through unselected cards"
+    );
+
+    // Arrow/Home/End navigation updates both focus and setting; modified keys are ignored.
+    cx.update(|window, app| window.focus(&handles[0], app));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-right");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host
+            .read(app)
+            .view
+            .read(app)
+            .settings
+            .wireless_battery_appearance),
+        Look::Classic
+    );
+
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host
+            .read(app)
+            .view
+            .read(app)
+            .settings
+            .wireless_battery_appearance),
+        Look::Ring
+    );
+    assert!(cx.update(|window, _| handles[1].is_focused(window)));
+
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host
+            .read(app)
+            .view
+            .read(app)
+            .settings
+            .wireless_battery_appearance),
+        Look::SingleFocus
+    );
+    assert!(cx.update(|window, _| handles[3].is_focused(window)));
+
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host
+            .read(app)
+            .view
+            .read(app)
+            .settings
+            .wireless_battery_appearance),
+        Look::FilledCapsule
+    );
+    assert!(cx.update(|window, _| handles[5].is_focused(window)));
+
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| host
+            .read(app)
+            .view
+            .read(app)
+            .settings
+            .wireless_battery_appearance),
+        Look::Classic
+    );
+    assert!(cx.update(|window, _| handles[0].is_focused(window)));
 }

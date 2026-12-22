@@ -6,10 +6,11 @@
 //! specs without depending on dock internals. The type re-exports in
 //! `dock::dcomp` keep every existing path resolving.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
@@ -100,7 +101,7 @@ impl ChipChrome {
 /// One telemetry column rendered inside `WidgetChipSpec::SystemStats` (CPU, RAM, GPU, GPU °C).
 #[derive(Clone, Debug)]
 pub struct SystemStatColumn {
-    pub label: String,
+    pub label: &'static str,
     pub value_text: String,
     pub ratio: f32,
     pub bar_color: Rgb,
@@ -252,10 +253,15 @@ pub struct MediaChipHint {
 pub static CHIP_FOCUS_IS_BREAK: AtomicBool = AtomicBool::new(false);
 pub static CHIP_FOCUS_RATIO_BITS: AtomicU32 = AtomicU32::new(0);
 pub static CHIP_COUNTDOWN_RATIO_BITS: AtomicU32 = AtomicU32::new(0);
-pub static CHIP_MEDIA_HINT: LazyLock<Mutex<MediaChipHint>> =
-    LazyLock::new(|| Mutex::new(MediaChipHint::default()));
-pub static CHIP_STORAGE_RATIOS: LazyLock<Mutex<HashMap<String, f32>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// The media and storage hints are side channels from building a chip spec to
+// painting it, and both happen on the same dock UI thread. Per-thread state
+// keeps docks (and tests) from overwriting each other's hints and needs no
+// lock on the render path.
+thread_local! {
+    pub static CHIP_MEDIA_HINT: RefCell<MediaChipHint> = RefCell::new(MediaChipHint::default());
+    pub static CHIP_STORAGE_RATIOS: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+}
 
 pub fn set_chip_focus_hint(is_break: bool, ratio: f32) {
     CHIP_FOCUS_IS_BREAK.store(is_break, Ordering::Relaxed);
@@ -277,35 +283,24 @@ pub fn chip_countdown_ratio() -> f32 {
 }
 
 pub fn set_chip_media_hint(hint: MediaChipHint) {
-    if let Ok(mut guard) = CHIP_MEDIA_HINT.lock() {
-        *guard = hint;
-    }
+    CHIP_MEDIA_HINT.with_borrow_mut(|guard| *guard = hint);
 }
 
 pub fn chip_media_hint() -> MediaChipHint {
-    CHIP_MEDIA_HINT
-        .lock()
-        .ok()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+    CHIP_MEDIA_HINT.with_borrow(Clone::clone)
 }
 
 pub fn set_chip_storage_ratios<S: std::hash::BuildHasher>(ratios: HashMap<String, f32, S>) {
-    if let Ok(mut guard) = CHIP_STORAGE_RATIOS.lock() {
-        *guard = ratios.into_iter().collect();
-    }
+    CHIP_STORAGE_RATIOS.with_borrow_mut(|guard| *guard = ratios.into_iter().collect());
 }
 
 pub fn chip_storage_ratio(letter: &str) -> Option<f32> {
-    CHIP_STORAGE_RATIOS
-        .lock()
-        .ok()
-        .and_then(|g| g.get(letter).copied())
+    CHIP_STORAGE_RATIOS.with_borrow(|guard| guard.get(letter).copied())
 }
 
 /// Locale-aware percentage formatting (`"{0}%"` in English, `"%{0}"` in Turkish, etc.).
 pub fn format_percent(n: u32) -> String {
-    loc::t_fmt("Percent", &[&n.to_string()])
+    loc::t(loc::Key::Percent.arg(&n.to_string()))
 }
 
 /// Compact unread-count label for email chips (`—` when unknown).
@@ -431,7 +426,7 @@ pub enum WidgetChipSpec {
     /// so the cached surface only changes when the visible minute or mood changes.
     Awake {
         mood: crate::atmosphere::CaffeineMood,
-        label: String,
+        label: &'static str,
         remaining: Option<String>,
         keep_display: bool,
     },
@@ -571,16 +566,11 @@ pub enum WidgetChipSpec {
         charging: bool,
         wave_phase: f32,
     },
-    /// `BluetoothBatteryWidget.cs`: horizontal connected device tiles (`device-kind icon + %`) or centered `—`
+    /// Wireless & Bluetooth Batteries chip across all 6 appearances and 4 taskbar sizes.
     Bluetooth {
-        /// `(kind, percent, low_warning, full_charge, stale)`
-        devices: Vec<(
-            opentaskbar_widgets::telemetry::BluetoothDeviceKind,
-            u32,
-            bool,
-            bool,
-            bool,
-        )>,
+        appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
+        tier: WirelessBatterySizeTier,
+        devices: Vec<BluetoothChipDevice>,
     },
     /// `StorageWidget.cs`: `"C: 213 / 476 GB | D: 1.2 / 1.8 TB"`, plus six opt-in visual appearances.
     Storage {
@@ -618,9 +608,9 @@ pub enum WidgetChipSpec {
     QuickSettings { pills: [(String, bool); 3] },
     /// Screenshot widget: left-aligned crop icon + 3 compact mode triggers (`Region`, `Window`, `Full screen`).
     Screenshot {
-        region_label: String,
-        window_label: String,
-        fullscreen_label: String,
+        region_label: &'static str,
+        window_label: &'static str,
+        fullscreen_label: &'static str,
     },
     /// Keyboard layout pill: left-aligned keyboard icon + code chip (`TR-Q`) + layout name (`Türkçe Q`).
     Keyboard { code: String, display_name: String },
@@ -630,8 +620,8 @@ pub enum WidgetChipSpec {
         address: String,
         unread_count: Option<u32>,
         signed_out: bool,
-        sign_in_label: String,
-        settings_label: String,
+        sign_in_label: &'static str,
+        settings_label: &'static str,
     },
     /// Todo compact pill: checkbox icon + active task title + remaining count chip (`3 kalan`).
     Todo {
@@ -1151,7 +1141,7 @@ impl WidgetChipSpec {
     pub fn details_lines(&self) -> Vec<(String, String)> {
         // All user-visible island detail labels/values go through `loc::t`.
         // New keys are listed in the localization handoff and added to all locale catalogs.
-        let line = |key: &str, value: String| (loc::t(key), value);
+        let line = |key: &str, value: String| (loc::t(key).to_owned(), value);
         match self {
             Self::ScreenTime {
                 total, top_apps, ..
@@ -1196,7 +1186,8 @@ impl WidgetChipSpec {
                             "AwakeSleepBlocked"
                         } else {
                             "AwakeSleepNormal"
-                        }),
+                        })
+                        .to_owned(),
                     ),
                     line(
                         "AwakeDisplay",
@@ -1204,13 +1195,14 @@ impl WidgetChipSpec {
                             "AwakeDisplayKeptOn"
                         } else {
                             "AwakeDisplayMayDim"
-                        }),
+                        })
+                        .to_owned(),
                     ),
                     line(
                         "AwakeRemaining",
                         remaining
                             .clone()
-                            .unwrap_or_else(|| loc::t("AwakeRemainingOff")),
+                            .unwrap_or_else(|| loc::t(loc::Key::AwakeRemainingOff).to_owned()),
                     ),
                 ]
             }
@@ -1221,7 +1213,7 @@ impl WidgetChipSpec {
                 if *available {
                     label.to_string()
                 } else {
-                    loc::t("PowerModeUnavailable")
+                    loc::t("PowerModeUnavailable").to_owned()
                 },
             )],
             Self::Weather {
@@ -1241,7 +1233,10 @@ impl WidgetChipSpec {
                     out.push(line("WeatherToday", range.clone()));
                 }
                 if !available {
-                    out.push(line("WidgetDetailStatus", loc::t("SystemDataUnavailable")));
+                    out.push(line(
+                        "WidgetDetailStatus",
+                        loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+                    ));
                 }
                 out
             }
@@ -1312,21 +1307,31 @@ impl WidgetChipSpec {
             } => {
                 let mut out = Vec::new();
                 if let Some(period) = period {
-                    out.push(line("PrayerA11yCurrent", period.localized()));
+                    let period_label = period.localized();
+                    out.push((
+                        loc::t(loc::Key::PrayerA11yCurrent.args(&[&period_label, next_time])),
+                        period_label,
+                    ));
                 }
                 if *available {
                     out.push((
-                        loc::t("PrayerA11yNext").clone(),
+                        loc::t(loc::Key::PrayerA11yNext.args(&[next_name, next_time])),
                         format!("{next_name} · {next_time}"),
                     ));
                     if let Some(countdown) = countdown {
-                        out.push((loc::t("PrayerRemaining").clone(), countdown.clone()));
+                        out.push((
+                            loc::t(loc::Key::PrayerRemaining).to_owned(),
+                            countdown.clone(),
+                        ));
                     }
                     if !city.is_empty() {
-                        out.push((loc::t("WidgetDetailPlace").clone(), city.clone()));
+                        out.push((loc::t(loc::Key::WidgetDetailPlace).to_owned(), city.clone()));
                     }
                 } else if let Some(status) = status {
-                    out.push((loc::t("WidgetDetailStatus").clone(), status.clone()));
+                    out.push((
+                        loc::t(loc::Key::WidgetDetailStatus).to_owned(),
+                        status.clone(),
+                    ));
                 }
                 out
             }
@@ -1339,15 +1344,15 @@ impl WidgetChipSpec {
                 line(
                     "WidgetDetailState",
                     if *running {
-                        loc::t("WidgetDetailRunning")
+                        loc::t(loc::Key::WidgetDetailRunning).to_owned()
                     } else {
-                        loc::t("WidgetDetailPaused")
+                        loc::t(loc::Key::WidgetDetailPaused).to_owned()
                     },
                 ),
             ],
             Self::SystemStats { columns, .. } => columns
                 .iter()
-                .map(|c| line(&c.label, c.value_text.clone()))
+                .map(|c| line(c.label, c.value_text.clone()))
                 .collect(),
             Self::NetSpeed { down, up, .. } => vec![
                 line("NetworkDownload", down.clone()),
@@ -1362,23 +1367,23 @@ impl WidgetChipSpec {
                 line("WidgetDetailCharge", format_percent(*percent)),
                 line("WidgetDetailState", {
                     if !*present {
-                        loc::t("WidgetDetailNoBattery")
+                        loc::t(loc::Key::WidgetDetailNoBattery).to_owned()
                     } else if *charging {
-                        loc::t("Charging")
+                        loc::t(loc::Key::Charging).to_owned()
                     } else {
-                        loc::t("WidgetDetailOnBattery")
+                        loc::t(loc::Key::WidgetDetailOnBattery).to_owned()
                     }
                 }),
             ],
-            Self::Bluetooth { devices } => devices
+            Self::Bluetooth { devices, .. } => devices
                 .iter()
-                .map(|(kind, percent, _, _, _)| {
+                .map(|dev| {
                     line(
                         "WidgetDetailDevice",
                         format!(
                             "{} {}",
-                            opentaskbar_widgets::telemetry::bluetooth_kind_label(*kind),
-                            format_percent(*percent)
+                            opentaskbar_widgets::telemetry::bluetooth_kind_label(dev.kind),
+                            format_percent(dev.percent)
                         ),
                     )
                 })
@@ -1406,9 +1411,9 @@ impl WidgetChipSpec {
                 line(
                     "WidgetDetailState",
                     if *muted {
-                        loc::t("WidgetDetailMuted")
+                        loc::t(loc::Key::WidgetDetailMuted).to_owned()
                     } else {
-                        loc::t("WidgetDetailOn")
+                        loc::t(loc::Key::WidgetDetailOn).to_owned()
                     },
                 ),
             ],
@@ -1423,10 +1428,11 @@ impl WidgetChipSpec {
                     percent.map_or_else(|| "—".to_owned(), |p| format_percent(u32::from(p))),
                 )];
                 if *monitor_count > 1 {
-                    let count_str =
-                        loc::t_fmt("BrightnessDisplayCount", &[&monitor_count.to_string()]);
+                    let count_str = loc::t(
+                        loc::Key::BrightnessDisplayCount.args(&[&monitor_count.to_string()]),
+                    );
                     let value = if *linked {
-                        format!("{count_str} · {}", loc::t("BrightnessLinked"))
+                        format!("{count_str} · {}", loc::t(loc::Key::BrightnessLinked))
                     } else {
                         count_str
                     };
@@ -1443,9 +1449,9 @@ impl WidgetChipSpec {
                         line(
                             KEYS.get(i).copied().unwrap_or("WidgetQuickSettings"),
                             if *on {
-                                loc::t("WidgetDetailOn")
+                                loc::t(loc::Key::WidgetDetailOn).to_owned()
                             } else {
-                                loc::t("WidgetDetailOff")
+                                loc::t(loc::Key::WidgetDetailOff).to_owned()
                             },
                         )
                     })
@@ -1473,7 +1479,7 @@ impl WidgetChipSpec {
                 ..
             } => {
                 if *signed_out {
-                    vec![line("WidgetEmail", sign_in_label.clone())]
+                    vec![line("WidgetEmail", (*sign_in_label).to_owned())]
                 } else {
                     vec![line(
                         "WidgetEmail",
@@ -1508,7 +1514,12 @@ impl WidgetChipSpec {
                 .iter()
                 .map(|(name, used, _, reset)| {
                     let pct = used.map_or_else(
-                        || opentaskbar_core::i18n::t("SystemDataUnavailable"),
+                        || {
+                            opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::SystemDataUnavailable,
+                            )
+                            .to_owned()
+                        },
                         |value| {
                             format_percent(
                                 (opentaskbar_design::remaining_quota_ratio(value) * 100.0).round()
@@ -1541,16 +1552,19 @@ impl WidgetChipSpec {
                 ..
             } => {
                 let status = if !*configured {
-                    loc::t("TwitchUnconfigured")
+                    loc::t(loc::Key::TwitchUnconfigured).to_owned()
                 } else if *live_count > 0 {
-                    loc::t_fmt("TwitchLiveNow", &[&live_count.to_string()])
+                    loc::t(loc::Key::TwitchLiveNow.args(&[&live_count.to_string()]))
                 } else {
-                    loc::t("TwitchAllOffline")
+                    loc::t(loc::Key::TwitchAllOffline).to_owned()
                 };
                 if *configured && !label.is_empty() && label != "0" && label != "—" {
-                    vec![(loc::t("WidgetTwitch"), format!("{status} · {label}"))]
+                    vec![(
+                        loc::t(loc::Key::WidgetTwitch).to_owned(),
+                        format!("{status} · {label}"),
+                    )]
                 } else {
-                    vec![(loc::t("WidgetTwitch"), status)]
+                    vec![(loc::t(loc::Key::WidgetTwitch).to_owned(), status)]
                 }
             }
             Self::Analytics {
@@ -1597,30 +1611,27 @@ impl WidgetChipSpec {
                 ..
             } => {
                 let status = if !*configured {
-                    loc::t("KickUnconfigured")
+                    loc::t(loc::Key::KickUnconfigured).to_owned()
                 } else if *live_count > 0 {
                     if *channel_count == 1 {
                         format!(
                             "{} · {}",
-                            loc::t_fmt("KickLiveNow", &["1"]),
+                            loc::t(loc::Key::KickLiveNow.args(&["1"])),
                             opentaskbar_widgets::telemetry::format_kick_count(*primary_viewers)
                         )
                     } else {
-                        loc::t_fmt("KickLiveNow", &[&live_count.to_string()])
+                        loc::t(loc::Key::KickLiveNow.args(&[&live_count.to_string()]))
                     }
                 } else if *channel_count == 1
                     && let Some(followers) = *primary_followers
                 {
-                    loc::t_fmt(
-                        "KickFollowers",
-                        &[&opentaskbar_widgets::telemetry::format_kick_count(
-                            followers,
-                        )],
-                    )
+                    loc::t(loc::Key::KickFollowers.args(&[
+                        &opentaskbar_widgets::telemetry::format_kick_count(followers),
+                    ]))
                 } else {
-                    loc::t("KickAllOffline")
+                    loc::t(loc::Key::KickAllOffline).to_owned()
                 };
-                vec![(loc::t("WidgetKick"), status)]
+                vec![(loc::t(loc::Key::WidgetKick).to_owned(), status)]
             }
             Self::Simple { top, bottom, .. } => vec![
                 line("WidgetDetailInfo", top.clone()),
@@ -1638,14 +1649,17 @@ impl WidgetChipSpec {
                 if *available {
                     vec![
                         (symbol.clone(), price.clone()),
-                        (loc::t("WidgetDetailStatus"), delta.clone()),
+                        (
+                            loc::t(loc::Key::WidgetDetailStatus).to_owned(),
+                            delta.clone(),
+                        ),
                     ]
                 } else {
                     vec![(
-                        loc::t("WidgetDetailStatus"),
+                        loc::t(loc::Key::WidgetDetailStatus).to_owned(),
                         status
                             .clone()
-                            .unwrap_or_else(|| loc::t("SystemDataUnavailable")),
+                            .unwrap_or_else(|| loc::t(loc::Key::SystemDataUnavailable).to_owned()),
                     )]
                 }
             }
@@ -2431,7 +2445,7 @@ pub fn ai_dual_percent_dips() -> f32 {
     opentaskbar_design::fonts::scaled_size(28.0)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShellButton {
     Start,
     Search,
@@ -2443,10 +2457,11 @@ impl ShellButton {
 
     pub fn label(self) -> String {
         match self {
-            Self::Start => loc::t("Start"),
-            Self::Search => loc::t("SearchApps"),
-            Self::TaskView => loc::t("DesktopTaskView"),
+            Self::Start => loc::t(loc::Key::Start),
+            Self::Search => loc::t(loc::Key::SearchApps),
+            Self::TaskView => loc::t(loc::Key::DesktopTaskView),
         }
+        .to_owned()
     }
 
     pub fn index(self) -> usize {
@@ -2496,9 +2511,9 @@ impl AwakeVisualState {
             return None;
         };
         let text = if mood.is_active() {
-            remaining.clone().unwrap_or_else(|| label.clone())
+            remaining.clone().unwrap_or_else(|| (*label).to_owned())
         } else {
-            label.clone()
+            (*label).to_owned()
         };
         Some(Self { mood: *mood, text })
     }
@@ -2552,6 +2567,444 @@ pub struct PowerModeChipTransition {
     pub available: bool,
 }
 
+/// Semantic battery display state shared by the 6 taskbar appearances and flyout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WirelessChipState {
+    #[default]
+    Normal,
+    Low,
+    Critical,
+    Charging,
+    Sleeping,
+    Disconnected,
+}
+
+impl WirelessChipState {
+    /// Priority rank used by `WirelessBatteryAppearance::SingleFocus` (lowest wins).
+    #[must_use]
+    pub const fn focus_priority(self) -> u8 {
+        match self {
+            Self::Critical => 0,
+            Self::Low => 1,
+            Self::Charging => 2,
+            Self::Normal => 3,
+            Self::Sleeping => 4,
+            Self::Disconnected => 5,
+        }
+    }
+
+    #[must_use]
+    pub const fn has_side_badge(self) -> bool {
+        !matches!(self, Self::Normal)
+    }
+}
+
+/// Taskbar shelf size tier driving `RingPercent` and `SingleFocus` fallbacks
+/// at 32 / 40 / 48 / 58 px taskbar profiles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WirelessBatterySizeTier {
+    /// 32 px shelf (`DockSize::ExtraSmall`).
+    ExtraSmall,
+    /// 40 px shelf (`DockSize::Small`).
+    Small,
+    /// 48 px shelf (`DockSize::Compact`).
+    #[default]
+    Compact,
+    /// 58 px+ shelf (`DockSize::Medium` and larger).
+    Medium,
+}
+
+impl WirelessBatterySizeTier {
+    #[must_use]
+    pub fn from_shelf_dips(shelf_dips: f32) -> Self {
+        if !shelf_dips.is_finite() || shelf_dips <= 34.0 {
+            Self::ExtraSmall
+        } else if shelf_dips <= 43.0 {
+            Self::Small
+        } else if shelf_dips <= 52.0 {
+            Self::Compact
+        } else {
+            Self::Medium
+        }
+    }
+}
+
+/// One device tile carried by [`WidgetChipSpec::Bluetooth`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothChipDevice {
+    pub id: String,
+    pub name: String,
+    pub kind: opentaskbar_widgets::telemetry::BluetoothDeviceKind,
+    pub is_earbuds: bool,
+    pub percent: u32,
+    pub state: WirelessChipState,
+    /// Exact pre-redesign low flag (`live && low_threshold > 0 && percent <= low_threshold`)
+    /// so `WirelessBatteryAppearance::Classic` renders identically to today.
+    pub classic_low: bool,
+    pub coarse: bool,
+}
+
+impl BluetoothChipDevice {
+    /// Convenience constructor preserving legacy tuple fields for tests and previews.
+    #[must_use]
+    pub fn simple(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        kind: opentaskbar_widgets::telemetry::BluetoothDeviceKind,
+        percent: u32,
+        state: WirelessChipState,
+    ) -> Self {
+        let classic_low = matches!(state, WirelessChipState::Low | WirelessChipState::Critical);
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind,
+            is_earbuds: false,
+            percent: percent.min(100),
+            state,
+            classic_low,
+            coarse: false,
+        }
+    }
+}
+
+/// Active bounded motion snapshot for the Wireless & Bluetooth Batteries chip.
+/// Drops to `None` as soon as every channel settles (zero idle repaints).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WirelessChipMotionState {
+    /// Spring-smoothed level ratios (`0.0..=1.0`) for up to 6 visible tiles.
+    pub ratios: [f32; 6],
+    /// Crossfade progress (`0.0..=1.0`) on appearance switch.
+    pub switch_alpha: f32,
+    /// Bounded charging sheen glide (`0.0..=1.0`) on plug-in or flyout open, `None` when settled.
+    pub charge_sheen: Option<f32>,
+}
+
+/// Returns the indices into `devices` sorted by `SingleFocus` priority
+/// (Critical > Low > Charging > Normal > Sleeping > Disconnected, tie-break lowest percent).
+#[must_use]
+pub fn bluetooth_priority_order(devices: &[BluetoothChipDevice]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..devices.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = &devices[a];
+        let db = &devices[b];
+        da.state
+            .focus_priority()
+            .cmp(&db.state.focus_priority())
+            .then_with(|| da.percent.cmp(&db.percent))
+            .then_with(|| a.cmp(&b))
+    });
+    order
+}
+
+/// Returns `(shown_indices, overflow_count, overflow_alert_state)` for a given
+/// appearance and taskbar size tier.
+#[must_use]
+pub fn bluetooth_visible_selection(
+    appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
+    tier: WirelessBatterySizeTier,
+    devices: &[BluetoothChipDevice],
+) -> (Vec<usize>, usize, Option<WirelessChipState>) {
+    use opentaskbar_core::settings::WirelessBatteryAppearance;
+    match appearance.resolved() {
+        WirelessBatteryAppearance::Classic | WirelessBatteryAppearance::Unknown => {
+            let shown: Vec<usize> = devices
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.state != WirelessChipState::Disconnected)
+                .take(3)
+                .map(|(i, _)| i)
+                .collect();
+            (shown, 0, None)
+        }
+        WirelessBatteryAppearance::SingleFocus => {
+            let order = bluetooth_priority_order(devices);
+            if order.is_empty() {
+                return (Vec::new(), 0, None);
+            }
+            let shown = vec![order[0]];
+            let rest = &order[1..];
+            let alert = overflow_alert_for(devices, rest);
+            (shown, rest.len(), alert)
+        }
+        WirelessBatteryAppearance::Ring => take_with_overflow(devices, 6),
+        WirelessBatteryAppearance::RingPercent => {
+            let max_tiles = if tier == WirelessBatterySizeTier::ExtraSmall {
+                6
+            } else {
+                4
+            };
+            take_with_overflow(devices, max_tiles)
+        }
+        WirelessBatteryAppearance::CompactColumns => take_with_overflow(devices, 6),
+        WirelessBatteryAppearance::FilledCapsule => take_with_overflow(devices, 4),
+    }
+}
+
+fn take_with_overflow(
+    devices: &[BluetoothChipDevice],
+    max_tiles: usize,
+) -> (Vec<usize>, usize, Option<WirelessChipState>) {
+    let shown: Vec<usize> = (0..devices.len().min(max_tiles)).collect();
+    let rest: Vec<usize> = (shown.len()..devices.len()).collect();
+    let alert = overflow_alert_for(devices, &rest);
+    (shown, rest.len(), alert)
+}
+
+fn overflow_alert_for(
+    devices: &[BluetoothChipDevice],
+    hidden_indices: &[usize],
+) -> Option<WirelessChipState> {
+    if hidden_indices
+        .iter()
+        .any(|&i| devices[i].state == WirelessChipState::Critical)
+    {
+        Some(WirelessChipState::Critical)
+    } else if hidden_indices
+        .iter()
+        .any(|&i| devices[i].state == WirelessChipState::Low)
+    {
+        Some(WirelessChipState::Low)
+    } else {
+        None
+    }
+}
+
+/// Computes tile `(left, width)` spans in pre-`fit` DIP coordinates for
+/// [`bluetooth_chip_width_dips`] and hover hit-testing so painter and tooltips
+/// stay 100% aligned across all 6 appearances and all 4 taskbar sizes.
+#[must_use]
+pub fn bluetooth_chip_layout_dips(
+    appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
+    tier: WirelessBatterySizeTier,
+    devices: &[BluetoothChipDevice],
+) -> (f32, Vec<(usize, f32, f32)>, Option<f32>) {
+    use opentaskbar_core::settings::WirelessBatteryAppearance;
+    let resolved = appearance.resolved();
+    let (shown, overflow, _) = bluetooth_visible_selection(resolved, tier, devices);
+
+    if shown.is_empty() {
+        let empty_w = match resolved {
+            WirelessBatteryAppearance::SingleFocus
+                if tier != WirelessBatterySizeTier::ExtraSmall =>
+            {
+                104.0
+            }
+            _ => 72.0,
+        };
+        return (empty_w, Vec::new(), None);
+    }
+
+    let more_w = if overflow > 0 { 26.0 } else { 0.0 };
+    let more_gap = if overflow > 0 { 4.0 } else { 0.0 };
+
+    match (resolved, tier) {
+        (WirelessBatteryAppearance::Classic | WirelessBatteryAppearance::Unknown, _) => {
+            let n = shown.len().min(3);
+            let width = (n as f32 * 74.0 + 14.0).max(88.0);
+            let inset = 6.0;
+            let tile_w = (width - inset * 2.0) / n as f32;
+            let spans = shown
+                .into_iter()
+                .enumerate()
+                .map(|(slot, dev_idx)| (dev_idx, inset + slot as f32 * tile_w, tile_w))
+                .collect();
+            (width, spans, None)
+        }
+        (WirelessBatteryAppearance::Ring, _)
+        | (WirelessBatteryAppearance::RingPercent, WirelessBatterySizeTier::ExtraSmall) => {
+            let pad_x = 6.0_f32;
+            let gap = 3.0_f32;
+            let ring_d = match tier {
+                WirelessBatterySizeTier::Medium => 28.0,
+                WirelessBatterySizeTier::ExtraSmall => 26.0,
+                _ => 24.0,
+            };
+            let mut x = pad_x;
+            let mut spans = Vec::with_capacity(shown.len());
+            for (slot, dev_idx) in shown.into_iter().enumerate() {
+                if slot > 0 {
+                    x += gap;
+                }
+                let has_badge = devices[dev_idx].state.has_side_badge();
+                let tile_w = ring_d + 6.0 + if has_badge { 12.0 } else { 0.0 };
+                spans.push((dev_idx, x, tile_w));
+                x += tile_w;
+            }
+            let more_x = (overflow > 0).then_some(x + more_gap);
+            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
+            (total, spans, more_x)
+        }
+        (WirelessBatteryAppearance::RingPercent, _) => {
+            let pad_x = 6.0_f32;
+            let mut x = pad_x;
+            let mut spans = Vec::with_capacity(shown.len());
+            let inline = tier == WirelessBatterySizeTier::Small;
+            for (slot, dev_idx) in shown.into_iter().enumerate() {
+                if slot > 0 {
+                    x += 3.0;
+                }
+                let dev = &devices[dev_idx];
+                let tile_w = if inline {
+                    let badge_w = if dev.state.has_side_badge() {
+                        12.0
+                    } else {
+                        0.0
+                    };
+                    let tilde_w = if dev.state == WirelessChipState::Sleeping || dev.coarse {
+                        6.0
+                    } else {
+                        0.0
+                    };
+                    22.0 + 5.0 + 28.0 + badge_w + tilde_w + 10.0
+                } else {
+                    let base = if tier == WirelessBatterySizeTier::Medium {
+                        50.0
+                    } else {
+                        46.0
+                    };
+                    let extra = if dev.state.has_side_badge() { 6.0 } else { 0.0 }
+                        + if dev.state == WirelessChipState::Sleeping || dev.coarse {
+                            5.0
+                        } else {
+                            0.0
+                        };
+                    base + extra
+                };
+                spans.push((dev_idx, x, tile_w));
+                x += tile_w;
+            }
+            let more_x = (overflow > 0).then_some(x + more_gap);
+            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
+            (total, spans, more_x)
+        }
+        (WirelessBatteryAppearance::SingleFocus, _) => {
+            let dev_idx = shown[0];
+            let dev = &devices[dev_idx];
+            let pad_x = 6.0_f32;
+            let crit_extra = if dev.state == WirelessChipState::Critical {
+                6.0
+            } else {
+                0.0
+            };
+            let badge_extra = if dev.state.has_side_badge() {
+                13.0
+            } else {
+                0.0
+            };
+            let core_w = match tier {
+                WirelessBatterySizeTier::ExtraSmall => 104.0 + crit_extra + badge_extra,
+                WirelessBatterySizeTier::Small => 142.0 + crit_extra + badge_extra,
+                WirelessBatterySizeTier::Compact => 152.0 + crit_extra + badge_extra,
+                WirelessBatterySizeTier::Medium => 164.0 + crit_extra + badge_extra,
+            };
+            let spans = vec![(dev_idx, pad_x, core_w)];
+            let x = pad_x + core_w;
+            let more_x = (overflow > 0).then_some(x + more_gap);
+            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
+            (total, spans, more_x)
+        }
+        (WirelessBatteryAppearance::CompactColumns, _) => {
+            let pad_x = 6.0_f32;
+            let tile_w = match tier {
+                WirelessBatterySizeTier::Medium => 34.0,
+                _ => 31.0,
+            };
+            let mut x = pad_x;
+            let mut spans = Vec::with_capacity(shown.len());
+            for (slot, dev_idx) in shown.into_iter().enumerate() {
+                if slot > 0 {
+                    x += 3.0;
+                }
+                spans.push((dev_idx, x, tile_w));
+                x += tile_w;
+            }
+            let more_x = (overflow > 0).then_some(x + more_gap);
+            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
+            (total, spans, more_x)
+        }
+        (WirelessBatteryAppearance::FilledCapsule, _) => {
+            let pad_x = 5.0_f32;
+            let gap = 4.0_f32;
+            let mut x = pad_x;
+            let mut spans = Vec::with_capacity(shown.len());
+            for (slot, dev_idx) in shown.into_iter().enumerate() {
+                if slot > 0 {
+                    x += gap;
+                }
+                let dev = &devices[dev_idx];
+                let base = if tier == WirelessBatterySizeTier::Medium {
+                    62.0
+                } else {
+                    56.0
+                };
+                let badge_w = if dev.state.has_side_badge() {
+                    12.0
+                } else {
+                    0.0
+                };
+                let tilde_w = if dev.state == WirelessChipState::Sleeping || dev.coarse {
+                    6.0
+                } else {
+                    0.0
+                };
+                let crit_w = if dev.state == WirelessChipState::Critical {
+                    3.0
+                } else {
+                    0.0
+                };
+                let tile_w = base + badge_w + tilde_w + crit_w;
+                spans.push((dev_idx, x, tile_w));
+                x += tile_w;
+            }
+            let more_x = (overflow > 0).then_some(x + more_gap);
+            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
+            (total, spans, more_x)
+        }
+    }
+}
+
+/// Width in pre-`fit` DIPs of the Wireless & Bluetooth Batteries dock chip.
+#[must_use]
+pub fn bluetooth_chip_width_dips(
+    appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
+    tier: WirelessBatterySizeTier,
+    devices: &[BluetoothChipDevice],
+) -> f32 {
+    bluetooth_chip_layout_dips(appearance, tier, devices).0
+}
+
+/// Index into `devices` under chip-relative `rel_x` DIPs, or `None` when empty.
+#[must_use]
+pub fn bluetooth_chip_tile_at(
+    appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
+    tier: WirelessBatterySizeTier,
+    devices: &[BluetoothChipDevice],
+    rel_x: f32,
+    rendered_width: f32,
+) -> Option<usize> {
+    let (natural_w, spans, _) = bluetooth_chip_layout_dips(appearance, tier, devices);
+    if spans.is_empty() {
+        return None;
+    }
+    let scale = if natural_w > 0.0 && rendered_width > 0.0 {
+        rendered_width / natural_w
+    } else {
+        1.0
+    };
+    let x = rel_x / scale.max(0.1);
+    for &(dev_idx, left, tile_w) in &spans {
+        if x >= left && x <= left + tile_w {
+            return Some(dev_idx);
+        }
+    }
+    if x < spans[0].1 {
+        Some(spans[0].0)
+    } else {
+        spans.last().map(|&(dev_idx, _, _)| dev_idx)
+    }
+}
+
 /// Additional chip data normally supplied by the dock's live caches.
 pub enum ChipPaintData {
     Live,
@@ -2559,6 +3012,7 @@ pub enum ChipPaintData {
     Storage(HashMap<String, f32>),
     AwakeTransition(AwakeChipCrossfade),
     PowerModeTransition(PowerModeChipTransition),
+    WirelessMotion(WirelessChipMotionState),
 }
 
 #[cfg(test)]
@@ -2943,5 +3397,110 @@ mod count_chip_layout_tests {
         assert_ne!(k_orig, k_ring);
         assert_ne!(k_ring, k_wide);
         assert_ne!(k_wide, k_intensity);
+    }
+
+    #[test]
+    fn wireless_battery_appearances_layout_fallbacks_and_priority_order() {
+        use opentaskbar_core::settings::WirelessBatteryAppearance;
+        use opentaskbar_widgets::telemetry::BluetoothDeviceKind;
+
+        let devs = vec![
+            BluetoothChipDevice::simple(
+                "mouse",
+                "Wireless Mouse",
+                BluetoothDeviceKind::Mouse,
+                84,
+                WirelessChipState::Normal,
+            ),
+            BluetoothChipDevice::simple(
+                "headset",
+                "Wireless Headset",
+                BluetoothDeviceKind::Headphones,
+                16,
+                WirelessChipState::Low,
+            ),
+            BluetoothChipDevice::simple(
+                "kbd",
+                "Wireless Keyboard",
+                BluetoothDeviceKind::Keyboard,
+                68,
+                WirelessChipState::Charging,
+            ),
+            BluetoothChipDevice::simple(
+                "pad",
+                "Game Controller",
+                BluetoothDeviceKind::Gamepad,
+                8,
+                WirelessChipState::Critical,
+            ),
+            BluetoothChipDevice::simple(
+                "sleep",
+                "Secondary Mouse",
+                BluetoothDeviceKind::Mouse,
+                54,
+                WirelessChipState::Sleeping,
+            ),
+        ];
+
+        // Priority order for SingleFocus puts Critical > Low > Charging > Normal > Sleeping.
+        let order = bluetooth_priority_order(&devs);
+        assert_eq!(order, vec![3, 1, 2, 0, 4]);
+
+        // Classic matches legacy width (max 3 tiles: 3 * 74 + 14 = 236).
+        assert_eq!(
+            bluetooth_chip_width_dips(
+                WirelessBatteryAppearance::Classic,
+                WirelessBatterySizeTier::Compact,
+                &devs
+            ),
+            236.0
+        );
+
+        // RingPercent shows 4 tiles + overflow at 48/40 px, and falls back to 6 ring-only tiles at 32 px.
+        let (shown_48, over_48, alert_48) = bluetooth_visible_selection(
+            WirelessBatteryAppearance::RingPercent,
+            WirelessBatterySizeTier::Compact,
+            &devs,
+        );
+        assert_eq!(shown_48.len(), 4);
+        assert_eq!(over_48, 1);
+        assert_eq!(alert_48, None);
+
+        let (shown_32, over_32, _) = bluetooth_visible_selection(
+            WirelessBatteryAppearance::RingPercent,
+            WirelessBatterySizeTier::ExtraSmall,
+            &devs,
+        );
+        assert_eq!(shown_32.len(), 5);
+        assert_eq!(over_32, 0);
+
+        // SingleFocus picks the critical controller as hero and exposes +4 overflow.
+        let (shown_f, over_f, alert_f) = bluetooth_visible_selection(
+            WirelessBatteryAppearance::SingleFocus,
+            WirelessBatterySizeTier::Compact,
+            &devs,
+        );
+        assert_eq!(shown_f, vec![3]);
+        assert_eq!(over_f, 4);
+        assert_eq!(alert_f, Some(WirelessChipState::Low));
+
+        // Hit-testing maps positions across every appearance.
+        for ap in WirelessBatteryAppearance::ALL {
+            let (w, spans, _) =
+                bluetooth_chip_layout_dips(ap, WirelessBatterySizeTier::Compact, &devs);
+            assert!(w > 0.0);
+            for &(dev_idx, left, tile_w) in &spans {
+                assert_eq!(
+                    bluetooth_chip_tile_at(
+                        ap,
+                        WirelessBatterySizeTier::Compact,
+                        &devs,
+                        left + tile_w * 0.5,
+                        w
+                    ),
+                    Some(dev_idx)
+                );
+            }
+        }
     }
 }
