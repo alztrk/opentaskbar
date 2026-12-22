@@ -1285,7 +1285,7 @@ impl DockState {
             };
             let wx_px = snap_if_rest(wx * dpi, slide_vel_x);
             let widget_top_px = snap_if_rest(widget_top * dpi, slide_vel_y);
-            if let Some((scale, opacity)) = self.edit.removal_pose(wv.id) {
+            if let Some((scale, opacity)) = self.edit.removal_pose(wv.id.as_str()) {
                 wv.glass_hover = None;
                 wv.bg.hide();
                 if let Some(ambient) = wv.media_ambient.as_deref_mut() {
@@ -1354,7 +1354,7 @@ impl DockState {
                 wv.node.set_transform(1.0, 1.0, drag_x_px, drag_y_px);
             } else {
                 if glass_chips {
-                    let hovered = self.hovered_widget == Some(wv.id);
+                    let hovered = self.hovered_widget.as_deref() == Some(wv.id.as_str());
                     wv.position_glass_hover(
                         &self.dcomp,
                         GlassRect {
@@ -1390,7 +1390,7 @@ impl DockState {
                 }
                 let pulse = self
                     .ai_reset_alerts
-                    .contains(&widgets::canonical_widget_id(wv.id));
+                    .contains(&widgets::canonical_widget_id(wv.id.as_str()));
                 if wv.pulsing != pulse {
                     wv.pulsing = pulse;
                     if pulse {
@@ -1939,13 +1939,13 @@ impl DockState {
                 .get(index)
                 .map_or(0.0, |sv| icon_size * (sv.scale - 1.0).max(0.0));
             Some((Cow::Owned(text), cx, (pill_top - lift).min(pill_top) - 8.0))
-        } else if let Some(wid) = self.hovered_widget
+        } else if let Some(wid) = self.hovered_widget.as_deref()
             && let Some((span_start, span_end)) = content.iter().find_map(|cell| {
                 let layout::ContentItem::Widget(index) = cell.item else {
                     return None;
                 };
                 let widget = &self.widget_visuals[index];
-                (widget.id == wid).then(|| {
+                (widget.id.as_str() == wid).then(|| {
                     let (main_start, main_end) = axis.main_span(cell.rect);
                     (main_start + widget.slide_x, main_end + widget.slide_x)
                 })
@@ -2843,17 +2843,17 @@ impl DockState {
         let (ax, ay) = self.flyout_anchor_px(rc);
         let edge = self.dock_flyout_edge();
         self.hover_flyout_open = true;
-        let open_id: Option<&'static str> = self
+        let open_id: Option<String> = self
             .widget_visuals
             .iter()
-            .map(|wv| wv.id)
-            .find(|chip_id| *chip_id == id);
+            .find(|wv| wv.id == id)
+            .map(|wv| wv.id.clone());
         let clock_settings = self.settings.clone();
         let paint = self.chip_paint(&clock_settings);
         let engine = &self.dcomp;
         let visuals = std::cell::RefCell::new(&mut self.widget_visuals);
         let scratch = std::cell::RefCell::new(String::new());
-        let repaint = |chip_id: &'static str, spec: &dcomp::WidgetChipSpec| -> bool {
+        let repaint = |chip_id: &str, spec: &dcomp::WidgetChipSpec| -> bool {
             let mut visuals = visuals.borrow_mut();
             visuals
                 .iter_mut()
@@ -2869,7 +2869,7 @@ impl DockState {
                 })
         };
         let mut refresh_chip = |spec: &dcomp::WidgetChipSpec| {
-            if let Some(chip_id) = open_id
+            if let Some(chip_id) = open_id.as_deref()
                 && repaint(chip_id, spec)
             {
                 engine.commit();
@@ -2878,10 +2878,10 @@ impl DockState {
         let mut refresh_all = |spec_for: &crate::widgets::ChipSpecSource<'_>| {
             let mut changed = false;
             for wv in visuals.borrow_mut().iter_mut() {
-                if !background_chip_repaints(wv.id, open_id) {
+                if !background_chip_repaints(wv.id.as_str(), open_id.as_deref()) {
                     continue;
                 }
-                let spec = spec_for(wv.id);
+                let spec = spec_for(wv.id.as_str());
                 changed |= paint.repaint(
                     engine,
                     wv,
@@ -3308,7 +3308,11 @@ impl DockState {
 
     pub(crate) fn widget_phys_rect(&self, id: &str) -> Option<RECT> {
         let (_, _, rects) = self.right_widget_rects_dips();
-        let (_, rc) = rects.into_iter().find(|(wid, _)| *wid == id)?;
+        let (_, rc) = rects.into_iter().find(|(index, _)| {
+            self.widget_visuals
+                .get(*index)
+                .is_some_and(|widget| widget.id == id)
+        })?;
         let mut win: RECT = unsafe { std::mem::zeroed() };
         unsafe {
             GetWindowRect(self.hwnd as HWND, &mut win);
@@ -3322,8 +3326,8 @@ impl DockState {
         })
     }
 
-    pub(crate) fn arm_hover_intent(&mut self, id: &'static str) {
-        if self.hover_intent_armed_for == Some(id) {
+    pub(crate) fn arm_hover_intent(&mut self, id: &str) {
+        if self.hover_intent_armed_for.as_deref() == Some(id) {
             return;
         }
         unsafe {
@@ -3334,7 +3338,7 @@ impl DockState {
                 None,
             );
         }
-        self.hover_intent_armed_for = Some(id);
+        self.hover_intent_armed_for = Some(id.to_owned());
     }
 
     pub(crate) fn disarm_hover_intent(&mut self) {
@@ -3360,15 +3364,15 @@ impl DockState {
         if self.hover_flyout_open {
             return;
         }
-        let Some(id) = self.hovered_widget else {
+        let Some(id) = self.hovered_widget.clone() else {
             self.cancel_widget_hover();
             return;
         };
-        if !widget_has_hover_flyout_ci(id) {
+        if !widget_has_hover_flyout_ci(&id) {
             self.cancel_widget_hover();
             return;
         }
-        if let Some(rect) = self.widget_phys_rect(id) {
+        if let Some(rect) = self.widget_phys_rect(&id) {
             self.widget_runtime.hover.set_expanded_rect(rect);
         }
         if let Some(previous) = self.widget_runtime.hover.expanded_id().map(str::to_owned)
@@ -3376,7 +3380,7 @@ impl DockState {
         {
             let _ = self.widget_runtime.hover.on_leave(&previous, now);
         }
-        self.widget_runtime.hover.on_enter(id, now);
+        self.widget_runtime.hover.on_enter(&id, now);
         if self.widget_runtime.hover.expanded_id().is_some()
             && !self.widget_runtime.hover.is_captured()
             && !self.widget_runtime.hover.verify_cursor_stored(cursor)
@@ -3384,7 +3388,7 @@ impl DockState {
             self.disarm_hover_intent();
         }
         if self.widget_runtime.hover.phase() == HoverPhase::Pending {
-            self.arm_hover_intent(id);
+            self.arm_hover_intent(&id);
         } else {
             self.disarm_hover_intent();
         }
@@ -3392,16 +3396,19 @@ impl DockState {
 
     /// Cancels pending intent and collapses any expanded inline widget (drag/scroll/leave paths).
     pub(crate) fn cancel_widget_hover(&mut self) {
-        let hovered = self.hovered_widget.or(self.hover_intent_armed_for);
+        let hovered = self
+            .hovered_widget
+            .clone()
+            .or_else(|| self.hover_intent_armed_for.clone());
         let expanded = self.widget_runtime.hover.expanded_id().map(str::to_owned);
         self.disarm_hover_intent();
         let now = Instant::now();
         let mut changed = false;
-        if let Some(id) = hovered {
+        if let Some(id) = hovered.as_deref() {
             changed |= self.widget_runtime.hover.on_leave(id, now) == HoverChange::Collapse;
         }
         if let Some(expanded) = expanded
-            && Some(expanded.as_str()) != hovered
+            && Some(expanded.as_str()) != hovered.as_deref()
         {
             changed |= self.widget_runtime.hover.on_leave(&expanded, now) == HoverChange::Collapse;
         }
@@ -3457,7 +3464,11 @@ impl DockState {
             return;
         }
         let (_, _, rects) = self.right_widget_rects_dips();
-        let Some((_, rc)) = rects.into_iter().find(|(wid, _)| wid == &id) else {
+        let Some((_, rc)) = rects.into_iter().find(|(index, _)| {
+            self.widget_visuals
+                .get(*index)
+                .is_some_and(|widget| widget.id == id.as_str())
+        }) else {
             return;
         };
         let anchor_rect = self
@@ -3512,7 +3523,7 @@ impl DockState {
         let has_running_timer = self.widget_visuals.iter().any(|wv| {
             matches!(
                 (
-                    wv.id,
+                    wv.id.as_str(),
                     self.widget_runtime.stopwatch_running,
                     self.widget_runtime.countdown_running,
                     self.widget_runtime.focus_running,
@@ -3523,7 +3534,7 @@ impl DockState {
         let has_live_chip = self
             .widget_visuals
             .iter()
-            .any(|wv| matches!(wv.id, "netspeed" | "stats"));
+            .any(|wv| matches!(wv.id.as_str(), "netspeed" | "stats"));
         if !has_running_timer && !has_live_chip {
             return false;
         }
@@ -3541,21 +3552,21 @@ impl DockState {
         let mut changed = false;
         for wv in &mut self.widget_visuals {
             if !matches!(
-                wv.id,
+                wv.id.as_str(),
                 "stopwatch" | "countdown" | "focus" | "netspeed" | "stats"
             ) {
                 continue;
             }
-            let interaction = if self.pressed_widget == Some(wv.id) {
+            let interaction = if self.pressed_widget.as_deref() == Some(wv.id.as_str()) {
                 WidgetInteraction::Pressed(self.hovered_widget_sub)
-            } else if self.hovered_widget == Some(wv.id) {
+            } else if self.hovered_widget.as_deref() == Some(wv.id.as_str()) {
                 WidgetInteraction::Hovered(self.hovered_widget_sub)
             } else {
                 WidgetInteraction::Idle
             };
             let spec = self
                 .widget_runtime
-                .chip_spec(wv.id, &self.settings, self.is_dark);
+                .chip_spec(wv.id.as_str(), &self.settings, self.is_dark);
             changed |= paint.repaint(
                 &self.dcomp,
                 wv,
@@ -3701,7 +3712,7 @@ impl ChipPaint<'_> {
         let result = if let Some(settings) = self.vertical_settings {
             engine.paint_vertical_widget_chip_surface(
                 // Instance chips such as `currency:EUR-TRY` draw with their widget's icon.
-                widgets::canonical_widget_id(wv.id),
+                widgets::canonical_widget_id(wv.id.as_str()),
                 spec,
                 settings,
                 width,

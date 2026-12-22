@@ -14,11 +14,11 @@ use windows_sys::Win32::Foundation::POINT;
 const DOCK_SCROLL_WIDGET_WHEEL_GUARD: Duration = Duration::from_millis(450);
 
 fn wheel_widget_for_tick(
-    widget: Option<&'static str>,
+    widget: Option<String>,
     last: Option<Instant>,
     now: Instant,
     scrollable: bool,
-) -> Option<&'static str> {
+) -> Option<String> {
     if scrollable && last.is_some_and(|at| now.duration_since(at) < DOCK_SCROLL_WIDGET_WHEEL_GUARD)
     {
         None
@@ -277,7 +277,7 @@ impl DockState {
                     && let Some(widget_id) = self
                         .widget_visuals
                         .get(wdrag.from_index)
-                        .map(|widget| widget.id.to_owned())
+                        .map(|widget| widget.id.to_string())
                 {
                     let mut point = POINT::default();
                     let ghost = self.widget_ghost_frame(wdrag.from_index);
@@ -380,7 +380,7 @@ impl DockState {
 
         let over_scroll = self.hit_scroll_button(mx, my);
         if over_scroll != self.hovered_scroll {
-            let previous_widget = self.hovered_widget;
+            let previous_widget = self.hovered_widget.clone();
             self.hovered_scroll = over_scroll;
             if over_scroll.is_some() {
                 self.hovered_shell = None;
@@ -395,7 +395,11 @@ impl DockState {
                 self.hovered_idx = None;
                 self.sync_preview_hover();
                 if previous_widget.is_some() {
-                    self.repaint_widget_interaction(previous_widget, self.pressed_widget);
+                    let pressed_widget = self.pressed_widget.clone();
+                    self.repaint_widget_interaction(
+                        previous_widget.as_deref(),
+                        pressed_widget.as_deref(),
+                    );
                 }
             }
             self.ensure_animation();
@@ -473,14 +477,18 @@ impl DockState {
                 || self.hovered_bin
                 || self.hovered_widget.is_some()
             {
-                let previous_widget = self.hovered_widget;
+                let previous_widget = self.hovered_widget.clone();
                 self.hovered_tray = false;
                 self.hovered_tray_pin = None;
                 self.hovered_bin = false;
                 self.hovered_widget = None;
                 self.hovered_widget_sub = None;
                 if previous_widget.is_some() {
-                    self.repaint_widget_interaction(previous_widget, self.pressed_widget);
+                    let pressed_widget = self.pressed_widget.clone();
+                    self.repaint_widget_interaction(
+                        previous_widget.as_deref(),
+                        pressed_widget.as_deref(),
+                    );
                     // Lets a chip that was open close again.
                     self.ensure_animation();
                 }
@@ -492,12 +500,19 @@ impl DockState {
             .iter()
             .find(|(_, rc)| self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my))
             .copied();
-        let over_widget = over_widget_hit.map(|(id, _)| id);
+        let over_widget_index = over_widget_hit.map(|(index, _)| index);
+        let widget_hover_matches =
+            over_widget_index.map_or(self.hovered_widget.is_none(), |index| {
+                self.widget_visuals.get(index).is_some_and(|widget| {
+                    self.hovered_widget.as_deref() == Some(widget.id.as_str())
+                })
+            });
         let fit = self.widget_fit_scale();
         let over_widget_sub = (!layout::is_vertical(effective_edge(&self.settings)))
             .then_some(over_widget_hit)
             .flatten()
-            .and_then(|(id, rc)| {
+            .and_then(|(index, rc)| {
+                let id = self.widget_visuals.get(index)?.id.as_str();
                 let rel_x = (mx - rc.0) / fit;
                 let w = ((rc.2 - rc.0) / fit).max(1.0);
                 match id {
@@ -531,31 +546,36 @@ impl DockState {
         if over_tray != self.hovered_tray
             || over_tray_pin != self.hovered_tray_pin
             || over_bin != self.hovered_bin
-            || over_widget != self.hovered_widget
+            || !widget_hover_matches
             || over_widget_sub != self.hovered_widget_sub
         {
-            let previous_widget = self.hovered_widget;
+            let previous_widget = self.hovered_widget.clone();
             let widget_changed =
-                over_widget != self.hovered_widget || over_widget_sub != self.hovered_widget_sub;
+                !widget_hover_matches || over_widget_sub != self.hovered_widget_sub;
             self.hovered_tray = over_tray;
             self.hovered_tray_pin = over_tray_pin;
             self.hovered_bin = over_bin;
-            self.hovered_widget = over_widget;
+            self.hovered_widget = over_widget_index
+                .and_then(|index| self.widget_visuals.get(index).map(|wv| wv.id.clone()));
             self.hovered_widget_sub = over_widget_sub;
-            if over_tray || over_tray_pin.is_some() || over_bin || over_widget.is_some() {
+            if over_tray || over_tray_pin.is_some() || over_bin || over_widget_index.is_some() {
                 self.hovered_shell = None;
                 self.hover_mouse_x = None;
                 self.hovered_idx = None;
                 self.sync_preview_hover();
             }
             if widget_changed {
-                self.repaint_widget_interaction(previous_widget, self.pressed_widget);
+                let pressed_widget = self.pressed_widget.clone();
+                self.repaint_widget_interaction(
+                    previous_widget.as_deref(),
+                    pressed_widget.as_deref(),
+                );
             }
             self.ensure_animation();
             self.update_visuals();
         }
         self.sync_widget_hover(mx, my);
-        if over_tray || over_tray_pin.is_some() || over_bin || over_widget.is_some() {
+        if over_tray || over_tray_pin.is_some() || over_bin || over_widget_index.is_some() {
             return;
         }
 
@@ -626,13 +646,13 @@ impl DockState {
 
     /// Widget chip under a click point, using the same viewport-aware rect test
     /// as the down/up handlers (never the hover snapshot).
-    pub(crate) fn widget_at(&self, mx: f32, my: f32) -> Option<&'static str> {
+    pub(crate) fn widget_at(&self, mx: f32, my: f32) -> Option<String> {
         let sm = self.live_scroll_metrics();
         let (_, _, wrects) = self.right_widget_rects_dips();
         wrects
             .into_iter()
             .find(|(_, rc)| self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my))
-            .map(|(id, _)| id)
+            .and_then(|(index, _)| self.widget_visuals.get(index).map(|wv| wv.id.clone()))
     }
 
     pub(crate) fn has_active_hover(&self) -> bool {
@@ -713,8 +733,8 @@ impl DockState {
         }
         self.hover_mouse_x = None;
         self.hovered_idx = None;
-        let previous_widget = self.hovered_widget;
-        let previous_press = self.pressed_widget;
+        let previous_widget = self.hovered_widget.clone();
+        let previous_press = self.pressed_widget.clone();
         self.hovered_shell = None;
         self.hovered_tray = false;
         self.hovered_tray_pin = None;
@@ -737,7 +757,7 @@ impl DockState {
         self.scroll_pan = None;
         self.pressed_idx = None;
         if previous_widget.is_some() || previous_press.is_some() {
-            self.repaint_widget_interaction(previous_widget, previous_press);
+            self.repaint_widget_interaction(previous_widget.as_deref(), previous_press.as_deref());
         }
         self.schedule_preview_hide();
         self.evaluate_auto_hide();
@@ -904,28 +924,33 @@ impl DockState {
             self.update_visuals();
             return;
         }
-        if let Some((wid, rc)) = wrects
+        if let Some((widget_index, rc)) = wrects
             .iter()
             .find(|(_, rc)| self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my))
-            .copied()
+            .cloned()
         {
+            let Some(wid) = self
+                .widget_visuals
+                .get(widget_index)
+                .map(|wv| wv.id.clone())
+            else {
+                return;
+            };
             let (main_start, main_end) = axis.main_span(rc);
             if wid == "media"
                 && self.begin_media_scrub(axis.phys_rect(self.live_pill_main_span(), rc), mx, my)
             {
                 return;
             }
-            self.pressed_widget = Some(wid);
-            if let Some(from_index) = self.widget_visuals.iter().position(|wv| wv.id == wid) {
-                self.widget_drag = Some(WidgetDragState {
-                    origin_x: main,
-                    current_x: main,
-                    grab_offset_x: main - (main_start + main_end) * 0.5,
-                    active: false,
-                    from_index,
-                });
-                self.begin_content_order_drag(layout::ContentItem::Widget(from_index), main);
-            }
+            self.pressed_widget = Some(wid.clone());
+            self.widget_drag = Some(WidgetDragState {
+                origin_x: main,
+                current_x: main,
+                grab_offset_x: main - (main_start + main_end) * 0.5,
+                active: false,
+                from_index: widget_index,
+            });
+            self.begin_content_order_drag(layout::ContentItem::Widget(widget_index), main);
             // Explicit click wins over the post-flyout suppression window.
             self.widget_runtime.hover.clear_suppression();
             // Hold the coordinator in `Captured` for the duration of the press so a
@@ -933,8 +958,8 @@ impl DockState {
             let slider_id = u32::from(self.hovered_widget_sub.unwrap_or(0)) + 1;
             self.widget_runtime
                 .hover
-                .begin_slider_capture(wid, slider_id);
-            self.hover_capture_id = Some(wid.to_owned());
+                .begin_slider_capture(wid.as_str(), slider_id);
+            self.hover_capture_id = Some(wid);
             self.refresh_widgets_throttled();
             self.update_visuals();
             return;
@@ -1379,15 +1404,19 @@ impl DockState {
             self.cancel_content_order_drag();
         }
         if let Some(wid) = pressed_widget {
-            let stopped_blink = self.clear_ai_reset_alert(wid);
+            let stopped_blink = self.clear_ai_reset_alert(&wid);
             self.update_visuals();
             // The click that stops the reset blink acknowledges it; it must not
             // also bring Claude to the front.
-            if stopped_blink && widgets::telemetry::chip_click_opens_claude(wid, &self.settings) {
+            if stopped_blink && widgets::telemetry::chip_click_opens_claude(&wid, &self.settings) {
                 return;
             }
             // The click that merely dismisses a flyout must not re-open it.
-            if self.widget_runtime.hover.is_suppressed(wid, Instant::now()) {
+            if self
+                .widget_runtime
+                .hover
+                .is_suppressed(&wid, Instant::now())
+            {
                 self.widget_runtime.hover.clear_suppression();
                 if self.flyout_focus_return != 0 {
                     restore_app_foreground(self.flyout_focus_return, 0);
@@ -1395,14 +1424,17 @@ impl DockState {
                 }
                 return;
             }
-            if let Some((_, rc)) = wrects.iter().find(|(id, rc)| {
-                *id == wid && self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my)
+            if let Some((_, rc)) = wrects.iter().find(|(index, rc)| {
+                self.widget_visuals
+                    .get(*index)
+                    .is_some_and(|widget| widget.id == wid.as_str())
+                    && self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my)
             }) {
                 let fit = self.widget_fit_scale();
                 let rel_x = (mx - rc.0) / fit;
                 let width = ((rc.2 - rc.0) / fit).max(1.0);
                 // N6: the Media chip's album art cycles between SMTC sessions.
-                if dynamic_island::media_album_art_hit(wid, rel_x, (rc.3 - rc.1) / fit) {
+                if dynamic_island::media_album_art_hit(&wid, rel_x, (rc.3 - rc.1) / fit) {
                     dynamic_island::cycle_media_session_async();
                     self.refresh_widgets_throttled();
                     self.update_visuals();
@@ -1430,9 +1462,13 @@ impl DockState {
                         )
                     }
                 } else {
-                    let rel_x = layout::widget_direct_click_x(wid, rel_x, vertical);
-                    self.widget_runtime
-                        .handle_direct_click(wid, rel_x, width, &mut self.settings)
+                    let rel_x = layout::widget_direct_click_x(wid.as_str(), rel_x, vertical);
+                    self.widget_runtime.handle_direct_click(
+                        wid.as_str(),
+                        rel_x,
+                        width,
+                        &mut self.settings,
+                    )
                 };
                 match outcome {
                     widgets::DirectClickOutcome::SettingsChanged => {
@@ -1460,7 +1496,7 @@ impl DockState {
                             widgets::DirectClickOutcome::OpenNetworkFlyout(
                                 widgets::NetworkPickerFocus::Bluetooth,
                             ) => "quicknetworkbt",
-                            _ => wid,
+                            _ => wid.as_str(),
                         };
                         let changed = self.open_widget_flyout_at(flyout_id, *rc);
                         if changed {
@@ -1680,7 +1716,7 @@ impl DockState {
         // Re-hit-test at the release coordinates and act only on the item
         // the press actually landed on.
         let released = self.middle_target_at(mx, my);
-        if !middle_press_matches(pressed, released) {
+        if !middle_press_matches(pressed.clone(), released.clone()) {
             return;
         }
         match released {
@@ -1691,7 +1727,9 @@ impl DockState {
             }
             // Widget chips own their middle click (mute, play/pause, lap, refresh, ...).
             Some(MiddlePressTarget::Widget(wid))
-                if self.widget_runtime.handle_middle_click(wid, &self.settings) =>
+                if self
+                    .widget_runtime
+                    .handle_middle_click(&wid, &self.settings) =>
             {
                 let _ = self.refresh_widgets();
                 self.tooltip_cache = None;
@@ -1742,7 +1780,7 @@ impl DockState {
 
     /// Widget chip under `(mx, my)` for wheel routing. Uses the full pill height
     /// (no 6 DIP top/bottom dead band like the hover/click rects).
-    pub(crate) fn wheel_widget_at(&self, mx: f32, my: f32) -> Option<&'static str> {
+    pub(crate) fn wheel_widget_at(&self, mx: f32, my: f32) -> Option<String> {
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
         let pill = (pill_left, pill_top, pill_left + pill_w, pill_top + pill_h);
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
@@ -1769,7 +1807,7 @@ impl DockState {
         rects
             .into_iter()
             .find(|(_, (l, t, r, b))| mx >= *l && mx <= *r && my >= *t && my <= *b)
-            .map(|(id, _)| id)
+            .and_then(|(index, _)| self.widget_visuals.get(index).map(|wv| wv.id.clone()))
     }
 
     /// Starts a seek drag when a press lands on the Media chip's timeline row of a seekable item.
@@ -2003,7 +2041,7 @@ impl DockState {
                 now,
                 scrollable,
             );
-            match hit_widget.map(registry::canonical_widget_id) {
+            match hit_widget.as_deref().map(registry::canonical_widget_id) {
                 // Only the Audio chip owns the volume wheel; Media does not adjust system volume
                 // on scroll. The user can turn the Audio wheel off.
                 Some("audio") if widgets::audio_wheel_volume_enabled(&self.settings) => {
@@ -2526,9 +2564,10 @@ fn dock_wheel_burst_expires_after_the_last_tick() {
     let start = Instant::now();
     let tick = |ms| start + Duration::from_millis(ms);
     for id in ["audio", "brightness", "keyboard"] {
-        let widget = Some(id);
-        let route =
-            |last, ms, scrollable| wheel_widget_for_tick(widget, last, tick(ms), scrollable);
+        let widget = Some(id.to_owned());
+        let route = |last, ms, scrollable| {
+            wheel_widget_for_tick(widget.clone(), last, tick(ms), scrollable)
+        };
         assert_eq!(route(Some(start), 449, true), None);
         assert_eq!(route(Some(start), 450, true), widget);
         assert_eq!(route(Some(tick(449)), 898, true), None);

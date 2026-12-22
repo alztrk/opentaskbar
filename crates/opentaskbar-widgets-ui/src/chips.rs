@@ -1493,12 +1493,7 @@ impl WidgetRuntime {
     /// Concise reference-style tooltip above each hovered widget.
     /// Per-frame accessor. The expensive path (COM device name, disk queries, file checks)
     /// runs at most twice per second for the same sub-button instead of on every VSync.
-    pub fn hover_tooltip(
-        &mut self,
-        id: &'static str,
-        sub: Option<u8>,
-        settings: &DockSettings,
-    ) -> &str {
+    pub fn hover_tooltip(&mut self, id: &str, sub: Option<u8>, settings: &DockSettings) -> &str {
         let now = Instant::now();
         let settings_key = tooltip_settings_key(settings);
         let cached = self.tooltip_text.as_ref().is_some_and(|c| {
@@ -1510,7 +1505,7 @@ impl WidgetRuntime {
         if !cached {
             let text = self.build_hover_tooltip(id, sub, settings);
             self.tooltip_text = Some(TooltipTextCache {
-                id,
+                id: id.to_owned(),
                 sub,
                 settings_key,
                 text,

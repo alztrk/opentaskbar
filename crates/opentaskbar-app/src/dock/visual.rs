@@ -1063,14 +1063,14 @@ impl DockState {
 
     /// Visible dock widgets in `settings.widget_order` (canonical, case-insensitive),
     /// unlisted widgets keeping their catalog order.
-    pub(crate) fn configured_dock_widgets(&self) -> Vec<&'static widgets::WidgetDescriptor> {
-        let active: Vec<&'static widgets::WidgetDescriptor> = self
+    pub(crate) fn configured_dock_widgets(&self) -> Vec<widgets::WidgetDescriptorHandle> {
+        let active: Vec<widgets::WidgetDescriptorHandle> = self
             .effective
             .active_widgets
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .copied()
+            .cloned()
             .filter(|wd| {
                 // A secondary light strip reserves shelf space but carries no
                 // widget cards; `secondary_widgets = false` suppresses them on
@@ -1080,7 +1080,7 @@ impl DockState {
                 (!self.light_strip
                     || dynamic_island::is_widget_explicitly_placed_on_dock(
                         &self.settings,
-                        wd.id,
+                        wd.id.as_ref(),
                         &self.all_monitors,
                         &self.monitor.device_name,
                     ))
@@ -1088,7 +1088,7 @@ impl DockState {
                         || self.settings.secondary_widgets
                         || dynamic_island::is_widget_explicitly_placed_on_dock(
                             &self.settings,
-                            wd.id,
+                            wd.id.as_ref(),
                             &self.all_monitors,
                             &self.monitor.device_name,
                         ))
@@ -1097,28 +1097,34 @@ impl DockState {
                         || self.widget_runtime.media_recently_present())
                     && dynamic_island::is_widget_visible_on_dock(
                         &self.settings,
-                        wd.id,
+                        wd.id.as_ref(),
                         &self.all_monitors,
                         &self.monitor.device_name,
                     )
             })
             .collect();
-        let ids: Vec<&'static str> = active.iter().map(|wd| wd.id).collect();
+        let ids: Vec<&str> = active.iter().map(|wd| wd.id.as_ref()).collect();
         let ordered = layout::apply_widget_order(&ids, &self.settings.widget_order)
             .into_iter()
-            .filter_map(|id| active.iter().find(|wd| wd.id == id).copied())
+            .filter_map(|id| active.iter().find(|wd| wd.id == id).cloned())
             .collect();
         // One chip per configured instance (currency pair, World Clock city, …),
         // right after the primary chip.
-        let expanded = widgets::registry::expand_widget_instances(ordered, &self.settings);
+        let mut instance_cache = self.widget_instance_cache.borrow_mut();
+        let expanded = widgets::registry::expand_widget_instances_with_cache(
+            ordered,
+            &self.settings,
+            &mut instance_cache,
+        );
         // One chip per connected email account when more than one is connected.
-        widgets::registry::expand_email_dock_instances(
+        widgets::registry::expand_email_dock_instances_with_cache(
             expanded,
             widgets::email_display_account_count(&self.widget_runtime.email_activity),
+            &mut instance_cache,
         )
     }
 
-    pub(crate) fn ordered_dock_widgets(&self) -> Vec<&'static widgets::WidgetDescriptor> {
+    pub(crate) fn ordered_dock_widgets(&self) -> Vec<widgets::WidgetDescriptorHandle> {
         let configured = self.configured_dock_widgets();
         super::widget_overflow::route_widgets(self, configured)
     }
@@ -1142,8 +1148,11 @@ impl DockState {
             return;
         }
         for index in 0..self.widget_visuals.len() {
-            let id = Some(self.widget_visuals[index].id);
-            if id == previous || id == self.hovered_widget || id == pressed {
+            let id = self.widget_visuals[index].id.as_str();
+            if Some(id) == previous
+                || self.hovered_widget.as_deref() == Some(id)
+                || Some(id) == pressed
+            {
                 self.paint_dock_widget_chip(index);
             }
         }
@@ -1152,12 +1161,12 @@ impl DockState {
     /// Draws widget `index` if its content, size or interaction changed since
     /// its last surface. Returns `true` when it was redrawn.
     pub(crate) fn paint_dock_widget_chip(&mut self, index: usize) -> bool {
-        let Some(id) = self.widget_visuals.get(index).map(|wv| wv.id) else {
+        let Some(spec) = self.widget_visuals.get(index).map(|wv| {
+            self.widget_runtime
+                .chip_spec(wv.id.as_str(), &self.settings, self.is_dark)
+        }) else {
             return false;
         };
-        let spec = self
-            .widget_runtime
-            .chip_spec(id, &self.settings, self.is_dark);
         self.paint_dock_widget_chip_with_spec(index, &spec)
     }
 
@@ -1175,10 +1184,10 @@ impl DockState {
         let Some(wv) = self.widget_visuals.get(index) else {
             return false;
         };
-        let id = wv.id;
-        let interaction = if self.pressed_widget == Some(id) {
+        let id = wv.id.as_str();
+        let interaction = if self.pressed_widget.as_deref() == Some(id) {
             WidgetInteraction::Pressed(self.hovered_widget_sub)
-        } else if self.hovered_widget == Some(id) {
+        } else if self.hovered_widget.as_deref() == Some(id) {
             WidgetInteraction::Hovered(self.hovered_widget_sub)
         } else {
             WidgetInteraction::Idle
@@ -1229,7 +1238,7 @@ impl DockState {
         );
         if redrawn
             && self.animations_effective()
-            && crate::widgets::registry::canonical_widget_id(self.widget_visuals[index].id)
+            && crate::widgets::registry::canonical_widget_id(self.widget_visuals[index].id.as_str())
                 == "worldclock"
             && dcomp::flip_clock_anim_active(Instant::now())
         {
@@ -1267,11 +1276,13 @@ impl DockState {
         };
         Some(WidgetGhostFrame {
             grab_offset_dips,
-            widget_id: crate::widgets::registry::canonical_widget_id(widget.id).to_owned(),
+            widget_id: crate::widgets::registry::canonical_widget_id(widget.id.as_str()).to_owned(),
             content: WidgetGhostContent::Chip {
-                spec: self
-                    .widget_runtime
-                    .chip_spec(widget.id, &self.settings, self.is_dark),
+                spec: self.widget_runtime.chip_spec(
+                    widget.id.as_str(),
+                    &self.settings,
+                    self.is_dark,
+                ),
                 vertical,
             },
             size_dips: if vertical {
@@ -1415,7 +1426,7 @@ impl DockState {
     /// not fit the available pill width compact lowest-priority first (`ShrinkPriority`
     /// bias), before the dock falls back to scroll chevrons. Reuse the same
     /// text measurements to size the surfaces and detect reflow.
-    pub(crate) fn measured_widget_widths(&mut self) -> Vec<(&'static str, f32)> {
+    pub(crate) fn measured_widget_widths(&mut self) -> Vec<f32> {
         self.measured_widget_widths_with(None)
     }
 
@@ -1423,32 +1434,29 @@ impl DockState {
     /// and awake passes all read from this instead of rebuilding the same spec
     /// from unchanged runtime state.
     fn chip_spec_pass(&self) -> Vec<dcomp::WidgetChipSpec> {
-        chip_specs_for_pass(self.widget_visuals.iter().map(|wv| wv.id), |id| {
+        chip_specs_for_pass(self.widget_visuals.iter().map(|wv| wv.id.as_str()), |id| {
             self.widget_runtime
                 .chip_spec(id, &self.settings, self.is_dark)
         })
     }
 
-    fn measured_widget_widths_with(
-        &mut self,
-        specs: Option<&[dcomp::WidgetChipSpec]>,
-    ) -> Vec<(&'static str, f32)> {
+    fn measured_widget_widths_with(&mut self, specs: Option<&[dcomp::WidgetChipSpec]>) -> Vec<f32> {
         let vertical = layout::is_vertical(effective_edge(&self.settings));
+        // Keep the hot-path measurement vector indexed by the existing visual
+        // tree. IDs are only borrowed when shrink priorities must be resolved,
+        // so an animation refresh does not clone every dynamic widget ID.
         let mut full: Vec<_> = self
             .widget_visuals
             .iter()
             .enumerate()
             .map(|(index, wv)| {
-                (
-                    wv.id,
-                    if vertical {
-                        60.0
-                    } else if let Some(spec) = specs.and_then(|specs| specs.get(index)) {
-                        self.widget_full_width_for_spec(wv.id, Some(spec))
-                    } else {
-                        self.widget_full_width_for(wv.id)
-                    },
-                )
+                if vertical {
+                    60.0
+                } else if let Some(spec) = specs.and_then(|specs| specs.get(index)) {
+                    self.widget_full_width_for_spec(wv.id.as_str(), Some(spec))
+                } else {
+                    self.widget_full_width_for(wv.id.as_str())
+                }
             })
             .collect();
         let next = if vertical
@@ -1460,7 +1468,7 @@ impl DockState {
             // padded strip exceeds the viewport, scroll the strip instead.
             HashMap::new()
         } else {
-            let full_sum: f32 = full.iter().map(|(_, w)| *w).sum();
+            let full_sum: f32 = full.iter().sum();
             let current_sum: f32 = self.widget_visuals.iter().map(|wv| wv.width_dips).sum();
             let fit = self.widget_fit_scale();
             let natural = self.rest_content_width_at(Instant::now()) - current_sum + full_sum;
@@ -1475,7 +1483,13 @@ impl DockState {
                 self.widget_shrink.clear();
                 return full;
             }
-            let shrinkable = widget_shrink_candidates(&self.settings, &full);
+            let indexed_widths: Vec<_> = self
+                .widget_visuals
+                .iter()
+                .map(|wv| wv.id.as_str())
+                .zip(full.iter().copied())
+                .collect();
+            let shrinkable = widget_shrink_candidates(&self.settings, &indexed_widths);
             let clock_min_width = if shrinkable.iter().any(|(id, _)| *id == "clock") {
                 match specs {
                     Some(specs) => self.clock_min_width_from(specs).unwrap_or(0.0),
@@ -1493,8 +1507,12 @@ impl DockState {
             )
         };
         self.widget_shrink = next;
-        for (id, width) in &mut full {
-            *width *= self.widget_shrink.get(*id).copied().unwrap_or(1.0);
+        for (widget, width) in self.widget_visuals.iter().zip(&mut full) {
+            *width *= self
+                .widget_shrink
+                .get(widget.id.as_str())
+                .copied()
+                .unwrap_or(1.0);
         }
         full
     }
@@ -1508,7 +1526,7 @@ impl DockState {
                 .widget_visuals
                 .iter()
                 .zip(active.iter())
-                .all(|(v, d)| v.id == d.id);
+                .all(|(v, d)| v.id == d.id.as_ref());
         if same {
             return false;
         }
@@ -1518,44 +1536,51 @@ impl DockState {
         for wd in active {
             if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
                 bg.hide();
-                let open = self.widget_open_width_for(wd.id);
+                let open = self.widget_open_width_for(wd.id.as_ref());
                 let width_dips = open;
                 let media_ambient = if wd.id == "media" {
                     MediaAmbientVisuals::new(&self.dcomp).map(Box::new)
                 } else {
                     None
                 };
-                let awake_state = if widgets::registry::canonical_widget_id(wd.id) == "awake" {
-                    let spec = self
-                        .widget_runtime
-                        .chip_spec(wd.id, &self.settings, self.is_dark);
+                let awake_state = if widgets::registry::canonical_widget_id(wd.id.as_ref())
+                    == "awake"
+                {
+                    let spec =
+                        self.widget_runtime
+                            .chip_spec(wd.id.as_ref(), &self.settings, self.is_dark);
                     opentaskbar_ui::chip_spec::AwakeVisualState::from_spec(&spec)
                 } else {
                     None
                 };
-                let power_mode_state =
-                    if widgets::registry::canonical_widget_id(wd.id) == "powermode" {
-                        let spec =
-                            self.widget_runtime
-                                .chip_spec(wd.id, &self.settings, self.is_dark);
-                        opentaskbar_ui::chip_spec::PowerModeVisualState::from_spec(&spec)
-                    } else {
-                        None
-                    };
-                let wireless_state =
-                    if widgets::registry::canonical_widget_id(wd.id) == "bluetoothbattery" {
-                        let spec =
-                            self.widget_runtime
-                                .chip_spec(wd.id, &self.settings, self.is_dark);
-                        WirelessChipSnapshot::from_spec(&spec)
-                    } else {
-                        None
-                    };
+                let power_mode_state = if widgets::registry::canonical_widget_id(wd.id.as_ref())
+                    == "powermode"
+                {
+                    let spec =
+                        self.widget_runtime
+                            .chip_spec(wd.id.as_ref(), &self.settings, self.is_dark);
+                    opentaskbar_ui::chip_spec::PowerModeVisualState::from_spec(&spec)
+                } else {
+                    None
+                };
+                let wireless_state = if widgets::registry::canonical_widget_id(wd.id.as_ref())
+                    == "bluetoothbattery"
+                {
+                    let spec =
+                        self.widget_runtime
+                            .chip_spec(wd.id.as_ref(), &self.settings, self.is_dark);
+                    WirelessChipSnapshot::from_spec(&spec)
+                } else {
+                    None
+                };
                 self.widget_visuals.push(WidgetVisual {
-                    order_token: format!("widget:{}", settings::canonical_widget_order_id(wd.id)),
+                    order_token: format!(
+                        "widget:{}",
+                        settings::canonical_widget_order_id(wd.id.as_ref())
+                    ),
                     slide_x: 0.0,
                     slide_vel_x: 0.0,
-                    id: wd.id,
+                    id: wd.id.to_string(),
                     width_dips,
                     awake_state,
                     awake_anim: None,
@@ -1565,7 +1590,7 @@ impl DockState {
                     wireless_anim: None,
                     bg,
                     media_ambient,
-                    live_ambient: widgets::LivePlatform::from_widget_id(wd.id)
+                    live_ambient: widgets::LivePlatform::from_widget_id(wd.id.as_ref())
                         .and_then(|_| DockLiveAmbient::new(&self.dcomp, &node)),
                     node,
                     surface: None,
@@ -1771,7 +1796,7 @@ impl DockState {
         let on_dock = self
             .widget_visuals
             .iter()
-            .any(|wv| widgets::registry::canonical_widget_id(wv.id) == "powermode");
+            .any(|wv| widgets::registry::canonical_widget_id(wv.id.as_str()) == "powermode");
         let on_island = !self.is_secondary
             && self.dynamic_island.is_some()
             && self.settings.is_widget_enabled("powermode");
@@ -1815,12 +1840,12 @@ impl DockState {
 
     /// Synchronises the Power Mode pill's smooth needle spring + label crossfade transition.
     pub(crate) fn sync_power_mode_transition(&mut self, index: usize, live_w: f32) -> (bool, bool) {
-        let Some(id) = self.widget_visuals.get(index).map(|wv| wv.id) else {
+        let Some(spec) = self.widget_visuals.get(index).map(|wv| {
+            self.widget_runtime
+                .chip_spec(wv.id.as_str(), &self.settings, self.is_dark)
+        }) else {
             return (false, false);
         };
-        let spec = self
-            .widget_runtime
-            .chip_spec(id, &self.settings, self.is_dark);
         let Some(next_state) = opentaskbar_ui::chip_spec::PowerModeVisualState::from_spec(&spec)
         else {
             return (false, false);
@@ -1873,12 +1898,12 @@ impl DockState {
     /// Synchronises the Keep Awake chip's smooth width + content transition against
     /// its latest live target width. Returns `(animating, needs_window_bounds)`.
     pub(crate) fn sync_awake_transition(&mut self, index: usize, live_w: f32) -> (bool, bool) {
-        let Some(id) = self.widget_visuals.get(index).map(|wv| wv.id) else {
+        let Some(spec) = self.widget_visuals.get(index).map(|wv| {
+            self.widget_runtime
+                .chip_spec(wv.id.as_str(), &self.settings, self.is_dark)
+        }) else {
             return (false, false);
         };
-        let spec = self
-            .widget_runtime
-            .chip_spec(id, &self.settings, self.is_dark);
         self.sync_awake_transition_with_spec(index, live_w, &spec)
     }
 
@@ -1963,7 +1988,7 @@ impl DockState {
     ) -> bool {
         let animate = self.animations_effective() && self.widget_anim_gate_open();
         let spec = self.widget_runtime.chip_spec(
-            self.widget_visuals[index].id,
+            self.widget_visuals[index].id.as_str(),
             &self.settings,
             self.is_dark,
         );
@@ -2010,7 +2035,7 @@ impl DockState {
         }
         let mut started = false;
         for idx in 0..self.widget_visuals.len() {
-            if widgets::registry::canonical_widget_id(self.widget_visuals[idx].id)
+            if widgets::registry::canonical_widget_id(self.widget_visuals[idx].id.as_str())
                 == "bluetoothbattery"
             {
                 started |= self.sync_wireless_chip_transition(idx, true);
@@ -2099,8 +2124,8 @@ impl DockState {
         let reflow = if live_widths
             .iter()
             .zip(&self.widget_visuals)
-            .any(|((_, live_w), wv)| {
-                let cid = widgets::registry::canonical_widget_id(wv.id);
+            .any(|(live_w, wv)| {
+                let cid = widgets::registry::canonical_widget_id(wv.id.as_str());
                 let self_animated = (awake_anim_allowed && cid == "awake")
                     || (power_mode_anim_allowed && cid == "powermode");
                 !self_animated && (live_w - wv.width_dips).abs() > 0.5
@@ -2109,17 +2134,24 @@ impl DockState {
         } else {
             None
         };
-        for (index, (id, live_w)) in live_widths.into_iter().enumerate() {
+        for (index, live_w) in live_widths.into_iter().enumerate() {
             let spec = specs.get(index);
-            let cid = widgets::registry::canonical_widget_id(id);
-            if cid == "awake" {
+            let id = self.widget_visuals[index].id.as_str();
+            let (is_awake, is_power_mode, is_wireless) =
+                match widgets::registry::canonical_widget_id(id) {
+                    "awake" => (true, false, false),
+                    "powermode" => (false, true, false),
+                    "bluetoothbattery" => (false, false, true),
+                    _ => (false, false, false),
+                };
+            if is_awake {
                 let (animating, needs_bounds) = match spec {
                     Some(spec) => self.sync_awake_transition_with_spec(index, live_w, spec),
                     None => self.sync_awake_transition(index, live_w),
                 };
                 awake_animating |= animating;
                 width_changed |= needs_bounds;
-            } else if cid == "powermode" {
+            } else if is_power_mode {
                 let (animating, needs_bounds) = self.sync_power_mode_transition(index, live_w);
                 awake_animating |= animating;
                 width_changed |= needs_bounds;
@@ -2130,7 +2162,7 @@ impl DockState {
                     wv.last_key.clear();
                     width_changed = true;
                 }
-                if cid == "bluetoothbattery" && self.sync_wireless_chip_transition(index, false) {
+                if is_wireless && self.sync_wireless_chip_transition(index, false) {
                     awake_animating = true;
                 }
             }
@@ -2217,7 +2249,7 @@ pub(super) fn dock_renders_no_widgets_for_monitor(
         && widgets::active_widgets(settings).into_iter().any(|widget| {
             dynamic_island::is_widget_explicitly_placed_on_dock(
                 settings,
-                widget.id,
+                widget.id.as_ref(),
                 monitors,
                 dock_device,
             )

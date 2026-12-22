@@ -286,7 +286,7 @@ impl SettingsView {
 
     fn apply_widget_placement_choice(
         &mut self,
-        wid: &'static str,
+        wid: &str,
         placement_target: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -294,10 +294,11 @@ impl SettingsView {
         if let Some(placement_target) = placement_target {
             // Placing the widget enables it, so AI providers with a local CLI
             // sign-in still use the existing consent gate.
+            let action_wid = wid.to_owned();
             self.with_ai_local_consent(wid, cx, move |this, cx| {
                 if !apply_widget_island_placement(
                     &mut this.settings,
-                    wid,
+                    &action_wid,
                     Some(placement_target.as_str()),
                 ) {
                     cx.notify();
@@ -315,7 +316,7 @@ impl SettingsView {
     fn render_widget_placement_display_dropdown(
         &self,
         id: String,
-        wid: &'static str,
+        wid: &str,
         surface: WidgetPlacementSurface,
         current_targets: &WidgetPlacementTargets,
         t: &UiTheme,
@@ -367,6 +368,7 @@ impl SettingsView {
                 }
                 let target = join_widget_placement_targets(&next_targets);
                 let entity = cx.entity().downgrade();
+                let wid = wid.to_owned();
                 DropdownOption {
                     label: SharedString::from(label),
                     flag_path: None,
@@ -375,7 +377,7 @@ impl SettingsView {
                     on_select: std::rc::Rc::new(move |_win, app| {
                         let placement_target = target.clone();
                         let _ = entity.update(app, |this, cx| {
-                            this.apply_widget_placement_choice(wid, placement_target, cx);
+                            this.apply_widget_placement_choice(&wid, placement_target, cx);
                         });
                     }),
                 }
@@ -470,7 +472,7 @@ impl SettingsView {
     pub(crate) fn render_widget_placement_dropdown(
         &self,
         id: String,
-        wid: &'static str,
+        wid: &str,
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -493,6 +495,7 @@ impl SettingsView {
             let target = join_widget_placement_targets(&next_targets);
             let selected = surface == current_surface;
             let entity = cx.entity().downgrade();
+            let wid = wid.to_owned();
             DropdownOption {
                 label: SharedString::from(widget_placement_surface_label(surface)),
                 flag_path: None,
@@ -501,7 +504,7 @@ impl SettingsView {
                 on_select: std::rc::Rc::new(move |_win, app| {
                     let placement_target = target.clone();
                     let _ = entity.update(app, |this, cx| {
-                        this.apply_widget_placement_choice(wid, placement_target, cx);
+                        this.apply_widget_placement_choice(&wid, placement_target, cx);
                     });
                 }),
             }
@@ -559,7 +562,7 @@ impl SettingsView {
     /// per-widget. `Auto` follows the current global density.
     pub(crate) fn render_widget_density_dropdown(
         &self,
-        wid: &'static str,
+        wid: &str,
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -592,7 +595,7 @@ impl SettingsView {
 
     pub(crate) fn render_widget_shared_drawer_rows(
         &self,
-        wid: &'static str,
+        wid: &str,
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -635,11 +638,14 @@ impl SettingsView {
 
     pub(crate) fn render_widget_inline_settings(
         &self,
-        wid: &'static str,
+        wid: &str,
         t: &UiTheme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let Some(wid) = widgets::builtin_widget_id(wid) else {
+            return self.render_widget_shared_drawer_rows(wid, t, cx);
+        };
         let mut rows: Vec<AnyElement> = match wid {
             "aiusage_claude" | "aiusage_codex" | "aiusage_opencode" | "aiusage_copilot"
             | "aiusage_deepseek" | "aiusage_kimi" | "aiusage_ollama" | "aiusage_openrouter"

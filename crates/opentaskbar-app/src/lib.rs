@@ -155,7 +155,7 @@ pub mod testing {
         pub row_id: String,
         pub title: String,
         pub section: String,
-        pub keywords: &'static str,
+        pub keywords: String,
     }
 
     pub struct SettingsSearchCatalog(Vec<crate::ui::settings_search::SettingsSearchEntry>);
@@ -179,7 +179,7 @@ pub mod testing {
                     row_id: entry.row_id.clone(),
                     title: entry.title.clone(),
                     section: entry.section.clone(),
-                    keywords: entry.keywords,
+                    keywords: entry.keywords.clone(),
                 })
                 .collect()
         }

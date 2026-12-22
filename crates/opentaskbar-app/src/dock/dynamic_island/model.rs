@@ -42,7 +42,7 @@ pub fn is_dynamic_island_active_on_monitor(
     let show_focus_widgets = settings.dynamic_island_show_focus_widgets();
     let selected: Vec<String> = widgets::active_widgets(settings)
         .into_iter()
-        .map(|w| w.id.to_owned())
+        .map(|w| w.id.to_string())
         .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
         .collect();
     resolve_effective_dynamic_island_displays(monitors, settings, &selected)
@@ -87,7 +87,7 @@ impl DynamicIslandManager {
         let show_focus_widgets = settings.dynamic_island_show_focus_widgets();
         let selected: Vec<String> = widgets::active_widgets(settings)
             .into_iter()
-            .map(|w| w.id.to_owned())
+            .map(|w| w.id.to_string())
             .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
             .collect();
 

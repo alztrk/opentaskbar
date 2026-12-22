@@ -931,7 +931,7 @@ unsafe extern "system" fn dock_wnd_proc(
             // Hit-test from the press coordinates: a stale hover target after a
             // reveal/modal close must not suppress the wrong widget.
             if let Some(wid) = state.widget_at(mx, my) {
-                state.widget_runtime.hover.suppress(wid, Instant::now());
+                state.widget_runtime.hover.suppress(&wid, Instant::now());
             }
             // Capture the matching up message. Without it a right release over
             // Explorer can raise the Windows taskbar context menu.
@@ -1953,7 +1953,7 @@ impl DockState {
         self.disarm_hover_intent();
         self.hover_flyout_pending = None;
         if let Some(wid) = self.widget_at(mx, my) {
-            self.widget_runtime.hover.suppress(wid, Instant::now());
+            self.widget_runtime.hover.suppress(&wid, Instant::now());
         }
 
         let sm = self.live_scroll_metrics();
@@ -2005,25 +2005,34 @@ impl DockState {
             }
             return;
         }
-        if let Some((wid, _)) = wrects
+        if let Some((widget_index, _)) = wrects
             .iter()
             .find(|(_, rc)| self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my))
         {
-            self.widget_runtime.hover.suppress(wid, Instant::now());
+            let Some(wid) = self
+                .widget_visuals
+                .get(*widget_index)
+                .map(|widget| widget.id.clone())
+            else {
+                return;
+            };
+            self.widget_runtime
+                .hover
+                .suppress(wid.as_str(), Instant::now());
             // Additional finance instance chips (`currency:EUR-TRY`, `crypto:SOL`,
             // `stockmarket:NVDA`) belong to their catalog widget for placement/settings/menu labels.
-            let owner: &'static str = match widgets::canonical_widget_id(wid) {
+            let owner = match widgets::canonical_widget_id(wid.as_str()) {
                 "currency" => "currency",
                 "crypto" => "crypto",
                 "stockmarket" => "stockmarket",
-                _ => wid,
+                _ => wid.as_str(),
             };
             let reset_label = loc::t(loc::Key::Reset);
             let sound_label =
                 loc::t(loc::Key::RadioSettings.args(&[loc::t(loc::Key::LauncherSound)]));
             let display_label = loc::t(loc::Key::DisplayOpenSettings);
             let focus_label = loc::t(loc::Key::FocusMode);
-            let secondary_label = match *wid {
+            let secondary_label = match wid.as_str() {
                 "stopwatch" | "countdown" | "focus" => Some(reset_label),
                 "audio" => Some(sound_label.as_str()),
                 "brightness" => Some(display_label),
@@ -2035,7 +2044,10 @@ impl DockState {
                 .into_iter()
                 .map(|cell| cell.token)
                 .collect();
-            let token = format!("widget:{}", settings::canonical_widget_setting_id(wid));
+            let token = format!(
+                "widget:{}",
+                settings::canonical_widget_setting_id(wid.as_str())
+            );
             let position = visible
                 .iter()
                 .position(|key| layout::content_token_matches(key, &token));
@@ -2059,7 +2071,9 @@ impl DockState {
             self.hover_flyout_open = false;
             self.disarm_hover_intent();
             self.hover_flyout_pending = None;
-            self.widget_runtime.hover.suppress(wid, Instant::now());
+            self.widget_runtime
+                .hover
+                .suppress(wid.as_str(), Instant::now());
             match action {
                 WidgetContextAction::ScreenshotInstant => {
                     let _ = crate::widgets::widget_screenshot::handle_screenshot_flyout_action(
@@ -2152,11 +2166,11 @@ impl DockState {
                 }
                 WidgetContextAction::Remove => {
                     // Removing an additional finance instance chip drops only its instrument.
-                    let removed_instance = self.settings.remove_currency_instance(wid)
-                        || self.settings.remove_crypto_instance(wid)
-                        || self.settings.remove_stock_market_instance(wid);
+                    let removed_instance = self.settings.remove_currency_instance(wid.as_str())
+                        || self.settings.remove_crypto_instance(wid.as_str())
+                        || self.settings.remove_stock_market_instance(wid.as_str());
                     if !removed_instance {
-                        self.settings.set_widget_enabled(wid, false);
+                        self.settings.set_widget_enabled(wid.as_str(), false);
                     }
                     if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                         opentaskbar_core::log::error(format!(
@@ -2169,7 +2183,7 @@ impl DockState {
                 WidgetContextAction::Secondary => {
                     if let Some(outcome) = self
                         .widget_runtime
-                        .handle_secondary_click(wid, &mut self.settings)
+                        .handle_secondary_click(wid.as_str(), &mut self.settings)
                     {
                         match outcome {
                             widgets::DirectClickOutcome::SettingsChanged => {
@@ -2684,7 +2698,11 @@ impl DockState {
                 let (_, _, wrects) = self.right_widget_rects_dips();
                 let anchor_rc = wrects
                     .iter()
-                    .find(|(id, _)| id.eq_ignore_ascii_case(target_id))
+                    .find(|(index, _)| {
+                        self.widget_visuals
+                            .get(*index)
+                            .is_some_and(|widget| widget.id.eq_ignore_ascii_case(target_id))
+                    })
                     .map_or_else(
                         || {
                             let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
@@ -3106,34 +3124,38 @@ impl DockState {
     }
 
     fn activate_keyboard_widget(&mut self, index: usize) {
-        let Some(id) = self.widget_visuals.get(index).map(|widget| widget.id) else {
+        let Some(id) = self
+            .widget_visuals
+            .get(index)
+            .map(|widget| widget.id.clone())
+        else {
             return;
         };
         let Some((_, rect)) = self
             .right_widget_rects_dips()
             .2
             .into_iter()
-            .find(|(widget_id, _)| *widget_id == id)
+            .find(|(widget_index, _)| *widget_index == index)
         else {
             return;
         };
         let fit = self.widget_fit_scale();
         let width = ((rect.2 - rect.0) / fit).max(1.0);
-        let stopped_blink = self.clear_ai_reset_alert(id);
-        if stopped_blink && widgets::telemetry::chip_click_opens_claude(id, &self.settings) {
+        let stopped_blink = self.clear_ai_reset_alert(&id);
+        if stopped_blink && widgets::telemetry::chip_click_opens_claude(&id, &self.settings) {
             return;
         }
-        let outcome = if matches!(id, "screenshot" | "awake") {
+        let outcome = if matches!(id.as_str(), "screenshot" | "awake") {
             // Keyboard activation selects the whole chip, never an inline control.
             widgets::DirectClickOutcome::OpenFlyout
         } else {
             let rel_x = layout::widget_direct_click_x(
-                id,
+                &id,
                 width * 0.5,
                 layout::is_vertical(effective_edge(&self.settings)),
             );
             self.widget_runtime
-                .handle_direct_click(id, rel_x, width, &mut self.settings)
+                .handle_direct_click(&id, rel_x, width, &mut self.settings)
         };
         match outcome {
             widgets::DirectClickOutcome::SettingsChanged => {
@@ -3159,7 +3181,7 @@ impl DockState {
                     widgets::DirectClickOutcome::OpenNetworkFlyout(
                         widgets::NetworkPickerFocus::Bluetooth,
                     ) => "quicknetworkbt",
-                    _ => id,
+                    _ => id.as_str(),
                 };
                 if self.open_widget_flyout_at(flyout_id, rect) {
                     if let Err(error) = self.save_settings_change(&settings::settings_path()) {
@@ -3283,10 +3305,9 @@ impl DockState {
         if let Some(index) = self
             .widget_visuals
             .iter()
-            .position(|wv| widgets::registry::canonical_widget_id(wv.id) == "powermode")
+            .position(|wv| widgets::registry::canonical_widget_id(wv.id.as_str()) == "powermode")
         {
-            let id = self.widget_visuals[index].id;
-            let live_w = self.widget_open_width_for(id);
+            let live_w = self.widget_open_width_for(self.widget_visuals[index].id.as_str());
             let (animating, needs_bounds) = self.sync_power_mode_transition(index, live_w);
             let _ = self.paint_dock_widget_chip(index);
             if needs_bounds {

@@ -11,7 +11,7 @@ use crate::plainui_theme::rgba_u32_to_hsla;
 use crate::*;
 
 // Keep the registry order used for dock placement independent of the catalog.
-fn pair_live_cards(cards: &mut [&widgets::WidgetDescriptor]) {
+fn pair_live_cards(cards: &mut [widgets::WidgetDescriptorHandle]) {
     for platform in ["twitch", "kick"] {
         let Some(live) = cards.iter().position(|card| card.id == platform) else {
             continue;
@@ -92,13 +92,13 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         return;
     };
     s.dynamic_island_placements
-        .retain(|key, _| !dynamic_island::same_widget_id(key, id));
+        .retain(|key, _| !dynamic_island::same_widget_id(key, id.as_str()));
     write_density_override(
         s,
-        &settings::canonical_widget_setting_id(id),
+        &settings::canonical_widget_setting_id(id.as_str()),
         WidgetDensityMode::Auto,
     );
-    let keys: &[&str] = match id {
+    let keys: &[&str] = match id.as_str() {
         "clock" => {
             s.clock_24_hour = defaults.clock_24_hour;
             s.clock_show_seconds = defaults.clock_show_seconds;
@@ -244,12 +244,12 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
 
 impl SettingsView {
     fn reset_widget_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.widget_panel.as_ref().map(|panel| panel.editor) else {
+        let Some(editor) = self.widget_panel.as_ref().map(|panel| panel.editor.clone()) else {
             return;
         };
         self.cancel_stepper_edit(cx);
         self.open_dropdown = None;
-        reset_widget_settings(&mut self.settings, editor);
+        reset_widget_settings(&mut self.settings, editor.clone());
         self.sync_widget_editor_inputs(editor, cx);
         self.auto_save(cx);
     }
@@ -412,13 +412,14 @@ impl SettingsView {
             self.settings_motion_reduced() || self.search_transition.active,
         );
         let entries = (!query.is_empty()).then(|| self.search_catalog());
-        let mut matches = HashSet::new();
+        let mut matches: HashSet<String> = HashSet::new();
         if let Some(entries) = &entries {
             let mut general = false;
             for entry in settings_search::search_widgets(entries, query) {
                 if let Some(id) = entry
                     .expand_widget
-                    .or_else(|| entry.row_id.strip_prefix("widget-"))
+                    .clone()
+                    .or_else(|| entry.row_id.strip_prefix("widget-").map(str::to_owned))
                 {
                     matches.insert(id);
                 } else {
@@ -452,11 +453,12 @@ impl SettingsView {
             if !matches!(self.widget_category, "All" | "Active") && self.widget_category != cat {
                 continue;
             }
-            let mut items: Vec<&'static widgets::WidgetDescriptor> = widgets::catalog_widgets()
+            let mut items: Vec<widgets::WidgetDescriptorHandle> = widgets::catalog_widgets()
                 .filter(|w| w.category == cat)
-                .filter(|w| entries.is_none() || matches.contains(w.id))
+                .filter(|w| entries.is_none() || matches.contains(w.id.as_ref()))
                 .filter(|w| {
-                    self.widget_category != "Active" || self.settings.is_widget_enabled(w.id)
+                    self.widget_category != "Active"
+                        || self.settings.is_widget_enabled(w.id.as_ref())
                 })
                 .collect();
             if cat == "Productivity" {
@@ -465,7 +467,7 @@ impl SettingsView {
             if items.is_empty() {
                 continue;
             }
-            let slot = grid.show(Key::Heading(cat), now);
+            let slot = grid.show(Key::Heading(cat.to_owned()), now);
             let opacity = slot.opacity;
             out.push(
                 slot.wrap(
@@ -503,7 +505,7 @@ impl SettingsView {
                     .gap(px(widget_card::COLUMN_GAP));
                 // Give GPUI a definite measurement width even on a partially filled row.
                 for widget in cards {
-                    let slot = grid.show(Key::Card(widget.id), now);
+                    let slot = grid.show(Key::Card(widget.id.to_string()), now);
                     let opacity = slot.opacity;
                     row = row.child(
                         slot.wrap(
@@ -512,7 +514,7 @@ impl SettingsView {
                                 .w(px(slot_width))
                                 .min_w_0()
                                 .flex()
-                                .child(self.render_widget_card(widget.id, 1.0, t, cx)),
+                                .child(self.render_widget_card(widget.id.as_ref(), 1.0, t, cx)),
                             scroll,
                         ),
                     );
@@ -589,7 +591,7 @@ impl SettingsView {
             .overflow_y_scroll()
             .track_scroll(&panel.scroll);
         let mut rows = Vec::new();
-        match panel.editor {
+        match &panel.editor {
             WidgetEditor::General => {
                 heading = heading.child(widget_editor_heading_title(loc::t(
                     loc::Key::WidgetGeneralSettings,
@@ -758,7 +760,7 @@ mod tests {
             .dynamic_island_placements
             .insert("Clock".into(), "island".into());
         write_density_override(&mut settings, "Clock", WidgetDensityMode::Compact);
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("clock"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("clock".to_owned()));
         assert_eq!(settings, expected);
     }
 
@@ -769,7 +771,10 @@ mod tests {
                 opentaskbar_core::settings::WirelessBatteryAppearance::Ring,
             ..DockSettings::default()
         };
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("bluetoothbattery"));
+        reset_widget_settings(
+            &mut settings,
+            WidgetEditor::Widget("bluetoothbattery".to_owned()),
+        );
         assert_eq!(
             settings.wireless_battery_appearance,
             opentaskbar_core::settings::WirelessBatteryAppearance::Classic

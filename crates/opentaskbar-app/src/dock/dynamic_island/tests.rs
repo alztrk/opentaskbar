@@ -71,7 +71,7 @@ fn default_order_is_derived_from_the_registry_catalog() {
     let expected: Vec<&str> = registry::BUILTINS
         .iter()
         .filter(|widget| widget.catalog)
-        .map(|widget| widget.id)
+        .map(|widget| widget.id.as_ref())
         .collect();
     assert_eq!(DEFAULT_WIDGET_ORDER, expected.as_slice());
     assert_eq!(DEFAULT_WIDGET_ORDER.first(), Some(&"clock"));
@@ -424,7 +424,7 @@ fn island_flyouts_and_menus_open_below_the_island() {
 fn every_widget_has_an_expanded_detail_card() {
     for widget in registry::BUILTINS.iter().filter(|w| w.catalog) {
         assert!(
-            has_expandable_content(Some(widget.id)),
+            has_expandable_content(Some(widget.id.as_ref())),
             "{} must expand in the island",
             widget.id
         );
@@ -449,7 +449,7 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         // Media intentionally has no flyout; the registry descriptor keeps its
         // catalog metadata, but `widget_has_flyout` gates it off globally.
         assert_eq!(
-            has_real_widget_flyout(widget.id),
+            has_real_widget_flyout(widget.id.as_ref()),
             widget.has_flyout && !widget.id.eq_ignore_ascii_case("media"),
             "{} island flyout gate must follow the registry",
             widget.id

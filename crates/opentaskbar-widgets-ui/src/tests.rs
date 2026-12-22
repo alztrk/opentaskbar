@@ -75,7 +75,8 @@ fn builtin_catalog_entries_have_valid_categories() {
         .iter()
         .map(|(id, _)| *id)
         .collect();
-    let actual_ids: std::collections::HashSet<_> = catalog.iter().map(|widget| widget.id).collect();
+    let actual_ids: std::collections::HashSet<_> =
+        catalog.iter().map(|widget| widget.id.as_ref()).collect();
 
     assert_eq!(
         catalog.len(),
@@ -99,7 +100,7 @@ fn builtin_catalog_entries_have_valid_categories() {
             "wrong category for {id}"
         );
         assert!(
-            WIDGET_CATEGORIES.contains(&widget.category),
+            WIDGET_CATEGORIES.contains(&widget.category.as_ref()),
             "unknown category {} for {}",
             widget.category,
             widget.id
@@ -124,9 +125,9 @@ fn flyout_gate_covers_every_flyout_widget() {
     for w in registry::BUILTINS {
         // Media keeps its catalog descriptor flag but is explicitly excluded from the
         // flyout gate (body clicks are handled directly).
-        let expected = w.has_flyout && w.id != "media";
+        let expected = w.has_flyout && w.id.as_ref() != "media";
         assert_eq!(
-            widget_has_flyout(w.id),
+            widget_has_flyout(w.id.as_ref()),
             expected,
             "descriptor/gate mismatch for {}",
             w.id
@@ -1835,7 +1836,7 @@ fn island_detail_spec_covers_builtin_catalog_widgets_with_localized_titles() {
     let builtins: Vec<&str> = registry::BUILTINS
         .iter()
         .filter(|widget| widget.catalog)
-        .map(|widget| widget.id)
+        .map(|widget| widget.id.as_ref())
         .collect();
     for id in builtins {
         let spec = runtime.island_detail_spec(id, &settings);
@@ -2281,8 +2282,8 @@ fn currency_instances_resolve_to_the_currency_widget() {
     assert_eq!(canonical_widget_id("currency:EUR-TRY"), "currency");
     assert_eq!(canonical_widget_id("Currency:usd-jpy"), "currency");
     assert_eq!(
-        descriptor_for("currency:EUR-TRY").map(|w| w.id),
-        Some("currency")
+        descriptor_for("currency:EUR-TRY").map(|w| w.id.to_string()),
+        Some("currency".to_owned())
     );
     // Malformed instance IDs stay unknown instead of aliasing the widget.
     assert_eq!(canonical_widget_id("currency:EUR-EUR"), "currency:EUR-EUR");
@@ -2337,10 +2338,13 @@ fn dock_expands_one_currency_chip_per_configured_pair() {
     let currency = descriptor_for("currency").expect("currency descriptor");
     let clock = descriptor_for("clock").expect("clock descriptor");
     let ids = |settings: &DockSettings| {
-        registry::expand_widget_instances(vec![clock, currency, clock], settings)
-            .iter()
-            .map(|w| w.id)
-            .collect::<Vec<_>>()
+        registry::expand_widget_instances(
+            vec![clock.clone(), currency.clone(), clock.clone()],
+            settings,
+        )
+        .iter()
+        .map(|w| w.id.to_string())
+        .collect::<Vec<_>>()
     };
     // A file without additional pairs keeps exactly one Currency chip.
     assert_eq!(ids(&settings), ["clock", "currency", "clock"]);
@@ -2359,14 +2363,14 @@ fn dock_expands_one_currency_chip_per_configured_pair() {
             "clock"
         ]
     );
-    let instance = registry::expand_widget_instances(vec![currency], &settings)[1];
+    let instance = &registry::expand_widget_instances(vec![currency.clone()], &settings)[1];
     assert!(!instance.catalog, "instances never add catalog cards");
     assert!(instance.has_flyout);
-    // Interned: the same pair always yields the same descriptor.
-    assert!(std::ptr::eq(
-        instance,
-        registry::expand_widget_instances(vec![currency], &settings)[1]
-    ));
+    // Each expansion owns its dynamic ID; no process-lifetime descriptor is retained.
+    assert_eq!(
+        instance.id,
+        registry::expand_widget_instances(vec![currency], &settings)[1].id
+    );
 }
 
 #[test]
@@ -2375,9 +2379,9 @@ fn dock_expands_one_worldclock_chip_per_configured_city() {
     let worldclock = descriptor_for("worldclock").expect("worldclock descriptor");
     let clock = descriptor_for("clock").expect("clock descriptor");
     let ids = |settings: &DockSettings| {
-        registry::expand_widget_instances(vec![clock, worldclock], settings)
+        registry::expand_widget_instances(vec![clock.clone(), worldclock.clone()], settings)
             .iter()
-            .map(|w| w.id)
+            .map(|w| w.id.to_string())
             .collect::<Vec<_>>()
     };
     // No picked watchlist: exactly one World Clock chip (the cycling default).
@@ -2397,18 +2401,18 @@ fn dock_expands_one_worldclock_chip_per_configured_city() {
             "worldclock@london"
         ]
     );
-    let instance = registry::expand_widget_instances(vec![worldclock], &settings)[1];
+    let instance = &registry::expand_widget_instances(vec![worldclock.clone()], &settings)[1];
     assert!(!instance.catalog, "instances never add catalog cards");
     assert_eq!(
-        island_productivity::split_instance(instance.id),
+        island_productivity::split_instance(instance.id.as_ref()),
         ("worldclock", Some("tokyo"))
     );
-    assert_eq!(canonical_widget_id(instance.id), "worldclock");
-    // Interned: the same city always yields the same descriptor.
-    assert!(std::ptr::eq(
-        instance,
-        registry::expand_widget_instances(vec![worldclock], &settings)[1]
-    ));
+    assert_eq!(canonical_widget_id(instance.id.as_ref()), "worldclock");
+    // Each expansion owns its dynamic ID; no process-lifetime descriptor is retained.
+    assert_eq!(
+        instance.id,
+        registry::expand_widget_instances(vec![worldclock], &settings)[1].id
+    );
 }
 
 #[test]
@@ -2416,21 +2420,21 @@ fn dock_expands_one_email_chip_per_connected_account() {
     let email = descriptor_for("email").expect("email descriptor");
     let clock = descriptor_for("clock").expect("clock descriptor");
     let ids = |count: usize| {
-        registry::expand_email_dock_instances(vec![clock, email], count)
+        registry::expand_email_dock_instances(vec![clock.clone(), email.clone()], count)
             .iter()
-            .map(|w| w.id)
+            .map(|w| w.id.to_string())
             .collect::<Vec<_>>()
     };
     // 0 or 1 account keeps the plain chip unchanged.
     assert_eq!(ids(0), ["clock", "email"]);
     assert_eq!(ids(1), ["clock", "email"]);
-    // More than one replaces it at its order position, interned.
+    // More than one replaces it at its order position, with snapshot-owned IDs.
     assert_eq!(ids(3), ["clock", "email:0", "email:1", "email:2"]);
-    let first = registry::expand_email_dock_instances(vec![email], 2)[0];
-    let again = registry::expand_email_dock_instances(vec![email], 2)[0];
-    assert!(std::ptr::eq(first, again), "email instances are interned");
+    let first = &registry::expand_email_dock_instances(vec![email.clone()], 2)[0];
+    let again = &registry::expand_email_dock_instances(vec![email], 2)[0];
+    assert_eq!(first.id, again.id);
     assert!(!first.catalog, "instances never add catalog cards");
-    assert_eq!(canonical_widget_id(first.id), "email");
+    assert_eq!(canonical_widget_id(first.id.as_ref()), "email");
 }
 
 #[test]
@@ -2439,9 +2443,9 @@ fn dock_expands_one_gitstatus_and_githubactivity_chip_per_extra_instance() {
     let gitstatus = descriptor_for("gitstatus").expect("gitstatus descriptor");
     let githubactivity = descriptor_for("githubactivity").expect("githubactivity descriptor");
     let expanded = |settings: &DockSettings| {
-        registry::expand_widget_instances(vec![gitstatus, githubactivity], settings)
+        registry::expand_widget_instances(vec![gitstatus.clone(), githubactivity.clone()], settings)
             .iter()
-            .map(|w| w.id)
+            .map(|w| w.id.to_string())
             .collect::<Vec<_>>()
     };
 
@@ -2464,7 +2468,7 @@ fn dock_expands_one_gitstatus_and_githubactivity_chip_per_extra_instance() {
         ]
     );
     for (id, expected_index) in [("gitstatus:1", 1_usize), ("gitstatus:2", 2_usize)] {
-        let instance = registry::expand_widget_instances(vec![gitstatus], &settings)
+        let instance = registry::expand_widget_instances(vec![gitstatus.clone()], &settings)
             .into_iter()
             .find(|w| w.id == id)
             .expect("instance descriptor");
@@ -2476,11 +2480,11 @@ fn dock_expands_one_gitstatus_and_githubactivity_chip_per_extra_instance() {
     assert_eq!(canonical_widget_id("githubactivity:1"), "githubactivity");
     assert_eq!(github_activity_instance_index("githubactivity:1"), Some(1));
     assert_eq!(github_activity_instance_index("githubactivity"), Some(0));
-    // Interned: the same instance always yields the same descriptor.
-    assert!(std::ptr::eq(
-        registry::expand_widget_instances(vec![gitstatus], &settings)[1],
-        registry::expand_widget_instances(vec![gitstatus], &settings)[1]
-    ));
+    // Re-expansion produces the same value without retaining a global descriptor.
+    assert_eq!(
+        registry::expand_widget_instances(vec![gitstatus.clone()], &settings)[1].id,
+        registry::expand_widget_instances(vec![gitstatus], &settings)[1].id
+    );
 }
 
 #[test]
@@ -2621,9 +2625,9 @@ fn dock_expands_one_weather_and_prayer_chip_per_extra_location() {
     let weather = descriptor_for("weather").expect("weather descriptor");
     let prayer = descriptor_for("prayer").expect("prayer descriptor");
     let ids = |settings: &DockSettings| {
-        registry::expand_widget_instances(vec![weather, prayer], settings)
+        registry::expand_widget_instances(vec![weather.clone(), prayer.clone()], settings)
             .iter()
-            .map(|w| w.id)
+            .map(|w| w.id.to_string())
             .collect::<Vec<_>>()
     };
     // No extras: byte-identical legacy single chips.

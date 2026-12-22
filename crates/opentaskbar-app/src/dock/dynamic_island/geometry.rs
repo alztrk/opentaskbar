@@ -306,7 +306,10 @@ pub const fn build_default_widget_order() -> [&'static str; catalog_widget_count
     let mut j = 0;
     while i < registry::BUILTINS.len() {
         if registry::BUILTINS[i].catalog {
-            order[j] = registry::BUILTINS[i].id;
+            order[j] = match &registry::BUILTINS[i].id {
+                std::borrow::Cow::Borrowed(id) => id,
+                std::borrow::Cow::Owned(_) => panic!("built-in widget IDs must be static"),
+            };
             j += 1;
         }
         i += 1;

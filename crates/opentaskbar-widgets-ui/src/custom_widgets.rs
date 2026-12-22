@@ -79,7 +79,9 @@ use opentaskbar_ui::flyout::{BarTone, FlyoutBlock, FlyoutSpec};
 use std::borrow::Cow;
 
 use super::catalog_ops::setting_value;
-use super::registry::{HardwareNeed, ShrinkPriority, WIDGET_CATEGORIES, WidgetDescriptor};
+use super::registry::{
+    HardwareNeed, ShrinkPriority, WIDGET_CATEGORIES, WidgetDescriptor, WidgetDescriptorHandle,
+};
 use super::widget_icons::{resolve_widget_icon, safe_id};
 
 pub const ID_PREFIX: &str = "custom:";
@@ -306,7 +308,7 @@ impl Drop for Sidecar {
 
 #[derive(Default)]
 struct CustomRegistry {
-    descriptors: Arc<Vec<&'static WidgetDescriptor>>,
+    descriptors: Arc<Vec<WidgetDescriptorHandle>>,
     specs: HashMap<String, CustomWidgetSpec>,
     /// True once the widget folder has been scanned; an empty folder is not scanned again
     /// until an explicit `reload()` (the 1 Hz runtime tick used to re-scan forever).
@@ -333,10 +335,6 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn write_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn leak(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
 }
 
 fn now_ms() -> u64 {
@@ -667,10 +665,10 @@ fn parse_manifest(
 
 fn descriptor_for(spec: &CustomWidgetSpec) -> WidgetDescriptor {
     WidgetDescriptor {
-        id: leak(spec.id.clone()),
-        name: leak(spec.name.clone()),
-        name_key: leak(spec.name.clone()),
-        category: spec.category,
+        id: Cow::Owned(spec.id.clone()),
+        name: Cow::Owned(spec.name.clone()),
+        name_key: Cow::Owned(spec.name.clone()),
+        category: Cow::Borrowed(spec.category),
         width_dips: spec.width,
         catalog: true,
         dock_descriptor: true,
@@ -726,8 +724,8 @@ pub fn approve(settings: &mut DockSettings, id: &str) -> bool {
 }
 
 /// Scans the widget folder and replaces the in-memory registry. Unchanged
-/// manifests reuse their existing leaked descriptors, so repeated Reloads do
-/// not leak.
+/// manifests reuse their existing owned descriptors, so repeated reloads keep
+/// stable handles without leaking old generations.
 /// Descriptor fields that affect rendering; the manifest hash is deliberately not among them.
 fn descriptor_matches(spec: &CustomWidgetSpec, descriptor: &WidgetDescriptor) -> bool {
     descriptor.id == spec.id
@@ -801,14 +799,14 @@ pub fn reload() -> usize {
                 continue;
             };
             let id = parsed.id.clone();
-            // Reuse the leaked descriptor for unchanged metadata; keep the *newly resolved*
+            // Reuse the owned descriptor for unchanged metadata; keep the *newly resolved*
             // root so a moved widget folder no longer points at the old directory.
             descriptors.push(
                 old_descriptors
                     .iter()
                     .find(|d| descriptor_matches(&parsed, d))
-                    .copied()
-                    .unwrap_or_else(|| Box::leak(Box::new(descriptor_for(&parsed)))),
+                    .cloned()
+                    .unwrap_or_else(|| WidgetDescriptorHandle::owned(descriptor_for(&parsed))),
             );
             specs.insert(id, parsed);
         }
@@ -911,15 +909,42 @@ fn registry_read() -> Option<std::sync::RwLockReadGuard<'static, CustomRegistry>
 }
 
 /// Arc snapshot of descriptors, for callers that keep the list alive.
-pub fn descriptors_arc() -> Arc<Vec<&'static WidgetDescriptor>> {
+pub fn descriptors_arc() -> Arc<Vec<WidgetDescriptorHandle>> {
     registry_read()
         .map(|registry| Arc::clone(&registry.descriptors))
         .unwrap_or_default()
 }
 
-/// Descriptor list for the catalog and dock layout (cheap pointer-vector clone).
-pub fn descriptors() -> Vec<&'static WidgetDescriptor> {
-    descriptors_arc().as_ref().clone()
+/// Iterator over one owner-carrying descriptor generation.
+///
+/// The `Arc<Vec<…>>` keeps the generation alive for the iterator lifetime. Each
+/// yielded dynamic descriptor clones only its matched `Arc`; the vector itself
+/// is never copied just to scan or build a catalog snapshot.
+pub(crate) fn descriptor_iter() -> impl Iterator<Item = WidgetDescriptorHandle> {
+    struct SnapshotIter {
+        snapshot: Arc<Vec<WidgetDescriptorHandle>>,
+        index: usize,
+    }
+
+    impl Iterator for SnapshotIter {
+        type Item = WidgetDescriptorHandle;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            let descriptor = self.snapshot.get(self.index).cloned();
+            self.index = self.index.saturating_add(1);
+            descriptor
+        }
+    }
+
+    SnapshotIter {
+        snapshot: descriptors_arc(),
+        index: 0,
+    }
+}
+
+/// Descriptor list for callers that explicitly need an owned `Vec`.
+pub fn descriptors() -> Vec<WidgetDescriptorHandle> {
+    descriptor_iter().collect()
 }
 
 pub fn spec(id: &str) -> Option<CustomWidgetSpec> {

@@ -46,7 +46,7 @@ impl SettingsView {
                 let id = entry.row_id.strip_prefix("widget-")?;
                 widgets::catalog_widgets()
                     .find(|w| w.id == id)
-                    .map(|w| w.id)
+                    .map(|w| w.id.to_string())
             });
             self.open_widget_editor(
                 widget.map_or(WidgetEditor::General, WidgetEditor::Widget),

@@ -413,7 +413,7 @@ impl WirelessChipTransition {
 
 pub struct WidgetVisual {
     pub(crate) order_token: String,
-    pub(crate) id: &'static str,
+    pub(crate) id: String,
     pub(crate) slide_x: f32,
     pub(crate) slide_vel_x: f32,
     pub(crate) width_dips: f32,
@@ -886,10 +886,10 @@ pub enum BounceKind {
 
 /// Item a middle-button press landed on, hit-tested from the press
 /// coordinates so the release can demand the same target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MiddlePressTarget {
     TrayPin(usize),
-    Widget(&'static str),
+    Widget(String),
     App(usize),
 }
 
@@ -1584,13 +1584,16 @@ pub struct DockState {
     /// The single widget runtime shared with every Dynamic Island. Boxed so its
     /// address stays stable while `DockState` moves.
     pub(crate) widget_runtime: Box<WidgetRuntime>,
-    pub(crate) overflow_runtime_settings: Option<(Vec<&'static str>, DockSettings)>,
+    /// Active multi-instance descriptor cache. It is owned by this dock, so
+    /// instance IDs survive a refresh without a process-global lock or leak.
+    pub(crate) widget_instance_cache: RefCell<widgets::registry::WidgetInstanceCache>,
+    pub(crate) overflow_runtime_settings: Option<(Vec<String>, DockSettings)>,
     pub(crate) overflow_last_check: Option<Instant>,
     /// Main dock only: Core Audio push notifications for the default output volume.
     pub(crate) volume_watcher: Option<crate::platform::volume_watch::VolumeWatcher>,
     pub(crate) power_mode_watcher: Option<crate::platform::power_mode::PowerModeWatcher>,
     /// ShrinkPriority compaction factor per widget while the dock overflows.
-    pub(crate) widget_shrink: HashMap<&'static str, f32>,
+    pub(crate) widget_shrink: HashMap<String, f32>,
     /// Current ambient-mode dim level (`1.0` = full opacity).
     pub(crate) ambient_opacity: f32,
     /// OLED care inputs sampled on the 2 s widget tick.
@@ -1663,10 +1666,10 @@ pub struct DockState {
     pub(crate) tray_pin_owner_gone: bool,
     pub(crate) tray_live_labels: HashMap<String, String>,
     pub(crate) hovered_bin: bool,
-    pub(crate) hovered_widget: Option<&'static str>,
+    pub(crate) hovered_widget: Option<String>,
     pub(crate) hovered_widget_sub: Option<u8>,
     /// Widget whose 350 ms hover-intent timer is currently armed.
-    pub(crate) hover_intent_armed_for: Option<&'static str>,
+    pub(crate) hover_intent_armed_for: Option<String>,
     /// Hover intent fired; the rich flyout is opened on the next message-loop step.
     pub(crate) hover_flyout_pending: Option<String>,
     /// A flyout owns the UI thread; hover must not arm/open a second one.
@@ -1697,7 +1700,7 @@ pub struct DockState {
     pub(crate) last_tray_click: Option<String>,
     pub(crate) tray_double_press: bool,
     pub(crate) pressed_bin: bool,
-    pub(crate) pressed_widget: Option<&'static str>,
+    pub(crate) pressed_widget: Option<String>,
     /// Per-provider watch of the 5-hour quota reset moment.
     pub(crate) ai_reset_watches: Vec<(&'static str, crate::widgets::telemetry::AiResetWatch)>,
     /// AI usage chips blinking after a quota reset until clicked.
@@ -2441,6 +2444,7 @@ impl DockState {
             stack_hover_x: None,
             dynamic_island,
             widget_runtime,
+            widget_instance_cache: RefCell::default(),
             overflow_runtime_settings: None,
             overflow_last_check: None,
             widget_shrink: HashMap::new(),

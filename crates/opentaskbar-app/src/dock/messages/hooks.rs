@@ -685,8 +685,11 @@ impl DockState {
         let my = pt.y as f32 / self.dpi;
         let sm = self.live_scroll_metrics();
         let (_, _, widget_rects) = self.right_widget_rects_dips();
-        if let Some((_, rect)) = widget_rects.iter().find(|(id, _)| *id == "filedrop")
-            && self.hit_rect_in_dock_viewport(&sm, Some(*rect), mx, my)
+        if let Some((_, rect)) = widget_rects.iter().find(|(index, _)| {
+            self.widget_visuals
+                .get(*index)
+                .is_some_and(|widget| widget.id == "filedrop")
+        }) && self.hit_rect_in_dock_viewport(&sm, Some(*rect), mx, my)
         {
             let files = &files[..files
                 .len()

@@ -574,11 +574,11 @@ impl DockState {
             self.rebuild_theme_surfaces();
         }
         let mut awake_animating = false;
-        for (index, (id, width_dips)) in self.measured_widget_widths().into_iter().enumerate() {
-            if !chip_geometry_changed
-                && widgets::registry::canonical_widget_id(id) == "awake"
-                && self.awake_motion_enabled()
-            {
+        for (index, width_dips) in self.measured_widget_widths().into_iter().enumerate() {
+            let is_awake =
+                widgets::registry::canonical_widget_id(self.widget_visuals[index].id.as_str())
+                    == "awake";
+            if !chip_geometry_changed && is_awake && self.awake_motion_enabled() {
                 let (animating, _) = self.sync_awake_transition(index, width_dips);
                 awake_animating |= animating;
                 if animating {
@@ -590,7 +590,8 @@ impl DockState {
                 || self.widget_visuals[index].awake_anim.is_some();
             self.widget_visuals[index].width_dips = width_dips;
             self.widget_visuals[index].awake_anim = None;
-            if widgets::registry::canonical_widget_id(id) == "awake" {
+            if is_awake {
+                let id = self.widget_visuals[index].id.as_str();
                 let spec = self
                     .widget_runtime
                     .chip_spec(id, &self.settings, self.is_dark);

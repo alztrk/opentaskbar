@@ -1805,11 +1805,7 @@ impl DockState {
 
     pub(crate) fn right_widget_rects_dips(
         &self,
-    ) -> (
-        Option<DipRect>,
-        Option<DipRect>,
-        Vec<(&'static str, DipRect)>,
-    ) {
+    ) -> (Option<DipRect>, Option<DipRect>, Vec<(usize, DipRect)>) {
         let now = Instant::now();
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry_at(now);
         let pill = (pill_left, pill_top, pill_left + pill_w, pill_top + pill_h);
@@ -1826,7 +1822,7 @@ impl DockState {
                 let (main_start, main_end) = axis.main_span(cell.rect);
                 let (cross_start, cross_end) = axis.cross_span(cell.rect);
                 widget_rects.push((
-                    widget.id,
+                    index,
                     axis.rect(
                         main_start + widget.slide_x,
                         cross_start,

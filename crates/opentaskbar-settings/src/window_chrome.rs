@@ -102,16 +102,16 @@ unsafe extern "system" {
 
 /// Validated navigation target forwarded to the running Settings window via `WM_COPYDATA`
 /// or parsed from process startup CLI arguments.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeepLink {
-    pub widget: Option<&'static str>,
+    pub widget: Option<String>,
     pub section: Option<SettingsSection>,
 }
 
 impl DeepLink {
     /// Returns `true` when neither a widget nor a section target is present.
     #[must_use]
-    pub const fn is_empty(self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.widget.is_none() && self.section.is_none()
     }
 
@@ -160,7 +160,7 @@ pub fn encode_deep_link_payload(link: &DeepLink) -> Vec<u16> {
         return Vec::new();
     }
     let mut text = String::from("v1");
-    if let Some(widget) = link.widget {
+    if let Some(widget) = link.widget.as_deref() {
         text.push_str("\nwidget=");
         text.push_str(widget);
     }
@@ -229,7 +229,7 @@ pub fn parse_deep_link_bytes(bytes: &[u8]) -> Option<DeepLink> {
     parse_deep_link_payload(&units)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WindowChanges {
     pub display: bool,
     pub theme: bool,

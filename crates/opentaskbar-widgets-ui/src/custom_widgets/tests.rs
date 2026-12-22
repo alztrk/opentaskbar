@@ -490,6 +490,64 @@ fn manifest_hash_change_forces_sidecar_restart() {
 }
 
 #[test]
+fn descriptor_snapshots_survive_concurrent_generation_reload() {
+    if !initialize_isolated_sidecar_state(
+        "descriptor_snapshots_survive_concurrent_generation_reload",
+    ) {
+        return;
+    }
+
+    fn handle(id: String) -> WidgetDescriptorHandle {
+        WidgetDescriptorHandle::owned(WidgetDescriptor {
+            id: std::borrow::Cow::Owned(id),
+            name: std::borrow::Cow::Borrowed("Generation"),
+            name_key: std::borrow::Cow::Borrowed("Generation"),
+            category: std::borrow::Cow::Borrowed("Productivity"),
+            width_dips: 120.0,
+            catalog: true,
+            dock_descriptor: true,
+            has_flyout: true,
+            has_settings: false,
+            live_preview: true,
+            shrink_priority: ShrinkPriority::Normal,
+            hardware: HardwareNeed::None,
+        })
+    }
+
+    *REGISTRY.write().expect("test registry lock") = CustomRegistry {
+        descriptors: Arc::new(vec![handle("custom:first".to_owned())]),
+        specs: HashMap::new(),
+        loaded: true,
+    };
+    let held_snapshot = descriptors_arc();
+    let start = Arc::new(std::sync::Barrier::new(2));
+    let writer_start = Arc::clone(&start);
+    let writer = std::thread::spawn(move || {
+        writer_start.wait();
+        for index in 0..32 {
+            *REGISTRY.write().expect("test registry lock") = CustomRegistry {
+                descriptors: Arc::new(vec![handle(format!("custom:generation-{index}"))]),
+                specs: HashMap::new(),
+                loaded: true,
+            };
+        }
+    });
+
+    start.wait();
+    for _ in 0..32 {
+        let snapshot = descriptors_arc();
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot[0].id.starts_with("custom:"));
+    }
+    writer.join().expect("generation writer");
+
+    // The old generation remains valid for a renderer that retained its snapshot,
+    // while the registry now exposes only the latest generation.
+    assert_eq!(held_snapshot[0].id, "custom:first");
+    assert!(descriptors_arc()[0].id.starts_with("custom:generation-"));
+}
+
+#[test]
 fn manifest_rejects_missing_exec_and_bad_names() {
     let text = r#"{"name":"No exec"}"#;
     let value: Value = serde_json::from_str(text).unwrap();

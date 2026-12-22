@@ -235,13 +235,16 @@ fn middle_click_acts_only_on_the_press_target() {
     use MiddlePressTarget::{App, TrayPin, Widget};
     assert!(middle_press_matches(Some(App(2)), Some(App(2))));
     assert!(middle_press_matches(
-        Some(Widget("clock")),
-        Some(Widget("clock"))
+        Some(Widget("clock".to_owned())),
+        Some(Widget("clock".to_owned()))
     ));
     assert!(middle_press_matches(Some(TrayPin(1)), Some(TrayPin(1))));
     // Pressed A, released over B: no action (never the stale hover target).
     assert!(!middle_press_matches(Some(App(2)), Some(App(3))));
-    assert!(!middle_press_matches(Some(App(2)), Some(Widget("clock"))));
+    assert!(!middle_press_matches(
+        Some(App(2)),
+        Some(Widget("clock".to_owned()))
+    ));
     // Press began off-target or was cancelled: release over an item is inert.
     assert!(!middle_press_matches(None, Some(App(2))));
     assert!(!middle_press_matches(Some(App(2)), None));

@@ -264,7 +264,7 @@ impl DisplaysSnapshot {
         let show_focus_widgets = settings.dynamic_island_show_focus_widgets();
         let active_widget_ids: Vec<String> = widgets::active_widgets(settings)
             .into_iter()
-            .map(|w| w.id.to_owned())
+            .map(|w| w.id.to_string())
             .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
             .collect();
         let island_resolved =
@@ -2017,20 +2017,24 @@ impl SettingsView {
                     effective.focus_mode = false;
                     let global_active: Vec<_> = widgets::active_widgets(&effective)
                         .into_iter()
-                        .map(|widget| widget.id)
+                        .map(|widget| widget.id.to_string())
                         .collect();
                     effective.apply_monitor_dock_profile(&sel_device);
                     let active = widgets::active_widgets(&effective);
                     for widget in widgets::catalog_widgets().filter(|widget| {
                         active.iter().any(|item| item.id == widget.id)
-                            || global_active.contains(&widget.id)
+                            || global_active.iter().any(|id| id == widget.id.as_ref())
                             || self.settings.installed_widgets.iter().any(|id| {
-                                opentaskbar_core::dynamic_island::same_widget_id(id, widget.id)
+                                opentaskbar_core::dynamic_island::same_widget_id(
+                                    id,
+                                    widget.id.as_ref(),
+                                )
                             })
                     }) {
-                        let id = widget.id;
+                        let id = widget.id.to_string();
                         let checked = active.iter().any(|item| item.id == id);
                         let device = sel_device.clone();
+                        let toggle_id = id.clone();
                         let control = self.bool_switch_with_state(
                             format!("display-widget-{id}"),
                             t,
@@ -2044,12 +2048,12 @@ impl SettingsView {
                                     let mut selected: Vec<String> =
                                         widgets::active_widgets(&scoped)
                                             .into_iter()
-                                            .map(|item| item.id.to_owned())
+                                            .map(|item| item.id.to_string())
                                             .collect();
                                     if checked {
-                                        selected.retain(|item| item != id);
+                                        selected.retain(|item| item != &toggle_id);
                                     } else {
-                                        selected.push(id.to_owned());
+                                        selected.push(toggle_id.clone());
                                     }
                                     this.settings.monitor_dock_profile_mut(&device).widgets =
                                         Some(selected);
@@ -2062,7 +2066,7 @@ impl SettingsView {
                             None,
                             t,
                             None,
-                            widgets::widget_name(id),
+                            widgets::widget_name(&id),
                             None,
                             control,
                             SettingRowLayout::Inline,

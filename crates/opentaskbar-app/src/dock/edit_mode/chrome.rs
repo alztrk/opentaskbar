@@ -558,7 +558,10 @@ impl DockState {
                     let w = &self.widget_visuals[i];
                     (
                         self.slots.len() + self.stack_visuals.len() + i,
-                        Some((RemovableItem::Widget(w.id), widget_accessible_name(w.id))),
+                        Some((
+                            RemovableItem::Widget(w.id.clone()),
+                            widget_accessible_name(w.id.as_str()),
+                        )),
                         w.slide_x,
                     )
                 }

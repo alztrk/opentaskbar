@@ -1,6 +1,7 @@
 //! Screenshot widget: direct instant screenshot (no Snipping Tool),
 //! native screen recording, and Windows area snipping.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -86,10 +87,10 @@ pub const SCREENSHOT_WIDGET_DESC: WidgetDescriptor = {
     use crate::registry::{HardwareNeed, ShrinkPriority, WidgetDescriptor};
 
     WidgetDescriptor {
-        id: SCREENSHOT_WIDGET_ID,
-        name: "Screenshot",
-        name_key: "WidgetScreenshot",
-        category: "Productivity",
+        id: Cow::Borrowed(SCREENSHOT_WIDGET_ID),
+        name: Cow::Borrowed("Screenshot"),
+        name_key: Cow::Borrowed("WidgetScreenshot"),
+        category: Cow::Borrowed("Productivity"),
         width_dips: 104.0,
         catalog: true,
         dock_descriptor: true,

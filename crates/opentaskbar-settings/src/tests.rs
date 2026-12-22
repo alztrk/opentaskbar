@@ -295,12 +295,12 @@ fn settings_chrome_draws_exactly_one_rounded_border() {
 fn every_catalog_widget_has_a_non_fallback_glyph() {
     for widget in opentaskbar_widgets_ui::catalog_widgets() {
         assert_ne!(
-            widget_glyph(widget.id),
+            widget_glyph(widget.id.as_ref()),
             FALLBACK_WIDGET_GLYPH,
             "missing glyph for catalog widget {}",
             widget.id
         );
-        assert_eq!(widget_glyph(widget.id).chars().count(), 1);
+        assert_eq!(widget_glyph(widget.id.as_ref()).chars().count(), 1);
     }
     assert_eq!(
         widget_glyph("aiusage_claude"),
@@ -987,16 +987,17 @@ fn widget_has_card_drawer_matches_registry_settings_flag() {
         "WidgetCategoryDeveloper"
     );
     for widget in opentaskbar_widgets_ui::catalog_widgets() {
-        let expect_drawer = !EMPTY_DRAWER_WIDGETS.contains(&widget.id)
-            && !opentaskbar_widgets_ui::custom_widgets::is_custom(widget.id);
+        let expect_drawer = !EMPTY_DRAWER_WIDGETS.contains(&widget.id.as_ref())
+            && !opentaskbar_widgets_ui::custom_widgets::is_custom(widget.id.as_ref());
         assert_eq!(
-            super::widget_has_card_drawer(widget.id),
+            super::widget_has_card_drawer(widget.id.as_ref()),
             expect_drawer,
             "drawer/gear mismatch for catalog widget {}",
             widget.id
         );
         assert_eq!(
-            opentaskbar_widgets_ui::descriptor_for(widget.id).is_some_and(|w| w.has_settings),
+            opentaskbar_widgets_ui::descriptor_for(widget.id.as_ref())
+                .is_some_and(|w| w.has_settings),
             expect_drawer,
             "has_settings flag out of alignment for catalog widget {}",
             widget.id
@@ -1576,9 +1577,9 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
         theme: true,
         deep_link: None,
     };
+    notify_window_change(display.clone());
     notify_window_change(display);
-    notify_window_change(display);
-    notify_window_change(theme);
+    notify_window_change(theme.clone());
     assert_eq!(
         fut.as_mut().poll(&mut cx),
         Poll::Ready(Some(WindowChanges {
@@ -1589,10 +1590,10 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
     );
     let mut theme_future = std::pin::pin!(next_window_change());
     assert_eq!(theme_future.as_mut().poll(&mut cx), Poll::Pending);
-    notify_window_change(theme);
+    notify_window_change(theme.clone());
     assert_eq!(
         theme_future.as_mut().poll(&mut cx),
-        Poll::Ready(Some(theme))
+        Poll::Ready(Some(theme.clone()))
     );
     let mut deep_link_future = std::pin::pin!(next_window_change());
     assert_eq!(deep_link_future.as_mut().poll(&mut cx), Poll::Pending);
@@ -1606,9 +1607,9 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
     notify_window_change(WindowChanges {
         display: true,
         theme: false,
-        deep_link: Some(second_link),
+        deep_link: Some(second_link.clone()),
     });
-    notify_window_change(theme);
+    notify_window_change(theme.clone());
     assert_eq!(
         deep_link_future.as_mut().poll(&mut cx),
         Poll::Ready(Some(WindowChanges {
@@ -1757,7 +1758,7 @@ fn social_youtube_widget_exposes_glyph_search_entries_and_descriptions() {
     assert!(
         yt_hits
             .iter()
-            .any(|e| e.expand_widget == Some("social_youtube")
+            .any(|e| e.expand_widget.as_deref() == Some("social_youtube")
                 || e.row_id == "widget-social_youtube"),
         "expected youtube search hit"
     );
@@ -2154,35 +2155,44 @@ fn deep_link_payload_round_trip_and_validation() {
     assert_eq!(
         parse_deep_link_payload(&to_utf16("v1\nextra=ignored\nwidget=Weather\nfoo=bar")),
         Some(DeepLink {
-            widget: Some("weather"),
+            widget: Some("weather".to_owned()),
             section: None,
         })
     );
 
     // Widget-only round-trip.
-    assert_eq!(parse_deep_link_payload(&valid_units), Some(widget_only));
+    assert_eq!(
+        parse_deep_link_payload(&valid_units),
+        Some(widget_only.clone())
+    );
     assert_eq!(
         parse_deep_link_bytes(&to_le_bytes(&valid_units)),
-        Some(widget_only)
+        Some(widget_only.clone())
     );
 
     // Section-only round-trip.
     let section_only = DeepLink::for_section(SettingsSection::Animations);
     let section_units = encode_deep_link_payload(&section_only);
-    assert_eq!(parse_deep_link_payload(&section_units), Some(section_only));
+    assert_eq!(
+        parse_deep_link_payload(&section_units),
+        Some(section_only.clone())
+    );
     assert_eq!(
         parse_deep_link_bytes(&to_le_bytes(&section_units)),
-        Some(section_only)
+        Some(section_only.clone())
     );
 
     // Both widget and section together round-trip.
     let both = DeepLink {
-        widget: Some("crypto"),
+        widget: Some("crypto".to_owned()),
         section: Some(SettingsSection::Widgets),
     };
     let both_units = encode_deep_link_payload(&both);
-    assert_eq!(parse_deep_link_payload(&both_units), Some(both));
-    assert_eq!(parse_deep_link_bytes(&to_le_bytes(&both_units)), Some(both));
+    assert_eq!(parse_deep_link_payload(&both_units), Some(both.clone()));
+    assert_eq!(
+        parse_deep_link_bytes(&to_le_bytes(&both_units)),
+        Some(both.clone())
+    );
 
     // CLI parser handles both `--settings-widget` and `--settings-section`.
     assert_eq!(

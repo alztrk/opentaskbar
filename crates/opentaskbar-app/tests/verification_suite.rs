@@ -113,7 +113,7 @@ fn builtin_catalog_ids() -> Vec<&'static str> {
     WIDGET_BUILTINS
         .iter()
         .filter(|w| w.catalog)
-        .map(|w| w.id)
+        .map(|w| w.id.as_ref())
         .collect()
 }
 

@@ -686,9 +686,10 @@ pub fn localize_theme_error(error: &str) -> String {
 
 /// `--settings-widget <id>`: opens Settings straight on the Widgets page with that card expanded.
 ///
-/// Returns the catalog id, so the caller stores a `&'static str` and an unknown value is a
-/// silent no-op instead of an empty drawer.
-pub fn settings_widget_deep_link<I: IntoIterator<Item = String>>(args: I) -> Option<&'static str> {
+/// Returns an owned catalog ID so custom-widget descriptors can safely outlive
+/// the registry snapshot that resolved them. Unknown values are a silent no-op
+/// instead of an empty drawer.
+pub fn settings_widget_deep_link<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     let mut wanted = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -708,7 +709,7 @@ pub fn settings_widget_deep_link<I: IntoIterator<Item = String>>(args: I) -> Opt
     }
     widgets::catalog_widgets()
         .find(|w| w.id.eq_ignore_ascii_case(wanted))
-        .map(|w| w.id)
+        .map(|w| w.id.to_string())
 }
 
 /// Runs a blocking Win32 modal (file picker, name prompt) off the GPUI thread and applies its
@@ -929,10 +930,10 @@ pub(crate) enum WeatherLocationDetection {
     Failed,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum WidgetEditor {
     General,
-    Widget(&'static str),
+    Widget(String),
 }
 
 pub(crate) struct WidgetPanel {
@@ -1142,7 +1143,7 @@ pub struct SettingsView {
     pub widget_runtime: widgets::WidgetRuntime,
     /// Localized error message from the last failed custom-widget management action (open/edit/remove),
     /// paired with the widget's manifest hash so stale errors are pruned on external removal/recreation.
-    pub custom_widget_errors: HashMap<&'static str, (Option<String>, String)>,
+    pub custom_widget_errors: HashMap<String, (Option<String>, String)>,
     /// Last rendered page and start time of its in-progress transition.
     /// Any navigation path (sidebar, search, deep link) is detected during render.
     pub(crate) last_rendered_page: SettingsPage,
@@ -1703,11 +1704,12 @@ mod deep_link_tests {
             settings_widget_deep_link([
                 "--settings-widget".to_owned(),
                 "aiusage_claude".to_owned()
-            ]),
+            ])
+            .as_deref(),
             Some("aiusage_claude")
         );
         assert_eq!(
-            settings_widget_deep_link(["--settings-widget=aiusage_claude".to_owned()]),
+            settings_widget_deep_link(["--settings-widget=aiusage_claude".to_owned()]).as_deref(),
             Some("aiusage_claude")
         );
         assert_eq!(
@@ -1715,7 +1717,8 @@ mod deep_link_tests {
                 "--settings".to_owned(),
                 "--settings-widget".to_owned(),
                 "aiusage_copilot".to_owned()
-            ]),
+            ])
+            .as_deref(),
             Some("aiusage_copilot")
         );
         assert_eq!(
@@ -1723,11 +1726,12 @@ mod deep_link_tests {
                 "--settings".to_owned(),
                 "--settings-widget".to_owned(),
                 "prayer".to_owned()
-            ]),
+            ])
+            .as_deref(),
             Some("prayer")
         );
         assert_eq!(
-            settings_widget_deep_link(["--settings-widget=Prayer".to_owned()]),
+            settings_widget_deep_link(["--settings-widget=Prayer".to_owned()]).as_deref(),
             Some("prayer")
         );
     }
@@ -1742,7 +1746,7 @@ mod deep_link_tests {
             ("opencode", "aiusage_opencode"),
         ] {
             assert_eq!(
-                settings_widget_deep_link([format!("--settings-widget={alias}")]),
+                settings_widget_deep_link([format!("--settings-widget={alias}")]).as_deref(),
                 Some(canonical)
             );
         }
@@ -1810,12 +1814,8 @@ impl SettingsView {
     /// newly readable local sign-in is picked up), then runs `then`;
     /// declining runs nothing, so the widget stays off and the next
     /// activation attempt asks again.
-    pub(crate) fn with_ai_local_consent<F>(
-        &mut self,
-        wid: &'static str,
-        cx: &mut Context<Self>,
-        then: F,
-    ) where
+    pub(crate) fn with_ai_local_consent<F>(&mut self, wid: &str, cx: &mut Context<Self>, then: F)
+    where
         F: FnOnce(&mut Self, &mut Context<Self>) + 'static,
     {
         if !widgets::telemetry::ai_requires_local_consent(wid)
@@ -1825,20 +1825,21 @@ impl SettingsView {
             return;
         }
         let provider_name = widgets::telemetry::ai_provider_meta(wid)
-            .map_or(wid, |meta| meta.name)
-            .to_owned();
+            .map(|meta| meta.name.to_owned())
+            .unwrap_or_else(|| wid.to_owned());
         let title = loc::t(loc::Key::AiUsageLocalConsentTitle.arg(&provider_name));
         let message = loc::t(loc::Key::AiUsageLocalConsentMessage.args(&[
             &provider_name,
             widgets::telemetry::ai_local_credential_source_hint(wid),
         ]));
+        let wid = wid.to_owned();
         run_modal_then(
             cx,
             move || opentaskbar_ui::prompt::confirm_ai_local_consent(&title, &message),
             move |this, accepted, cx| {
                 if accepted {
-                    widgets::telemetry::record_ai_local_consent(&mut this.settings, wid);
-                    this.invalidate_ai_identity(wid);
+                    widgets::telemetry::record_ai_local_consent(&mut this.settings, &wid);
+                    this.invalidate_ai_identity(&wid);
                     then(this, cx);
                 }
                 cx.notify();

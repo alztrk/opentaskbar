@@ -696,8 +696,9 @@ impl DockState {
         moving |= self.has_pending_hover_effect(now);
         if dcomp::flip_clock_anim_active(now) {
             for index in 0..self.widget_visuals.len() {
-                if crate::widgets::registry::canonical_widget_id(self.widget_visuals[index].id)
-                    == "worldclock"
+                if crate::widgets::registry::canonical_widget_id(
+                    self.widget_visuals[index].id.as_str(),
+                ) == "worldclock"
                 {
                     self.widget_visuals[index].last_key.clear();
                     self.paint_dock_widget_chip(index);

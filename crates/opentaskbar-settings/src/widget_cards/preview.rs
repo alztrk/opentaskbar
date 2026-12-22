@@ -196,7 +196,8 @@ pub(crate) struct WidgetPreviews {
     theme_generation: u64,
     scale: f32,
     fit: f32,
-    chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
+    custom_descriptors: Arc<Vec<widgets::WidgetDescriptorHandle>>,
+    chips: RefCell<HashMap<String, Rc<PreviewChip>>>,
 }
 
 impl WidgetPreviews {
@@ -218,11 +219,12 @@ impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
         let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
+        let custom_descriptors = widgets::custom_widgets::descriptors_arc();
         if gallery
-            && self
-                .widget_previews
-                .as_ref()
-                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
+            && self.widget_previews.as_ref().is_some_and(|p| {
+                p.matches(&self.settings, dark, theme_generation, scale)
+                    && Arc::ptr_eq(&p.custom_descriptors, &custom_descriptors)
+            })
         {
             return;
         }
@@ -242,6 +244,7 @@ impl SettingsView {
                 dark,
                 theme_generation,
                 scale,
+                custom_descriptors,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
                 ),
@@ -250,62 +253,64 @@ impl SettingsView {
         }
     }
 
-    pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+    pub(crate) fn render_widget_preview(&self, id: &str) -> AnyElement {
         self.render_chip_preview(id, id, None)
     }
 
     pub(super) fn render_chip_preview(
         &self,
-        id: &'static str,
-        cache_key: &'static str,
+        id: &str,
+        cache_key: &str,
         appearance: Option<opentaskbar_core::settings::WirelessBatteryAppearance>,
     ) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
-        let chip = previews
-            .chips
-            .borrow_mut()
-            .entry(cache_key)
-            .or_insert_with(|| {
-                let settings = &previews.expanded;
-                let profile = opentaskbar_ui::layout::size_profile(settings);
-                let (mut spec, data) =
-                    preview_spec(&self.widget_runtime, id, settings, previews.dark);
-                if let (
-                    Some(choice),
-                    WidgetChipSpec::Bluetooth {
-                        appearance,
-                        devices,
-                        tier,
-                    },
-                ) = (appearance, &mut spec)
-                {
-                    *appearance = choice;
-                    *tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::Compact;
-                    devices.truncate(2);
-                    if let Some(device) = devices.get_mut(1).filter(|d| d.id == "preview-bt") {
-                        device.percent = 62;
-                        device.state = opentaskbar_ui::chip_spec::WirelessChipState::Charging;
-                    }
+        let cached = previews.chips.borrow().get(cache_key).cloned();
+        let chip = if let Some(chip) = cached {
+            chip
+        } else {
+            let settings = &previews.expanded;
+            let profile = opentaskbar_ui::layout::size_profile(settings);
+            let (mut spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
+            if let (
+                Some(choice),
+                WidgetChipSpec::Bluetooth {
+                    appearance,
+                    devices,
+                    tier,
+                },
+            ) = (appearance, &mut spec)
+            {
+                *appearance = choice;
+                *tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::Compact;
+                devices.truncate(2);
+                if let Some(device) = devices.get_mut(1).filter(|d| d.id == "preview-bt") {
+                    device.percent = 62;
+                    device.state = opentaskbar_ui::chip_spec::WirelessChipState::Charging;
                 }
-                let base = self
-                    .widget_runtime
-                    .widget_width_dips_for_density(id, settings, 1.0);
-                let width = preview_width_for_spec(&spec, base, settings, 1.0);
-                Rc::new(PreviewChip {
-                    spec,
-                    data,
-                    width,
-                    height: if appearance.is_some() {
-                        40.0
-                    } else {
-                        profile.cell / previews.fit
-                    },
-                    image: OnceCell::new(),
-                })
-            })
-            .clone();
+            }
+            let base = self
+                .widget_runtime
+                .widget_width_dips_for_density(id, settings, 1.0);
+            let width = preview_width_for_spec(&spec, base, settings, 1.0);
+            let chip = Rc::new(PreviewChip {
+                spec,
+                data,
+                width,
+                height: if appearance.is_some() {
+                    40.0
+                } else {
+                    profile.cell / previews.fit
+                },
+                image: OnceCell::new(),
+            });
+            previews
+                .chips
+                .borrow_mut()
+                .insert(cache_key.to_owned(), chip.clone());
+            chip
+        };
         let fit = if appearance.is_some() {
             0.78
         } else {
@@ -881,6 +886,7 @@ mod tests {
             theme_generation: 7,
             scale: 1.0,
             fit: 1.0,
+            custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
         };
         assert!(cache.matches(&settings, true, 7, 1.0));

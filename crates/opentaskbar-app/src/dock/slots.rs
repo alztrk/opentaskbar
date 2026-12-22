@@ -2391,7 +2391,7 @@ pub(crate) fn content_min_with_widgets(
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,
-    active: &[&widgets::WidgetDescriptor],
+    active: &[widgets::WidgetDescriptorHandle],
 ) -> f32 {
     content_min_with_widgets_with_profile(
         settings,
@@ -2406,7 +2406,7 @@ pub(crate) fn content_min_with_widgets_with_profile(
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,
-    active: &[&widgets::WidgetDescriptor],
+    active: &[widgets::WidgetDescriptorHandle],
     profile: layout::SizeProfile,
 ) -> f32 {
     let icons_w = app_strip_width_with(settings, slot_count, profile);
@@ -2434,7 +2434,7 @@ fn resting_width_with_widgets(
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,
-    active: &[&widgets::WidgetDescriptor],
+    active: &[widgets::WidgetDescriptorHandle],
     profile: layout::SizeProfile,
 ) -> f32 {
     let max_w = (mon_w_dips - 16.0).max(200.0);
@@ -2786,9 +2786,9 @@ fn destroy_child(owner: HWND, child: HWND) {
 }
 
 /// Stable cache key of a localized dock control name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum LocaleNameKey {
-    Widget(&'static str),
+    Widget(String),
     TrayButton,
     RecycleBin,
 }
@@ -2811,7 +2811,7 @@ pub(crate) struct DockAccessibleElements {
     locale_names: HashMap<LocaleNameKey, (&'static str, String)>,
     /// Widget ids the locale cache was last synced with. A rebuilt widget
     /// strip drops cached widget names so removed chips cannot keep entries.
-    widget_ids: Vec<&'static str>,
+    widget_ids: Vec<String>,
 }
 
 /// The pooled child windows plus the identity index that finds them. The index
@@ -2950,7 +2950,7 @@ impl DockAccessibleElements {
         language: &'static str,
         rect: ClientRect,
     ) {
-        if let LocaleNameKey::Widget(id) = name_key
+        if let LocaleNameKey::Widget(id) = &name_key
             && crate::widgets::custom_widgets::is_custom(id)
         {
             let name = crate::widgets::widget_name(id);
@@ -2959,12 +2959,12 @@ impl DockAccessibleElements {
         }
         let entry = self
             .locale_names
-            .entry(name_key)
+            .entry(name_key.clone())
             .or_insert_with(|| (language, String::new()));
         if entry.0 != language || entry.1.is_empty() {
             entry.0 = language;
             entry.1 = match name_key {
-                LocaleNameKey::Widget(id) => crate::widgets::widget_name(id),
+                LocaleNameKey::Widget(id) => crate::widgets::widget_name(id.as_str()),
                 LocaleNameKey::TrayButton => loc::t(loc::Key::TrayApps).to_owned(),
                 LocaleNameKey::RecycleBin => loc::t(loc::Key::RecycleBin).to_owned(),
             };
@@ -2973,12 +2973,17 @@ impl DockAccessibleElements {
     }
 
     /// Drops cached widget names when the widget strip was rebuilt.
-    fn sync_widget_ids(&mut self, current: impl Iterator<Item = &'static str> + Clone) {
-        if self.widget_ids.iter().copied().eq(current.clone()) {
+    fn sync_widget_ids<'a>(&mut self, current: impl Iterator<Item = &'a str> + Clone) {
+        if self
+            .widget_ids
+            .iter()
+            .map(String::as_str)
+            .eq(current.clone())
+        {
             return;
         }
         self.widget_ids.clear();
-        self.widget_ids.extend(current);
+        self.widget_ids.extend(current.map(str::to_owned));
         self.locale_names
             .retain(|key, _| !matches!(key, LocaleNameKey::Widget(_)));
     }
@@ -3121,7 +3126,7 @@ impl DockState {
             .flatten();
         let pill_span = axis.main_span(pill);
         let mut pool = self.accessible.borrow_mut();
-        pool.sync_widget_ids(self.widget_visuals.iter().map(|widget| widget.id));
+        pool.sync_widget_ids(self.widget_visuals.iter().map(|widget| widget.id.as_str()));
         pool.begin();
         for cell in cells {
             let (start, end) = axis.main_span(cell.rect);
@@ -3204,7 +3209,7 @@ impl DockState {
                         hwnd,
                         &widget.order_token,
                         DockAccessibleKind::Widget,
-                        LocaleNameKey::Widget(widget.id),
+                        LocaleNameKey::Widget(widget.id.clone()),
                         language,
                         client_px_rect(rect, dpi),
                     );

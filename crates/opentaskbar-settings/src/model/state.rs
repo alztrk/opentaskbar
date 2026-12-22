@@ -661,7 +661,7 @@ impl SettingsView {
             self.page = SettingsPage::Widgets;
             self.widget_category = "All";
             self.scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.open_widget_editor(WidgetEditor::Widget(widget_id), cx);
+            self.open_widget_editor(WidgetEditor::Widget(widget_id.clone()), cx);
 
             let target = format!("widget-{widget_id}");
             self.highlight_row = Some(target.clone());
@@ -1665,9 +1665,9 @@ impl SettingsView {
         editor: WidgetEditor,
         cx: &mut Context<Self>,
     ) {
-        match editor {
-            WidgetEditor::Widget("weather") => self.sync_weather_picker(cx),
-            WidgetEditor::Widget("prayer") => self.ensure_prayer_cities_loaded(cx),
+        match &editor {
+            WidgetEditor::Widget(id) if id == "weather" => self.sync_weather_picker(cx),
+            WidgetEditor::Widget(id) if id == "prayer" => self.ensure_prayer_cities_loaded(cx),
             _ => {}
         }
     }
@@ -1675,9 +1675,9 @@ impl SettingsView {
     pub(crate) fn open_widget_editor(&mut self, editor: WidgetEditor, cx: &mut Context<Self>) {
         self.finish_stepper_edit(cx);
         self.open_dropdown = None;
-        match editor {
-            WidgetEditor::Widget("weather") => self.ensure_weather_cities_loaded(cx),
-            WidgetEditor::Widget("prayer") => self.ensure_prayer_cities_loaded(cx),
+        match &editor {
+            WidgetEditor::Widget(id) if id == "weather" => self.ensure_weather_cities_loaded(cx),
+            WidgetEditor::Widget(id) if id == "prayer" => self.ensure_prayer_cities_loaded(cx),
             _ => {}
         }
         self.widget_panel = Some(WidgetPanel {

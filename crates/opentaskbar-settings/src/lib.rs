@@ -168,10 +168,10 @@ impl Drop for SettingsTeardownGuard {
 pub(crate) fn search_widget_refs() -> Vec<opentaskbar_ui::settings_search::SearchWidgetRef> {
     opentaskbar_widgets_ui::catalog_widgets()
         .map(|widget| opentaskbar_ui::settings_search::SearchWidgetRef {
-            id: widget.id,
-            name: opentaskbar_widgets_ui::widget_name(widget.id),
-            category: widget.category,
-            category_label: category_label(widget.category),
+            id: widget.id.to_string(),
+            name: opentaskbar_widgets_ui::widget_name(widget.id.as_ref()),
+            category: widget.category.to_string(),
+            category_label: category_label(widget.category.as_ref()),
         })
         .collect()
 }
@@ -309,11 +309,11 @@ pub fn run_settings_window(
     opentaskbar_core::log::info("Settings: startup requested");
     let startup_deep_link = window_chrome::DeepLink::from_cli_args(std::env::args().skip(1));
     let forward = (!startup_deep_link.is_empty()).then_some(&startup_deep_link);
-    let forward_link = startup_deep_link;
     let Some(_instance_lock) = window_chrome::acquire_settings_instance(forward) else {
         opentaskbar_core::log::info("Settings: instance acquisition declined");
         return;
     };
+    let forward_link = startup_deep_link;
     // Migrate the loaded snapshot first: only legacy bindings take the write
     // lock and re-read the file.
     let mut loaded = initial;

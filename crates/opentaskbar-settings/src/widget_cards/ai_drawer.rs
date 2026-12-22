@@ -354,10 +354,11 @@ impl SettingsView {
 
     /// Invalidates one built-in provider. Unknown ids are ignored so the cache stays
     /// bounded to the provider catalog and can never hold another provider's identity.
-    pub(crate) fn invalidate_ai_identity(&mut self, provider: &'static str) {
-        if widgets::telemetry::ai_provider_meta(provider).is_none() {
+    pub(crate) fn invalidate_ai_identity(&mut self, provider: &str) {
+        let Some(meta) = widgets::telemetry::ai_provider_meta(provider) else {
             return;
-        }
+        };
+        let provider = meta.id;
         self.ai_identity_cache.remove(provider);
         self.ai_auth_probe_cache.remove(provider);
         self.refresh_ai_refresh_records();

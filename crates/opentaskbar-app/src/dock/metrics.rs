@@ -24,7 +24,7 @@ pub(crate) struct WindowInputs {
 
 #[derive(Clone, Debug, Default)]
 pub struct EffectiveMetrics {
-    pub(crate) active_widgets: Option<Vec<&'static widgets::WidgetDescriptor>>,
+    pub(crate) active_widgets: Option<Vec<widgets::WidgetDescriptorHandle>>,
     pub(crate) window: std::cell::Cell<Option<(WindowInputs, (f32, f32))>>,
     pub(crate) width_dips: Option<f32>,
     pub(crate) height_dips: Option<f32>,
@@ -48,11 +48,11 @@ impl EffectiveMetrics {
         let mut widget_densities = HashMap::new();
         let active_widgets = widgets::active_widgets(settings);
         for wd in &active_widgets {
-            let density = settings::widget_density_for(settings, wd.id);
+            let density = settings::widget_density_for(settings, wd.id.as_ref());
             if density.is_finite() && density > 0.0 {
-                widget_densities.insert(wd.id.to_owned(), density);
+                widget_densities.insert(wd.id.to_string(), density);
                 // Additional finance instance chips share their parent widget's density.
-                let extra_ids = match wd.id {
+                let extra_ids = match wd.id.as_ref() {
                     "currency" => settings.currency_instance_ids(),
                     "crypto" => settings.crypto_instance_ids(),
                     "stockmarket" => settings.stock_market_instance_ids(),
@@ -421,13 +421,13 @@ pub(crate) fn widget_needs_shrink(overflow_dips: f32) -> bool {
 /// lowest-priority widgets (`widget_shrink_priority`) are compacted first until the
 /// overflow is absorbed. `bias > 0` compacts harder and reaches higher priorities,
 /// `bias < 0` compacts gentler and protects more widgets; `0` uses the 0.84 scale.
-pub fn widget_shrink_factors(
-    widths: &[(&'static str, f32)],
+pub fn widget_shrink_factors<S: AsRef<str>>(
+    widths: &[(S, f32)],
     overflow_dips: f32,
     bias: i32,
     widget_fit_scale: f32,
     clock_min_width_dips: f32,
-) -> HashMap<&'static str, f32> {
+) -> HashMap<String, f32> {
     let mut out = HashMap::new();
     if !widget_needs_shrink(overflow_dips) || widths.is_empty() {
         return out;
@@ -443,7 +443,7 @@ pub fn widget_shrink_factors(
     let mut order: Vec<(u8, usize)> = widths
         .iter()
         .enumerate()
-        .map(|(idx, (id, _))| (settings::widget_shrink_priority(id), idx))
+        .map(|(idx, (id, _))| (settings::widget_shrink_priority(id.as_ref()), idx))
         .filter(|(priority, _)| i32::from(*priority) <= ceiling)
         .collect();
     order.sort_by_key(|(priority, idx)| (*priority, *idx));
@@ -452,39 +452,40 @@ pub fn widget_shrink_factors(
         if saved >= overflow_dips {
             break;
         }
-        let (id, width) = widths[idx];
-        if !width.is_finite() || width <= 0.0 {
+        let (id, width) = &widths[idx];
+        if !width.is_finite() || *width <= 0.0 {
             continue;
         }
-        let widget_scale = match id {
-            "clock" => scale.max(clock_min_width_dips * widget_fit_scale / width),
-            "stopwatch" => scale.max(crate::widgets::STOPWATCH_MIN_WIDTH_DIPS / width),
+        let widget_scale = match id.as_ref() {
+            "clock" => scale.max(clock_min_width_dips * widget_fit_scale / *width),
+            "stopwatch" => scale.max(crate::widgets::STOPWATCH_MIN_WIDTH_DIPS / *width),
             // These chips have no abbreviated state. Keep their glyphs and counts at
             // the same minimum scale as the audio readout instead of clipping them.
             "audio" | "dev_github_notifications" => scale.max(0.90),
             "quicksettings" => {
-                scale.max(layout::QUICK_SETTINGS_MIN_WIDTH_DIPS * widget_fit_scale / width)
+                scale.max(layout::QUICK_SETTINGS_MIN_WIDTH_DIPS * widget_fit_scale / *width)
             }
             _ => scale,
         };
         if widget_scale < 1.0 {
-            saved += width * (1.0 - widget_scale);
-            out.insert(id, widget_scale);
+            saved += *width * (1.0 - widget_scale);
+            out.insert(id.as_ref().to_owned(), widget_scale);
         }
     }
     out
 }
 
 /// Excludes widgets explicitly set to full density from automatic overflow shrinking.
-pub(crate) fn widget_shrink_candidates(
+pub(crate) fn widget_shrink_candidates<S: AsRef<str> + Clone>(
     settings: &DockSettings,
-    widths: &[(&'static str, f32)],
-) -> Vec<(&'static str, f32)> {
+    widths: &[(S, f32)],
+) -> Vec<(S, f32)> {
     widths
         .iter()
-        .copied()
+        .cloned()
         .filter(|(id, _)| {
-            settings::resolve_widget_density(settings, id) != settings::WidgetDensityMode::Full
+            settings::resolve_widget_density(settings, id.as_ref())
+                != settings::WidgetDensityMode::Full
         })
         .collect()
 }

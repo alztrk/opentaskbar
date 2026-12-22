@@ -215,7 +215,7 @@ fn badge_hit_priority_and_target_size() {
 #[test]
 fn badge_press_is_cancelled_by_travel_not_turned_into_a_drag() {
     let press = Press {
-        control: Control::Remove(RemovableItem::Widget("clock")),
+        control: Control::Remove(RemovableItem::Widget("clock".to_owned())),
         x: 50.0,
         y: 20.0,
     };
@@ -286,7 +286,7 @@ fn dragged_widget_lift_is_mode_independent_and_inward() {
 fn removal_closes_the_gap_on_the_same_clock_as_the_fade() {
     let start = Instant::now();
     let mut removal = Removal {
-        item: RemovableItem::Widget("clock"),
+        item: RemovableItem::Widget("clock".to_owned()),
         start,
         progress: 0.0,
     };
@@ -305,7 +305,7 @@ fn removal_closes_the_gap_on_the_same_clock_as_the_fade() {
 #[test]
 fn removal_gap_of_the_last_widget_includes_the_lead() {
     let removal = Removal {
-        item: RemovableItem::Widget("clock"),
+        item: RemovableItem::Widget("clock".to_owned()),
         start: Instant::now(),
         progress: 1.0,
     };
@@ -532,7 +532,7 @@ fn removing_any_dock_item_persists_across_settings_round_trip() -> std::io::Resu
     ));
     assert!(apply_item_removal(
         &mut settings,
-        &RemovableItem::Widget("clock")
+        &RemovableItem::Widget("clock".to_owned())
     ));
 
     let path = std::env::temp_dir().join(format!(

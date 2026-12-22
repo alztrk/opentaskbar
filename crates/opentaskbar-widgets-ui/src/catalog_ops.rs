@@ -8,7 +8,7 @@
 use opentaskbar_core::settings::DockSettings;
 
 /// Built-in catalog cards and dynamically registered custom widgets, in category order.
-pub fn catalog() -> Vec<&'static super::registry::WidgetDescriptor> {
+pub fn catalog() -> Vec<super::registry::WidgetDescriptorHandle> {
     super::registry::catalog_widgets().collect()
 }
 

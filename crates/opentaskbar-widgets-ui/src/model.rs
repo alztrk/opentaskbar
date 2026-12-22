@@ -217,7 +217,7 @@ pub struct KeyboardLayoutsCache {
 }
 
 pub struct TooltipTextCache {
-    pub id: &'static str,
+    pub id: String,
     pub sub: Option<u8>,
     /// Settings that change tooltip text (city/unit/device names) must invalidate the cache
     /// immediately, not after the 500 ms TTL.

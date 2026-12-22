@@ -147,7 +147,7 @@ impl DoneLayout {
 /// The Done button is deliberately excluded and never receives a badge.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum RemovableItem {
-    Widget(&'static str),
+    Widget(String),
     PinnedApp {
         slot_index: usize,
         key: String,
@@ -281,7 +281,7 @@ impl EditMode {
     pub(super) fn removal_pose(&self, id: &str) -> Option<(f32, f32)> {
         self.removal
             .as_ref()
-            .filter(|r| matches!(r.item, RemovableItem::Widget(wid) if wid == id))
+            .filter(|r| matches!(&r.item, RemovableItem::Widget(wid) if wid == id))
             .map(Removal::pose)
     }
 
@@ -439,7 +439,7 @@ pub(super) fn widget_accessible_name(id: &str) -> String {
     let canonical = crate::widgets::registry::canonical_widget_id(base);
     widgets::registry::widget_descriptor(canonical)
         .or_else(|| widgets::registry::widget_descriptor(base))
-        .map(|wd| loc::t(wd.name_key).to_owned())
+        .map(|wd| loc::t(wd.name_key.as_ref()).to_owned())
         .unwrap_or_else(|| id.to_owned())
 }
 
@@ -1018,10 +1018,10 @@ impl DockState {
         let Some(r) = self.edit.removal.as_ref() else {
             return 0.0;
         };
-        let RemovableItem::Widget(id) = r.item else {
+        let RemovableItem::Widget(id) = &r.item else {
             return 0.0;
         };
-        let Some(w) = self.widget_visuals.iter().find(|w| w.id == id) else {
+        let Some(w) = self.widget_visuals.iter().find(|w| w.id == *id) else {
             return 0.0;
         };
         removal_gap_for(

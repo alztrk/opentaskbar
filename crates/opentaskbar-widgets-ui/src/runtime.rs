@@ -1672,8 +1672,8 @@ impl WidgetRuntime {
         // own `pollSeconds` throttle and does its I/O on a bounded request worker.
         if due.contains(PollSource::Feeds) {
             for widget in custom_widgets::descriptors_arc().iter() {
-                if settings.is_widget_enabled(widget.id) {
-                    custom_widgets::poll_widget(widget.id, settings);
+                if settings.is_widget_enabled(widget.id.as_ref()) {
+                    custom_widgets::poll_widget(widget.id.as_ref(), settings);
                 }
             }
         }
