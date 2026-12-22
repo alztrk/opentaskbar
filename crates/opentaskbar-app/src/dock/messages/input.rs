@@ -277,7 +277,7 @@ impl DockState {
                     && let Some(widget_id) = self
                         .widget_visuals
                         .get(wdrag.from_index)
-                        .map(|widget| widget.id.to_string())
+                        .map(|widget| widget.id.clone())
                 {
                     let mut point = POINT::default();
                     let ghost = self.widget_ghost_frame(wdrag.from_index);
@@ -927,7 +927,7 @@ impl DockState {
         if let Some((widget_index, rc)) = wrects
             .iter()
             .find(|(_, rc)| self.hit_rect_in_dock_viewport(&sm, Some(*rc), mx, my))
-            .cloned()
+            .copied()
         {
             let Some(wid) = self
                 .widget_visuals

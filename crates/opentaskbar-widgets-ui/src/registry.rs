@@ -1123,10 +1123,8 @@ impl WidgetInstanceCache {
         }
 
         if self.descriptors.len() >= MAX_INSTANCE_DESCRIPTORS {
-            let Some(oldest) = self.descriptors.keys().next().cloned() else {
-                return None;
-            };
-            self.descriptors.remove(&oldest);
+            let evicted = self.descriptors.keys().next().cloned()?;
+            self.descriptors.remove(&evicted);
         }
         let descriptor = WidgetDescriptorHandle::owned(WidgetDescriptor {
             id: Cow::Owned(id.to_owned()),

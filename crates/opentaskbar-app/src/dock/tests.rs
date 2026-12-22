@@ -2251,7 +2251,7 @@ fn audio_wheel_is_never_gated_and_menus_use_the_dock_anchor() {
     );
     assert!(!code.contains(&["show_dock_context", "_menu(self.hwnd"].concat()));
     assert!(code.contains("open_widget_flyout_on_edge("));
-    assert!(code.contains("handle_middle_click(wid, &self.settings)"));
+    assert!(code.contains("handle_middle_click(&wid, &self.settings)"));
     // Dock behavior uses widget enablement; there is no `show_media` mirror/gate.
     assert!(!code.contains("self.settings.show_media"));
 }

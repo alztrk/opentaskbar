@@ -1070,7 +1070,6 @@ impl DockState {
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .cloned()
             .filter(|wd| {
                 // A secondary light strip reserves shelf space but carries no
                 // widget cards; `secondary_widgets = false` suppresses them on
@@ -1102,6 +1101,7 @@ impl DockState {
                         &self.monitor.device_name,
                     )
             })
+            .cloned()
             .collect();
         let ids: Vec<&str> = active.iter().map(|wd| wd.id.as_ref()).collect();
         let ordered = layout::apply_widget_order(&ids, &self.settings.widget_order)

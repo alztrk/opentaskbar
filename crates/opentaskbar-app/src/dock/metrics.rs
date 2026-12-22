@@ -482,11 +482,11 @@ pub(crate) fn widget_shrink_candidates<S: AsRef<str> + Clone>(
 ) -> Vec<(S, f32)> {
     widths
         .iter()
-        .cloned()
         .filter(|(id, _)| {
             settings::resolve_widget_density(settings, id.as_ref())
                 != settings::WidgetDensityMode::Full
         })
+        .cloned()
         .collect()
 }
 
