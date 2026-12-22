@@ -777,6 +777,30 @@ fn dock_awake_width_for(mood: crate::widgets::CaffeineMood, text_width: f32, hei
     crate::widgets::awake::chip_width_for(mood, text_width, height)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_SYSTEM_COLORS: std::cell::Cell<Option<(Rgb, Rgb)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// System text/background pair while high contrast is on.
+fn chip_system_colors() -> Option<(Rgb, Rgb)> {
+    #[cfg(test)]
+    if let Some(pair) = TEST_SYSTEM_COLORS.get() {
+        return Some(pair);
+    }
+    crate::platform::win32::forced_window_colors()
+}
+
+/// Cards without sky chrome whose painter takes every ink from the system pair in
+/// high contrast. `draw_card` lays the matching system background under them.
+const fn inks_from_system_colors(spec: &WidgetChipSpec) -> bool {
+    matches!(
+        spec,
+        WidgetChipSpec::PowerMode { .. } | WidgetChipSpec::ScreenTime { .. }
+    )
+}
+
 impl DcompEngine {
     /// Rasterizes one chip through `target`. The paint callback only uses
     /// `ID2D1RenderTarget` operations, so the same widget body can draw into a
@@ -1373,9 +1397,11 @@ impl DcompEngine {
                 | WidgetChipSpec::Kick { .. }
                 | WidgetChipSpec::Twitch { .. }
         );
-        let system_colors = (has_sky_chrome || live_active)
-            .then(crate::platform::win32::forced_window_colors)
-            .flatten();
+        let system_colors = (has_sky_chrome
+            || live_active
+            || (chrome != ChipChrome::Bare && inks_from_system_colors(spec)))
+        .then(chip_system_colors)
+        .flatten();
         let forced_colors = system_colors.is_some();
         let dark_sky = is_dark || card_style.surface.background == SurfaceBackground::TrueBlack;
         let atmosphere = sky
@@ -1404,7 +1430,9 @@ impl DcompEngine {
         let opaque_ink = surface_ink.map(|(r, g, b)| color_rgba(r, g, b, 1.0));
         let fg_p = opaque_ink.unwrap_or(fg_p);
         let fg_s = opaque_ink.unwrap_or(fg_s);
-        let track_c = if is_dark {
+        let track_c = if let Some(((r, g, b), _)) = system_colors {
+            color_rgba(r, g, b, 0.30)
+        } else if is_dark {
             color_rgba(0xff, 0xff, 0xff, 0.14)
         } else {
             color_rgba(0x18, 0x18, 0x1b, 0.14)
@@ -1475,7 +1503,19 @@ impl DcompEngine {
                 WidgetInteraction::Hovered(s) | WidgetInteraction::Pressed(s) => s,
             };
             let cy = height_dips * 0.5;
-            let draw_card = |border: Option<Rgb>| {
+            let card_radius = match chrome {
+                ChipChrome::FrostedPill => height_dips.min(width_dips) * 0.5,
+                ChipChrome::Glass => GLASS_CHIP_RADIUS_DIPS.min(height_dips * 0.5),
+                _ => card_style.radius(height_dips),
+            };
+            let card_bounds = rrect(
+                1.0,
+                1.0,
+                width_dips - 1.0,
+                height_dips - 1.0,
+                card_radius,
+            );
+            let draw_card = |border: Option<Rgb>| -> Result<()> {
                 draw_chip_card(
                     &card_style,
                     dc,
@@ -1486,7 +1526,16 @@ impl DcompEngine {
                     interaction,
                     border,
                     border_width_dips,
-                )
+                )?;
+                // System ink is only readable on the matching system background.
+                if chrome != ChipChrome::Bare
+                    && !live_active
+                    && let Some((_, (r, g, b))) = system_colors
+                {
+                    let brush = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 1.0), None)?;
+                    dc.FillRoundedRectangle(&card_bounds, &brush);
+                }
+                Ok(())
             };
             let draw_glyph = |glyph: &str, r: D2D_RECT_F, sz: f32, col: Rgb, a: f32| {
                 let (col, alpha) = system_colors.map_or((col, a), |(ink, _)| (ink, 1.0));
@@ -1830,16 +1879,6 @@ impl DcompEngine {
                     interaction, (border_rgb, border_width_dips))?;
             } else if has_sky_chrome && chrome != ChipChrome::Bare {
                 draw_card(border_rgb)?;
-                let radius = match chrome {
-                    ChipChrome::FrostedPill => height_dips.min(width_dips) * 0.5,
-                    ChipChrome::Glass => GLASS_CHIP_RADIUS_DIPS.min(height_dips * 0.5),
-                    _ => card_style.radius(height_dips),
-                };
-                let bounds = rrect(1.0, 1.0, width_dips - 1.0, height_dips - 1.0, radius);
-                if let Some((_, (r, g, b))) = system_colors {
-                    let brush = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 1.0), None)?;
-                    dc.FillRoundedRectangle(&bounds, &brush);
-                }
                 if let Some((scene, sky)) = atmosphere {
                     let tint = if card_style.surface.background == SurfaceBackground::TrueBlack {
                         Some(((0, 0, 0), 1.0))
@@ -1864,9 +1903,9 @@ impl DcompEngine {
                     };
                     if let Some(((r, g, b), alpha)) = tint {
                         let brush = dc.CreateSolidColorBrush(&color_rgba(r, g, b, alpha), None)?;
-                        dc.FillRoundedRectangle(&bounds, &brush);
+                        dc.FillRoundedRectangle(&card_bounds, &brush);
                     }
-                    draw_atmospheric_chip_backdrop(dc, (width_dips, height_dips), radius, sky, dark_sky, interaction, ChipBorder::resolve(border_rgb, border_width_dips))?;
+                    draw_atmospheric_chip_backdrop(dc, (width_dips, height_dips), card_radius, sky, dark_sky, interaction, ChipBorder::resolve(border_rgb, border_width_dips))?;
                 }
             } else if has_sky_chrome
                 && !matches!(spec, WidgetChipSpec::Prayer { .. })
@@ -7198,5 +7237,117 @@ fn styled_ai_chips_render_for_every_provider_in_both_themes() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+fn render_with_system_colors(
+    engine: &DcompEngine,
+    spec: &WidgetChipSpec,
+    dark: bool,
+    pair: (Rgb, Rgb),
+) -> image::RgbaImage {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_SYSTEM_COLORS.set(None);
+        }
+    }
+    TEST_SYSTEM_COLORS.set(Some(pair));
+    let _reset = Reset;
+    engine
+        .paint_widget_chip_surface(
+            spec,
+            engine.dock_count_chip_width(spec).unwrap_or(140.0),
+            40.0,
+            2.0,
+            dark,
+            WidgetInteraction::Idle,
+            None,
+            1.0,
+            ChipChrome::FrostedPill,
+            &ChipPaintData::Live,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+        .expect("high contrast render")
+}
+
+#[test]
+fn high_contrast_power_mode_uses_only_the_system_pair() {
+    use opentaskbar_core::settings::PowerModeAppearance;
+    use opentaskbar_ui::chip_spec::PowerModeChipLevel;
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    for appearance in PowerModeAppearance::ALL {
+        for color_emphasis in [false, true] {
+            let spec = WidgetChipSpec::PowerMode {
+                mode: PowerModeChipLevel::Balanced,
+                appearance,
+                color_emphasis,
+                label: "Balanced".into(),
+                source_label: "Plugged in".into(),
+                available: true,
+            };
+            // Yellow on navy keeps any leftover theme gray or accent visible: every blend
+            // of the pair has equal red and green, and blue falls as red rises.
+            let image =
+                render_with_system_colors(&engine, &spec, true, ((255, 255, 0), (0, 0, 128)));
+            let (w, h) = image.dimensions();
+            let radius = f64::from(h.min(w)) * 0.5;
+            let mut lit = 0;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                // The outer pixels belong to the shared card rim and rounded corners.
+                let (x_mid, y_mid) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let from_cap = x_mid - x_mid.clamp(radius, f64::from(w) - radius);
+                let from_row = y_mid - y_mid.clamp(radius, f64::from(h) - radius);
+                if from_cap.hypot(from_row) > radius - 6.0 {
+                    continue;
+                }
+                let [b, g, r, a] = pixel.0.map(i32::from);
+                assert_eq!(a, 255, "{appearance:?} leaves a translucent card");
+                assert!(
+                    (r - g).abs() <= 2 && (b - (128 - r / 2)).abs() <= 3,
+                    "{appearance:?} emphasis={color_emphasis} paints {:?} at {x},{y}",
+                    (r, g, b)
+                );
+                lit += u32::from(r > 200);
+            }
+            assert!(lit > 40, "{appearance:?} keeps readable system ink");
+        }
+    }
+}
+
+#[test]
+fn high_contrast_calendar_leaf_keeps_its_month_readable() {
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let spec = |month: &str| WidgetChipSpec::Clock {
+        layout: opentaskbar_core::settings::ClockDateLayout::default(),
+        appearance: opentaskbar_core::settings::ClockAppearance::CalendarLeaf,
+        sky_time: crate::dock::dynamic_island::SkyTime::default(),
+        time: "14:32".into(),
+        date: "24 Dec".into(),
+        weekday: "Thu".into(),
+        hour: 14,
+        minute: 32,
+        day: 24,
+        month_short: month.into(),
+        weekday_full: "Thursday".into(),
+        year: 2026,
+        tz_label: "UTC".into(),
+        numeric_date: false,
+    };
+    let (white, black) = ((255, 255, 255), (0, 0, 0));
+    for (dark, pair) in [(true, (white, black)), (false, (black, white))] {
+        let with = render_with_system_colors(&engine, &spec("Dec"), dark, pair);
+        let without = render_with_system_colors(&engine, &spec(""), dark, pair);
+        let contrast = with
+            .pixels()
+            .zip(without.pixels())
+            .map(|(a, b)| a.0[1].abs_diff(b.0[1]))
+            .max()
+            .unwrap_or_default();
+        assert!(contrast > 120, "dark={dark}: month contrast is {contrast}");
     }
 }

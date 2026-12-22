@@ -13,19 +13,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let selected_style = self.settings.media_chip_style();
-        let is_dark = self.resolve_is_dark();
 
         let mut rows_grid = div().w_full().flex().flex_col().gap(px(10.0));
         for pair in MediaChipStyle::ALL.chunks(2) {
             let mut row = div().w_full().flex().items_stretch().gap(px(10.0));
             for &style in pair {
-                row = row.child(self.render_media_style_card(
-                    style,
-                    style == selected_style,
-                    t,
-                    is_dark,
-                    cx,
-                ));
+                row =
+                    row.child(self.render_media_style_card(style, style == selected_style, t, cx));
             }
             if pair.len() == 1 {
                 row = row.child(div().flex_1().min_w_0());
@@ -114,27 +108,10 @@ impl SettingsView {
         style: MediaChipStyle,
         selected: bool,
         t: &UiTheme,
-        is_dark: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let card_bg = if selected { t.accent_soft } else { t.surface };
         let border_col = if selected { t.accent } else { t.border };
-        let inset_bg = if is_dark { 0x1415_18FF } else { 0xE7EA_F0FF };
-
-        let radio_dot = div()
-            .w(px(17.0))
-            .h(px(17.0))
-            .rounded_full()
-            .border_1()
-            .border_color(rgba(if selected { t.accent } else { t.border }))
-            .when(selected, |d| {
-                d.bg(rgba(t.accent))
-                    .child(icon_glyph("\u{E73E}", 10.0, 0x0B11_18FF))
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0();
 
         div()
             .id(SharedString::from(format!(
@@ -171,7 +148,7 @@ impl SettingsView {
                     .h(px(46.0))
                     .px(px(6.0))
                     .rounded(px(7.0))
-                    .bg(rgba(inset_bg))
+                    .bg(rgba(t.canvas_bg))
                     .border_1()
                     .border_color(rgba(t.border))
                     .overflow_hidden()
@@ -215,7 +192,7 @@ impl SettingsView {
                                     .child(loc::t(style.description_locale_key())),
                             ),
                     )
-                    .child(radio_dot),
+                    .child(style_check_dot(selected, t)),
             )
             .into_any_element()
     }

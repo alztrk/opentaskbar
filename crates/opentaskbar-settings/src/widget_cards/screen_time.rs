@@ -201,7 +201,6 @@ impl SettingsView {
             }
         }));
 
-        let icon_badge_bg = (t.accent & 0xffff_ff00) | 0x26;
         let title = loc::t("ScreenTimeAppearance");
         let header = div()
             .flex()
@@ -212,7 +211,7 @@ impl SettingsView {
                     .w(px(28.0))
                     .h(px(28.0))
                     .rounded(px(7.0))
-                    .bg(rgba(icon_badge_bg))
+                    .bg(rgba(t.accent_soft))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -317,7 +316,7 @@ impl SettingsView {
         focus: &gpui::FocusHandle,
         t: &UiTheme,
     ) -> gpui::Stateful<gpui::Div> {
-        let selected_bg = (t.accent & 0xffff_ff00) | 0x24;
+        let selected_bg = t.accent_soft;
         let card_bg = if selected {
             selected_bg
         } else {
@@ -328,29 +327,6 @@ impl SettingsView {
             selected_bg
         } else {
             t.surface_hover
-        };
-
-        let radio = if selected {
-            div()
-                .w(px(17.0))
-                .h(px(17.0))
-                .rounded_full()
-                .bg(rgba(t.accent))
-                .border_1()
-                .border_color(rgba(t.accent))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .child(icon_glyph("\u{E73E}", 10.0, 0x0b11_18ff))
-        } else {
-            div()
-                .w(px(17.0))
-                .h(px(17.0))
-                .rounded_full()
-                .border_1()
-                .border_color(rgba(t.border))
-                .flex_shrink_0()
         };
 
         apply_focus_ring(
@@ -421,7 +397,7 @@ impl SettingsView {
                                 .child(desc.to_owned()),
                         ),
                 )
-                .child(radio),
+                .child(style_check_dot(selected, t)),
         )
     }
 }

@@ -906,6 +906,7 @@ impl WidgetChipSpec {
                 | Self::Twitch { .. }
                 | Self::Social { .. }
                 | Self::ScreenTime { .. }
+                | Self::PowerMode { .. }
         ) && let Some(colors) = opentaskbar_platform::win32_helpers::forced_window_colors()
         {
             let _ = write!(out, "|hc={colors:?}");

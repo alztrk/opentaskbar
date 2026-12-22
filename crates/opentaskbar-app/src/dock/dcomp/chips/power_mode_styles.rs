@@ -23,6 +23,8 @@ struct PowerTone {
     soft_bg: D2D1_COLOR_F,
     fill_bg: D2D1_COLOR_F,
     border_tint: Option<Rgb>,
+    /// Unlit gauge arcs, bars and dots.
+    inactive_rgb: Rgb,
 }
 
 fn resolve_power_tone(
@@ -39,8 +41,14 @@ fn resolve_power_tone(
             soft_bg: color_rgba(ink.0, ink.1, ink.2, 0.14),
             fill_bg: color_rgba(ink.0, ink.1, ink.2, 0.22),
             border_tint: color_emphasis.then_some(ink),
+            inactive_rgb: ink,
         };
     }
+    let neutral = if is_dark {
+        (255, 255, 255)
+    } else {
+        (15, 23, 42)
+    };
     if !available {
         let muted = pal.text_secondary;
         return PowerTone {
@@ -48,6 +56,7 @@ fn resolve_power_tone(
             soft_bg: color_rgba(muted.0, muted.1, muted.2, 0.10),
             fill_bg: color_rgba(muted.0, muted.1, muted.2, 0.12),
             border_tint: None,
+            inactive_rgb: neutral,
         };
     }
     if color_emphasis {
@@ -63,19 +72,16 @@ fn resolve_power_tone(
             soft_bg: color_rgba(rgb.0, rgb.1, rgb.2, soft_a),
             fill_bg: color_rgba(rgb.0, rgb.1, rgb.2, fill_a),
             border_tint: Some(rgb),
+            inactive_rgb: neutral,
         }
     } else {
         let rgb = pal.text_primary;
-        let neutral = if is_dark {
-            (255, 255, 255)
-        } else {
-            (15, 23, 42)
-        };
         PowerTone {
             rgb,
             soft_bg: color_rgba(neutral.0, neutral.1, neutral.2, 0.08),
             fill_bg: color_rgba(neutral.0, neutral.1, neutral.2, 0.11),
             border_tint: None,
+            inactive_rgb: neutral,
         }
     }
 }
@@ -127,11 +133,8 @@ unsafe fn draw_profile_glyph(
                 );
             }
             PowerModeChipLevel::Balanced => {
-                let track_col = if is_dark {
-                    color_rgba(255, 255, 255, 0.30)
-                } else {
-                    color_rgba(15, 23, 42, 0.25)
-                };
+                let (r, g, b) = tone.inactive_rgb;
+                let track_col = color_rgba(r, g, b, if is_dark { 0.30 } else { 0.25 });
                 let _ = opentaskbar_ui::flyout::draw_power_gauge_d2d(
                     &renderer.d2d_factory,
                     dc,
@@ -274,10 +277,15 @@ pub(super) unsafe fn paint_power_mode_style(
     let measure_w =
         |text: &str, fmt: &IDWriteTextFormat| -> f32 { renderer.measure_chip_text(text, fmt, h) };
 
-    let inactive_col = if args.is_dark {
-        color_rgba(255, 255, 255, 0.16)
-    } else {
-        color_rgba(15, 23, 42, 0.16)
+    let inactive_col = {
+        let (r, g, b) = tone.inactive_rgb;
+        // The system pair carries no accent hue, so its unlit marks need more weight.
+        let alpha = if args.system_colors.is_some() {
+            0.30
+        } else {
+            0.16
+        };
+        color_rgba(r, g, b, alpha)
     };
 
     unsafe {

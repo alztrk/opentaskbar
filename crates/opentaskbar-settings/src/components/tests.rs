@@ -1003,3 +1003,30 @@ fn forced_colors_project_onto_every_semantic_role() {
     assert_eq!(theme.destructive_fg, 0x0000_00ff);
     assert_eq!(theme.scrollbar_thumb, 0xffff_ffff);
 }
+
+#[test]
+fn style_card_check_stays_visible_in_every_theme() {
+    use super::UiTheme;
+    use crate::widget_cards::style_check_colors;
+
+    let mut themes = vec![UiTheme::new(true), UiTheme::new(false)];
+    for (dark, ink, back) in [
+        (true, 0xffff_ffff, 0x0000_00ff),
+        (false, 0x0000_00ff, 0xffff_ffff),
+    ] {
+        let mut theme = UiTheme::new(dark);
+        theme.apply_forced_colors(ink, back);
+        let (ring, check) = style_check_colors(true, &theme);
+        assert_eq!((ring, check), (ink, Some((ink, back))));
+        assert_eq!(
+            theme.accent_soft, back,
+            "selected card keeps the background"
+        );
+        themes.push(theme);
+    }
+    for theme in &themes {
+        let (_, check) = style_check_colors(true, theme);
+        assert_eq!(check, Some((theme.accent, theme.accent_fg)));
+        assert_eq!(style_check_colors(false, theme), (theme.border, None));
+    }
+}

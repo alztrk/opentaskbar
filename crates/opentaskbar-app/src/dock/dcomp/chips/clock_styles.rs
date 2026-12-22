@@ -340,16 +340,22 @@ pub(super) unsafe fn paint_clock_style(
                 let leaf_rc = rect(start_x, leaf_t, start_x + leaf_w, leaf_t + leaf_h);
 
                 // Leaf body
-                let body_col = if args.is_dark {
-                    color_rgba(0x17, 0x19, 0x1d, 0.96)
-                } else {
-                    color_rgba(0xf8, 0xfa, 0xfc, 0.96)
-                };
-                let border_col = if args.is_dark {
-                    color_rgba(255, 255, 255, 0.16)
-                } else {
-                    color_rgba(15, 23, 42, 0.18)
-                };
+                let body_col = args.system_colors.map_or(
+                    if args.is_dark {
+                        color_rgba(0x17, 0x19, 0x1d, 0.96)
+                    } else {
+                        color_rgba(0xf8, 0xfa, 0xfc, 0.96)
+                    },
+                    |(_, back)| color_rgba(back.0, back.1, back.2, 1.0),
+                );
+                let border_col = args.system_colors.map_or(
+                    if args.is_dark {
+                        color_rgba(255, 255, 255, 0.16)
+                    } else {
+                        color_rgba(15, 23, 42, 0.18)
+                    },
+                    |(ink, _)| color_rgba(ink.0, ink.1, ink.2, 1.0),
+                );
                 let body_brush = dc.CreateSolidColorBrush(&body_col, None)?;
                 let border_brush = dc.CreateSolidColorBrush(&border_col, None)?;
                 let rr = D2D1_ROUNDED_RECT {
@@ -382,11 +388,16 @@ pub(super) unsafe fn paint_clock_style(
                 );
                 dc.DrawRoundedRectangle(&rr, &border_brush, 1.0, None);
 
-                // Month short text (uppercase) in white
+                // Month short text (uppercase): white on the accent header, or the system
+                // background where the header itself is painted in system ink.
                 let month_upper = args.month_short.to_uppercase();
                 let fmt_mon = renderer.cached_text_format(6.2, true, 0)?;
-                let white_brush =
-                    dc.CreateSolidColorBrush(&color_rgba(255, 255, 255, 0.98), None)?;
+                let month_col = args
+                    .system_colors
+                    .map_or(color_rgba(255, 255, 255, 0.98), |(_, back)| {
+                        color_rgba(back.0, back.1, back.2, 1.0)
+                    });
+                let month_brush = dc.CreateSolidColorBrush(&month_col, None)?;
                 draw_text(
                     &month_upper,
                     &fmt_mon,
@@ -396,7 +407,7 @@ pub(super) unsafe fn paint_clock_style(
                         start_x + leaf_w,
                         leaf_t + head_h + 0.5,
                     ),
-                    &white_brush,
+                    &month_brush,
                 );
 
                 // Day number centered in lower body
@@ -432,11 +443,14 @@ pub(super) unsafe fn paint_clock_style(
                 let dcy = cy;
                 let r = dial_d * 0.5 - 1.0;
 
-                let face_col = if args.is_dark {
-                    color_rgba(0x15, 0x17, 0x1b, 0.94)
-                } else {
-                    color_rgba(0xf4, 0xf6, 0xfa, 0.95)
-                };
+                let face_col = args.system_colors.map_or(
+                    if args.is_dark {
+                        color_rgba(0x15, 0x17, 0x1b, 0.94)
+                    } else {
+                        color_rgba(0xf4, 0xf6, 0xfa, 0.95)
+                    },
+                    |(_, back)| color_rgba(back.0, back.1, back.2, 1.0),
+                );
                 let rim_col = args.system_colors.map_or(
                     if args.is_dark {
                         color_rgba(255, 255, 255, 0.24)
@@ -445,11 +459,14 @@ pub(super) unsafe fn paint_clock_style(
                     },
                     |(ink, _)| color_rgba(ink.0, ink.1, ink.2, 0.8),
                 );
-                let tick_col = if args.is_dark {
-                    color_rgba(255, 255, 255, 0.40)
-                } else {
-                    color_rgba(15, 23, 42, 0.36)
-                };
+                let tick_col = args.system_colors.map_or(
+                    if args.is_dark {
+                        color_rgba(255, 255, 255, 0.40)
+                    } else {
+                        color_rgba(15, 23, 42, 0.36)
+                    },
+                    |(ink, _)| color_rgba(ink.0, ink.1, ink.2, 0.7),
+                );
                 let face_brush = dc.CreateSolidColorBrush(&face_col, None)?;
                 let rim_brush = dc.CreateSolidColorBrush(&rim_col, None)?;
                 let tick_brush = dc.CreateSolidColorBrush(&tick_col, None)?;
