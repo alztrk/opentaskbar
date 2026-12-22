@@ -1007,7 +1007,7 @@ fn forced_colors_project_onto_every_semantic_role() {
 #[test]
 fn style_card_check_stays_visible_in_every_theme() {
     use super::UiTheme;
-    use crate::widget_cards::style_check_colors;
+    use crate::widget_cards::{style_card_hover, style_check_colors};
 
     let mut themes = vec![UiTheme::new(true), UiTheme::new(false)];
     for (dark, ink, back) in [
@@ -1022,7 +1022,11 @@ fn style_card_check_stays_visible_in_every_theme() {
             theme.accent_soft, back,
             "selected card keeps the background"
         );
+        assert_eq!(style_card_hover(&theme), back, "hovered text stays visible");
         themes.push(theme);
+    }
+    for theme in &themes[..2] {
+        assert_eq!(style_card_hover(theme), theme.surface_hover);
     }
     for theme in &themes {
         let (_, check) = style_check_colors(true, theme);

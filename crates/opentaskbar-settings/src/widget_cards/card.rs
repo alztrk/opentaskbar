@@ -475,7 +475,7 @@ impl SettingsView {
         let list = self.widget_list_view;
         let enabled = self.settings.is_widget_enabled(wid);
         let available = widgets::registry::hardware_install_allowed(wid);
-        let hover = t.surface_hover;
+        let hover = style_card_hover(t);
         let edge = if enabled {
             (t.accent & 0xffff_ff00) | 0x80
         } else {

@@ -326,7 +326,7 @@ impl SettingsView {
         let hover_bg = if selected {
             selected_bg
         } else {
-            t.surface_hover
+            style_card_hover(t)
         };
 
         apply_focus_ring(

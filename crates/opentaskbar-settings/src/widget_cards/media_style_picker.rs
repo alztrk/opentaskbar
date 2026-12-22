@@ -130,7 +130,7 @@ impl SettingsView {
                 if selected {
                     s.border_color(rgba(t.accent))
                 } else {
-                    s.bg(rgba(t.surface_hover))
+                    s.bg(rgba(style_card_hover(t)))
                 }
             })
             .on_click(cx.listener(move |this, _, _, cx| {

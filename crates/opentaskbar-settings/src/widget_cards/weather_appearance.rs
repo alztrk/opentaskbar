@@ -65,7 +65,7 @@ impl SettingsView {
                 let click = select.clone();
                 let key_select = select.clone();
                 let invoke = select.clone();
-                let hover = t.surface_hover;
+                let hover = style_card_hover(t);
                 let accent = t.accent;
                 let border = t.line_strong;
                 let selected_hover = t.accent_hover;

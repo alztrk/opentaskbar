@@ -82,7 +82,7 @@ impl DcompEngine {
                             dc,
                             logo,
                             rect(cx - half, cy - half, cx + half, cy + half),
-                            brand,
+                            level(MarkInk::Brand),
                             0.98,
                         )?;
                     }

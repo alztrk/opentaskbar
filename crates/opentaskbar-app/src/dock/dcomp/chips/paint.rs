@@ -803,6 +803,7 @@ const fn inks_from_system_colors(spec: &WidgetChipSpec) -> bool {
         WidgetChipSpec::PowerMode { .. }
             | WidgetChipSpec::ScreenTime { .. }
             | WidgetChipSpec::Styled { .. }
+            | WidgetChipSpec::AiStyled { .. }
     )
 }
 
@@ -1488,7 +1489,10 @@ impl DcompEngine {
         let tnum_typo = self.tnum_typo.clone();
         let stroke = self.round_stroke.clone();
 
-        let div_c = color_rgba(pal.border_rgb.0, pal.border_rgb.1, pal.border_rgb.2, 0.85);
+        let div_c = system_colors.map_or(
+            color_rgba(pal.border_rgb.0, pal.border_rgb.1, pal.border_rgb.2, 0.85),
+            |((r, g, b), _)| color_rgba(r, g, b, 0.60),
+        );
         let surf_sel_c = if is_dark {
             color_rgba(0xff, 0xff, 0xff, 0.08)
         } else {
@@ -7310,6 +7314,78 @@ fn render_with_system_colors(
         .expect("high contrast render")
 }
 
+/// Paints `spec` in yellow on navy and fails on any other colour inside the card. Every
+/// blend of the pair has equal red and green, and blue falls as red rises, so a leftover
+/// theme gray, accent or brand colour is visible.
+#[cfg(test)]
+fn assert_only_system_pair(engine: &DcompEngine, spec: &WidgetChipSpec, context: &str) {
+    let image = render_with_system_colors(engine, spec, true, ((255, 255, 0), (0, 0, 128)));
+    let (w, h) = image.dimensions();
+    let radius = f64::from(h.min(w)) * 0.5;
+    let mut lit = 0;
+    for (x, y, pixel) in image.enumerate_pixels() {
+        // The outer pixels belong to the shared card rim and rounded corners.
+        let (x_mid, y_mid) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+        let from_cap = x_mid - x_mid.clamp(radius, f64::from(w) - radius);
+        let from_row = y_mid - y_mid.clamp(radius, f64::from(h) - radius);
+        if from_cap.hypot(from_row) > radius - 6.0 {
+            continue;
+        }
+        let [b, g, r, a] = pixel.0.map(i32::from);
+        assert_eq!(a, 255, "{context} leaves a translucent card");
+        assert!(
+            (r - g).abs() <= 2 && (b - (128 - r / 2)).abs() <= 3,
+            "{context} paints {:?} at {x},{y}",
+            (r, g, b)
+        );
+        lit += u32::from(r > 200);
+    }
+    assert!(lit > 40, "{context} keeps readable system ink");
+}
+
+#[test]
+fn high_contrast_ai_looks_use_only_the_system_pair() {
+    use opentaskbar_core::settings::AiWidgetFamily;
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let window = |label: &str, used, color| (label.to_owned(), used, color, "2h 5m".to_owned());
+    for (id, base) in [
+        (
+            "aiusage_claude",
+            WidgetChipSpec::AiDual {
+                provider_id: "aiusage_claude",
+                brand_color: Some((217, 119, 87)),
+                rows: vec![
+                    window("5h", Some(0.4), (42, 181, 138)),
+                    window("7d", Some(0.9), (229, 89, 89)),
+                ],
+                session_row: 0,
+                percent: opentaskbar_widgets::telemetry::AiPercentMode::Off,
+            },
+        ),
+        (
+            "aiusage_openrouter",
+            WidgetChipSpec::AiBalance {
+                credit_ratio: Some(0.3),
+                provider_id: "aiusage_openrouter",
+                name: "OpenRouter",
+                brand_color: (100, 103, 242),
+                value_text: "$6.20".into(),
+            },
+        ),
+    ] {
+        let family = AiWidgetFamily::for_widget(id).expect("styled provider");
+        for &appearance in &family.appearances()[1..] {
+            let spec = WidgetChipSpec::AiStyled {
+                base: Box::new(base.clone()),
+                appearance,
+                show_reset: true,
+            };
+            assert_only_system_pair(&engine, &spec, &format!("{id} {appearance:?}"));
+        }
+    }
+}
+
 #[test]
 fn high_contrast_power_mode_uses_only_the_system_pair() {
     use opentaskbar_core::settings::PowerModeAppearance;
@@ -7326,31 +7402,8 @@ fn high_contrast_power_mode_uses_only_the_system_pair() {
                 source_label: "Plugged in".into(),
                 available: true,
             };
-            // Yellow on navy keeps any leftover theme gray or accent visible: every blend
-            // of the pair has equal red and green, and blue falls as red rises.
-            let image =
-                render_with_system_colors(&engine, &spec, true, ((255, 255, 0), (0, 0, 128)));
-            let (w, h) = image.dimensions();
-            let radius = f64::from(h.min(w)) * 0.5;
-            let mut lit = 0;
-            for (x, y, pixel) in image.enumerate_pixels() {
-                // The outer pixels belong to the shared card rim and rounded corners.
-                let (x_mid, y_mid) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                let from_cap = x_mid - x_mid.clamp(radius, f64::from(w) - radius);
-                let from_row = y_mid - y_mid.clamp(radius, f64::from(h) - radius);
-                if from_cap.hypot(from_row) > radius - 6.0 {
-                    continue;
-                }
-                let [b, g, r, a] = pixel.0.map(i32::from);
-                assert_eq!(a, 255, "{appearance:?} leaves a translucent card");
-                assert!(
-                    (r - g).abs() <= 2 && (b - (128 - r / 2)).abs() <= 3,
-                    "{appearance:?} emphasis={color_emphasis} paints {:?} at {x},{y}",
-                    (r, g, b)
-                );
-                lit += u32::from(r > 200);
-            }
-            assert!(lit > 40, "{appearance:?} keeps readable system ink");
+            let context = format!("{appearance:?} emphasis={color_emphasis}");
+            assert_only_system_pair(&engine, &spec, &context);
         }
     }
 }

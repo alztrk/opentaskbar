@@ -11,6 +11,16 @@ pub(crate) fn style_check_colors(selected: bool, t: &UiTheme) -> (u32, Option<(u
     }
 }
 
+/// Fill of an unselected style card under the pointer. High contrast turns the hover role
+/// into the text colour, which would hide the card's own title and description.
+pub(crate) fn style_card_hover(t: &UiTheme) -> u32 {
+    if t.surface_hover == t.text_primary {
+        t.surface_muted
+    } else {
+        t.surface_hover
+    }
+}
+
 /// Radio dot at the end of a selectable style card.
 pub(crate) fn style_check_dot(selected: bool, t: &UiTheme) -> gpui::Div {
     let (ring, check) = style_check_colors(selected, t);
