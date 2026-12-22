@@ -98,6 +98,8 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         &settings::canonical_widget_setting_id(id.as_str()),
         WidgetDensityMode::Auto,
     );
+    // Covers every location of the widget; a no-op for widgets without chip looks.
+    s.set_chip_look(id.as_str(), settings::ChipLook::Original);
     let keys: &[&str] = match id.as_str() {
         "clock" => {
             s.clock_24_hour = defaults.clock_24_hour;
@@ -954,6 +956,23 @@ mod tests {
             &mut settings,
             WidgetEditor::Widget("aiusage_claude".to_owned()),
         );
+        assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn reset_restores_the_original_chip_look_of_one_widget_and_all_its_locations() {
+        use opentaskbar_core::settings::ChipLook;
+        let mut settings = DockSettings::default();
+        settings.set_chip_look("focus", ChipLook::Ring);
+        let expected = settings.clone();
+        for id in ["countdown", "dayprogress", "prayer", "stopwatch"] {
+            settings.set_chip_look(id, ChipLook::Minimal);
+            reset_widget_settings(&mut settings, WidgetEditor::Widget(id.to_owned()));
+            assert_eq!(settings, expected, "{id}");
+        }
+        settings.set_chip_look("worldclock", ChipLook::City);
+        settings.set_chip_look("worldclock@tokyo", ChipLook::UtcBadge);
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("worldclock".to_owned()));
         assert_eq!(settings, expected);
     }
 

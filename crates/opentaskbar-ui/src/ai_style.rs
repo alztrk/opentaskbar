@@ -1,23 +1,18 @@
 //! Layout of the opt-in appearances of the AI usage chips (every provider except
 //! OpenCode).
 //!
-//! [`layout`] turns the data of an existing chip spec into a short list of marks in
-//! left-to-right DIPs. The width measurement and the painter share that list, so a chip
-//! is always as wide as what it draws, and the painter only mirrors it for RTL.
-//! Vertical positions are offsets from the chip centre.
+//! [`layout`] turns the data of an existing chip spec into [`crate::chip_marks`].
 
 use opentaskbar_core::settings::AiChipAppearance as Look;
 use opentaskbar_design::{Rgb, remaining_quota_ratio};
 use opentaskbar_widgets::telemetry::ai_provider_meta;
 
-use crate::chip_spec::{WidgetChipSpec, format_percent};
+use crate::chip_marks::{ChipLayout, ChipMark, MarkAlign, MarkInk, Pen, fit, percent_text};
+use crate::chip_spec::WidgetChipSpec;
 
 /// Shown for a reading the provider did not report. Never replaced by a zero.
 const MISSING: &str = "—";
 const CONTENT_LEFT: f32 = 39.0;
-const TRAILING_PAD: f32 = 10.0;
-/// Height the natural width is measured at; shorter chips scale their graphics down.
-const NOMINAL_HEIGHT: f32 = 40.0;
 
 /// One quota window as printed on the chip.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,132 +136,6 @@ impl AiStyleView {
     }
 }
 
-fn percent_text(ratio: f32) -> String {
-    format_percent((ratio * 100.0).round() as u32)
-}
-
-/// Ink of a text or fill.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum AiInk {
-    Primary,
-    Secondary,
-    Brand,
-    Level(Rgb),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AiTextAlign {
-    Leading,
-    Center,
-    Trailing,
-}
-
-/// One drawable of a styled AI chip.
-#[derive(Clone, Debug, PartialEq)]
-pub enum AiMark {
-    Logo {
-        cx: f32,
-        size: f32,
-    },
-    /// Vertical hairline.
-    Divider {
-        x: f32,
-        height: f32,
-    },
-    Text {
-        text: String,
-        /// Font size in points before the user's font scale.
-        size: f32,
-        bold: bool,
-        align: AiTextAlign,
-        left: f32,
-        right: f32,
-        dy: f32,
-        ink: AiInk,
-    },
-    /// Horizontal meter; `None` draws the empty track only.
-    Bar {
-        left: f32,
-        right: f32,
-        dy: f32,
-        thickness: f32,
-        ratio: Option<f32>,
-        ink: AiInk,
-    },
-    /// Vertical meter filled from the bottom.
-    Column {
-        left: f32,
-        width: f32,
-        height: f32,
-        ratio: Option<f32>,
-        ink: AiInk,
-    },
-    /// Rounded chamber with a translucent level fill.
-    Pill {
-        left: f32,
-        right: f32,
-        height: f32,
-        ratio: Option<f32>,
-        ink: AiInk,
-    },
-    /// Progress arc: a full ring, or the upper half when `half` is set.
-    Arc {
-        cx: f32,
-        dy: f32,
-        radius: f32,
-        stroke: f32,
-        half: bool,
-        ratio: Option<f32>,
-        ink: AiInk,
-    },
-    /// Small clock face in front of a reset time.
-    Clock {
-        cx: f32,
-        radius: f32,
-    },
-}
-
-impl AiMark {
-    /// Horizontal extent in DIPs.
-    #[must_use]
-    pub fn span(&self) -> (f32, f32) {
-        match *self {
-            Self::Logo { cx, size } => (cx - size * 0.5, cx + size * 0.5),
-            Self::Divider { x, .. } => (x, x + 1.0),
-            Self::Text { left, right, .. }
-            | Self::Bar { left, right, .. }
-            | Self::Pill { left, right, .. } => (left, right),
-            Self::Column { left, width, .. } => (left, left + width),
-            Self::Arc {
-                cx, radius, stroke, ..
-            } => (cx - radius - stroke * 0.5, cx + radius + stroke * 0.5),
-            Self::Clock { cx, radius } => (cx - radius, cx + radius),
-        }
-    }
-
-    fn shift(&mut self, by: f32) {
-        match self {
-            Self::Logo { cx, .. } | Self::Arc { cx, .. } | Self::Clock { cx, .. } => *cx += by,
-            Self::Divider { x, .. } => *x += by,
-            Self::Column { left, .. } => *left += by,
-            Self::Text { left, right, .. }
-            | Self::Bar { left, right, .. }
-            | Self::Pill { left, right, .. } => {
-                *left += by;
-                *right += by;
-            }
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AiStyleLayout {
-    pub width: f32,
-    /// Scale of text sizes and vertical offsets on a chip too short for the nominal stack.
-    pub scale: f32,
-    pub marks: Vec<AiMark>,
-}
-
 /// How much of a look is drawn. Narrow chips step down instead of overlapping.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Detail {
@@ -278,134 +147,42 @@ enum Detail {
     Tiny,
 }
 
-/// Lays out `view` with `look`.
-///
-/// `available` is the chip's `(width, height)`; `None` returns the natural layout.
-/// `measure(text, size, bold)` returns the text width at the user's font scale.
+/// Lays out `view` with `look`; see [`crate::chip_marks`] for the arguments.
 pub fn layout(
     view: &AiStyleView,
     look: Look,
     show_reset: bool,
     available: Option<(f32, f32)>,
     measure: &dyn Fn(&str, f32, bool) -> f32,
-) -> AiStyleLayout {
+) -> ChipLayout {
     let look = view.effective_look(look);
-    let font = opentaskbar_design::fonts::scaled_size(1.0).max(1.0);
-    let height = available.map_or(NOMINAL_HEIGHT, |(_, height)| height);
-    let scale = ((height - 6.0) / (28.0 * font)).clamp(0.5, 1.0);
-    let build = |detail: Detail| {
-        let mut pen = Pen {
-            marks: Vec::with_capacity(12),
-            x: CONTENT_LEFT,
-            trailing: TRAILING_PAD,
-            font,
-            scale,
-            graphic: (height - 10.0).clamp(14.0, 28.0),
-            measure,
-        };
+    let details = [
+        Detail::Full,
+        Detail::NoReset,
+        Detail::Essential,
+        Detail::Tiny,
+    ];
+    fit(CONTENT_LEFT, available, &details, measure, |pen, detail| {
         pen.draw(view, look, show_reset, detail);
-        pen.finish()
-    };
-    let Some((width, _)) = available else {
-        return build(Detail::Full);
-    };
-    let mut chosen = build(Detail::Full);
-    for detail in [Detail::NoReset, Detail::Essential, Detail::Tiny] {
-        if chosen.width <= width + 0.5 {
-            break;
-        }
-        chosen = build(detail);
-    }
-    // Centre a layout that is smaller than the chip after dropping a part or scaling.
-    let spare = width - chosen.width;
-    if spare > 1.0 {
-        for mark in &mut chosen.marks {
-            mark.shift(spare * 0.5);
-        }
-    }
-    // Last resort: texts are trimmed at the chip's own padding.
-    let limit = (width - 6.0).max(0.0);
-    for mark in &mut chosen.marks {
-        if let AiMark::Text { left, right, .. } | AiMark::Pill { left, right, .. } = mark {
-            *right = right.min(limit).max(*left);
-        }
-    }
-    chosen.width = width;
-    chosen
-}
-
-struct Pen<'a> {
-    marks: Vec<AiMark>,
-    x: f32,
-    trailing: f32,
-    font: f32,
-    scale: f32,
-    /// Height available to rings, columns and dials.
-    graphic: f32,
-    measure: &'a dyn Fn(&str, f32, bool) -> f32,
+    })
 }
 
 impl Pen<'_> {
-    fn finish(self) -> AiStyleLayout {
-        AiStyleLayout {
-            width: (self.x + self.trailing).ceil(),
-            scale: self.scale,
-            marks: self.marks,
-        }
-    }
-
-    fn text_width(&self, text: &str, size: f32, bold: bool) -> f32 {
-        ((self.measure)(text, size, bold) * self.scale).ceil() + 1.0
-    }
-
-    /// Percent column width that also fits `100%`, so the chip keeps its width while the
-    /// reading changes.
-    fn percent_width(&self, text: &str, size: f32) -> f32 {
-        self.text_width(text, size, true)
-            .max(self.text_width(&format_percent(100), size, true))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn text(
-        &mut self,
-        text: &str,
-        size: f32,
-        bold: bool,
-        align: AiTextAlign,
-        left: f32,
-        right: f32,
-        dy: f32,
-        ink: AiInk,
-    ) {
-        if !text.is_empty() {
-            self.marks.push(AiMark::Text {
-                text: text.to_owned(),
-                size,
-                bold,
-                align,
-                left,
-                right,
-                dy: dy * self.font * self.scale,
-                ink,
-            });
-        }
-    }
-
     fn lead(&mut self) {
-        self.marks.push(AiMark::Logo {
+        self.marks.push(ChipMark::Logo {
             cx: 18.0,
             size: 16.0,
         });
-        self.marks.push(AiMark::Divider {
+        self.marks.push(ChipMark::Divider {
             x: 32.0,
             height: 18.0,
         });
     }
 
     /// Tight logo and one reading for the narrowest chips.
-    fn essential(&mut self, text: &str, detail: Detail, bold: bool, ink: AiInk) {
+    fn essential(&mut self, text: &str, detail: Detail, bold: bool, ink: MarkInk) {
         let size = if detail == Detail::Tiny { 10.0 } else { 12.0 };
-        self.marks.push(AiMark::Logo {
+        self.marks.push(ChipMark::Logo {
             cx: 15.0,
             size: 14.0,
         });
@@ -416,30 +193,11 @@ impl Pen<'_> {
             text,
             size,
             bold,
-            AiTextAlign::Leading,
+            MarkAlign::Leading,
             self.x,
             right,
             0.0,
             ink,
-        );
-        self.x = right;
-    }
-
-    /// Value over a small caption, advancing past both.
-    fn stack(&mut self, value: &str, value_width: f32, caption: &str, size: f32) {
-        let caption_width = self.text_width(caption, 9.0, true);
-        let right = self.x + value_width.max(caption_width);
-        let lead = AiTextAlign::Leading;
-        self.text(value, size, true, lead, self.x, right, -5.5, AiInk::Primary);
-        self.text(
-            caption,
-            9.0,
-            true,
-            lead,
-            self.x,
-            right,
-            7.5,
-            AiInk::Secondary,
         );
         self.x = right;
     }
@@ -451,7 +209,7 @@ impl Pen<'_> {
 
     fn reset_tail(&mut self, reset: &str) {
         self.x += 8.0;
-        self.marks.push(AiMark::Divider {
+        self.marks.push(ChipMark::Divider {
             x: self.x,
             height: 16.0,
         });
@@ -461,11 +219,11 @@ impl Pen<'_> {
             reset,
             10.0,
             true,
-            AiTextAlign::Center,
+            MarkAlign::Center,
             self.x,
             right,
             0.0,
-            AiInk::Secondary,
+            MarkInk::Secondary,
         );
         self.x = right;
     }
@@ -474,7 +232,7 @@ impl Pen<'_> {
         let minimal = matches!(detail, Detail::Essential | Detail::Tiny);
         match &view.data {
             AiStyleData::Status(status) if minimal => {
-                self.essential(status, detail, false, AiInk::Secondary);
+                self.essential(status, detail, false, MarkInk::Secondary);
             }
             AiStyleData::Status(status) => {
                 self.lead();
@@ -483,11 +241,11 @@ impl Pen<'_> {
                     status,
                     11.0,
                     false,
-                    AiTextAlign::Leading,
+                    MarkAlign::Leading,
                     self.x,
                     right,
                     0.0,
-                    AiInk::Secondary,
+                    MarkInk::Secondary,
                 );
                 self.x = right;
             }
@@ -500,7 +258,7 @@ impl Pen<'_> {
                     return;
                 };
                 if minimal {
-                    self.essential(&first.percent, detail, true, AiInk::Primary);
+                    self.essential(&first.percent, detail, true, MarkInk::Primary);
                     return;
                 }
                 let reported = !first.reset.is_empty() && first.reset != MISSING;
@@ -520,26 +278,11 @@ impl Pen<'_> {
         }
     }
 
-    fn value_only(&mut self, value: &str, size: f32, width: f32) {
-        let right = self.x + width;
-        self.text(
-            value,
-            size,
-            true,
-            AiTextAlign::Leading,
-            self.x,
-            right,
-            0.0,
-            AiInk::Primary,
-        );
-        self.x = right;
-    }
-
     /// Ring wrapped around the provider logo, in place of the logo and divider.
-    fn logo_ring(&mut self, ratio: Option<f32>, ink: AiInk) {
+    fn logo_ring(&mut self, ratio: Option<f32>, ink: MarkInk) {
         let radius = self.graphic * 0.5 - 1.5;
         let cx = 8.0 + self.graphic * 0.5;
-        self.marks.push(AiMark::Arc {
+        self.marks.push(ChipMark::Arc {
             cx,
             dy: 0.0,
             radius,
@@ -548,7 +291,7 @@ impl Pen<'_> {
             ratio,
             ink,
         });
-        self.marks.push(AiMark::Logo {
+        self.marks.push(ChipMark::Logo {
             cx,
             size: (radius * 0.98).min(13.0),
         });
@@ -562,7 +305,7 @@ impl Pen<'_> {
         look: Look,
         has_reset: bool,
     ) {
-        let ink = AiInk::Level(first.color);
+        let ink = MarkInk::Level(first.color);
         match look {
             Look::Rings if windows.len() == 1 => {
                 self.logo_ring(first.ratio, ink);
@@ -574,14 +317,14 @@ impl Pen<'_> {
                 let cx = self.x + self.graphic * 0.5;
                 let step = 4.6 * self.graphic / 28.0;
                 for (index, window) in windows.iter().take(2).enumerate() {
-                    self.marks.push(AiMark::Arc {
+                    self.marks.push(ChipMark::Arc {
                         cx,
                         dy: 0.0,
                         radius: self.graphic * 0.5 - 1.5 - index as f32 * step,
                         stroke: 3.0 * self.graphic / 28.0,
                         half: false,
                         ratio: window.ratio,
-                        ink: AiInk::Level(window.color),
+                        ink: MarkInk::Level(window.color),
                     });
                 }
                 self.x += self.graphic + 7.0;
@@ -594,7 +337,7 @@ impl Pen<'_> {
                 let value_left = self.x + labels + 4.0;
                 for (index, window) in windows.iter().take(2).enumerate() {
                     let dy = if index == 0 { -6.5 } else { 6.5 };
-                    let lead = AiTextAlign::Leading;
+                    let lead = MarkAlign::Leading;
                     self.text(
                         &window.label,
                         9.0,
@@ -603,7 +346,7 @@ impl Pen<'_> {
                         self.x,
                         self.x + labels,
                         dy,
-                        AiInk::Secondary,
+                        MarkInk::Secondary,
                     );
                     self.text(
                         &window.percent,
@@ -613,7 +356,7 @@ impl Pen<'_> {
                         value_left,
                         value_left + values,
                         dy,
-                        AiInk::Primary,
+                        MarkInk::Primary,
                     );
                 }
                 self.x = value_left + values;
@@ -624,12 +367,12 @@ impl Pen<'_> {
                     if index > 0 {
                         self.x += 10.0;
                     }
-                    self.marks.push(AiMark::Column {
+                    self.marks.push(ChipMark::Column {
                         left: self.x,
                         width: 5.0,
                         height: self.graphic - 4.0,
                         ratio: window.ratio,
-                        ink: AiInk::Level(window.color),
+                        ink: MarkInk::Level(window.color),
                     });
                     self.x += 10.0;
                     let width = self.percent_width(&window.percent, 12.0);
@@ -654,14 +397,14 @@ impl Pen<'_> {
                     self.x += 8.0;
                     let text_left = self.x + 20.0;
                     let text_right = text_left + self.reset_width(&first.reset);
-                    self.marks.push(AiMark::Pill {
+                    self.marks.push(ChipMark::Pill {
                         left: self.x,
                         right: text_right + 8.0,
                         height: 20.0 * self.font * self.scale,
                         ratio: None,
-                        ink: AiInk::Secondary,
+                        ink: MarkInk::Secondary,
                     });
-                    self.marks.push(AiMark::Clock {
+                    self.marks.push(ChipMark::Clock {
                         cx: self.x + 12.0,
                         radius: 4.5,
                     });
@@ -669,11 +412,11 @@ impl Pen<'_> {
                         &first.reset,
                         10.0,
                         true,
-                        AiTextAlign::Leading,
+                        MarkAlign::Leading,
                         text_left,
                         text_right,
                         0.0,
-                        AiInk::Primary,
+                        MarkInk::Primary,
                     );
                     self.x = text_right + 8.0;
                 }
@@ -681,7 +424,7 @@ impl Pen<'_> {
             Look::Gauge => {
                 self.lead();
                 let radius = 14.0 * self.graphic / 28.0;
-                self.marks.push(AiMark::Arc {
+                self.marks.push(ChipMark::Arc {
                     cx: self.x + radius + 1.5,
                     dy: radius * 0.5,
                     radius,
@@ -703,23 +446,23 @@ impl Pen<'_> {
                     &first.percent,
                     12.0,
                     true,
-                    AiTextAlign::Leading,
+                    MarkAlign::Leading,
                     self.x,
                     self.x + value,
                     -5.0,
-                    AiInk::Primary,
+                    MarkInk::Primary,
                 );
                 self.text(
                     &first.label,
                     9.0,
                     true,
-                    AiTextAlign::Trailing,
+                    MarkAlign::Trailing,
                     right - label,
                     right,
                     -5.0,
-                    AiInk::Secondary,
+                    MarkInk::Secondary,
                 );
-                self.segments(right, first.ratio, ink);
+                self.segments(10, right, first.ratio, ink);
                 self.x = right;
             }
             _ => {
@@ -732,21 +475,21 @@ impl Pen<'_> {
                     &first.label,
                     10.0,
                     true,
-                    AiTextAlign::Leading,
+                    MarkAlign::Leading,
                     self.x,
                     self.x + label,
                     -4.5,
-                    AiInk::Secondary,
+                    MarkInk::Secondary,
                 );
                 self.text(
                     &first.percent,
                     13.0,
                     true,
-                    AiTextAlign::Trailing,
+                    MarkAlign::Trailing,
                     right - value,
                     right,
                     -4.5,
-                    AiInk::Primary,
+                    MarkInk::Primary,
                 );
                 self.bar(self.x, right, 8.0, 4.0, first.ratio, ink);
                 self.x = right;
@@ -773,13 +516,13 @@ impl Pen<'_> {
                 return;
             }
             Detail::Essential | Detail::Tiny => {
-                self.essential(value, detail, true, AiInk::Primary);
+                self.essential(value, detail, true, MarkInk::Primary);
                 return;
             }
         }
         match look {
             Look::Rings => {
-                self.logo_ring(ratio, AiInk::Brand);
+                self.logo_ring(ratio, MarkInk::Brand);
                 let width = width_of(self, 12.0);
                 let caption = ratio.map_or_else(|| name.to_owned(), percent_text);
                 self.stack(value, width, &caption, 12.0);
@@ -791,13 +534,13 @@ impl Pen<'_> {
                     value,
                     12.0,
                     true,
-                    AiTextAlign::Leading,
+                    MarkAlign::Leading,
                     self.x,
                     right,
                     -5.0,
-                    AiInk::Primary,
+                    MarkInk::Primary,
                 );
-                self.segments(right, ratio, AiInk::Brand);
+                self.segments(10, right, ratio, MarkInk::Brand);
                 self.x = right;
             }
             Look::Split => {
@@ -811,11 +554,11 @@ impl Pen<'_> {
                         rest,
                         10.0,
                         true,
-                        AiTextAlign::Leading,
+                        MarkAlign::Leading,
                         self.x,
                         right,
                         2.5,
-                        AiInk::Secondary,
+                        MarkInk::Secondary,
                     );
                     self.x = right;
                 }
@@ -827,30 +570,30 @@ impl Pen<'_> {
                     name,
                     10.0,
                     true,
-                    AiTextAlign::Leading,
+                    MarkAlign::Leading,
                     self.x,
                     right,
                     0.0,
-                    AiInk::Secondary,
+                    MarkInk::Secondary,
                 );
                 self.x = right + 7.0;
                 let right = self.x + width_of(self, 11.0) + 16.0;
-                self.marks.push(AiMark::Pill {
+                self.marks.push(ChipMark::Pill {
                     left: self.x,
                     right,
                     height: 20.0 * self.font * self.scale,
                     ratio: (value != MISSING).then(|| ratio.unwrap_or(1.0)),
-                    ink: AiInk::Brand,
+                    ink: MarkInk::Brand,
                 });
                 self.text(
                     value,
                     11.0,
                     true,
-                    AiTextAlign::Center,
+                    MarkAlign::Center,
                     self.x + 7.0,
                     right - 7.0,
                     0.0,
-                    AiInk::Primary,
+                    MarkInk::Primary,
                 );
                 self.x = right;
             }
@@ -878,65 +621,34 @@ impl Pen<'_> {
         let label = self.text_width(&window.label, 9.0, true);
         let value = self.percent_width(&window.percent, 11.0);
         let right = self.x + (label + value + 20.0).max(min);
-        self.marks.push(AiMark::Pill {
+        self.marks.push(ChipMark::Pill {
             left: self.x,
             right,
             height: 22.0 * self.font * self.scale,
             ratio: window.ratio,
-            ink: AiInk::Level(window.color),
+            ink: MarkInk::Level(window.color),
         });
         self.text(
             &window.label,
             9.0,
             true,
-            AiTextAlign::Leading,
+            MarkAlign::Leading,
             self.x + 8.0,
             self.x + 8.0 + label,
             0.0,
-            AiInk::Primary,
+            MarkInk::Primary,
         );
         self.text(
             &window.percent,
             11.0,
             true,
-            AiTextAlign::Trailing,
+            MarkAlign::Trailing,
             right - 8.0 - value,
             right - 8.0,
             0.0,
-            AiInk::Primary,
+            MarkInk::Primary,
         );
         self.x = right;
-    }
-
-    fn bar(
-        &mut self,
-        left: f32,
-        right: f32,
-        dy: f32,
-        thickness: f32,
-        ratio: Option<f32>,
-        ink: AiInk,
-    ) {
-        self.marks.push(AiMark::Bar {
-            left,
-            right,
-            dy: dy * self.font * self.scale,
-            thickness,
-            ratio,
-            ink,
-        });
-    }
-
-    /// Ten-step meter from the pen to `right`; the last lit step fills partially.
-    fn segments(&mut self, right: f32, ratio: Option<f32>, ink: AiInk) {
-        const STEPS: usize = 10;
-        const GAP: f32 = 2.0;
-        let step = (right - self.x - GAP * (STEPS - 1) as f32) / STEPS as f32;
-        for index in 0..STEPS {
-            let left = self.x + index as f32 * (step + GAP);
-            let fill = ratio.map(|ratio| (ratio * STEPS as f32 - index as f32).clamp(0.0, 1.0));
-            self.bar(left, left + step, 8.0, 5.0, fill, ink);
-        }
     }
 }
 
@@ -1077,12 +789,12 @@ mod tests {
         samples
     }
 
-    fn texts(layout: &AiStyleLayout) -> Vec<&str> {
+    fn texts(layout: &ChipLayout) -> Vec<&str> {
         layout
             .marks
             .iter()
             .filter_map(|mark| match mark {
-                AiMark::Text { text, .. } => Some(text.as_str()),
+                ChipMark::Text { text, .. } => Some(text.as_str()),
                 _ => None,
             })
             .collect()
@@ -1101,7 +813,7 @@ mod tests {
                     for mark in &layout.marks {
                         let (left, right) = mark.span();
                         assert!(left >= 7.0 && right <= layout.width - 7.0, "{context}");
-                        if let AiMark::Text {
+                        if let ChipMark::Text {
                             left, right, dy, ..
                         } = mark
                         {
@@ -1148,7 +860,7 @@ mod tests {
             let natural = layout(&amount, look, true, None, &measure).width;
             let fitted = layout(&amount, look, true, Some((natural * 0.82, 40.0)), &measure);
             let whole = fitted.marks.iter().any(|mark| {
-                matches!(mark, AiMark::Text { text, size, left, right, .. }
+                matches!(mark, ChipMark::Text { text, size, left, right, .. }
                     if text == "$6.20" && right - left >= measure(text, *size, true))
             });
             assert!(whole, "{look:?}: {:?}", fitted.marks);
@@ -1178,10 +890,10 @@ mod tests {
             assert!(texts(&exhausted).contains(&percent_text(0.0).as_str()));
             assert!(missing.marks.iter().all(|mark| !matches!(
                 mark,
-                AiMark::Bar { ratio: Some(_), .. }
-                    | AiMark::Column { ratio: Some(_), .. }
-                    | AiMark::Pill { ratio: Some(_), .. }
-                    | AiMark::Arc { ratio: Some(_), .. }
+                ChipMark::Bar { ratio: Some(_), .. }
+                    | ChipMark::Column { ratio: Some(_), .. }
+                    | ChipMark::Pill { ratio: Some(_), .. }
+                    | ChipMark::Arc { ratio: Some(_), .. }
             )));
         }
     }

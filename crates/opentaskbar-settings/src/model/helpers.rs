@@ -1161,6 +1161,9 @@ pub struct SettingsView {
     pub(crate) page_transition_started: Option<std::time::Instant>,
     pub(crate) page_slide_direction: f32,
     pub open_dropdown: Option<String>,
+    /// Location (`worldclock@<city>`, `prayer@<place>`) the appearance picker edits;
+    /// `None` edits the look shared by every location.
+    pub(crate) chip_look_scope: Option<String>,
     pub startup_enabled: bool,
     pub(crate) startup_elevated: bool,
     /// Localized error key from the last startup write/read (empty when both succeeded).

@@ -645,6 +645,13 @@ pub enum WidgetChipSpec {
         /// Percent column drawn beside each bar.
         percent: opentaskbar_widgets::telemetry::AiPercentMode,
     },
+    /// Opt-in look of a dock chip. `base` is the unchanged spec of the widget, so the
+    /// Dynamic Island, tooltips and vertical docks keep their existing path.
+    Styled {
+        base: Box<Self>,
+        look: opentaskbar_core::settings::ChipLook,
+        data: crate::chip_look::ChipLookData,
+    },
     /// Opt-in appearance of an AI usage chip. `base` is the unchanged spec of the
     /// provider, so island details and every default chip keep their existing path.
     AiStyled {
@@ -883,6 +890,15 @@ impl WidgetChipSpec {
         }
     }
 
+    /// Data of the widget without its opt-in dock look.
+    #[must_use]
+    pub fn unstyled(&self) -> &Self {
+        match self {
+            Self::Styled { base, .. } => base,
+            _ => self,
+        }
+    }
+
     pub fn write_dock_surface_key(
         &self,
         out: &mut String,
@@ -907,6 +923,7 @@ impl WidgetChipSpec {
                 | Self::Social { .. }
                 | Self::ScreenTime { .. }
                 | Self::PowerMode { .. }
+                | Self::Styled { .. }
         ) && let Some(colors) = opentaskbar_platform::win32_helpers::forced_window_colors()
         {
             let _ = write!(out, "|hc={colors:?}");
@@ -1028,6 +1045,10 @@ impl WidgetChipSpec {
             if resolved == Look::SingleFocus {
                 let _ = write!(out, "|dom={}", u8::from(*down_dominant));
             }
+            return;
+        }
+        if let Self::Styled { look, data, .. } = self {
+            let _ = write!(out, "Styled|{look:?}|{data:?}");
             return;
         }
         if let Self::AiStyled {
@@ -1547,7 +1568,7 @@ impl WidgetChipSpec {
                     line(name, format!("{pct} · {reset}"))
                 })
                 .collect(),
-            Self::AiStyled { base, .. } => base.details_lines(),
+            Self::AiStyled { base, .. } | Self::Styled { base, .. } => base.details_lines(),
             Self::AiOpenCode { columns, .. } => columns
                 .iter()
                 .map(|(name, pct, _, _, reset)| line(name, format!("{pct} · {reset}")))
@@ -1782,6 +1803,12 @@ impl WidgetChipSpec {
         measure: impl Fn(&str, f32, bool, bool) -> Option<f32>,
     ) -> Option<f32> {
         match self {
+            Self::Styled { look, data, .. } => {
+                let measure = |text: &str, size: f32, bold: bool| {
+                    measure(text, size, bold, false).unwrap_or(0.0)
+                };
+                Some(crate::chip_look::layout(data, *look, None, &measure).width)
+            }
             Self::AiStyled {
                 base,
                 appearance,

@@ -1,61 +1,64 @@
-//! Direct2D painter of the opt-in AI usage chip appearances.
+//! Direct2D painter of the opt-in chip looks.
 //!
-//! Geometry comes from [`opentaskbar_ui::ai_style`], which also sizes the chip. This
+//! Geometry comes from [`opentaskbar_ui::chip_marks`], which also sizes the chip. This
 //! module only resolves inks and mirrors the marks for right-to-left languages.
-#![allow(clippy::too_many_arguments)]
 
 use crate::dock::dcomp::*;
-use opentaskbar_core::settings::AiChipAppearance;
-use opentaskbar_ui::ai_style::{AiInk, AiMark, AiStyleView, AiTextAlign, layout};
+use opentaskbar_ui::chip_marks::{ChipLayout, ChipMark, MarkAlign, MarkInk, MarkTone};
 use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
 
-/// Brushes the surrounding chip painter already resolved for the active theme.
-pub(super) struct AiStyleInks<'a> {
+/// Theme inks and card shape the surrounding chip painter already resolved.
+pub(super) struct ChipMarkInks<'a> {
     pub primary: &'a ID2D1SolidColorBrush,
     pub secondary: &'a ID2D1SolidColorBrush,
     pub track: &'a ID2D1SolidColorBrush,
     pub divider: &'a ID2D1SolidColorBrush,
-    pub secondary_rgb: Rgb,
+    pub palette: &'a design::Palette,
+    /// Single ink of every mark while high contrast is on.
+    pub system_ink: Option<Rgb>,
+    pub is_dark: bool,
+    pub card: &'a D2D1_ROUNDED_RECT,
+}
+
+impl ChipMarkInks<'_> {
+    fn rgb(&self, ink: MarkInk, brand: Rgb) -> Rgb {
+        if let Some(ink) = self.system_ink {
+            return ink;
+        }
+        let pal = self.palette;
+        match ink {
+            MarkInk::Level(rgb) => rgb,
+            MarkInk::Brand => brand,
+            MarkInk::Primary | MarkInk::Secondary | MarkInk::Tone(MarkTone::Muted) => {
+                pal.text_secondary
+            }
+            MarkInk::Tone(MarkTone::Accent) => pal.widget_blue,
+            MarkInk::Tone(MarkTone::Night) => pal.widget_blue,
+            MarkInk::Tone(MarkTone::Good) => pal.success,
+            MarkInk::Tone(MarkTone::Warn) => pal.warning,
+            MarkInk::Tone(MarkTone::Alert) => pal.danger,
+        }
+    }
 }
 
 impl DcompEngine {
-    /// Paints a styled AI usage chip body inside `width` x `height` DIPs.
+    /// Paints the marks of a chip body inside `width` x `height` DIPs. `logo` is the
+    /// brand mark and colour of a provider chip.
     ///
     /// # Safety
     /// `dc` must be a live render target inside an active draw session.
-    pub(super) unsafe fn paint_ai_styled_chip(
+    pub(super) unsafe fn paint_chip_marks(
         &self,
         dc: &ID2D1RenderTarget,
-        base: &WidgetChipSpec,
-        appearance: AiChipAppearance,
-        show_reset: bool,
+        chip: &ChipLayout,
+        logo: Option<(&'static str, Rgb)>,
         (width, height): (f32, f32),
-        is_dark: bool,
-        inks: &AiStyleInks<'_>,
+        inks: &ChipMarkInks<'_>,
         draw_text: &dyn Fn(&str, &IDWriteTextFormat, D2D_RECT_F, &ID2D1SolidColorBrush),
     ) -> Result<()> {
-        let Some(view) = AiStyleView::from_spec(base) else {
-            return Ok(());
-        };
-        let measure = |text: &str, size: f32, bold: bool| {
-            self.measure_cached_chip_text(text, design::fonts::scaled_size(size), bold, 38.0)
-                .unwrap_or(0.0)
-        };
-        let chip = layout(
-            &view,
-            appearance,
-            show_reset,
-            Some((width, height)),
-            &measure,
-        );
-        let brand = view.brand.unwrap_or_else(|| {
-            crate::widgets::ai_provider_color_for_theme(view.provider_id, is_dark)
-        });
-        let level = |ink: AiInk| match ink {
-            AiInk::Level(rgb) => rgb,
-            AiInk::Brand => brand,
-            AiInk::Primary | AiInk::Secondary => inks.secondary_rgb,
-        };
+        let is_dark = inks.is_dark;
+        let brand = logo.map_or(inks.palette.text_secondary, |(_, brand)| brand);
+        let level = |ink: MarkInk| inks.rgb(ink, brand);
         let cy = height * 0.5;
         let dir = opentaskbar_ui::direction::direction();
         let mirror = |l: f32, r: f32| opentaskbar_ui::direction::mirror_span(dir, 0.0, width, l, r);
@@ -67,21 +70,76 @@ impl DcompEngine {
 
         for mark in &chip.marks {
             match *mark {
-                AiMark::Logo { cx, size } => {
+                ChipMark::Logo { cx, size } => {
+                    let Some((logo, _)) = logo else {
+                        continue;
+                    };
                     let (cx, half) = (mirror_x(cx), size * 0.5);
                     // SAFETY: `dc` and the factory are live COM objects.
                     unsafe {
                         design::brand_paths::draw_brand_logo(
                             &self.d2d_factory,
                             dc,
-                            view.provider_id,
+                            logo,
                             rect(cx - half, cy - half, cx + half, cy + half),
                             brand,
                             0.98,
                         )?;
                     }
                 }
-                AiMark::Divider { x, height } => {
+                ChipMark::Glyph {
+                    glyph,
+                    cx,
+                    size,
+                    ink,
+                } => {
+                    // The glyph box is wider than its ink, so its side bearings never wrap.
+                    let (cx, half) = (mirror_x(cx), size * 0.7);
+                    // SAFETY: `dc` is a live render target (function contract).
+                    unsafe {
+                        draw_fluent_str_d2d(
+                            self,
+                            dc,
+                            glyph.encode_utf8(&mut [0; 4]),
+                            rect(cx - half, cy - half, cx + half, cy + half),
+                            size * chip.scale,
+                            level(ink),
+                            0.98,
+                        )?;
+                    }
+                }
+                ChipMark::Dot { cx, radius, ink } => {
+                    let fill = brush(level(ink), 0.98)?;
+                    let dot = D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: mirror_x(cx),
+                            Y: cy,
+                        },
+                        radiusX: radius,
+                        radiusY: radius,
+                    };
+                    // SAFETY: `dc` and the brush are live COM objects.
+                    unsafe { dc.FillEllipse(&raw const dot, &fill) };
+                }
+                ChipMark::Body { ratio, ink } => {
+                    let Some(ratio) = ratio.filter(|ratio| *ratio > 0.0) else {
+                        continue;
+                    };
+                    let card = inks.card.rect;
+                    let edge = card.left + (card.right - card.left) * ratio;
+                    let (l, r) = mirror(card.left, edge);
+                    let fill = brush(level(ink), if is_dark { 0.28 } else { 0.22 })?;
+                    // SAFETY: `dc` and the brush are live COM objects.
+                    unsafe {
+                        dc.PushAxisAlignedClip(
+                            &rect(l, card.top, r, card.bottom),
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        dc.FillRoundedRectangle(&raw const *inks.card, &fill);
+                        dc.PopAxisAlignedClip();
+                    }
+                }
+                ChipMark::Divider { x, height } => {
                     let (l, r) = mirror(x, x + 1.0);
                     // SAFETY: `dc` and the brush are live COM objects.
                     unsafe {
@@ -91,7 +149,7 @@ impl DcompEngine {
                         );
                     }
                 }
-                AiMark::Text {
+                ChipMark::Text {
                     ref text,
                     size,
                     bold,
@@ -103,22 +161,22 @@ impl DcompEngine {
                 } => {
                     let size = design::fonts::scaled_size(size) * chip.scale;
                     let align = match align {
-                        AiTextAlign::Leading => 1,
-                        AiTextAlign::Trailing => 2,
-                        AiTextAlign::Center => 0,
+                        MarkAlign::Leading => 1,
+                        MarkAlign::Trailing => 2,
+                        MarkAlign::Center => 0,
                     };
                     let format = self.cached_text_format(size, bold, align)?;
                     let (l, r) = mirror(left, right);
                     let half = size * 0.8;
                     let bounds = rect(l, cy + dy - half, r, cy + dy + half);
-                    let ink = if ink == AiInk::Primary {
+                    let ink = if ink == MarkInk::Primary {
                         inks.primary
                     } else {
                         inks.secondary
                     };
                     draw_text(text, &format, bounds, ink);
                 }
-                AiMark::Bar {
+                ChipMark::Bar {
                     left,
                     right,
                     dy,
@@ -144,7 +202,7 @@ impl DcompEngine {
                         )?;
                     }
                 }
-                AiMark::Column {
+                ChipMark::Column {
                     left,
                     width: column,
                     height,
@@ -169,7 +227,7 @@ impl DcompEngine {
                         }
                     }
                 }
-                AiMark::Pill {
+                ChipMark::Pill {
                     left,
                     right,
                     height,
@@ -178,11 +236,16 @@ impl DcompEngine {
                 } => {
                     let (l, r) = mirror(left, right);
                     let (top, bottom) = (cy - height * 0.5, cy + height * 0.5);
-                    let fill = brush(level(ink), if is_dark { 0.38 } else { 0.30 })?;
+                    // In high contrast the text shares the fill's ink: one faint layer
+                    // keeps it readable.
+                    let system = inks.system_ink.is_some();
+                    let fill = brush(level(ink), if is_dark && !system { 0.38 } else { 0.30 })?;
                     // SAFETY: `dc` and both brushes are live COM objects.
                     unsafe {
                         let shape = rrect(l, top, r, bottom, (height * 0.5).min(8.0));
-                        dc.FillRoundedRectangle(&raw const shape, inks.track);
+                        if !system {
+                            dc.FillRoundedRectangle(&raw const shape, inks.track);
+                        }
                         if let Some(ratio) = ratio.filter(|ratio| *ratio > 0.0) {
                             let (fill_l, fill_r) = mirror(left, left + (right - left) * ratio);
                             dc.PushAxisAlignedClip(
@@ -194,7 +257,7 @@ impl DcompEngine {
                         }
                     }
                 }
-                AiMark::Arc {
+                ChipMark::Arc {
                     cx,
                     dy,
                     radius,
@@ -215,14 +278,16 @@ impl DcompEngine {
                     let fill = brush(level(ink), 0.98)?;
                     let arc = |sweep: f32, brush: &ID2D1SolidColorBrush| {
                         // SAFETY: `dc`, the factory and the brush are live COM objects.
-                        unsafe { self.stroke_arc(dc, center, radius, stroke, start, sweep, brush) }
+                        unsafe {
+                            self.stroke_arc(dc, center, radius, stroke, (start, sweep), brush)
+                        }
                     };
                     arc(extent, inks.track)?;
                     if let Some(ratio) = ratio.filter(|ratio| *ratio > 0.005) {
                         arc(extent * ratio, &fill)?;
                     }
                 }
-                AiMark::Clock { cx, radius } => {
+                ChipMark::Clock { cx, radius } => {
                     let center = Vector2 {
                         X: mirror_x(cx),
                         Y: cy,
@@ -264,8 +329,7 @@ impl DcompEngine {
         center: Vector2,
         radius: f32,
         stroke: f32,
-        start: f32,
-        sweep: f32,
+        (start, sweep): (f32, f32),
         brush: &ID2D1SolidColorBrush,
     ) -> Result<()> {
         let at = |angle: f32| Vector2 {

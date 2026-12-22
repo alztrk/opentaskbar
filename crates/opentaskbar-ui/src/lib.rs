@@ -23,6 +23,8 @@
 pub mod ai_style;
 pub mod atmosphere;
 pub mod atmosphere_motif;
+pub mod chip_look;
+pub mod chip_marks;
 pub mod chip_spec;
 pub mod context_menu;
 pub mod direction;

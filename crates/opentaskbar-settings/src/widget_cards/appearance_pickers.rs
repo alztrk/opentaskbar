@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use opentaskbar_core::settings::{
-    AiWidgetFamily, AiWidgetStyle, ClockAppearance, PowerModeAppearance,
+    AiWidgetFamily, AiWidgetStyle, ChipLookFamily, ClockAppearance, PowerModeAppearance,
 };
 use plainui::accessibility::{
     AccessibilityInfo, SemanticRole, wrap_accessible, wrap_accessible_with_actions,
@@ -389,6 +389,140 @@ impl SettingsView {
             t,
             cx,
         )
+    }
+
+    /// Locations of World Clock and Prayer Times that can keep a look of their own, as
+    /// `(id, name)`; the first one is the plain widget chip.
+    fn chip_look_locations(&self, family: ChipLookFamily) -> Vec<(String, String)> {
+        match family {
+            ChipLookFamily::WorldClock => widgets::telemetry::tracked_world_cities(&self.settings)
+                .into_iter()
+                .map(|city| (format!("worldclock@{}", city.id), city.name.to_owned()))
+                .collect(),
+            ChipLookFamily::Prayer => {
+                let Some(primary) = self.settings.primary_prayer_look_id() else {
+                    return Vec::new();
+                };
+                std::iter::once(primary)
+                    .chain(self.settings.prayer_instance_ids().into_iter().skip(1))
+                    .filter_map(|id| {
+                        let (_, city) = self.settings.prayer_location_for_widget(&id)?;
+                        Some((id, city))
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Appearance rows of a widget with opt-in chip looks: `Original` (default) and the
+    /// looks its data can fill. Widgets showing several locations add a scope row.
+    pub(crate) fn chip_look_rows(
+        &self,
+        wid: &'static str,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(family) = ChipLookFamily::for_widget(wid) else {
+            return Vec::new();
+        };
+        let mut locations = self.chip_look_locations(family);
+        if locations.len() < 2 {
+            locations.clear();
+        }
+        let scope = self
+            .chip_look_scope
+            .as_ref()
+            .and_then(|scope| locations.iter().position(|(id, _)| id == scope));
+        let mut rows = Vec::new();
+        if !locations.is_empty() {
+            let entity = cx.entity().downgrade();
+            let all = loc::t("ChipLookAllLocations").to_owned();
+            let label = scope.map_or_else(|| all.clone(), |index| locations[index].1.clone());
+            let options = std::iter::once((None, all))
+                .chain(
+                    locations
+                        .iter()
+                        .map(|(id, name)| (Some(id.clone()), name.clone())),
+                )
+                .map(|(id, name)| {
+                    let entity = entity.clone();
+                    DropdownOption {
+                        label: name.into(),
+                        flag_path: None,
+                        glyph: None,
+                        selected: id.as_ref() == scope.map(|index| &locations[index].0),
+                        on_select: Rc::new(move |_, app| {
+                            // The window may close while its popover is still open.
+                            drop(entity.update(app, |this, cx| {
+                                this.open_dropdown = None;
+                                this.chip_look_scope.clone_from(&id);
+                                cx.notify();
+                            }));
+                        }),
+                    }
+                })
+                .collect();
+            let dropdown = self
+                .make_dropdown_labeled(format!("chip-look-scope-{wid}"), label, t, options, cx)
+                .into_any_element();
+            rows.push(self.setting_row(
+                None,
+                t,
+                Some("\u{E774}"),
+                loc::t("ChipLookScope"),
+                None,
+                dropdown,
+                SettingRowLayout::Inline,
+            ));
+        }
+        // Chip shown on the cards, and the ID its look is stored under.
+        let (chip_id, target) = match scope {
+            None => (wid.to_owned(), wid.to_owned()),
+            Some(0) => (wid.to_owned(), locations[0].0.clone()),
+            Some(index) => (locations[index].0.clone(), locations[index].0.clone()),
+        };
+        let looks = family.looks();
+        let active = if scope.is_some() {
+            self.settings.chip_look(&target)
+        } else {
+            self.settings.widget_chip_look(wid)
+        };
+        let active_index = looks.iter().position(|&look| look == active).unwrap_or(0);
+        let options = looks
+            .iter()
+            .map(|&look| {
+                let (title, description) = look.text_keys(family);
+                AppearanceOption {
+                    key: title,
+                    title: loc::t(title).to_owned(),
+                    description: loc::t(description).to_owned(),
+                    preview: self.render_chip_look_preview(&chip_id, look),
+                }
+            })
+            .collect();
+        let on_select = Rc::new(cx.listener(move |this, index: &usize, _, cx| {
+            let Some(&look) = looks.get(*index) else {
+                return;
+            };
+            let before = this.settings.chip_looks.clone();
+            this.settings.set_chip_look(&target, look);
+            if this.settings.chip_looks != before {
+                this.auto_save(cx);
+                cx.notify();
+            }
+        }));
+        rows.push(self.render_appearance_picker(
+            loc::t("OpenCodeAppearance").to_owned(),
+            "\u{E790}",
+            options,
+            active_index,
+            false,
+            on_select,
+            t,
+            cx,
+        ));
+        rows
     }
 
     /// Appearance picker for the Power Mode (`powermode`) widget:

@@ -3836,6 +3836,106 @@ fn malformed_or_unsupported_ai_widget_styles_fall_back_to_the_original_look() {
 }
 
 #[test]
+fn chip_looks_are_opt_in_and_independent_per_widget() {
+    let mut settings = DockSettings::default();
+    let baseline = serde_json::to_value(&settings).expect("serialize defaults");
+    assert!(baseline.get("WidgetChipLooks").is_none());
+    for id in [
+        "dayprogress",
+        "weekprogress",
+        "monthprogress",
+        "yearprogress",
+        "worldclock",
+        "prayer",
+        "stopwatch",
+        "countdown",
+        "focus",
+    ] {
+        let looks = ChipLookFamily::for_widget(id).expect(id).looks();
+        assert_eq!((looks.len(), looks[0]), (6, ChipLook::Original), "{id}");
+        assert!(settings.chip_look(id).is_original(), "{id}");
+        for &look in &looks[1..] {
+            settings.set_chip_look(id, look);
+            assert_eq!(settings.chip_look(id), look, "{id}");
+        }
+        let saved = serde_json::to_string(&settings).expect("serialize looks");
+        assert_eq!(
+            serde_json::from_str::<DockSettings>(&saved).expect("load looks"),
+            settings
+        );
+        assert_eq!(
+            settings.chip_looks.len(),
+            1,
+            "{id} leaked into another widget"
+        );
+        settings.set_chip_look(id, ChipLook::Original);
+        assert_eq!(
+            serde_json::to_value(&settings).expect("serialize reset"),
+            baseline
+        );
+    }
+    // Looks the data cannot fill and widgets without looks are never stored.
+    settings.set_chip_look("stopwatch", ChipLook::Ring);
+    settings.set_chip_look("clock", ChipLook::Ring);
+    assert!(settings.chip_looks.is_empty());
+}
+
+#[test]
+fn chip_looks_of_single_locations_override_the_widget_look() {
+    let mut settings = DockSettings {
+        worldclock_cities: vec!["tokyo".into(), "london".into()],
+        prayer_country: "TR".into(),
+        prayer_city: "Ankara".into(),
+        ..DockSettings::default()
+    };
+    settings.set_chip_look("worldclock", ChipLook::City);
+    settings.set_chip_look("worldclock@tokyo", ChipLook::Minimal);
+    // The plain chip shows the first city and keeps that city's look after a reorder.
+    assert_eq!(settings.chip_look("worldclock"), ChipLook::Minimal);
+    assert_eq!(settings.chip_look("WorldClock@Tokyo"), ChipLook::Minimal);
+    assert_eq!(settings.chip_look("worldclock@london"), ChipLook::City);
+    settings.worldclock_cities.reverse();
+    assert_eq!(settings.chip_look("worldclock"), ChipLook::City);
+    assert_eq!(settings.chip_look("worldclock@tokyo"), ChipLook::Minimal);
+
+    // A location can go back to the original chip under a styled widget.
+    settings.set_chip_look("worldclock@london", ChipLook::Original);
+    assert!(settings.chip_look("worldclock@london").is_original());
+    settings.set_chip_look("worldclock@london", ChipLook::City);
+    assert_eq!(settings.chip_looks.len(), 2);
+
+    let primary = prayer_instance_id_at("TR", "Ankara", 0);
+    settings.set_chip_look(&primary, ChipLook::Bar);
+    assert_eq!(settings.chip_look("prayer"), ChipLook::Bar);
+    assert!(settings.chip_look("prayer@tr_izmir").is_original());
+
+    // The widget-wide choice replaces the looks of its own locations only.
+    settings.set_chip_look("worldclock", ChipLook::Original);
+    assert!(settings.chip_look("worldclock@tokyo").is_original());
+    assert_eq!(settings.chip_look("prayer"), ChipLook::Bar);
+}
+
+#[test]
+fn malformed_or_unsupported_chip_looks_fall_back_to_the_original_chip() {
+    let settings: DockSettings = serde_json::from_value(serde_json::json!({
+        "WidgetChipLooks": {
+            "Countdown": "Hologram",
+            "Focus": 7,
+            "Stopwatch": "Ring",
+            "DayProgress": "Ring"
+        }
+    }))
+    .expect("one bad look must not reject the settings");
+    for id in ["countdown", "focus", "stopwatch"] {
+        assert!(settings.chip_look(id).is_original(), "{id}");
+    }
+    assert_eq!(settings.chip_look("dayprogress"), ChipLook::Ring);
+    let null: DockSettings =
+        serde_json::from_value(serde_json::json!({ "WidgetChipLooks": null })).expect("null map");
+    assert!(null.chip_looks.is_empty());
+}
+
+#[test]
 fn every_ai_provider_offers_only_layouts_its_data_can_fill() {
     use std::collections::HashSet;
     for (id, count) in [

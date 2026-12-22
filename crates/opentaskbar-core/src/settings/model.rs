@@ -2341,6 +2341,14 @@ pub struct DockSettings {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub ai_widget_styles: BTreeMap<String, AiWidgetStyle>,
+    /// Opt-in chip looks, keyed by widget ID or by `<widget>@<location>`.
+    #[serde(
+        rename = "WidgetChipLooks",
+        default,
+        deserialize_with = "deserialize_chip_looks",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub chip_looks: BTreeMap<String, ChipLook>,
     #[serde(default = "default_true")]
     pub show_start_button: bool,
     pub show_search_button: bool,
@@ -2624,6 +2632,7 @@ impl Default for DockSettings {
             opencode_show_reset: true,
             opencode_compact: false,
             ai_widget_styles: BTreeMap::new(),
+            chip_looks: BTreeMap::new(),
             show_start_button: true,
             show_search_button: true,
             show_task_view_button: true,

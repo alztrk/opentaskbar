@@ -260,6 +260,8 @@ enum PreviewKey {
     NetSpeedAppearance(opentaskbar_core::settings::NetSpeedAppearance),
     OpenCodeAppearance(opentaskbar_core::settings::OpenCodeAppearance),
     AiAppearance(&'static str, opentaskbar_core::settings::AiChipAppearance),
+    /// Dock chip ID, so each location of a widget keeps its own miniature.
+    ChipLook(String, opentaskbar_core::settings::ChipLook),
     ClockAppearance(opentaskbar_core::settings::ClockAppearance),
     PowerModeAppearance(opentaskbar_core::settings::PowerModeAppearance),
     WirelessBatteryAppearance(opentaskbar_core::settings::WirelessBatteryAppearance),
@@ -384,6 +386,15 @@ impl SettingsView {
         self.render_preview_entry(PreviewKey::AiAppearance(id, appearance))
     }
 
+    /// Miniature of dock chip `id` for one appearance picker card.
+    pub(super) fn render_chip_look_preview(
+        &self,
+        id: &str,
+        look: opentaskbar_core::settings::ChipLook,
+    ) -> AnyElement {
+        self.render_preview_entry(PreviewKey::ChipLook(id.to_owned(), look))
+    }
+
     pub(super) fn render_resource_chip_preview(
         &self,
         id: &'static str,
@@ -463,6 +474,11 @@ impl SettingsView {
                             },
                         );
                         (*id, &*settings_override.insert(s))
+                    }
+                    PreviewKey::ChipLook(id, look) => {
+                        let mut s = previews.expanded.clone();
+                        s.set_chip_look(id, *look);
+                        (id.as_str(), &*settings_override.insert(s))
                     }
                     PreviewKey::ClockAppearance(choice) => {
                         let mut s = previews.expanded.clone();
@@ -554,6 +570,7 @@ impl SettingsView {
                         | PreviewKey::NetSpeedAppearance(_)
                         | PreviewKey::OpenCodeAppearance(_)
                         | PreviewKey::AiAppearance(_, _)
+                        | PreviewKey::ChipLook(_, _)
                         | PreviewKey::ClockAppearance(_)
                         | PreviewKey::PowerModeAppearance(_) => profile.cell / previews.fit,
                     },
@@ -567,7 +584,7 @@ impl SettingsView {
             | PreviewKey::NetSpeedAppearance(_)
             | PreviewKey::WirelessBatteryAppearance(_) => 0.78,
             PreviewKey::OpenCodeAppearance(_) => 0.72,
-            PreviewKey::AiAppearance(_, _) => 0.78,
+            PreviewKey::AiAppearance(_, _) | PreviewKey::ChipLook(_, _) => 0.78,
             PreviewKey::ClockAppearance(_) | PreviewKey::PowerModeAppearance(_) => {
                 (34.0 / chip.height.max(1.0)).min(previews.fit).min(0.84)
             }
@@ -898,6 +915,60 @@ fn preview_spec(
     with_preview_fixtures(runtime, id, settings, is_dark, spec)
 }
 
+/// Sample of an idle timer or of prayer times without a location. Anything with a live
+/// value, including a finished countdown at zero, is shown as reported.
+fn chip_look_sample(
+    data: opentaskbar_ui::chip_look::ChipLookData,
+    base: &WidgetChipSpec,
+) -> opentaskbar_ui::chip_look::ChipLookData {
+    use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState};
+    match (data, base) {
+        (
+            ChipLookData::Notice(_),
+            WidgetChipSpec::Prayer {
+                next_name,
+                next_time,
+                countdown: Some(countdown),
+                city,
+                ..
+            },
+        ) => ChipLookData::Prayer {
+            name: next_name.clone(),
+            time: next_time.clone(),
+            countdown: countdown.clone(),
+            city: city.clone(),
+            share: Some(620),
+            soon: false,
+        },
+        (
+            ChipLookData::Timer {
+                kind,
+                state: TimerState::Ready,
+                label,
+                ..
+            },
+            _,
+        ) => {
+            let running = || loc::t(loc::Key::StopwatchStateRunning).to_owned();
+            let (time, total, share, label) = match kind {
+                TimerKind::Stopwatch => ("02:34.56", None, None, running()),
+                TimerKind::Countdown => ("09:18", Some("15:00"), Some(620), running()),
+                TimerKind::Focus => ("18:45", Some("25:00"), Some(750), label),
+                TimerKind::Break => ("03:45", Some("05:00"), Some(750), label),
+            };
+            ChipLookData::Timer {
+                kind,
+                state: TimerState::Running,
+                time: time.to_owned(),
+                total: total.map(str::to_owned),
+                share,
+                label,
+            }
+        }
+        (data, _) => data,
+    }
+}
+
 fn with_preview_fixtures(
     runtime: &widgets::WidgetRuntime,
     id: &str,
@@ -931,6 +1002,15 @@ fn with_preview_fixtures(
             show_reset,
         };
         return (spec, data);
+    }
+    if let WidgetChipSpec::Styled { base, look, data } = spec {
+        let (base, paint) = with_preview_fixtures(runtime, id, settings, is_dark, *base);
+        let spec = WidgetChipSpec::Styled {
+            data: chip_look_sample(data, &base),
+            base: Box::new(base),
+            look,
+        };
+        return (spec, paint);
     }
     let pal = opentaskbar_design::active_palette(is_dark);
     match &mut spec {
@@ -2022,6 +2102,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn chip_look_previews_show_a_filled_sample_for_every_look() {
+        use opentaskbar_core::settings::ChipLookFamily;
+        use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState};
+        for id in [
+            "dayprogress",
+            "weekprogress",
+            "monthprogress",
+            "yearprogress",
+            "worldclock",
+            "prayer",
+            "stopwatch",
+            "countdown",
+            "focus",
+        ] {
+            let family = ChipLookFamily::for_widget(id).expect(id);
+            for &choice in &family.looks()[1..] {
+                let mut settings = DockSettings::default();
+                settings.set_chip_look(id, choice);
+                let runtime = preview_runtime(&settings);
+                let (spec, _) = preview_spec(&runtime, id, &settings, true);
+                let WidgetChipSpec::Styled { look, data, .. } = &spec else {
+                    panic!("{id} {choice:?} preview must use the chosen look");
+                };
+                assert_eq!(*look, choice);
+                match data {
+                    ChipLookData::Notice(text) => panic!("{id} preview shows {text}"),
+                    ChipLookData::Timer {
+                        kind, state, share, ..
+                    } => {
+                        assert_eq!(*state, TimerState::Running, "{id}");
+                        assert_eq!(share.is_some(), *kind != TimerKind::Stopwatch, "{id}");
+                    }
+                    ChipLookData::Period { .. }
+                    | ChipLookData::City { .. }
+                    | ChipLookData::Prayer { .. } => {}
+                }
+                let width = preview_width_for_spec(&spec, 0.0, &settings, 1.0);
+                assert!((40.0..260.0).contains(&width), "{id} {choice:?}: {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn chip_look_previews_keep_live_timer_readings() {
+        use opentaskbar_core::settings::ChipLook;
+        use opentaskbar_ui::chip_look::{ChipLookData, TimerState};
+        let mut settings = DockSettings::default();
+        settings.set_chip_look("countdown", ChipLook::Ring);
+        let mut runtime = preview_runtime(&settings);
+        runtime.countdown_running = false;
+        runtime.countdown_remaining_secs = 0;
+        runtime.countdown_total_secs = 60;
+        let (spec, _) = preview_spec(&runtime, "countdown", &settings, true);
+        assert!(matches!(
+            spec,
+            WidgetChipSpec::Styled {
+                data: ChipLookData::Timer {
+                    state: TimerState::Done,
+                    share: Some(0),
+                    ..
+                },
+                ..
+            }
+        ));
     }
 
     #[test]

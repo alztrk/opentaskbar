@@ -759,7 +759,7 @@ impl DynamicIslandWindow {
                     ) {
                         let spec = rt.chip_spec(id, &self.settings, self.is_dark);
                         self.dcomp
-                            .compact_island_chip_width(&spec)
+                            .compact_island_chip_width(spec.unstyled())
                             .unwrap_or_else(|| {
                                 rt.widget_width_dips_with_settings(id, &self.settings)
                             })

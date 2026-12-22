@@ -1,6 +1,6 @@
 use crate::dock::dcomp::*;
 
-mod ai_styles;
+mod chip_marks;
 mod clock_styles;
 mod geometry;
 mod ghost;

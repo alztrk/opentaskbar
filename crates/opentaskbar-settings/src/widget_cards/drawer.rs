@@ -454,7 +454,8 @@ impl SettingsView {
             }),
             move |index, win, app| select(&index, win, app),
         );
-        vec![self.setting_row(
+        let mut rows = self.chip_look_rows(wid, t, cx);
+        rows.push(self.setting_row(
             Some("PeriodProgressChipMode"),
             t,
             Some("\u{E916}"),
@@ -462,7 +463,8 @@ impl SettingsView {
             None,
             control,
             SettingRowLayout::Inline,
-        )]
+        ));
+        rows
     }
 
     /// Widget placement control used by the central Widgets page.
@@ -660,9 +662,18 @@ impl SettingsView {
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 self.render_period_progress_drawer(wid, t, cx)
             }
-            "prayer" => self.render_prayer_picker(t, window, cx),
+            "prayer" => {
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_prayer_picker(t, window, cx));
+                rows
+            }
+            "stopwatch" => self.chip_look_rows(wid, t, cx),
             "email" => self.render_email_drawer(t, window, cx),
-            "worldclock" => self.render_worldclock_watchlist(t, cx),
+            "worldclock" => {
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_worldclock_watchlist(t, cx));
+                rows
+            }
             "clock" => vec![
                 self.clock_appearance_picker(t, cx),
                 self.setting_row(
@@ -1435,62 +1446,67 @@ impl SettingsView {
                     SettingRowLayout::Inline,
                 ),
             ],
-            "focus" => vec![
-                self.setting_row(
-                    Some("FocusMinutes"),
-                    t,
-                    Some("\u{E7C8}"),
-                    loc::t(loc::Key::FocusMinutesLabel),
-                    None,
-                    self.number_stepper(
-                        "focus-minutes",
+            "focus" => {
+                let rows = vec![
+                    self.setting_row(
+                        Some("FocusMinutes"),
                         t,
-                        self.settings.focus_minutes,
-                        1,
-                        FOCUS_MINUTES_MAX,
-                        |s| s.focus_minutes,
-                        |s, value| s.focus_minutes = value,
-                        cx,
+                        Some("\u{E7C8}"),
+                        loc::t(loc::Key::FocusMinutesLabel),
+                        None,
+                        self.number_stepper(
+                            "focus-minutes",
+                            t,
+                            self.settings.focus_minutes,
+                            1,
+                            FOCUS_MINUTES_MAX,
+                            |s| s.focus_minutes,
+                            |s, value| s.focus_minutes = value,
+                            cx,
+                        ),
+                        SettingRowLayout::Inline,
                     ),
-                    SettingRowLayout::Inline,
-                ),
-                self.setting_row(
-                    Some("FocusBreakMinutes"),
-                    t,
-                    Some("\u{E7C8}"),
-                    loc::t(loc::Key::FocusBreakMinutesLabel),
-                    None,
-                    self.number_stepper(
-                        "focus-break-minutes",
+                    self.setting_row(
+                        Some("FocusBreakMinutes"),
                         t,
-                        self.settings.focus_break_minutes,
-                        1,
-                        FOCUS_BREAK_MINUTES_MAX,
-                        |s| s.focus_break_minutes,
-                        |s, value| s.focus_break_minutes = value,
-                        cx,
+                        Some("\u{E7C8}"),
+                        loc::t(loc::Key::FocusBreakMinutesLabel),
+                        None,
+                        self.number_stepper(
+                            "focus-break-minutes",
+                            t,
+                            self.settings.focus_break_minutes,
+                            1,
+                            FOCUS_BREAK_MINUTES_MAX,
+                            |s| s.focus_break_minutes,
+                            |s, value| s.focus_break_minutes = value,
+                            cx,
+                        ),
+                        SettingRowLayout::Inline,
                     ),
-                    SettingRowLayout::Inline,
-                ),
-                self.setting_row(
-                    Some("FocusSessions"),
-                    t,
-                    Some("\u{E7C8}"),
-                    loc::t(loc::Key::FocusSessionsLabel),
-                    None,
-                    self.number_stepper(
-                        "focus-sessions",
+                    self.setting_row(
+                        Some("FocusSessions"),
                         t,
-                        self.settings.focus_sessions,
-                        1,
-                        FOCUS_SESSIONS_MAX,
-                        |s| s.focus_sessions,
-                        |s, value| s.focus_sessions = value,
-                        cx,
+                        Some("\u{E7C8}"),
+                        loc::t(loc::Key::FocusSessionsLabel),
+                        None,
+                        self.number_stepper(
+                            "focus-sessions",
+                            t,
+                            self.settings.focus_sessions,
+                            1,
+                            FOCUS_SESSIONS_MAX,
+                            |s| s.focus_sessions,
+                            |s, value| s.focus_sessions = value,
+                            cx,
+                        ),
+                        SettingRowLayout::Inline,
                     ),
-                    SettingRowLayout::Inline,
-                ),
-            ],
+                ];
+                let mut looks = self.chip_look_rows(wid, t, cx);
+                looks.extend(rows);
+                looks
+            }
             "twitch" => {
                 let current = widgets::twitch_channels(&self.settings);
                 let placeholder = if current.is_empty() {
@@ -2284,26 +2300,31 @@ impl SettingsView {
                     SettingRowLayout::Inline,
                 )]
             }
-            "countdown" => vec![self.setting_row(
-                Some("CountdownDefaultMinutes"),
-                t,
-                Some("\u{EA8F}"),
-                loc::t(loc::Key::CountdownDefaultMinutes),
-                None,
-                self.number_stepper_with_suffix(
-                    "countdown-default-minutes",
+            "countdown" => {
+                let rows = vec![self.setting_row(
+                    Some("CountdownDefaultMinutes"),
                     t,
-                    self.settings.countdown_default_minutes() as i32,
-                    loc::t(loc::Key::MinutesSuffix),
-                    1,
-                    180,
-                    1,
-                    |s| s.countdown_default_minutes() as i32,
-                    |s, value| s.set_countdown_default_minutes(value.clamp(1, 180) as u32),
-                    cx,
-                ),
-                SettingRowLayout::Inline,
-            )],
+                    Some("\u{EA8F}"),
+                    loc::t(loc::Key::CountdownDefaultMinutes),
+                    None,
+                    self.number_stepper_with_suffix(
+                        "countdown-default-minutes",
+                        t,
+                        self.settings.countdown_default_minutes() as i32,
+                        loc::t(loc::Key::MinutesSuffix),
+                        1,
+                        180,
+                        1,
+                        |s| s.countdown_default_minutes() as i32,
+                        |s, value| s.set_countdown_default_minutes(value.clamp(1, 180) as u32),
+                        cx,
+                    ),
+                    SettingRowLayout::Inline,
+                )];
+                let mut looks = self.chip_look_rows(wid, t, cx);
+                looks.extend(rows);
+                looks
+            }
             _ => Vec::new(),
         };
         rows.extend(self.render_widget_shared_drawer_rows(wid, t, cx));

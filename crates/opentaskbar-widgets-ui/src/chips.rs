@@ -384,7 +384,8 @@ impl WidgetRuntime {
             "gitstatus" => self.gitstatus_dev_pill(id),
             "githubactivity" => self.githubactivity_dev_pill(id),
             "crypto" => self.crypto_chip("crypto", settings, true),
-            _ => self.chip_spec(id, settings, is_dark),
+            // The island keeps the original chip, whatever the dock look is.
+            _ => self.original_chip_spec(id, settings, is_dark),
         }
     }
 
@@ -450,7 +451,13 @@ impl WidgetRuntime {
         self.battery_sample.get_or_sample(telemetry::sample_battery)
     }
 
-    pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
+    /// Chip of a widget without its opt-in dock look.
+    pub(crate) fn original_chip_spec(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        is_dark: bool,
+    ) -> WidgetChipSpec {
         let pal = opentaskbar_design::active_palette(is_dark);
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return super::developer::chip(widget, settings, is_dark);

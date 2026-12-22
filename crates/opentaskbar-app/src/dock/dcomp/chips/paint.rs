@@ -211,6 +211,8 @@ fn vertical_widget_summary(
     spec: &WidgetChipSpec,
     is_dark: bool,
 ) -> (WidgetIcon, Rgb, String, String, Option<f32>) {
+    // Vertical cells keep their own compact layout, whatever the chip look is.
+    let spec = spec.unstyled();
     let pal = design::active_palette(is_dark);
     let default_icon = match id {
         "clock" => WidgetIcon::Glyph(0xE823),
@@ -534,6 +536,7 @@ fn vertical_widget_summary(
         ),
         WidgetChipSpec::AiDual { .. }
         | WidgetChipSpec::AiStyled { .. }
+        | WidgetChipSpec::Styled { .. }
         | WidgetChipSpec::AiOpenCode { .. }
         | WidgetChipSpec::AiCopilot { .. }
         | WidgetChipSpec::AiBalance { .. } => spec.details_lines().first().map_or_else(
@@ -797,7 +800,9 @@ fn chip_system_colors() -> Option<(Rgb, Rgb)> {
 const fn inks_from_system_colors(spec: &WidgetChipSpec) -> bool {
     matches!(
         spec,
-        WidgetChipSpec::PowerMode { .. } | WidgetChipSpec::ScreenTime { .. }
+        WidgetChipSpec::PowerMode { .. }
+            | WidgetChipSpec::ScreenTime { .. }
+            | WidgetChipSpec::Styled { .. }
     )
 }
 
@@ -1589,6 +1594,29 @@ impl DcompEngine {
             let draw_text = |text: &str, fmt: &IDWriteTextFormat, rect, brush: &_| {
                 draw_text_layout(text, fmt, rect, brush, false);
             };
+            let measure_mark_text = |text: &str, size: f32, bold: bool| {
+                self.measure_cached_chip_text(text, design::fonts::scaled_size(size), bold, 38.0)
+                    .unwrap_or(0.0)
+            };
+            let draw_marks = |layout: &opentaskbar_ui::chip_marks::ChipLayout, logo| {
+                self.paint_chip_marks(
+                    dc,
+                    layout,
+                    logo,
+                    (width_dips, height_dips),
+                    &super::chip_marks::ChipMarkInks {
+                        primary: &p_brush,
+                        secondary: &s_brush,
+                        track: &tr_brush,
+                        divider: &div_brush,
+                        palette: &pal,
+                        system_ink: system_colors.map(|(ink, _)| ink),
+                        is_dark,
+                        card: &card_bounds,
+                    },
+                    &|text, format, bounds, brush| draw_text(text, format, bounds, brush),
+                )
+            };
             let draw_centered_text = |text: &str, fmt: &IDWriteTextFormat, rect, brush: &_| {
                 draw_text_layout(text, fmt, rect, brush, true);
             };
@@ -1754,22 +1782,20 @@ impl DcompEngine {
                     appearance,
                     show_reset,
                 } => {
-                    self.paint_ai_styled_chip(
-                        dc,
-                        base,
+                    let Some(view) = opentaskbar_ui::ai_style::AiStyleView::from_spec(base) else {
+                        return Ok(());
+                    };
+                    let layout = opentaskbar_ui::ai_style::layout(
+                        &view,
                         *appearance,
                         *show_reset,
-                        (width_dips, height_dips),
-                        is_dark,
-                        &super::ai_styles::AiStyleInks {
-                            primary: &p_brush,
-                            secondary: &s_brush,
-                            track: &tr_brush,
-                            divider: &div_brush,
-                            secondary_rgb: pal.text_secondary,
-                        },
-                        &|text, format, bounds, brush| draw_text(text, format, bounds, brush),
-                    )?;
+                        Some((width_dips, height_dips)),
+                        &measure_mark_text,
+                    );
+                    let brand = view.brand.unwrap_or_else(|| {
+                        crate::widgets::ai_provider_color_for_theme(view.provider_id, is_dark)
+                    });
+                    draw_marks(&layout, Some((view.provider_id, brand)))?;
                 }
                 WidgetChipSpec::AiOpenCode {
                     columns,
@@ -2473,6 +2499,16 @@ impl DcompEngine {
                 WidgetChipSpec::IslandProductivity(chip) => {
                     draw_card(border_rgb)?;
                     self.draw_productivity_chip(dc, chip, width_dips, height_dips, is_dark)?;
+                }
+                WidgetChipSpec::Styled { look, data, .. } => {
+                    draw_card(border_rgb)?;
+                    let layout = opentaskbar_ui::chip_look::layout(
+                        data,
+                        *look,
+                        Some((width_dips, height_dips)),
+                        &measure_mark_text,
+                    );
+                    draw_marks(&layout, None)?;
                 }
                 WidgetChipSpec::WorldClock {
                     city,
@@ -7350,4 +7386,185 @@ fn high_contrast_calendar_leaf_keeps_its_month_readable() {
             .unwrap_or_default();
         assert!(contrast > 120, "dark={dark}: month contrast is {contrast}");
     }
+}
+
+#[test]
+fn chip_looks_render_for_every_time_widget_in_both_themes_and_high_contrast() {
+    use opentaskbar_core::settings::ChipLookFamily as Family;
+    use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState};
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let dump = std::env::var_os("OPENTASKBAR_DUMP_CHIP_LOOKS").map(std::path::PathBuf::from);
+    if let Some(dir) = &dump {
+        std::fs::create_dir_all(dir).expect("create preview directory");
+    }
+    let timer = |kind, state, time: &str, share: Option<u16>, label: &str| ChipLookData::Timer {
+        kind,
+        state,
+        time: time.into(),
+        total: share.map(|_| "25:00".into()),
+        share,
+        label: label.into(),
+    };
+    let samples = [
+        (
+            "month",
+            Family::Progress,
+            ChipLookData::Period {
+                percent: "71%".into(),
+                unit: "month".into(),
+                left: "9d left".into(),
+                share: 710,
+            },
+        ),
+        (
+            "city",
+            Family::WorldClock,
+            ChipLookData::City {
+                code: "TYO".into(),
+                city: "Tokyo".into(),
+                time: "14:25".into(),
+                utc: "UTC+9".into(),
+                night: false,
+            },
+        ),
+        (
+            "prayer",
+            Family::Prayer,
+            ChipLookData::Prayer {
+                name: "Asr".into(),
+                time: "16:12".into(),
+                countdown: "in 78 min".into(),
+                city: "Ankara".into(),
+                share: Some(540),
+                soon: false,
+            },
+        ),
+        (
+            "prayer-notice",
+            Family::Prayer,
+            ChipLookData::Notice("Choose a city".into()),
+        ),
+        (
+            "stopwatch",
+            Family::Stopwatch,
+            timer(
+                TimerKind::Stopwatch,
+                TimerState::Running,
+                "04:18.42",
+                None,
+                "Running",
+            ),
+        ),
+        (
+            "countdown",
+            Family::Countdown,
+            timer(
+                TimerKind::Countdown,
+                TimerState::Running,
+                "12:40",
+                Some(507),
+                "Running",
+            ),
+        ),
+        (
+            "countdown-unset",
+            Family::Countdown,
+            timer(
+                TimerKind::Countdown,
+                TimerState::Ready,
+                "00:00",
+                None,
+                "Ready",
+            ),
+        ),
+        (
+            "focus",
+            Family::Focus,
+            timer(
+                TimerKind::Focus,
+                TimerState::Running,
+                "18:45",
+                Some(750),
+                "Focus",
+            ),
+        ),
+    ];
+    let system = ((255, 255, 0), (0, 0, 128));
+    for (theme, dark, pair) in [
+        ("dark", true, None),
+        ("light", false, None),
+        ("contrast", true, Some(system)),
+    ] {
+        TEST_SYSTEM_COLORS.set(pair);
+        for (name, family, data) in &samples {
+            for &look in &family.looks()[1..] {
+                let spec = WidgetChipSpec::Styled {
+                    base: Box::new(WidgetChipSpec::Timed {
+                        is_focus: false,
+                        running: false,
+                        text: String::new(),
+                    }),
+                    look,
+                    data: data.clone(),
+                };
+                let natural = engine.dock_count_chip_width(&spec).expect("content sized");
+                assert!(
+                    natural > 40.0 && natural < 260.0,
+                    "{name} {look:?}: {natural}"
+                );
+                for (tier, width, height) in [
+                    ("full", natural, 40.0),
+                    ("narrow", (natural * 0.8).floor(), 40.0),
+                    ("short", natural, 28.0),
+                ] {
+                    let mut image = engine
+                        .paint_widget_chip_surface(
+                            &spec,
+                            width,
+                            height,
+                            2.0,
+                            dark,
+                            WidgetInteraction::Idle,
+                            None,
+                            1.0,
+                            ChipChrome::FrostedPill,
+                            &ChipPaintData::Live,
+                            |engine, width, height, paint| {
+                                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                            },
+                        )
+                        .expect("render chip look");
+                    let context = format!("{theme} {name} {look:?} {tier}");
+                    let (w, h) = image.dimensions();
+                    let mut lit = 0;
+                    for (x, y, pixel) in image.enumerate_pixels() {
+                        if x < h / 2 || x >= w - h / 2 || y < 6 || y >= h - 6 {
+                            continue;
+                        }
+                        let [b, g, r, _] = pixel.0.map(i32::from);
+                        if pair.is_some() {
+                            assert!(
+                                (r - g).abs() <= 2 && (b - (128 - r / 2)).abs() <= 3,
+                                "{context} leaves the system pair: {:?}",
+                                (r, g, b)
+                            );
+                        }
+                        // Primary ink is near white on dark and near black on light.
+                        lit += u32::from(if dark { g > 190 } else { g < 90 });
+                    }
+                    assert!(lit > 20, "{context} painted no readable content");
+                    if let Some(dir) = &dump {
+                        for pixel in image.pixels_mut() {
+                            pixel.0.swap(0, 2);
+                        }
+                        image
+                            .save(dir.join(format!("{theme}_{name}_{look:?}_{tier}.png")))
+                            .expect("save preview");
+                    }
+                }
+            }
+        }
+    }
+    TEST_SYSTEM_COLORS.set(None);
 }
