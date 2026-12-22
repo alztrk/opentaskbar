@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "经典和紧凑控制样式不使用此设置。",
     "MediaTitleWidthNarrow": "窄 (112 px)",
     "MediaTitleWidthStandard": "标准 (156 px)",
-    "MediaTitleWidthWide": "宽 (216 px)"
+    "MediaTitleWidthWide": "宽 (216 px)",
+    "AiStyleOriginalDesc": "此提供商的经典布局",
+    "AiStyleLogoRing": "徽标圆环",
+    "AiStyleLogoRingDesc": "以徽标外的圆环显示剩余比例",
+    "AiStyleGauge": "半圆表盘",
+    "AiStyleGaugeDesc": "在半圆表盘上显示剩余比例",
+    "AiStyleSegments": "十格计量",
+    "AiStyleSegmentsDesc": "大号数值加十个小格",
+    "AiStyleHeadline": "大号余额",
+    "AiStyleHeadlineDesc": "仅以大号字体显示余额",
+    "AiStyleSplit": "拆分金额",
+    "AiStyleSplitDesc": "大号整数加小号小数",
+    "AiStyleBadge": "余额徽章",
+    "AiStyleBadgeDesc": "提供商名称和彩色余额徽章"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小时",

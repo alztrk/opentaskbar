@@ -992,7 +992,46 @@ impl SettingsView {
         if wid == "aiusage_opencode" {
             return self.render_opencode_drawer(t, cx);
         }
+        use opentaskbar_core::settings::{AiChipAppearance, AiWidgetFamily};
         let mut rows: Vec<AnyElement> = vec![self.render_ai_account_status_row(wid, t, cx)];
+        if let Some(family) = AiWidgetFamily::for_widget(wid) {
+            rows.push(self.ai_appearance_picker(wid, family, t, cx));
+            let style = self.settings.ai_widget_style(wid);
+            // Original always shows its reset text and Reset Timer is built around it.
+            if AiWidgetFamily::reports_reset(wid)
+                && !matches!(
+                    style.appearance,
+                    AiChipAppearance::Original | AiChipAppearance::Reset
+                )
+            {
+                let toggle = self.bool_switch(
+                    format!("sw-ai-show-reset-{wid}"),
+                    t,
+                    BoolSwitchBinding::Custom {
+                        checked: style.show_reset,
+                        on_toggle: std::rc::Rc::new(move |this, _, cx| {
+                            let mut style = this.settings.ai_widget_style(wid);
+                            style.show_reset = !style.show_reset;
+                            this.settings.set_ai_widget_style(wid, style);
+                            this.auto_save(cx);
+                        }),
+                    },
+                    cx,
+                );
+                rows.push(
+                    self.setting_row(
+                        None,
+                        t,
+                        Some("\u{E72C}"),
+                        loc::t("OpenCodeShowReset"),
+                        Some(loc::t("OpenCodeShowResetDesc").into()),
+                        toggle,
+                        SettingRowLayout::Inline,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
 
         let current_ring = widgets::resolved_ai_usage_ring(&self.settings, wid);
         let ring_dropdown = self.enum_dropdown(

@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Niet gebruikt bij Klassiek of Compacte bediening.",
     "MediaTitleWidthNarrow": "Smal (112 px)",
     "MediaTitleWidthStandard": "Standaard (156 px)",
-    "MediaTitleWidthWide": "Breed (216 px)"
+    "MediaTitleWidthWide": "Breed (216 px)",
+    "AiStyleOriginalDesc": "Klassieke indeling van deze provider",
+    "AiStyleLogoRing": "Logoring",
+    "AiStyleLogoRingDesc": "Resterend deel als ring rond het logo",
+    "AiStyleGauge": "Halve wijzerplaat",
+    "AiStyleGaugeDesc": "Resterend deel op een halve wijzerplaat",
+    "AiStyleSegments": "Meter met tien stappen",
+    "AiStyleSegmentsDesc": "Grote waarde boven tien kleine stappen",
+    "AiStyleHeadline": "Groot saldo",
+    "AiStyleHeadlineDesc": "Alleen het saldo, in grote letters",
+    "AiStyleSplit": "Gesplitst bedrag",
+    "AiStyleSplitDesc": "Groot heel bedrag met kleine decimalen",
+    "AiStyleBadge": "Saldobadge",
+    "AiStyleBadgeDesc": "Naam van de provider en een gekleurde saldobadge"
   },
   "widgets": {
     "AwakeOptionHours": "{0} uur",

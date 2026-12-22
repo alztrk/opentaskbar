@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "मूल या कॉम्पैक्ट नियंत्रण शैलियों में उपयोग नहीं किया जाता।",
     "MediaTitleWidthNarrow": "संकरा (112 px)",
     "MediaTitleWidthStandard": "मानक (156 px)",
-    "MediaTitleWidthWide": "चौड़ा (216 px)"
+    "MediaTitleWidthWide": "चौड़ा (216 px)",
+    "AiStyleOriginalDesc": "इस प्रदाता का पारंपरिक लेआउट",
+    "AiStyleLogoRing": "लोगो रिंग",
+    "AiStyleLogoRingDesc": "लोगो के चारों ओर रिंग में बचा हुआ हिस्सा",
+    "AiStyleGauge": "आधा डायल",
+    "AiStyleGaugeDesc": "आधे डायल पर बचा हुआ हिस्सा",
+    "AiStyleSegments": "दस-चरण मीटर",
+    "AiStyleSegmentsDesc": "दस छोटे चरणों के ऊपर बड़ा मान",
+    "AiStyleHeadline": "बड़ा बैलेंस",
+    "AiStyleHeadlineDesc": "केवल बैलेंस, बड़े अक्षरों में",
+    "AiStyleSplit": "विभाजित राशि",
+    "AiStyleSplitDesc": "बड़ी पूर्ण राशि और छोटे दशमलव",
+    "AiStyleBadge": "बैलेंस बैज",
+    "AiStyleBadgeDesc": "प्रदाता का नाम और रंगीन बैलेंस बैज"
   },
   "widgets": {
     "AwakeOptionHours": "{0} घंटे",

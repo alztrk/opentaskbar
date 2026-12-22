@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Används inte för stilarna Original eller Kompakta kontroller.",
     "MediaTitleWidthNarrow": "Smal (112 px)",
     "MediaTitleWidthStandard": "Standard (156 px)",
-    "MediaTitleWidthWide": "Bred (216 px)"
+    "MediaTitleWidthWide": "Bred (216 px)",
+    "AiStyleOriginalDesc": "Klassisk layout för den här leverantören",
+    "AiStyleLogoRing": "Logotypring",
+    "AiStyleLogoRingDesc": "Återstående andel som en ring runt logotypen",
+    "AiStyleGauge": "Halv urtavla",
+    "AiStyleGaugeDesc": "Återstående andel på en halv urtavla",
+    "AiStyleSegments": "Mätare med tio steg",
+    "AiStyleSegmentsDesc": "Stort värde ovanför tio små steg",
+    "AiStyleHeadline": "Stort saldo",
+    "AiStyleHeadlineDesc": "Endast saldot, med stor text",
+    "AiStyleSplit": "Delat belopp",
+    "AiStyleSplitDesc": "Stort heltalsbelopp med små decimaler",
+    "AiStyleBadge": "Saldobricka",
+    "AiStyleBadgeDesc": "Leverantörens namn och en färgad saldobricka"
   },
   "widgets": {
     "AwakeOptionHours": "{0} timmar",

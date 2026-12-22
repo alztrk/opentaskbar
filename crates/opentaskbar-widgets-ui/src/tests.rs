@@ -5854,3 +5854,46 @@ fn chip_hints_belong_to_the_thread_that_set_them() {
     assert_eq!(chip_storage_ratio("C"), Some(0.5));
     assert!(chip_media_hint().has_media);
 }
+
+#[test]
+fn ai_styles_wrap_the_original_spec_and_leave_defaults_untouched() {
+    use opentaskbar_core::settings::{AiWidgetFamily, AiWidgetStyle};
+
+    let runtime = WidgetRuntime::with_settings(&DockSettings::default());
+    let defaults = DockSettings::default();
+    for (id, width) in [
+        ("aiusage_claude", 168.0),
+        ("aiusage_codex", 168.0),
+        ("aiusage_copilot", 152.0),
+        ("aiusage_cursor", 152.0),
+        ("aiusage_openrouter", 128.0),
+        ("aiusage_ollama", 128.0),
+        ("aiusage_deepseek", 128.0),
+        ("aiusage_kimi", 128.0),
+    ] {
+        let original = runtime.chip_spec(id, &defaults, true);
+        assert!(!matches!(original, WidgetChipSpec::AiStyled { .. }), "{id}");
+        assert_eq!(
+            runtime.widget_width_dips_with_settings(id, &defaults),
+            width
+        );
+
+        for &appearance in &AiWidgetFamily::for_widget(id).expect(id).appearances()[1..] {
+            let mut settings = DockSettings::default();
+            settings.set_ai_widget_style(
+                id,
+                AiWidgetStyle {
+                    appearance,
+                    show_reset: true,
+                },
+            );
+            let styled = runtime.chip_spec(id, &settings, true);
+            let WidgetChipSpec::AiStyled { base, .. } = &styled else {
+                panic!("{id} {appearance:?} must use the styled painter");
+            };
+            assert_eq!(format!("{base:?}"), format!("{original:?}"));
+            assert_eq!(styled.details_lines(), original.details_lines());
+            assert!(runtime.widget_width_dips_with_settings(id, &settings) > 50.0);
+        }
+    }
+}

@@ -547,7 +547,7 @@ impl WidgetRuntime {
                     opentaskbar_design::remaining_quota_ratio(used),
                 )
             };
-            return match ai.id {
+            let spec = match ai.id {
                 "aiusage_claude" | "aiusage_codex" | "aiusage_ollama"
                     if ai.id != "aiusage_ollama" || !snap.windows.is_empty() =>
                 {
@@ -663,6 +663,15 @@ impl WidgetRuntime {
                     session_row: 0,
                     percent: telemetry::AiPercentMode::Off,
                 },
+            };
+            let style = settings.ai_widget_style(ai.id);
+            if style.appearance.is_original() {
+                return spec;
+            }
+            return WidgetChipSpec::AiStyled {
+                base: Box::new(spec),
+                appearance: style.appearance,
+                show_reset: style.show_reset,
             };
         }
 

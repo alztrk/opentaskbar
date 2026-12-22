@@ -262,6 +262,7 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             ] {
                 s.extra.remove(&ai::provider_setting_key(key, id));
             }
+            s.set_ai_widget_style(id, opentaskbar_core::settings::AiWidgetStyle::default());
             if id == "aiusage_claude" {
                 s.extra.remove(ai::AI_CLAUDE_OPEN_APP_SETTING);
             }
@@ -934,6 +935,24 @@ mod tests {
         reset_widget_settings(
             &mut settings,
             WidgetEditor::Widget("aiusage_opencode".to_owned()),
+        );
+        assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn reset_ai_provider_clears_only_its_own_style() {
+        use opentaskbar_core::settings::{AiChipAppearance, AiWidgetStyle};
+        let style = |appearance| AiWidgetStyle {
+            appearance,
+            show_reset: false,
+        };
+        let mut settings = DockSettings::default();
+        settings.set_ai_widget_style("aiusage_codex", style(AiChipAppearance::Columns));
+        let expected = settings.clone();
+        settings.set_ai_widget_style("aiusage_claude", style(AiChipAppearance::Rings));
+        reset_widget_settings(
+            &mut settings,
+            WidgetEditor::Widget("aiusage_claude".to_owned()),
         );
         assert_eq!(settings, expected);
     }

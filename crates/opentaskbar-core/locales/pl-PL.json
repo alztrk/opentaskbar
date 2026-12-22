@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Nieużywane w stylach Klasyczny i Kompaktowe sterowanie.",
     "MediaTitleWidthNarrow": "Wąska (112 px)",
     "MediaTitleWidthStandard": "Domyślna (156 px)",
-    "MediaTitleWidthWide": "Szeroka (216 px)"
+    "MediaTitleWidthWide": "Szeroka (216 px)",
+    "AiStyleOriginalDesc": "Klasyczny układ tego dostawcy",
+    "AiStyleLogoRing": "Pierścień wokół logo",
+    "AiStyleLogoRingDesc": "Pozostała część jako pierścień wokół logo",
+    "AiStyleGauge": "Półokrągła skala",
+    "AiStyleGaugeDesc": "Pozostała część na półokrągłej skali",
+    "AiStyleSegments": "Miernik dziesięciostopniowy",
+    "AiStyleSegmentsDesc": "Duża wartość nad dziesięcioma małymi stopniami",
+    "AiStyleHeadline": "Duże saldo",
+    "AiStyleHeadlineDesc": "Tylko saldo, dużą czcionką",
+    "AiStyleSplit": "Podzielona kwota",
+    "AiStyleSplitDesc": "Duża część całkowita i małe miejsca dziesiętne",
+    "AiStyleBadge": "Plakietka salda",
+    "AiStyleBadgeDesc": "Nazwa dostawcy i kolorowa plakietka salda"
   },
   "widgets": {
     "AwakeOptionHours": "{0} godz.",

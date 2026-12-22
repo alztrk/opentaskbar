@@ -2429,6 +2429,16 @@ impl WidgetRuntime {
                 let devices = self.bluetooth_chip_devices(settings);
                 opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(appearance, tier, &devices)
             }
+            // Hosts measure the text exactly; this estimate covers callers without a renderer.
+            id if !settings.ai_widget_style(id).appearance.is_original() => self
+                .chip_spec(id, settings, true)
+                .count_chip_width_with(|text, size, _, _| {
+                    Some(opentaskbar_ui::menu::estimate_text_width_dips(
+                        text,
+                        opentaskbar_design::fonts::scaled_size(size),
+                    ))
+                })
+                .unwrap_or(96.0),
             "aiusage_claude" | "aiusage_codex"
                 if telemetry::AiPercentMode::for_provider(settings, canonical)
                     != telemetry::AiPercentMode::Off =>

@@ -743,7 +743,9 @@ impl DynamicIslandWindow {
                     return sanitize_width(self.dcomp.system_pill_width(&pill));
                 }
                 let canonical = registry::canonical_widget_id(id);
-                if opentaskbar_ui::chip_spec::is_content_sized_count_widget(canonical) {
+                if opentaskbar_ui::chip_spec::is_content_sized_count_widget(canonical)
+                    || !self.settings.ai_widget_style(id).appearance.is_original()
+                {
                     let spec = rt.island_chip_spec(id, &self.settings, self.is_dark);
                     if let Some(width) = self.dcomp.dock_count_chip_width(&spec) {
                         return sanitize_width(width);

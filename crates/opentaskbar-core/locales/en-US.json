@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Not used by Original or Compact Controls styles.",
     "MediaTitleWidthNarrow": "Narrow (112 px)",
     "MediaTitleWidthStandard": "Standard (156 px)",
-    "MediaTitleWidthWide": "Wide (216 px)"
+    "MediaTitleWidthWide": "Wide (216 px)",
+    "AiStyleOriginalDesc": "Classic layout of this provider",
+    "AiStyleLogoRing": "Logo Ring",
+    "AiStyleLogoRingDesc": "Remaining share as a ring around the logo",
+    "AiStyleGauge": "Half Dial",
+    "AiStyleGaugeDesc": "Remaining share on a half dial",
+    "AiStyleSegments": "Ten-Step Meter",
+    "AiStyleSegmentsDesc": "Large value over ten small steps",
+    "AiStyleHeadline": "Large Balance",
+    "AiStyleHeadlineDesc": "Only the balance, in large type",
+    "AiStyleSplit": "Split Amount",
+    "AiStyleSplitDesc": "Large whole amount with small decimals",
+    "AiStyleBadge": "Balance Badge",
+    "AiStyleBadgeDesc": "Provider name and a tinted balance badge"
   },
   "widgets": {
     "AwakeOptionHours": "{0} hours",

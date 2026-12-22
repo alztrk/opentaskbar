@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "لا يُستخدم في نمط الأصلي أو التحكم المضغوط.",
     "MediaTitleWidthNarrow": "ضيق (112 px)",
     "MediaTitleWidthStandard": "قياسي (156 px)",
-    "MediaTitleWidthWide": "عريض (216 px)"
+    "MediaTitleWidthWide": "عريض (216 px)",
+    "AiStyleOriginalDesc": "التخطيط الكلاسيكي لهذا المزوّد",
+    "AiStyleLogoRing": "حلقة الشعار",
+    "AiStyleLogoRingDesc": "النسبة المتبقية كحلقة حول الشعار",
+    "AiStyleGauge": "نصف قرص",
+    "AiStyleGaugeDesc": "النسبة المتبقية على نصف قرص",
+    "AiStyleSegments": "مقياس بعشر خطوات",
+    "AiStyleSegmentsDesc": "قيمة كبيرة فوق عشر خطوات صغيرة",
+    "AiStyleHeadline": "رصيد كبير",
+    "AiStyleHeadlineDesc": "الرصيد فقط بخط كبير",
+    "AiStyleSplit": "مبلغ مقسّم",
+    "AiStyleSplitDesc": "جزء صحيح كبير وكسور صغيرة",
+    "AiStyleBadge": "شارة الرصيد",
+    "AiStyleBadgeDesc": "اسم المزوّد وشارة رصيد ملوّنة"
   },
   "widgets": {
     "AwakeOptionHours": "{0} ساعة",

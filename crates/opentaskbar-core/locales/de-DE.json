@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Wird bei Standardansicht oder Kompaktsteuerung nicht verwendet.",
     "MediaTitleWidthNarrow": "Schmal (112 px)",
     "MediaTitleWidthStandard": "Mittel (156 px)",
-    "MediaTitleWidthWide": "Breit (216 px)"
+    "MediaTitleWidthWide": "Breit (216 px)",
+    "AiStyleOriginalDesc": "Klassisches Layout dieses Anbieters",
+    "AiStyleLogoRing": "Logo-Ring",
+    "AiStyleLogoRingDesc": "Verbleibender Anteil als Ring um das Logo",
+    "AiStyleGauge": "Halbkreisanzeige",
+    "AiStyleGaugeDesc": "Verbleibender Anteil auf einem Halbkreis",
+    "AiStyleSegments": "Zehn-Stufen-Anzeige",
+    "AiStyleSegmentsDesc": "Großer Wert über zehn kleinen Stufen",
+    "AiStyleHeadline": "Großes Guthaben",
+    "AiStyleHeadlineDesc": "Nur das Guthaben in großer Schrift",
+    "AiStyleSplit": "Geteilter Betrag",
+    "AiStyleSplitDesc": "Großer ganzer Betrag mit kleinen Nachkommastellen",
+    "AiStyleBadge": "Guthaben-Plakette",
+    "AiStyleBadgeDesc": "Anbietername und farbige Guthaben-Plakette"
   },
   "widgets": {
     "AwakeOptionHours": "{0} Std.",

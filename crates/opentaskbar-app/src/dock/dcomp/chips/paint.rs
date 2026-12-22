@@ -533,6 +533,7 @@ fn vertical_widget_summary(
             None,
         ),
         WidgetChipSpec::AiDual { .. }
+        | WidgetChipSpec::AiStyled { .. }
         | WidgetChipSpec::AiOpenCode { .. }
         | WidgetChipSpec::AiCopilot { .. }
         | WidgetChipSpec::AiBalance { .. } => spec.details_lines().first().map_or_else(
@@ -1698,6 +1699,28 @@ impl DcompEngine {
                             draw_text(reset_txt, &fmt_10_r, mrect(rl.max(reset_l_min), y1, rr, y2), &p_brush);
                         }
                     }
+                }
+                WidgetChipSpec::AiStyled {
+                    base,
+                    appearance,
+                    show_reset,
+                } => {
+                    self.paint_ai_styled_chip(
+                        dc,
+                        base,
+                        *appearance,
+                        *show_reset,
+                        (width_dips, height_dips),
+                        is_dark,
+                        &super::ai_styles::AiStyleInks {
+                            primary: &p_brush,
+                            secondary: &s_brush,
+                            track: &tr_brush,
+                            divider: &div_brush,
+                            secondary_rgb: pal.text_secondary,
+                        },
+                        &|text, format, bounds, brush| draw_text(text, format, bounds, brush),
+                    )?;
                 }
                 WidgetChipSpec::AiOpenCode {
                     columns,
@@ -5505,6 +5528,7 @@ impl DcompEngine {
                     )?;
                 }
                 WidgetChipSpec::AiDual { .. }
+                | WidgetChipSpec::AiStyled { .. }
                 | WidgetChipSpec::AiOpenCode { .. }
                 | WidgetChipSpec::AiCopilot { .. }
                 | WidgetChipSpec::AiBalance { .. } => {
@@ -7003,6 +7027,176 @@ fn screen_time_pill_renders_in_both_themes() {
             image
                 .save(dir.join(format!("pill-{theme}.png")))
                 .expect("save pill preview");
+        }
+    }
+}
+
+#[test]
+fn styled_ai_chips_render_for_every_provider_in_both_themes() {
+    use opentaskbar_core::settings::{AiWidgetFamily, DockSettings};
+    use opentaskbar_widgets::telemetry::AiPercentMode;
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let font = design::fonts::scaled_size(1.0);
+    let dump = std::env::var_os("OPENTASKBAR_DUMP_AI_STYLES").map(std::path::PathBuf::from);
+    if let Some(dir) = &dump {
+        std::fs::create_dir_all(dir).expect("create preview directory");
+    }
+    let dual = |id, dark, used: &[(&str, Option<f32>, &str)]| WidgetChipSpec::AiDual {
+        provider_id: id,
+        brand_color: Some(crate::widgets::ai_provider_color_for_theme(id, dark)),
+        rows: used
+            .iter()
+            .map(|(label, used, reset)| {
+                let color = design::level_color(
+                    &design::active_palette(dark),
+                    1.0 - used.unwrap_or_default(),
+                );
+                ((*label).to_owned(), *used, color, (*reset).to_owned())
+            })
+            .collect(),
+        session_row: 0,
+        percent: AiPercentMode::Off,
+    };
+    let balance = |id, name, value: &str, credit_ratio, dark| WidgetChipSpec::AiBalance {
+        credit_ratio,
+        provider_id: id,
+        name,
+        brand_color: crate::widgets::ai_provider_color_for_theme(id, dark),
+        value_text: value.to_owned(),
+    };
+    for dark in [true, false] {
+        let copilot = |used: Option<f32>| WidgetChipSpec::AiCopilot {
+            value_text: used.map_or_else(
+                || "—".to_owned(),
+                |used| crate::widgets::format_percent(((1.0 - used) * 100.0).round() as u32),
+            ),
+            meta_text: if used.is_some() { "01-04" } else { "Sign in" }.to_owned(),
+            used,
+            bar_color: design::active_palette(dark).accent,
+        };
+        let samples = [
+            (
+                "claude",
+                dual(
+                    "aiusage_claude",
+                    dark,
+                    &[("5h", Some(0.78), "1h 24m"), ("7d", Some(0.42), "3d 4h")],
+                ),
+            ),
+            (
+                "codex-unused",
+                dual(
+                    "aiusage_codex",
+                    dark,
+                    &[("5h", Some(0.0), "4h 59m"), ("7d", Some(1.0), "6d 2h")],
+                ),
+            ),
+            (
+                "codex-missing",
+                dual(
+                    "aiusage_codex",
+                    dark,
+                    &[("5h", None, "—"), ("7d", None, "—")],
+                ),
+            ),
+            (
+                "cursor",
+                dual("aiusage_cursor", dark, &[("30d", Some(0.64), "01-04")]),
+            ),
+            ("copilot", copilot(Some(0.32))),
+            ("copilot-missing", copilot(None)),
+            (
+                "openrouter",
+                balance(
+                    "aiusage_openrouter",
+                    "OpenRouter",
+                    "$14.60",
+                    Some(0.73),
+                    dark,
+                ),
+            ),
+            (
+                "ollama",
+                balance("aiusage_ollama", "Ollama", "$6.20", Some(0.31), dark),
+            ),
+            (
+                "ollama-windows",
+                dual(
+                    "aiusage_ollama",
+                    dark,
+                    &[("5h", Some(0.2), "2h 5m"), ("7d", Some(0.55), "5d 1h")],
+                ),
+            ),
+            (
+                "deepseek",
+                balance("aiusage_deepseek", "DeepSeek", "104.20 CNY", None, dark),
+            ),
+            (
+                "kimi-missing",
+                balance("aiusage_kimi", "Kimi", "—", None, dark),
+            ),
+        ];
+        for (name, base) in samples {
+            let id = opentaskbar_ui::ai_style::AiStyleView::from_spec(&base)
+                .expect("AI spec")
+                .provider_id;
+            let family = AiWidgetFamily::for_widget(id).expect("styled provider");
+            assert!(
+                DockSettings::default()
+                    .ai_widget_style(id)
+                    .appearance
+                    .is_original()
+            );
+            for &appearance in &family.appearances()[1..] {
+                let spec = WidgetChipSpec::AiStyled {
+                    base: Box::new(base.clone()),
+                    appearance,
+                    show_reset: true,
+                };
+                let natural = engine.dock_count_chip_width(&spec).expect("content sized");
+                assert!(
+                    natural > 60.0 && natural < 290.0 * font.max(1.0),
+                    "{name} {appearance:?}: {natural}"
+                );
+                for (tier, width, height) in [
+                    ("full", natural, 40.0),
+                    ("narrow", (natural * 0.82).floor(), 40.0),
+                    ("short", natural, 28.0),
+                ] {
+                    let mut image = engine
+                        .paint_widget_chip_surface(
+                            &spec,
+                            width,
+                            height,
+                            2.0,
+                            dark,
+                            WidgetInteraction::Idle,
+                            None,
+                            1.0,
+                            ChipChrome::FrostedPill,
+                            &ChipPaintData::Live,
+                            |engine, width, height, paint| {
+                                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                            },
+                        )
+                        .expect("render styled AI chip");
+                    let body = image
+                        .enumerate_pixels()
+                        .filter(|(x, _, p)| *x > 70 && p[3] > 200)
+                        .count();
+                    assert!(body > 20, "{name} {appearance:?} {tier} painted no content");
+                    if let Some(dir) = &dump {
+                        for pixel in image.pixels_mut() {
+                            pixel.0.swap(0, 2);
+                        }
+                        let theme = if dark { "dark" } else { "light" };
+                        image
+                            .save(dir.join(format!("{theme}_{name}_{appearance:?}_{tier}.png")))
+                            .expect("save preview");
+                    }
+                }
+            }
         }
     }
 }

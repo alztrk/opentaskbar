@@ -259,6 +259,7 @@ enum PreviewKey {
     Override(&'static str, ResourcePreviewOverride),
     NetSpeedAppearance(opentaskbar_core::settings::NetSpeedAppearance),
     OpenCodeAppearance(opentaskbar_core::settings::OpenCodeAppearance),
+    AiAppearance(&'static str, opentaskbar_core::settings::AiChipAppearance),
     ClockAppearance(opentaskbar_core::settings::ClockAppearance),
     PowerModeAppearance(opentaskbar_core::settings::PowerModeAppearance),
     WirelessBatteryAppearance(opentaskbar_core::settings::WirelessBatteryAppearance),
@@ -374,6 +375,15 @@ impl SettingsView {
         self.render_preview_entry(PreviewKey::OpenCodeAppearance(appearance))
     }
 
+    /// Miniature chip of AI provider `id` for one appearance picker card.
+    pub(crate) fn render_ai_appearance_preview(
+        &self,
+        id: &'static str,
+        appearance: opentaskbar_core::settings::AiChipAppearance,
+    ) -> AnyElement {
+        self.render_preview_entry(PreviewKey::AiAppearance(id, appearance))
+    }
+
     pub(super) fn render_resource_chip_preview(
         &self,
         id: &'static str,
@@ -442,6 +452,18 @@ impl SettingsView {
                         ("netspeed", &*settings_override.insert(s))
                     }
                     PreviewKey::OpenCodeAppearance(_) => ("aiusage_opencode", &previews.expanded),
+                    PreviewKey::AiAppearance(id, appearance) => {
+                        let mut s = previews.expanded.clone();
+                        // Cards stay legible in two columns without the reset tail.
+                        s.set_ai_widget_style(
+                            id,
+                            opentaskbar_core::settings::AiWidgetStyle {
+                                appearance: *appearance,
+                                show_reset: false,
+                            },
+                        );
+                        (*id, &*settings_override.insert(s))
+                    }
                     PreviewKey::ClockAppearance(choice) => {
                         let mut s = previews.expanded.clone();
                         s.clock_appearance = *choice;
@@ -531,6 +553,7 @@ impl SettingsView {
                         PreviewKey::Widget(_)
                         | PreviewKey::NetSpeedAppearance(_)
                         | PreviewKey::OpenCodeAppearance(_)
+                        | PreviewKey::AiAppearance(_, _)
                         | PreviewKey::ClockAppearance(_)
                         | PreviewKey::PowerModeAppearance(_) => profile.cell / previews.fit,
                     },
@@ -544,6 +567,7 @@ impl SettingsView {
             | PreviewKey::NetSpeedAppearance(_)
             | PreviewKey::WirelessBatteryAppearance(_) => 0.78,
             PreviewKey::OpenCodeAppearance(_) => 0.72,
+            PreviewKey::AiAppearance(_, _) => 0.78,
             PreviewKey::ClockAppearance(_) | PreviewKey::PowerModeAppearance(_) => {
                 (34.0 / chip.height.max(1.0)).min(previews.fit).min(0.84)
             }
@@ -881,6 +905,33 @@ fn with_preview_fixtures(
     is_dark: bool,
     mut spec: WidgetChipSpec,
 ) -> (WidgetChipSpec, ChipPaintData) {
+    if let WidgetChipSpec::AiStyled {
+        base,
+        appearance,
+        show_reset,
+    } = spec
+    {
+        use opentaskbar_core::settings::AiWidgetFamily;
+        let no_balance = matches!(
+            &*base,
+            WidgetChipSpec::AiBalance { value_text, credit_ratio: None, .. }
+                if matches!(value_text.as_str(), "" | "-" | "—" | "…")
+        );
+        let (mut base, data) = with_preview_fixtures(runtime, id, settings, is_dark, *base);
+        // Sample allowance beside the sample balance; a real balance is left as reported.
+        if no_balance
+            && AiWidgetFamily::for_widget(id) == Some(AiWidgetFamily::CreditBalance)
+            && let WidgetChipSpec::AiBalance { credit_ratio, .. } = &mut base
+        {
+            *credit_ratio = Some(0.62);
+        }
+        let spec = WidgetChipSpec::AiStyled {
+            base: Box::new(base),
+            appearance,
+            show_reset,
+        };
+        return (spec, data);
+    }
     let pal = opentaskbar_design::active_palette(is_dark);
     match &mut spec {
         WidgetChipSpec::IslandDevPill {
@@ -1922,6 +1973,55 @@ mod tests {
         assert_eq!(warning_threshold, 90);
         assert!(!show_reset);
         assert!(compact);
+    }
+
+    #[test]
+    fn ai_appearance_previews_fill_missing_data_for_every_provider() {
+        use opentaskbar_core::settings::{AiWidgetFamily, AiWidgetStyle};
+        use opentaskbar_ui::ai_style::{AiStyleData, AiStyleView};
+        for id in [
+            "aiusage_claude",
+            "aiusage_codex",
+            "aiusage_copilot",
+            "aiusage_cursor",
+            "aiusage_openrouter",
+            "aiusage_ollama",
+            "aiusage_deepseek",
+            "aiusage_kimi",
+        ] {
+            let family = AiWidgetFamily::for_widget(id).expect(id);
+            for &look in &family.appearances()[1..] {
+                let mut settings = DockSettings::default();
+                settings.set_ai_widget_style(
+                    id,
+                    AiWidgetStyle {
+                        appearance: look,
+                        show_reset: false,
+                    },
+                );
+                let runtime = preview_runtime(&settings);
+                let (spec, _) = preview_spec(&runtime, id, &settings, true);
+                let WidgetChipSpec::AiStyled {
+                    base, appearance, ..
+                } = &spec
+                else {
+                    panic!("{id} {look:?} preview must use the styled chip");
+                };
+                assert_eq!(*appearance, look);
+                let view = AiStyleView::from_spec(base).expect(id);
+                assert_eq!(view.effective_look(look), look, "{id}");
+                match view.data {
+                    AiStyleData::Quota(windows) => {
+                        assert!(windows.iter().all(|window| window.ratio.is_some()), "{id}");
+                    }
+                    AiStyleData::Balance { value, ratio, .. } => {
+                        assert_ne!(value, "—", "{id}");
+                        assert_eq!(ratio.is_some(), family == AiWidgetFamily::CreditBalance);
+                    }
+                    AiStyleData::Status(status) => panic!("{id} preview shows {status}"),
+                }
+            }
+        }
     }
 
     #[test]

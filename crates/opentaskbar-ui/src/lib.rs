@@ -20,6 +20,7 @@
 // terse, and `let _ = ...` is best-effort cleanup of temp files/directories.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod ai_style;
 pub mod atmosphere;
 pub mod atmosphere_motif;
 pub mod chip_spec;

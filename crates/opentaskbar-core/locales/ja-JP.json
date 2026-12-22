@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "オリジナルおよびコンパクト操作スタイルでは使用されません。",
     "MediaTitleWidthNarrow": "狭い (112 px)",
     "MediaTitleWidthStandard": "標準 (156 px)",
-    "MediaTitleWidthWide": "広い (216 px)"
+    "MediaTitleWidthWide": "広い (216 px)",
+    "AiStyleOriginalDesc": "このプロバイダーの従来のレイアウト",
+    "AiStyleLogoRing": "ロゴリング",
+    "AiStyleLogoRingDesc": "残りの割合をロゴの周りのリングで表示",
+    "AiStyleGauge": "半円ダイヤル",
+    "AiStyleGaugeDesc": "残りの割合を半円ダイヤルで表示",
+    "AiStyleSegments": "10 段階メーター",
+    "AiStyleSegmentsDesc": "10 個の小さな目盛りの上に大きな値",
+    "AiStyleHeadline": "大きな残高",
+    "AiStyleHeadlineDesc": "残高だけを大きな文字で表示",
+    "AiStyleSplit": "分割した金額",
+    "AiStyleSplitDesc": "大きな整数部と小さな小数部",
+    "AiStyleBadge": "残高バッジ",
+    "AiStyleBadgeDesc": "プロバイダー名と色付きの残高バッジ"
   },
   "widgets": {
     "AwakeOptionHours": "{0}時間",

@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Не користи се у стиловима Оригинал и Компактне контроле.",
     "MediaTitleWidthNarrow": "Уско (112 px)",
     "MediaTitleWidthStandard": "Стандардно (156 px)",
-    "MediaTitleWidthWide": "Широко (216 px)"
+    "MediaTitleWidthWide": "Широко (216 px)",
+    "AiStyleOriginalDesc": "Класичан распоред овог добављача",
+    "AiStyleLogoRing": "Прстен око логотипа",
+    "AiStyleLogoRingDesc": "Преостали део као прстен око логотипа",
+    "AiStyleGauge": "Полукружна скала",
+    "AiStyleGaugeDesc": "Преостали део на полукружној скали",
+    "AiStyleSegments": "Мерач са десет корака",
+    "AiStyleSegmentsDesc": "Велика вредност изнад десет малих корака",
+    "AiStyleHeadline": "Велико стање",
+    "AiStyleHeadlineDesc": "Само стање, крупним словима",
+    "AiStyleSplit": "Подељен износ",
+    "AiStyleSplitDesc": "Велики цео износ са малим децималама",
+    "AiStyleBadge": "Значка стања",
+    "AiStyleBadgeDesc": "Назив добављача и обојена значка стања"
   },
   "widgets": {
     "AwakeOptionHours": "{0} сати",

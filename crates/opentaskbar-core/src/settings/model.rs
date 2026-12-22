@@ -2333,6 +2333,14 @@ pub struct DockSettings {
     pub opencode_show_reset: bool,
     #[serde(rename = "OpenCodeCompact", alias = "opencode_compact", default)]
     pub opencode_compact: bool,
+    /// Opt-in chip styles of the other AI usage widgets, keyed by widget ID.
+    #[serde(
+        rename = "AiWidgetStyles",
+        default,
+        deserialize_with = "deserialize_ai_widget_styles",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub ai_widget_styles: BTreeMap<String, AiWidgetStyle>,
     #[serde(default = "default_true")]
     pub show_start_button: bool,
     pub show_search_button: bool,
@@ -2615,6 +2623,7 @@ impl Default for DockSettings {
             opencode_warning_threshold: DEFAULT_OPENCODE_WARNING_THRESHOLD,
             opencode_show_reset: true,
             opencode_compact: false,
+            ai_widget_styles: BTreeMap::new(),
             show_start_button: true,
             show_search_button: true,
             show_task_view_button: true,

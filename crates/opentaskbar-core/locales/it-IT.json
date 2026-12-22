@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Non usato dagli stili Classico o Controlli compatti.",
     "MediaTitleWidthNarrow": "Stretta (112 px)",
     "MediaTitleWidthStandard": "Normale (156 px)",
-    "MediaTitleWidthWide": "Ampia (216 px)"
+    "MediaTitleWidthWide": "Ampia (216 px)",
+    "AiStyleOriginalDesc": "Layout classico di questo provider",
+    "AiStyleLogoRing": "Anello del logo",
+    "AiStyleLogoRingDesc": "Quota rimanente come anello attorno al logo",
+    "AiStyleGauge": "Mezzo quadrante",
+    "AiStyleGaugeDesc": "Quota rimanente su un mezzo quadrante",
+    "AiStyleSegments": "Indicatore a dieci passi",
+    "AiStyleSegmentsDesc": "Valore grande sopra dieci piccoli passi",
+    "AiStyleHeadline": "Saldo grande",
+    "AiStyleHeadlineDesc": "Solo il saldo, in caratteri grandi",
+    "AiStyleSplit": "Importo diviso",
+    "AiStyleSplitDesc": "Parte intera grande con decimali piccoli",
+    "AiStyleBadge": "Badge del saldo",
+    "AiStyleBadgeDesc": "Nome del provider e badge del saldo colorato"
   },
   "widgets": {
     "AwakeOptionHours": "{0} ore",

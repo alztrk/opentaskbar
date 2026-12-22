@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 // ---- WIP helpers kept from the pre-integration port ----
 
+mod ai_appearances;
 mod animation;
 mod app_groups;
 mod flags;
@@ -29,6 +30,7 @@ mod validate;
 mod weather;
 mod widget_appearances;
 
+pub use self::ai_appearances::*;
 pub use self::animation::*;
 pub use self::app_groups::*;
 pub use self::flags::*;

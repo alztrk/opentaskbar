@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "기본 및 컴팩트 제어 스타일에서는 사용되지 않습니다.",
     "MediaTitleWidthNarrow": "좁게 (112 px)",
     "MediaTitleWidthStandard": "표준 (156 px)",
-    "MediaTitleWidthWide": "넓게 (216 px)"
+    "MediaTitleWidthWide": "넓게 (216 px)",
+    "AiStyleOriginalDesc": "이 제공업체의 기본 레이아웃",
+    "AiStyleLogoRing": "로고 링",
+    "AiStyleLogoRingDesc": "로고를 둘러싼 링으로 남은 비율 표시",
+    "AiStyleGauge": "반원 다이얼",
+    "AiStyleGaugeDesc": "반원 다이얼로 남은 비율 표시",
+    "AiStyleSegments": "10단계 미터",
+    "AiStyleSegmentsDesc": "작은 10단계 위에 큰 값 표시",
+    "AiStyleHeadline": "큰 잔액",
+    "AiStyleHeadlineDesc": "잔액만 큰 글자로 표시",
+    "AiStyleSplit": "분할 금액",
+    "AiStyleSplitDesc": "큰 정수와 작은 소수",
+    "AiStyleBadge": "잔액 배지",
+    "AiStyleBadgeDesc": "제공업체 이름과 색상 잔액 배지"
   },
   "widgets": {
     "AwakeOptionHours": "{0}시간",

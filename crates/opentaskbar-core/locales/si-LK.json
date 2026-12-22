@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "මුල් හෝ සංක්ෂිප්ත පාලන රටාවල භාවිතා නොවේ.",
     "MediaTitleWidthNarrow": "පටු (112 px)",
     "MediaTitleWidthStandard": "සම්මත (156 px)",
-    "MediaTitleWidthWide": "පුළුල් (216 px)"
+    "MediaTitleWidthWide": "පුළුල් (216 px)",
+    "AiStyleOriginalDesc": "මෙම සැපයුම්කරුගේ සම්භාව්‍ය පිරිසැලසුම",
+    "AiStyleLogoRing": "ලාංඡන වළල්ල",
+    "AiStyleLogoRingDesc": "ලාංඡනය වටා වළල්ලක් ලෙස ඉතිරි කොටස",
+    "AiStyleGauge": "අර්ධ මුහුණත",
+    "AiStyleGaugeDesc": "අර්ධ මුහුණතක ඉතිරි කොටස",
+    "AiStyleSegments": "පියවර දහයේ මීටරය",
+    "AiStyleSegmentsDesc": "කුඩා පියවර දහයකට ඉහළින් විශාල අගය",
+    "AiStyleHeadline": "විශාල ශේෂය",
+    "AiStyleHeadlineDesc": "ශේෂය පමණක් විශාල අකුරින්",
+    "AiStyleSplit": "බෙදූ මුදල",
+    "AiStyleSplitDesc": "විශාල පූර්ණ මුදල සහ කුඩා දශම",
+    "AiStyleBadge": "ශේෂ ලාංඡනය",
+    "AiStyleBadgeDesc": "සැපයුම්කරුගේ නම සහ වර්ණ ගැන්වූ ශේෂ ලාංඡනය"
   },
   "widgets": {
     "AwakeOptionHours": "පැය {0}",

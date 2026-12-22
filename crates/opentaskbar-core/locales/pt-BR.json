@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Não usado nos estilos Clássico ou Controles compactos.",
     "MediaTitleWidthNarrow": "Estreita (112 px)",
     "MediaTitleWidthStandard": "Padrão (156 px)",
-    "MediaTitleWidthWide": "Larga (216 px)"
+    "MediaTitleWidthWide": "Larga (216 px)",
+    "AiStyleOriginalDesc": "Layout clássico deste provedor",
+    "AiStyleLogoRing": "Anel do logotipo",
+    "AiStyleLogoRingDesc": "Parte restante como anel ao redor do logotipo",
+    "AiStyleGauge": "Meio mostrador",
+    "AiStyleGaugeDesc": "Parte restante em um meio mostrador",
+    "AiStyleSegments": "Medidor de dez etapas",
+    "AiStyleSegmentsDesc": "Valor grande sobre dez etapas pequenas",
+    "AiStyleHeadline": "Saldo grande",
+    "AiStyleHeadlineDesc": "Somente o saldo, em letras grandes",
+    "AiStyleSplit": "Valor dividido",
+    "AiStyleSplitDesc": "Parte inteira grande com decimais pequenos",
+    "AiStyleBadge": "Selo de saldo",
+    "AiStyleBadgeDesc": "Nome do provedor e selo de saldo colorido"
   },
   "widgets": {
     "AwakeOptionHours": "{0} horas",

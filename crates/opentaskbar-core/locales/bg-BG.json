@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Не се използва при стиловете Оригинален и Компактен контрол.",
     "MediaTitleWidthNarrow": "Тясна (112 px)",
     "MediaTitleWidthStandard": "Стандартна (156 px)",
-    "MediaTitleWidthWide": "Широка (216 px)"
+    "MediaTitleWidthWide": "Широка (216 px)",
+    "AiStyleOriginalDesc": "Класическо оформление на този доставчик",
+    "AiStyleLogoRing": "Пръстен около логото",
+    "AiStyleLogoRingDesc": "Оставащият дял като пръстен около логото",
+    "AiStyleGauge": "Полукръгла скала",
+    "AiStyleGaugeDesc": "Оставащият дял на полукръгла скала",
+    "AiStyleSegments": "Скала с десет стъпки",
+    "AiStyleSegmentsDesc": "Голяма стойност над десет малки стъпки",
+    "AiStyleHeadline": "Голям баланс",
+    "AiStyleHeadlineDesc": "Само балансът с едър шрифт",
+    "AiStyleSplit": "Разделена сума",
+    "AiStyleSplitDesc": "Едра цяла част с дребни десетични",
+    "AiStyleBadge": "Значка с баланс",
+    "AiStyleBadgeDesc": "Име на доставчика и цветна значка с баланса"
   },
   "widgets": {
     "AwakeOptionHours": "{0} часа",

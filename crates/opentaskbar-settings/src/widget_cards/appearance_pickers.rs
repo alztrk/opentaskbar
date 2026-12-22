@@ -1,5 +1,5 @@
 //! Accessible appearance picker grids with live miniature chip previews for the
-//! Date & Time (`clock`) and Power Mode (`powermode`) widgets.
+//! Date & Time (`clock`), Power Mode (`powermode`), and AI usage widgets.
 //!
 //! Follows the exact radio-group pattern established by Wireless Battery appearances:
 //! roving `tab_index`/`tab_stop`, arrow/Home/End navigation ignoring modifier chords,
@@ -8,7 +8,9 @@
 
 use std::rc::Rc;
 
-use opentaskbar_core::settings::{ClockAppearance, PowerModeAppearance};
+use opentaskbar_core::settings::{
+    AiWidgetFamily, AiWidgetStyle, ClockAppearance, PowerModeAppearance,
+};
 use plainui::accessibility::{
     AccessibilityInfo, SemanticRole, wrap_accessible, wrap_accessible_with_actions,
 };
@@ -330,6 +332,59 @@ impl SettingsView {
             options,
             active_index,
             true,
+            on_select,
+            t,
+            cx,
+        )
+    }
+
+    /// Appearance picker of one AI usage widget: `Original` (default) and the layouts
+    /// its data can fill. The choice is stored for that provider only.
+    pub(crate) fn ai_appearance_picker(
+        &self,
+        wid: &'static str,
+        family: AiWidgetFamily,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let choices = family.appearances();
+        let active = self.settings.ai_widget_style(wid).appearance;
+        let active_index = choices.iter().position(|&c| c == active).unwrap_or(0);
+        let options: Vec<AppearanceOption> = choices
+            .iter()
+            .map(|&choice| {
+                let (title, description) = choice.text_keys(family);
+                AppearanceOption {
+                    key: title,
+                    title: loc::t(title).to_owned(),
+                    description: loc::t(description).to_owned(),
+                    preview: self.render_ai_appearance_preview(wid, choice),
+                }
+            })
+            .collect();
+        let on_select = Rc::new(cx.listener(move |this, index: &usize, _, cx| {
+            let Some(&appearance) = choices.get(*index) else {
+                return;
+            };
+            let style = this.settings.ai_widget_style(wid);
+            if style.appearance != appearance {
+                this.settings.set_ai_widget_style(
+                    wid,
+                    AiWidgetStyle {
+                        appearance,
+                        ..style
+                    },
+                );
+                this.auto_save(cx);
+                cx.notify();
+            }
+        }));
+        self.render_appearance_picker(
+            loc::t("OpenCodeAppearance").to_owned(),
+            "\u{E790}",
+            options,
+            active_index,
+            false,
             on_select,
             t,
             cx,

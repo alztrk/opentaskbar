@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Non utilisé par les styles Classique ou Commandes compactes.",
     "MediaTitleWidthNarrow": "Étroit (112 px)",
     "MediaTitleWidthStandard": "Normal (156 px)",
-    "MediaTitleWidthWide": "Large (216 px)"
+    "MediaTitleWidthWide": "Large (216 px)",
+    "AiStyleOriginalDesc": "Disposition classique de ce fournisseur",
+    "AiStyleLogoRing": "Anneau autour du logo",
+    "AiStyleLogoRingDesc": "Part restante en anneau autour du logo",
+    "AiStyleGauge": "Demi-cadran",
+    "AiStyleGaugeDesc": "Part restante sur un demi-cadran",
+    "AiStyleSegments": "Jauge à dix niveaux",
+    "AiStyleSegmentsDesc": "Grande valeur au-dessus de dix petits niveaux",
+    "AiStyleHeadline": "Grand solde",
+    "AiStyleHeadlineDesc": "Uniquement le solde, en grand",
+    "AiStyleSplit": "Montant scindé",
+    "AiStyleSplitDesc": "Grande partie entière et petites décimales",
+    "AiStyleBadge": "Badge de solde",
+    "AiStyleBadgeDesc": "Nom du fournisseur et badge de solde coloré"
   },
   "widgets": {
     "AwakeOptionHours": "{0} heures",

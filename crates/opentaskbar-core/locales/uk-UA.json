@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Не використовується у стилях Класичний і Компактні кнопки.",
     "MediaTitleWidthNarrow": "Вузька (112 px)",
     "MediaTitleWidthStandard": "Звичайна (156 px)",
-    "MediaTitleWidthWide": "Широка (216 px)"
+    "MediaTitleWidthWide": "Широка (216 px)",
+    "AiStyleOriginalDesc": "Класичний вигляд цього постачальника",
+    "AiStyleLogoRing": "Кільце навколо логотипа",
+    "AiStyleLogoRingDesc": "Залишок у вигляді кільця навколо логотипа",
+    "AiStyleGauge": "Півкругла шкала",
+    "AiStyleGaugeDesc": "Залишок на півкруглій шкалі",
+    "AiStyleSegments": "Шкала з десяти поділок",
+    "AiStyleSegmentsDesc": "Велике значення над десятьма малими поділками",
+    "AiStyleHeadline": "Великий баланс",
+    "AiStyleHeadlineDesc": "Лише баланс великим шрифтом",
+    "AiStyleSplit": "Розділена сума",
+    "AiStyleSplitDesc": "Велика ціла частина з малими десятковими",
+    "AiStyleBadge": "Значок балансу",
+    "AiStyleBadgeDesc": "Назва постачальника та кольоровий значок балансу"
   },
   "widgets": {
     "AwakeOptionHours": "{0} год",

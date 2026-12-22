@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Tidak digunakan pada gaya Asli atau Kontrol Ringkas.",
     "MediaTitleWidthNarrow": "Sempit (112 px)",
     "MediaTitleWidthStandard": "Standar (156 px)",
-    "MediaTitleWidthWide": "Lebar (216 px)"
+    "MediaTitleWidthWide": "Lebar (216 px)",
+    "AiStyleOriginalDesc": "Tata letak klasik penyedia ini",
+    "AiStyleLogoRing": "Cincin Logo",
+    "AiStyleLogoRingDesc": "Sisa kuota sebagai cincin di sekeliling logo",
+    "AiStyleGauge": "Setengah Dial",
+    "AiStyleGaugeDesc": "Sisa kuota pada setengah dial",
+    "AiStyleSegments": "Meter Sepuluh Langkah",
+    "AiStyleSegmentsDesc": "Nilai besar di atas sepuluh langkah kecil",
+    "AiStyleHeadline": "Saldo Besar",
+    "AiStyleHeadlineDesc": "Hanya saldo, dengan huruf besar",
+    "AiStyleSplit": "Jumlah Terpisah",
+    "AiStyleSplitDesc": "Angka bulat besar dengan desimal kecil",
+    "AiStyleBadge": "Lencana Saldo",
+    "AiStyleBadgeDesc": "Nama penyedia dan lencana saldo berwarna"
   },
   "widgets": {
     "AwakeOptionHours": "{0} jam",

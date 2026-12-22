@@ -3774,3 +3774,94 @@ fn wireless_battery_appearance_defaults_to_classic_and_round_trips_all_variants(
         WirelessBatteryAppearance::Classic
     );
 }
+
+#[test]
+fn ai_widget_styles_are_opt_in_and_independent_per_provider() {
+    let mut settings = DockSettings::default();
+    let baseline = serde_json::to_value(&settings).expect("serialize defaults");
+    assert!(baseline.get("AiWidgetStyles").is_none());
+
+    let rings = AiWidgetStyle {
+        appearance: AiChipAppearance::Rings,
+        show_reset: false,
+    };
+    settings.set_ai_widget_style("aiusage_claude", rings);
+    assert_eq!(settings.ai_widget_style("AiUsageClaude"), rings);
+    assert_eq!(
+        settings.ai_widget_style("aiusage_codex"),
+        AiWidgetStyle::default()
+    );
+    let saved = serde_json::to_string(&settings).expect("serialize styles");
+    let loaded: DockSettings = serde_json::from_str(&saved).expect("load styles");
+    assert_eq!(loaded, settings);
+
+    settings.set_ai_widget_style("aiusage_claude", AiWidgetStyle::default());
+    assert_eq!(
+        serde_json::to_value(&settings).expect("serialize reset"),
+        baseline
+    );
+
+    // OpenCode keeps its own settings; other widgets never store an AI style.
+    for id in ["aiusage_opencode", "clock"] {
+        settings.set_ai_widget_style(id, rings);
+        assert_eq!(settings.ai_widget_style(id), AiWidgetStyle::default());
+    }
+    assert!(settings.ai_widget_styles.is_empty());
+}
+
+#[test]
+fn malformed_or_unsupported_ai_widget_styles_fall_back_to_the_original_look() {
+    let settings: DockSettings = serde_json::from_value(serde_json::json!({
+        "AiWidgetStyles": {
+            "AiUsageClaude": { "Appearance": "Hologram" },
+            "AiUsageCodex": 7,
+            "AiUsageKimi": { "Appearance": "Rings" },
+            "AiUsageCursor": { "Appearance": "Gauge" }
+        }
+    }))
+    .expect("one bad style must not reject the settings");
+    for id in ["aiusage_claude", "aiusage_codex", "aiusage_kimi"] {
+        assert!(
+            settings.ai_widget_style(id).appearance.is_original(),
+            "{id}"
+        );
+    }
+    let cursor = settings.ai_widget_style("aiusage_cursor");
+    assert_eq!(cursor.appearance, AiChipAppearance::Gauge);
+    assert!(cursor.show_reset);
+
+    let null: DockSettings =
+        serde_json::from_value(serde_json::json!({ "AiWidgetStyles": null })).expect("null map");
+    assert!(null.ai_widget_styles.is_empty());
+}
+
+#[test]
+fn every_ai_provider_offers_only_layouts_its_data_can_fill() {
+    use std::collections::HashSet;
+    for (id, count) in [
+        ("aiusage_claude", 6),
+        ("aiusage_codex", 6),
+        ("aiusage_copilot", 6),
+        ("aiusage_cursor", 6),
+        ("aiusage_openrouter", 6),
+        ("aiusage_ollama", 6),
+        ("aiusage_deepseek", 4),
+        ("aiusage_kimi", 4),
+    ] {
+        let family = AiWidgetFamily::for_widget(id).expect(id);
+        let looks = family.appearances();
+        assert_eq!(looks.len(), count, "{id}");
+        assert_eq!(looks[0], AiChipAppearance::default());
+        let titles: HashSet<_> = looks.iter().map(|look| look.text_keys(family).0).collect();
+        assert_eq!(titles.len(), count, "{id}: titles must be distinct");
+        assert_eq!(
+            AiWidgetFamily::reports_reset(id),
+            !matches!(
+                id,
+                "aiusage_openrouter" | "aiusage_deepseek" | "aiusage_kimi"
+            ),
+            "{id}"
+        );
+    }
+    assert_eq!(AiWidgetFamily::for_widget("aiusage_opencode"), None);
+}

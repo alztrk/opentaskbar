@@ -1389,7 +1389,8 @@ impl DockState {
             })
         } else if opentaskbar_ui::chip_spec::is_content_sized_count_widget(
             widgets::registry::canonical_widget_id(id),
-        ) {
+        ) || !self.settings.ai_widget_style(id).appearance.is_original()
+        {
             measured_with_spec(&|spec| self.dcomp.dock_count_chip_width(spec).unwrap_or(width))
         } else {
             width

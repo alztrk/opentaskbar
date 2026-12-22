@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "Orijinal ve Kompakt Denetim görünümlerinde kullanılmaz.",
     "MediaTitleWidthNarrow": "Dar (112 px)",
     "MediaTitleWidthStandard": "Standart (156 px)",
-    "MediaTitleWidthWide": "Geniş (216 px)"
+    "MediaTitleWidthWide": "Geniş (216 px)",
+    "AiStyleOriginalDesc": "Bu sağlayıcının klasik düzeni",
+    "AiStyleLogoRing": "Logo Halkası",
+    "AiStyleLogoRingDesc": "Logonun çevresindeki halkada kalan oran",
+    "AiStyleGauge": "Yarım Kadran",
+    "AiStyleGaugeDesc": "Yarım kadranda kalan oran",
+    "AiStyleSegments": "On Adımlı Gösterge",
+    "AiStyleSegmentsDesc": "On küçük adımın üstünde büyük değer",
+    "AiStyleHeadline": "Büyük Bakiye",
+    "AiStyleHeadlineDesc": "Yalnızca büyük yazılmış bakiye",
+    "AiStyleSplit": "Bölünmüş Tutar",
+    "AiStyleSplitDesc": "Büyük tam kısım, küçük ondalık",
+    "AiStyleBadge": "Bakiye Rozeti",
+    "AiStyleBadgeDesc": "Sağlayıcı adı ve renkli bakiye rozeti"
   },
   "widgets": {
     "AwakeOptionHours": "{0} saat",

@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "經典同精簡控制樣式唔會使用呢個設定。",
     "MediaTitleWidthNarrow": "窄 (112 px)",
     "MediaTitleWidthStandard": "標準 (156 px)",
-    "MediaTitleWidthWide": "闊 (216 px)"
+    "MediaTitleWidthWide": "闊 (216 px)",
+    "AiStyleOriginalDesc": "呢個供應商嘅經典版面",
+    "AiStyleLogoRing": "標誌圓環",
+    "AiStyleLogoRingDesc": "用標誌外圍嘅圓環顯示剩餘比例",
+    "AiStyleGauge": "半圓錶盤",
+    "AiStyleGaugeDesc": "用半圓錶盤顯示剩餘比例",
+    "AiStyleSegments": "十格計量",
+    "AiStyleSegmentsDesc": "大數值加十個細格",
+    "AiStyleHeadline": "大字結餘",
+    "AiStyleHeadlineDesc": "淨係用大字顯示結餘",
+    "AiStyleSplit": "拆分金額",
+    "AiStyleSplitDesc": "大嘅整數加細嘅小數",
+    "AiStyleBadge": "結餘徽章",
+    "AiStyleBadgeDesc": "供應商名稱加有色結餘徽章"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小時",

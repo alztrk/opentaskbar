@@ -805,7 +805,20 @@
     "MediaTitleWidthDisabledReason": "அசல் அல்லது சுருக்க கட்டுப்பாடுகள் பாணிகளில் பயன்படுத்தப்படாது.",
     "MediaTitleWidthNarrow": "குறுகியது (112 px)",
     "MediaTitleWidthStandard": "இயல்பு (156 px)",
-    "MediaTitleWidthWide": "அகலமானது (216 px)"
+    "MediaTitleWidthWide": "அகலமானது (216 px)",
+    "AiStyleOriginalDesc": "இந்த வழங்குநரின் வழக்கமான தளவமைப்பு",
+    "AiStyleLogoRing": "சின்ன வளையம்",
+    "AiStyleLogoRingDesc": "சின்னத்தைச் சுற்றிய வளையமாக மீதமுள்ள பங்கு",
+    "AiStyleGauge": "அரை முகப்பு",
+    "AiStyleGaugeDesc": "அரை முகப்பில் மீதமுள்ள பங்கு",
+    "AiStyleSegments": "பத்துப் படி அளவி",
+    "AiStyleSegmentsDesc": "பத்துச் சிறிய படிகளுக்கு மேல் பெரிய மதிப்பு",
+    "AiStyleHeadline": "பெரிய இருப்பு",
+    "AiStyleHeadlineDesc": "இருப்பு மட்டும், பெரிய எழுத்தில்",
+    "AiStyleSplit": "பிரிக்கப்பட்ட தொகை",
+    "AiStyleSplitDesc": "பெரிய முழுத் தொகையும் சிறிய தசமங்களும்",
+    "AiStyleBadge": "இருப்புப் பட்டை",
+    "AiStyleBadgeDesc": "வழங்குநர் பெயரும் வண்ண இருப்புப் பட்டையும்"
   },
   "widgets": {
     "AwakeOptionHours": "{0} மணிநேரம்",

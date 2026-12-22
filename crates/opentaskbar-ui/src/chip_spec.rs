@@ -645,6 +645,13 @@ pub enum WidgetChipSpec {
         /// Percent column drawn beside each bar.
         percent: opentaskbar_widgets::telemetry::AiPercentMode,
     },
+    /// Opt-in appearance of an AI usage chip. `base` is the unchanged spec of the
+    /// provider, so island details and every default chip keep their existing path.
+    AiStyled {
+        base: Box<Self>,
+        appearance: opentaskbar_core::settings::AiChipAppearance,
+        show_reset: bool,
+    },
     /// `AiUsageWidget.cs` OpenCode layout with 6 configurable appearances.
     AiOpenCode {
         /// `(short_label, pct_text, used_01, bar_color, reset_text)`
@@ -1020,6 +1027,15 @@ impl WidgetChipSpec {
             if resolved == Look::SingleFocus {
                 let _ = write!(out, "|dom={}", u8::from(*down_dominant));
             }
+            return;
+        }
+        if let Self::AiStyled {
+            base,
+            appearance,
+            show_reset,
+        } = self
+        {
+            crate::ai_style::write_cache_key(base, *appearance, *show_reset, out);
             return;
         }
         if let Self::AiOpenCode {
@@ -1530,6 +1546,7 @@ impl WidgetChipSpec {
                     line(name, format!("{pct} · {reset}"))
                 })
                 .collect(),
+            Self::AiStyled { base, .. } => base.details_lines(),
             Self::AiOpenCode { columns, .. } => columns
                 .iter()
                 .map(|(name, pct, _, _, reset)| line(name, format!("{pct} · {reset}")))
@@ -1764,6 +1781,19 @@ impl WidgetChipSpec {
         measure: impl Fn(&str, f32, bool, bool) -> Option<f32>,
     ) -> Option<f32> {
         match self {
+            Self::AiStyled {
+                base,
+                appearance,
+                show_reset,
+            } => {
+                let view = crate::ai_style::AiStyleView::from_spec(base)?;
+                let measure = |text: &str, size: f32, bold: bool| {
+                    measure(text, size, bold, false).unwrap_or(0.0)
+                };
+                let layout =
+                    crate::ai_style::layout(&view, *appearance, *show_reset, None, &measure);
+                Some(layout.width)
+            }
             Self::GitHubPrIssues { prs, issues, .. } => {
                 let pr_w = measure(prs, 12.0, true, false)?;
                 let issue_w = measure(issues, 12.0, true, false)?;
