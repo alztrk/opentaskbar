@@ -709,6 +709,7 @@ fn a_registration_replaced_after_the_check_survives_pruning() {
 }
 
 #[test]
+#[cfg(not(feature = "store"))]
 fn failed_update_posts_prune_only_the_attempted_subscription() {
     // hwnd 1 failed with its current message, hwnd 2 failed but was
     // re-subscribed with a newer message while the post was in flight, hwnd 3
