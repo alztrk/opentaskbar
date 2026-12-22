@@ -316,12 +316,20 @@ fn select_asset<'a>(assets: &'a [Value], architecture: &str, tag: &str) -> Optio
     })
 }
 
+fn valid_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 128
+        && tag.starts_with('v')
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        && Version::parse(tag).is_some()
+}
+
 fn release_page_for_tag(tag: &str) -> String {
-    #[cfg(not(feature = "store"))]
-    if transport::valid_tag(tag) {
+    if valid_tag(tag) {
         return format!("https://github.com/{REPOSITORY}/releases/tag/{tag}");
     }
-    let _ = tag;
     releases_page()
 }
 

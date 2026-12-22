@@ -238,9 +238,9 @@ fn relative_slash(root: &Path, path: &Path) -> String {
 const PARITY_BASELINE_LIFECYCLE: &[(&str, usize)] = &[
     ("crates/opentaskbar-app/build.rs", 3),
     ("crates/opentaskbar-platform/src/uri_protocol.rs", 4),
-    // 32 after the interruptible update-watcher stop/join split (Store builds
-    // compile the watcher out); reviewed as legitimate channel gates.
-    ("crates/opentaskbar-platform/src/update.rs", 32),
+    // The updater transport module is compiled only for the direct distribution
+    // channel. Store builds retain their existing update-watcher exclusion.
+    ("crates/opentaskbar-platform/src/update.rs", 33),
     (
         "crates/opentaskbar-app/src/ui/settings/pages/preferences.rs",
         1,

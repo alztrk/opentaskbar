@@ -1,6 +1,6 @@
 //! Strict, updater-only URL policy. Signed CDN query strings are never logged or cached.
 
-use super::{REPOSITORY, ReleaseChannel, Version};
+use super::{REPOSITORY, ReleaseChannel, Version, valid_tag};
 
 const CDN_HOST: &str = "release-assets.githubusercontent.com";
 pub(super) const MAX_REDIRECTS: usize = 3;
@@ -27,16 +27,6 @@ fn https_url(url: &str) -> Option<AssetUrl<'_>> {
         return None;
     }
     Some(AssetUrl { host, path })
-}
-
-pub(super) fn valid_tag(tag: &str) -> bool {
-    !tag.is_empty()
-        && tag.len() <= 128
-        && tag.starts_with('v')
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        && Version::parse(tag).is_some()
 }
 
 /// Bind the initial GitHub URL to the selected release, channel and machine architecture.

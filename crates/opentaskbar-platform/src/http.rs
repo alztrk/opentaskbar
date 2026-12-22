@@ -317,8 +317,7 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
 }
 
 /// Read a redirect location without following it or caching its signed URL.
-#[cfg(not(feature = "store"))]
-pub(crate) fn request_with_location<F: FnMut(&[u8]) -> bool>(
+pub fn request_with_location<F: FnMut(&[u8]) -> bool>(
     cfg: &HttpCfg,
     host: &str,
     path: &str,
