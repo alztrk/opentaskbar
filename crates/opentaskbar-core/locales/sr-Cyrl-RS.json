@@ -2032,7 +2032,7 @@
     "NetSpeedUnitBits": "Mbps (Битови)",
     "NetSpeedPollSeconds": "Интервал очитавања",
     "NetSpeedPollIntervalTitle": "Очитавање: {0} s",
-    "NetSpeedPollIntervalValue": "{0} s",
+    "NetSpeedPollIntervalValue": "{0} с",
     "NetSpeedShowIcon": "Икона везе",
     "NetSpeedShowDecimals": "Децимална прецизност",
     "WeatherAppearance": "Изглед",
