@@ -130,23 +130,27 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut drive_options: Vec<(String, Option<char>)> =
-            vec![(loc::t("StorageDriveAll"), None)];
-        let detected = self.widget_runtime.poll_snapshot.fixed_drives();
-        if detected.is_empty() {
-            drive_options.push(("C:".to_owned(), Some('C')));
-        } else {
-            for drive in detected {
-                let letter = drive.letter.to_ascii_uppercase();
-                let label = format!(
-                    "{letter}: ({})",
-                    widgets::format_storage_value(
-                        drive.total_gb,
-                        drive.total_gb,
-                        StorageCapacityUnit::Auto
-                    )
-                );
-                drive_options.push((label, Some(letter)));
+            vec![(loc::t("StorageDriveAll").to_owned(), None)];
+        {
+            let snapshot = self.widget_runtime.poll_snapshot();
+            let detected = snapshot.fixed_drives();
+            if detected.is_empty() {
+                drive_options.push(("C:".to_owned(), Some('C')));
+            } else {
+                for drive in detected {
+                    let letter = drive.letter.to_ascii_uppercase();
+                    let label = format!(
+                        "{letter}: ({})",
+                        widgets::format_storage_value(
+                            drive.total_gb,
+                            drive.total_gb,
+                            StorageCapacityUnit::Auto
+                        )
+                    );
+                    drive_options.push((label, Some(letter)));
+                }
             }
+            drop(snapshot);
         }
         let active_drive = self.settings.normalized_storage_drive_filter();
         if let Some(letter) = active_drive
@@ -267,8 +271,8 @@ impl SettingsView {
             (
                 choice,
                 choice.label_key(),
-                loc::t(choice.label_key()),
-                loc::t(choice.desc_key()),
+                loc::t(choice.label_key()).to_owned(),
+                loc::t(choice.desc_key()).to_owned(),
                 ResourcePreviewOverride::Stats(choice),
             )
         });
@@ -276,7 +280,7 @@ impl SettingsView {
             t,
             cx,
             "stats",
-            loc::t("StatsAppearanceLabel"),
+            loc::t("StatsAppearanceLabel").to_owned(),
             active,
             options,
             |this, next| {
@@ -296,8 +300,8 @@ impl SettingsView {
             (
                 choice,
                 choice.label_key(),
-                loc::t(choice.label_key()),
-                loc::t(choice.desc_key()),
+                loc::t(choice.label_key()).to_owned(),
+                loc::t(choice.desc_key()).to_owned(),
                 ResourcePreviewOverride::Storage(choice),
             )
         });
@@ -305,7 +309,7 @@ impl SettingsView {
             t,
             cx,
             "storage",
-            loc::t("StorageAppearanceLabel"),
+            loc::t("StorageAppearanceLabel").to_owned(),
             active,
             options,
             |this, next| {

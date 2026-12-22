@@ -25,8 +25,8 @@ impl SettingsView {
                 (
                     choice,
                     key,
-                    loc::t(choice.label_key()),
-                    loc::t(choice.desc_key()),
+                    loc::t(choice.label_key()).to_owned(),
+                    loc::t(choice.desc_key()).to_owned(),
                 )
             })
             .collect();
@@ -220,7 +220,7 @@ impl SettingsView {
 
         let title = loc::t("WeatherAppearance");
         let mut info = AccessibilityInfo::for_role(SemanticRole::RadioGroup);
-        info.name = Some(title.clone().into());
+        info.name = Some(title.into());
         info.selection_required = true;
         let group = wrap_accessible(grid.into_any_element(), info, None);
         div()

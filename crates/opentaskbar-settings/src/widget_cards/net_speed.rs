@@ -112,7 +112,7 @@ impl SettingsView {
                             .line_height(px(fonts::scaled_size(15.0)))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgba(t.text_primary))
-                            .child(title.clone()),
+                            .child(*title),
                     )
                     .child(
                         div()
@@ -121,7 +121,7 @@ impl SettingsView {
                             .text_size(px(fonts::scaled_size(11.0)))
                             .line_height(px(fonts::scaled_size(14.0)))
                             .text_color(rgba(t.text_secondary))
-                            .child(description.clone()),
+                            .child(*description),
                     );
                 let preview = div()
                     .w_full()
@@ -211,8 +211,8 @@ impl SettingsView {
                     app.stop_propagation();
                 });
                 let mut info = AccessibilityInfo::for_role(SemanticRole::RadioButton);
-                info.name = Some(title.clone().into());
-                info.description = Some(description.clone().into());
+                info.name = Some((*title).into());
+                info.description = Some((*description).into());
                 info.checked = Some(selected);
                 info.selected = Some(selected);
                 row = row.child(wrap_accessible_with_actions(
@@ -235,7 +235,7 @@ impl SettingsView {
 
         let title = loc::t("NetSpeedAppearance");
         let mut info = AccessibilityInfo::for_role(SemanticRole::RadioGroup);
-        info.name = Some(title.clone().into());
+        info.name = Some(title.into());
         info.selection_required = true;
         let group = wrap_accessible(grid.into_any_element(), info, None);
         div()

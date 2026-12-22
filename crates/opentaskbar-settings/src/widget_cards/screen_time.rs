@@ -30,9 +30,9 @@ fn style_title_and_desc(style: ScreenTimeChipStyle) -> (&'static str, &'static s
 
 fn format_option_label(format: ScreenTimeDurationFormat) -> String {
     match format {
-        ScreenTimeDurationFormat::Short => loc::t("ScreenTimeFormatShort"),
-        ScreenTimeDurationFormat::Colon => loc::t("ScreenTimeFormatColon"),
-        ScreenTimeDurationFormat::Decimal => loc::t("ScreenTimeFormatDecimal"),
+        ScreenTimeDurationFormat::Short => loc::t("ScreenTimeFormatShort").to_owned(),
+        ScreenTimeDurationFormat::Colon => loc::t("ScreenTimeFormatColon").to_owned(),
+        ScreenTimeDurationFormat::Decimal => loc::t("ScreenTimeFormatDecimal").to_owned(),
     }
 }
 
@@ -226,7 +226,7 @@ impl SettingsView {
                     )))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgba(t.text_primary))
-                    .child(title.clone()),
+                    .child(title),
             );
 
         let mut grid_rows = div().w_full().flex().flex_col().gap(px(10.0));
@@ -268,8 +268,8 @@ impl SettingsView {
                         app.stop_propagation();
                     });
                 let mut info = AccessibilityInfo::for_role(SemanticRole::RadioButton);
-                info.name = Some(card_title.clone().into());
-                info.description = Some(card_desc.clone().into());
+                info.name = Some((*card_title).into());
+                info.description = Some((*card_desc).into());
                 info.checked = Some(selected);
                 info.selected = Some(selected);
                 row = row.child(wrap_accessible_with_actions(

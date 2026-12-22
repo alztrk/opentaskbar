@@ -376,7 +376,7 @@ pub(super) unsafe fn paint_system_stats_style(
             for (i, col) in columns.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (col_w + gap);
                 draw_text(
-                    &col.label,
+                    col.label,
                     &tag_fmt,
                     rect(x, top_y, x + col_w * 0.55, top_y + 12.0),
                     s_brush,
@@ -464,7 +464,7 @@ pub(super) unsafe fn paint_system_stats_style(
                 }
                 let tx = x + spark_w + 4.0;
                 let tr = (x + slot_w).max(tx + 18.0);
-                draw_text(&col.label, &tag_fmt, rect(tx, cy - 10.5, tr, cy), s_brush);
+                draw_text(col.label, &tag_fmt, rect(tx, cy - 10.5, tr, cy), s_brush);
                 let val_b = if alert_colors && col.warm_text {
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                     Some(unsafe {
@@ -528,7 +528,7 @@ pub(super) unsafe fn paint_system_stats_style(
                 }
                 let tx = rcx + ring_r + 4.5;
                 let tr = (x + slot_w).max(tx + 16.0);
-                draw_text(&col.label, &tag_fmt, rect(tx, cy - 10.5, tr, cy), s_brush);
+                draw_text(col.label, &tag_fmt, rect(tx, cy - 10.5, tr, cy), s_brush);
                 let val_b = if alert_colors && col.warm_text {
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                     Some(unsafe {
@@ -586,9 +586,9 @@ pub(super) unsafe fn paint_system_stats_style(
                     unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
                     x += 8.0;
                 }
-                let lbl_w = measure_text_w(&col.label, fmt_10_l) + 2.0;
+                let lbl_w = measure_text_w(col.label, fmt_10_l) + 2.0;
                 draw_text(
-                    &col.label,
+                    col.label,
                     fmt_10_l,
                     rect(x, 0.0, (x + lbl_w).min(max_x), height_dips),
                     s_brush,
@@ -637,7 +637,7 @@ pub(super) unsafe fn paint_system_stats_style(
                 let ry = pad_y + i as f32 * row_h;
                 let rcy = ry + row_h * 0.5;
                 draw_text(
-                    &col.label,
+                    col.label,
                     &row_lbl_fmt,
                     rect(pad_x, ry, pad_x + lbl_w, ry + row_h),
                     s_brush,
@@ -684,9 +684,9 @@ pub(super) unsafe fn paint_system_stats_style(
                     is_dark,
                 )?;
             }
-            let dom_lbl_w = measure_text_w(&dom.label, &tag_fmt) + 3.0;
+            let dom_lbl_w = measure_text_w(dom.label, &tag_fmt) + 3.0;
             draw_text(
-                &dom.label,
+                dom.label,
                 &tag_fmt,
                 rect(pad_x, 0.0, pad_x + dom_lbl_w, height_dips),
                 p_brush,

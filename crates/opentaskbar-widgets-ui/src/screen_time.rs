@@ -262,7 +262,7 @@ fn chip_from_values(
         ScreenTimeChipStyle::SegmentedBar => top_apps
             .first()
             .map(|app| app.display_name.clone())
-            .unwrap_or_else(|| loc::t("ScreenTimeNoRecord"))
+            .unwrap_or_else(|| loc::t("ScreenTimeNoRecord").to_owned())
             .into(),
         ScreenTimeChipStyle::Remaining => {
             if total_secs > goal {

@@ -309,8 +309,8 @@ impl SettingsView {
             .into_iter()
             .map(|choice| AppearanceOption {
                 key: choice.label_key(),
-                title: loc::t(choice.label_key()),
-                description: loc::t(choice.desc_key()),
+                title: loc::t(choice.label_key()).to_owned(),
+                description: loc::t(choice.desc_key()).to_owned(),
                 preview: self.render_clock_appearance_preview(choice),
             })
             .collect();
@@ -325,7 +325,7 @@ impl SettingsView {
             }
         }));
         self.render_appearance_picker(
-            loc::t("ClockAppearance"),
+            loc::t("ClockAppearance").to_owned(),
             "\u{E790}",
             options,
             active_index,
@@ -352,8 +352,8 @@ impl SettingsView {
             .into_iter()
             .map(|choice| AppearanceOption {
                 key: choice.label_key(),
-                title: loc::t(choice.label_key()),
-                description: loc::t(choice.desc_key()),
+                title: loc::t(choice.label_key()).to_owned(),
+                description: loc::t(choice.desc_key()).to_owned(),
                 preview: self.render_power_mode_appearance_preview(choice),
             })
             .collect();
@@ -368,7 +368,7 @@ impl SettingsView {
             }
         }));
         self.render_appearance_picker(
-            loc::t("PowerModeAppearance"),
+            loc::t("PowerModeAppearance").to_owned(),
             "\u{E790}",
             options,
             active_index,

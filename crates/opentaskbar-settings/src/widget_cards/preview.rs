@@ -350,7 +350,9 @@ impl SettingsView {
         appearance: Option<opentaskbar_core::settings::WirelessBatteryAppearance>,
     ) -> AnyElement {
         match appearance {
-            Some(choice) => self.render_preview_entry(PreviewKey::WirelessBatteryAppearance(choice)),
+            Some(choice) => {
+                self.render_preview_entry(PreviewKey::WirelessBatteryAppearance(choice))
+            }
             None => self.render_preview_entry(PreviewKey::Widget(id.to_owned())),
         }
     }
@@ -777,7 +779,7 @@ pub(crate) fn media_preview_spec_for_style(
     (
         WidgetChipSpec::Media {
             title: "Midnight Drive".into(),
-            artist: loc::t("WidgetPreviewSampleData"),
+            artist: loc::t(loc::Key::WidgetPreviewSampleData).to_owned(),
             position_text: "1:24".into(),
             duration_text: "3:42".into(),
             progress,
@@ -1366,6 +1368,8 @@ mod tests {
             fit: 1.0,
             custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
+            screen_time_styles: RefCell::new(HashMap::new()),
+            media_style_chips: RefCell::new(HashMap::new()),
         };
         assert!(cache.matches(&settings, true, 7, 1.0));
         assert!(!cache.matches(&settings, false, 7, 1.0));
@@ -1798,6 +1802,7 @@ mod tests {
             theme_generation: 3,
             scale: 1.0,
             fit: 1.0,
+            custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
             screen_time_styles: RefCell::new(HashMap::new()),
             media_style_chips: RefCell::new(HashMap::new()),
@@ -1854,6 +1859,7 @@ mod tests {
             theme_generation: 7,
             scale: 1.0,
             fit: 1.0,
+            custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
             screen_time_styles: RefCell::new(HashMap::new()),
             media_style_chips: RefCell::new(HashMap::new()),
@@ -1929,6 +1935,7 @@ mod tests {
             theme_generation: 3,
             scale: 1.0,
             fit: 1.0,
+            custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
             screen_time_styles: RefCell::new(HashMap::new()),
             media_style_chips: RefCell::new(HashMap::new()),
@@ -2001,6 +2008,7 @@ mod tests {
             theme_generation: 7,
             scale: 1.0,
             fit: 1.0,
+            custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
             screen_time_styles: RefCell::new(HashMap::new()),
             media_style_chips: RefCell::new(HashMap::new()),
@@ -2059,6 +2067,7 @@ mod tests {
             theme_generation: 7,
             scale: 1.0,
             fit: 1.0,
+            custom_descriptors: Arc::default(),
             chips: RefCell::new(HashMap::new()),
             screen_time_styles: RefCell::new(HashMap::new()),
             media_style_chips: RefCell::new(HashMap::new()),

@@ -855,7 +855,7 @@ mod tests {
         settings
             .extra
             .insert("NetSpeedPerAppUsage".into(), serde_json::Value::Bool(true));
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("netspeed"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("netspeed".to_owned()));
         assert_eq!(settings, expected);
     }
 
@@ -879,14 +879,14 @@ mod tests {
             ..Default::default()
         };
 
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("stats"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("stats".to_owned()));
         assert_eq!(settings.stats_appearance, SystemStatsAppearance::Original);
         assert!(settings.stats_alert_colors);
         assert_eq!(settings.stats_temperature_unit, None);
         assert_eq!(settings.weather_unit, TemperatureUnit::Fahrenheit);
         assert_eq!(settings.storage_appearance, StorageAppearance::DriveBar);
 
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("storage"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("storage".to_owned()));
         assert_eq!(settings.storage_appearance, StorageAppearance::Original);
         assert_eq!(settings.storage_drive_filter, "");
         assert_eq!(settings.storage_metric, StorageMetric::Free);
@@ -903,7 +903,7 @@ mod tests {
         settings.set_media_chip_style(MediaChipStyle::CoverRing);
         settings.set_media_title_width(MediaTitleWidth::Wide);
         settings.set_media_color_intensity(65);
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("media"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("media".to_owned()));
         assert_eq!(settings, expected);
     }
 
@@ -931,7 +931,10 @@ mod tests {
         settings.opencode_show_reset = false;
         settings.opencode_compact = true;
 
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("aiusage_opencode"));
+        reset_widget_settings(
+            &mut settings,
+            WidgetEditor::Widget("aiusage_opencode".to_owned()),
+        );
         assert_eq!(settings, expected);
     }
 
@@ -946,7 +949,7 @@ mod tests {
         settings.set_screen_time_duration_format(ScreenTimeDurationFormat::Decimal);
         settings.set_screen_time_tracking_enabled(false);
 
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("screentime"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("screentime".to_owned()));
 
         assert!(settings.is_widget_enabled("screentime"));
         assert_eq!(
@@ -977,7 +980,7 @@ mod tests {
         settings
             .extra
             .insert("WeatherCompactMode".into(), serde_json::Value::Bool(true));
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("weather"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("weather".to_owned()));
         assert_eq!(settings.weather_appearance, WeatherAppearance::Original);
         assert_eq!(settings.weather_detail_mode, WeatherDetailMode::City);
         assert_eq!(
@@ -1007,7 +1010,7 @@ mod tests {
             ..Default::default()
         };
 
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("clock"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("clock".to_owned()));
         assert_eq!(settings.clock_24_hour, defaults.clock_24_hour);
         assert_eq!(settings.clock_show_seconds, defaults.clock_show_seconds);
         assert_eq!(settings.date_style, defaults.date_style);
@@ -1022,7 +1025,7 @@ mod tests {
         assert!(settings.power_mode_color_emphasis);
 
         settings.clock_appearance = ClockAppearance::DayProgress;
-        reset_widget_settings(&mut settings, WidgetEditor::Widget("powermode"));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("powermode".to_owned()));
         assert_eq!(settings.clock_appearance, ClockAppearance::DayProgress);
         assert_eq!(
             settings.power_mode_appearance,

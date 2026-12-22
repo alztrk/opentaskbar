@@ -258,7 +258,10 @@ fn network_sampler_rebaselines_when_adapter_counters_reset() {
     let interval = Duration::from_secs(2);
     let start = Instant::now();
     let mut sampler = NetSpeedSampler::default();
-    sampler.apply_sample(Some(NetCountersReading::single(5_000, 5_000, "wifi")), start);
+    sampler.apply_sample(
+        Some(NetCountersReading::single(5_000, 5_000, "wifi")),
+        start,
+    );
     // Counter reset on the same LUID never yields a wrapped/huge rate.
     assert_eq!(
         sampler.apply_sample(

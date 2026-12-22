@@ -417,7 +417,7 @@ where
             let val_w = measure_text_w(primary_text, fmt_11_b_l);
             let val_x = (content_x + main_w - val_w).max(content_x + 28.0);
             draw_text(
-                &primary_label,
+                primary_label,
                 fmt_9_l,
                 rect(
                     content_x,

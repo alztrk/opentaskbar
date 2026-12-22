@@ -68,7 +68,7 @@ pub fn network_speed_text_with(
 ) -> String {
     let bits = unit.resolved() == opentaskbar_core::settings::NetSpeedUnit::Bits;
     value.map_or_else(
-        || loc::t("SystemDataUnavailable"),
+        || loc::t(loc::Key::SystemDataUnavailable).to_owned(),
         |bps| telemetry::format_speed_with(bps, bits, decimals),
     )
 }

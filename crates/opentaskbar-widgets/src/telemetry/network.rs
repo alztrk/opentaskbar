@@ -118,9 +118,7 @@ fn request_net_totals() {
             .spawn(move || {
                 while rx.recv().is_ok() {
                     let _guard = NetInFlightGuard;
-                    let totals = std::panic::catch_unwind(read_net_counters)
-                        .ok()
-                        .flatten();
+                    let totals = std::panic::catch_unwind(read_net_counters).ok().flatten();
                     let at = Instant::now();
                     let mut latest = NET_TOTALS
                         .lock()
@@ -478,10 +476,10 @@ mod tests {
 
         assert_eq!(slot.take(&mut seen), None);
 
-        slot.publish(Some((10, 20, "adapter".to_owned())), start);
+        slot.publish(Some(NetCountersReading::single(10, 20, "adapter")), start);
         assert_eq!(
             slot.take(&mut seen),
-            Some((Some((10, 20, "adapter".to_owned())), start))
+            Some((Some(NetCountersReading::single(10, 20, "adapter")), start))
         );
         // The same generation is never consumed twice.
         assert_eq!(slot.take(&mut seen), None);

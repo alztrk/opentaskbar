@@ -1147,15 +1147,20 @@ impl WidgetRuntime {
                 let density_compact =
                     opentaskbar_core::settings::resolve_widget_density(settings, "storage")
                         == WidgetDensityMode::Compact;
-                let fixed = self.poll_snapshot().fixed_drives();
-                let (drives, ratios) =
-                    build_storage_chip_drives(fixed, primary_only, density_compact);
-                set_chip_storage_ratios(ratios);
-                let (entries, all_entries, show_all_drives) = if appearance.is_original() {
-                    (Vec::new(), Vec::new(), false)
-                } else {
-                    resource_styles::build_storage_entries(fixed, settings)
+                let (drives, ratios, entries, all_entries, show_all_drives) = {
+                    let snapshot = self.poll_snapshot();
+                    let fixed = snapshot.fixed_drives();
+                    let (drives, ratios) =
+                        build_storage_chip_drives(fixed, primary_only, density_compact);
+                    let (entries, all_entries, show_all_drives) = if appearance.is_original() {
+                        (Vec::new(), Vec::new(), false)
+                    } else {
+                        resource_styles::build_storage_entries(fixed, settings)
+                    };
+                    drop(snapshot);
+                    (drives, ratios, entries, all_entries, show_all_drives)
                 };
+                set_chip_storage_ratios(ratios);
                 WidgetChipSpec::Storage {
                     drives,
                     appearance,
