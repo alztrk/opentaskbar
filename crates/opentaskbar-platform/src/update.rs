@@ -1724,12 +1724,14 @@ pub fn write_updater_script(
 #[cfg(all(windows, not(feature = "store")))]
 fn is_directory_writable(dir: &Path, nonce: &str) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
 
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(dir.join(format!(".opentaskbar-update-{nonce}.tmp")))
         .is_ok()
 }
