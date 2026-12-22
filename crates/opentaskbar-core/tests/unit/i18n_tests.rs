@@ -202,6 +202,7 @@ fn otl3_compiled_format_matches_runtime_parser_and_writes_into_buffer() {
 
 #[test]
 fn explicit_locale_override_accepts_id_and_snapshot_without_mutating_state() {
+    let _guard = LanguageGuard::new();
     set_language("en-US");
     let before = LocaleSnapshot::current();
     let ar_id = resolve_locale("ar").expect("ar locale");
@@ -226,6 +227,7 @@ fn explicit_locale_override_accepts_id_and_snapshot_without_mutating_state() {
 
 #[test]
 fn plural_write_into_matches_owned_and_handles_negatives_and_grouping() {
+    let _guard = LanguageGuard::new();
     set_language("ar");
     let mut buf = String::with_capacity(64);
     for count in [0i64, 1, 2, 3, 5, 11, 21, 100, -1, -1_234_567] {
