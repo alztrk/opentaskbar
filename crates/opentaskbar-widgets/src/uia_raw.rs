@@ -212,8 +212,15 @@ const _: () = assert!(size_of::<RawVariant>() == 8 + 2 * size_of::<usize>());
 const _: () = assert!(align_of::<RawVariant>() == 8);
 
 unsafe fn vtable<T>(ptr: ComPtr) -> &'static T {
-    // SAFETY: `ptr` is a live COM object whose first field points at its vtable.
-    unsafe { &*(*(ptr as *const *const T)) }
+    assert!(!ptr.is_null(), "COM interface pointer is null");
+    let vtbl_ptr = ptr.cast::<*const T>();
+    assert!(vtbl_ptr.is_aligned(), "COM interface pointer is unaligned");
+    // SAFETY: `ptr` is non-null, aligned, and points at a live COM object's vtable slot.
+    let vtbl = unsafe { vtbl_ptr.read() };
+    assert!(!vtbl.is_null(), "COM vtable pointer is null");
+    assert!(vtbl.is_aligned(), "COM vtable pointer is unaligned");
+    // SAFETY: `vtbl` is non-null and aligned for `T`.
+    unsafe { &*vtbl }
 }
 
 /// Reference-counted COM pointer, released exactly once on Drop.

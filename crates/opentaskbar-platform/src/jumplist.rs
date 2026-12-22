@@ -903,8 +903,14 @@ fn release(ptr: *mut c_void) {
 unsafe fn com_method<F: Copy>(ptr: *mut c_void, slot: usize) -> F {
     unsafe {
         assert!(!ptr.is_null(), "COM interface pointer is null");
-        let vtable = ptr.cast::<*const *const c_void>().read();
+        let vtable_ptr = ptr.cast::<*const *const c_void>();
+        assert!(
+            vtable_ptr.is_aligned(),
+            "COM interface pointer is unaligned"
+        );
+        let vtable = vtable_ptr.read();
         assert!(!vtable.is_null(), "COM vtable is null");
+        assert!(vtable.is_aligned(), "COM vtable is unaligned");
         assert_eq!(size_of::<F>(), size_of::<*const c_void>());
         let method = vtable.add(slot).read();
         assert!(!method.is_null(), "COM method pointer is null");
