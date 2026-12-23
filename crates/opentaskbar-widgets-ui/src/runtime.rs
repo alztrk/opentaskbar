@@ -333,6 +333,27 @@ const BRIGHTNESS_POLL_TTL: Duration = Duration::from_secs(30);
 /// `wireless_poll_secs` internally.
 const BLUETOOTH_EVENT_POLL_TTL: Duration = Duration::from_secs(2);
 
+fn scale_width_for_density(id: &str, settings: &DockSettings, density: f32, width: f32) -> f32 {
+    let canonical = canonical_widget_id(id);
+    let has_semantic_compact_width =
+        matches!(canonical, "weather" | "prayer" | "netspeed" | "storage")
+            && opentaskbar_core::settings::resolve_widget_density(settings, canonical)
+                == WidgetDensityMode::Compact;
+    let effective_density = if has_semantic_compact_width && density < 1.0 {
+        1.0
+    } else {
+        density
+    };
+    let width = width * effective_density;
+    if canonical == "stopwatch" {
+        width.max(STOPWATCH_MIN_WIDTH_DIPS)
+    } else if canonical == "brightness" && !settings.brightness_show_percent() {
+        width.max(48.0)
+    } else {
+        width
+    }
+}
+
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
     pub fn now_secs(&self) -> f64 {
@@ -2359,20 +2380,34 @@ impl WidgetRuntime {
         }
     }
 
-    /// Computes dynamic width directly from `settings` without waiting for the next `tick`.
-    /// Default width of an island page. The island always paints the original clock, so
-    /// the dock appearance must not size it.
+    /// Default width of an island page. The island always paints the original clock and
+    /// media chips, so their dock appearance must not size it.
     pub fn island_width_dips(&self, id: &str, settings: &DockSettings) -> f32 {
-        if canonical_widget_id(id) == "clock" {
-            crate::registry::clock_width_dips_for(
+        match canonical_widget_id(id) {
+            "clock" => crate::registry::clock_width_dips_for(
                 settings,
                 opentaskbar_core::settings::ClockAppearance::Original,
-            )
-        } else {
-            self.widget_width_dips_with_settings(id, settings)
+            ),
+            "media" => opentaskbar_ui::media_style::media_chip_width_dips(
+                opentaskbar_core::settings::MediaChipStyle::Original,
+                settings.media_title_width(),
+                false,
+            ),
+            _ => self.widget_width_dips_with_settings(id, settings),
         }
     }
 
+    /// [`Self::island_width_dips`] scaled like a dock chip of the same `density`.
+    pub fn island_width_dips_for_density(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        density: f32,
+    ) -> f32 {
+        scale_width_for_density(id, settings, density, self.island_width_dips(id, settings))
+    }
+
+    /// Computes dynamic width directly from `settings` without waiting for the next `tick`.
     pub fn widget_width_dips_with_settings(&self, id: &str, settings: &DockSettings) -> f32 {
         let canonical = if custom_widgets::is_custom(id) {
             id
@@ -2572,24 +2607,12 @@ impl WidgetRuntime {
         settings: &DockSettings,
         density: f32,
     ) -> f32 {
-        let canonical = canonical_widget_id(id);
-        let has_semantic_compact_width =
-            matches!(canonical, "weather" | "prayer" | "netspeed" | "storage")
-                && opentaskbar_core::settings::resolve_widget_density(settings, canonical)
-                    == WidgetDensityMode::Compact;
-        let effective_density = if has_semantic_compact_width && density < 1.0 {
-            1.0
-        } else {
-            density
-        };
-        let width = self.widget_width_dips_with_settings(id, settings) * effective_density;
-        if canonical == "stopwatch" {
-            width.max(STOPWATCH_MIN_WIDTH_DIPS)
-        } else if canonical == "brightness" && !settings.brightness_show_percent() {
-            width.max(48.0)
-        } else {
-            width
-        }
+        scale_width_for_density(
+            id,
+            settings,
+            density,
+            self.widget_width_dips_with_settings(id, settings),
+        )
     }
 
     /// Cache handle for one configured weather city: the primary Arc for the
