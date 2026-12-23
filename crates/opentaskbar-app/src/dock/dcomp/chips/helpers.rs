@@ -230,6 +230,34 @@ pub unsafe fn draw_chip_icon(
     size_dips: f32,
     color: Rgb,
 ) -> Result<()> {
+    // SAFETY: the caller guarantees a live factory and an active draw call.
+    unsafe {
+        try_draw_chip_icon(engine, factory, dc, icon, cx, cy, size_dips, color).or_else(|_| {
+            let half = size_dips * 0.6;
+            draw_fluent_str_d2d(
+                engine,
+                dc,
+                icons::glyph_for_icon(AppIcon::Layers),
+                rect(cx - half, cy - half, cx + half, cy + half),
+                size_dips,
+                color,
+                0.96,
+            )
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn try_draw_chip_icon(
+    engine: &DcompEngine,
+    factory: &ID2D1Factory1,
+    dc: &ID2D1RenderTarget,
+    icon: &WidgetIcon,
+    cx: f32,
+    cy: f32,
+    size_dips: f32,
+    color: Rgb,
+) -> Result<()> {
     let half = size_dips * 0.6;
     let dest = D2D_RECT_F {
         left: cx - half,
