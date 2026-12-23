@@ -24,7 +24,9 @@ impl Pen<'_> {
             ChipLookData::Pulls { stale, .. }
             | ChipLookData::Contributions { stale, .. }
             | ChipLookData::Stars { stale, .. }
-            | ChipLookData::Repo { stale, .. } => *stale,
+            | ChipLookData::Repo { stale, .. }
+            | ChipLookData::Service { stale, .. }
+            | ChipLookData::Traffic { stale, .. } => *stale,
             _ => false,
         };
         if stale && detail != Detail::Tiny {
@@ -34,13 +36,17 @@ impl Pen<'_> {
         match data {
             ChipLookData::Pulls { .. } => self.draw_pulls(data, look, detail),
             ChipLookData::Contributions {
-                today,
+                icon,
+                count,
                 label,
                 active,
                 streak,
                 days,
                 ..
-            } => self.draw_contributions((today, label, streak), *active, days, look, detail),
+            } => {
+                let texts = (count.as_str(), label.as_str(), streak.as_str());
+                self.draw_contributions(*icon, texts, *active, days, look, detail);
+            }
             ChipLookData::Stars {
                 stars,
                 growth,
@@ -49,6 +55,8 @@ impl Pen<'_> {
                 ..
             } => self.draw_stars((stars, growth, period), *growing, look, detail),
             ChipLookData::Repo { .. } => self.draw_repo(data, look, detail),
+            ChipLookData::Service { .. } => self.draw_service(data, look, detail),
+            ChipLookData::Traffic { .. } => self.draw_traffic(data, look, detail),
             ChipLookData::Waiting {
                 icon,
                 placeholder,
@@ -68,7 +76,7 @@ impl Pen<'_> {
         }
     }
 
-    fn icon(&mut self, icon: IslandDevIcon, ink: MarkInk) {
+    pub(super) fn icon(&mut self, icon: IslandDevIcon, ink: MarkInk) {
         self.small_icon(icon, 14.0, 0.0, ink);
         self.x += 6.0;
     }
@@ -199,21 +207,22 @@ impl Pen<'_> {
 
     fn draw_contributions(
         &mut self,
-        (today, label, streak): (&str, &str, &str),
+        icon: IslandDevIcon,
+        (count, label, streak): (&str, &str, &str),
         active: bool,
         days: &[u8; DAY_COLUMNS],
         look: Look,
         detail: Detail,
     ) {
         let ink = if active { GOOD } else { MUTED };
-        let value = if look == Look::Streak { streak } else { today };
+        let value = if look == Look::Streak { streak } else { count };
         if look == Look::Capsule {
             self.body(active.then_some(1.0), GOOD);
         }
         if detail == Detail::Tiny {
             return self.tiny(value);
         }
-        self.icon(IslandDevIcon::GitHub, ink);
+        self.icon(icon, ink);
         if detail == Detail::Lean {
             return self.time(value, 12.0);
         }
@@ -231,14 +240,14 @@ impl Pen<'_> {
                 self.x += 46.0;
             }
             Look::Stacked => {
-                self.detailed(&format!("{today} · {label}"), streak, 12.0);
+                self.detailed(&format!("{count} · {label}"), streak, 12.0);
             }
             Look::Capsule => {
-                self.time(today, 13.0);
+                self.time(count, 13.0);
                 self.x += 7.0;
                 self.caption(label);
             }
-            _ => self.time(today, 14.0),
+            _ => self.time(count, 14.0),
         }
     }
 
@@ -428,11 +437,12 @@ pub(super) mod tests {
         }
     }
 
-    fn contributions(today: &str, days: [u8; DAY_COLUMNS]) -> ChipLookData {
+    fn contributions(count: &str, days: [u8; DAY_COLUMNS]) -> ChipLookData {
         ChipLookData::Contributions {
-            today: today.into(),
+            icon: IslandDevIcon::GitHub,
+            count: count.into(),
             label: "Today".into(),
-            active: today != "0",
+            active: count != "0",
             streak: "14d".into(),
             days,
             stale: false,
@@ -483,6 +493,10 @@ pub(super) mod tests {
                 contributions("6", [1, 3, 2, 4, 3, 2, 4, 0, 2, 4]),
             ),
             (Family::Contributions, contributions("0", [0; DAY_COLUMNS])),
+            (
+                Family::Solved,
+                contributions("1.2K", [0, 0, 1, 0, 4, 2, 0, 0, 3, 0]),
+            ),
             (Family::Stars, stars("+142", false)),
             (Family::Stars, stars("0", true)),
             (Family::Repo, repo("opentaskbar", Some("main"), Some("↑2"))),

@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Franja del color del estado del repositorio",
     "ChipLookRepoMinimalDesc": "Solo el nombre de la rama",
     "ChipLookAllRepositories": "Todos los repositorios",
-    "ChipLookAllAccounts": "Todas las cuentas"
+    "ChipLookAllAccounts": "Todas las cuentas",
+    "ChipLookDeliveryBadgeDesc": "Correos enviados con la tasa de entrega en una insignia",
+    "ChipLookIssuesBadgeDesc": "Tareas asignadas con las que están en curso en una insignia",
+    "ChipLookProjectBadgeDesc": "Solicitudes con el estado del proyecto en una insignia",
+    "ChipLookProjectStackedDesc": "Nombre del proyecto sobre su estado y región",
+    "ChipLookAttentionStripeDesc": "Franja encendida cuando algo requiere atención",
+    "ChipLookProjectTintDesc": "Coloreada mientras el proyecto esté operativo",
+    "ChipLookSolvedDaysDesc": "Problemas resueltos con los últimos 10 días",
+    "ChipLookSolvedTintDesc": "Coloreada cuando envías una solución hoy",
+    "ChipLookTrafficBadgeDesc": "Total del periodo con el cambio en una insignia",
+    "ChipLookTrafficDotDesc": "Total con un punto encendido mientras haya tráfico",
+    "ChipLookTrafficTrendDesc": "Total del periodo con una línea de valores diarios",
+    "ChipLookUnderline": "Acento de tendencia",
+    "ChipLookUnderlineDesc": "Línea coloreada según la dirección del cambio"
   },
   "widgets": {
     "AwakeOptionHours": "{0} horas",

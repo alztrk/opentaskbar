@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "저장소 상태 색상의 줄무늬",
     "ChipLookRepoMinimalDesc": "브랜치 이름만",
     "ChipLookAllRepositories": "모든 저장소",
-    "ChipLookAllAccounts": "모든 계정"
+    "ChipLookAllAccounts": "모든 계정",
+    "ChipLookDeliveryBadgeDesc": "보낸 이메일과 전송률 배지",
+    "ChipLookIssuesBadgeDesc": "배정된 이슈와 진행 중인 이슈 배지",
+    "ChipLookProjectBadgeDesc": "요청 수와 프로젝트 상태 배지",
+    "ChipLookProjectStackedDesc": "프로젝트 이름 아래에 상태와 지역 표시",
+    "ChipLookAttentionStripeDesc": "주의가 필요할 때 줄무늬가 켜짐",
+    "ChipLookProjectTintDesc": "프로젝트가 정상인 동안 색상 표시",
+    "ChipLookSolvedDaysDesc": "해결한 문제와 최근 10일",
+    "ChipLookSolvedTintDesc": "오늘 풀이를 제출하면 색상 표시",
+    "ChipLookTrafficBadgeDesc": "기간 합계와 변동 배지",
+    "ChipLookTrafficDotDesc": "합계와 트래픽이 있을 때 켜지는 점",
+    "ChipLookTrafficTrendDesc": "기간 합계와 일별 값의 선 그래프",
+    "ChipLookUnderline": "추세 강조",
+    "ChipLookUnderlineDesc": "변동 방향에 따라 색이 달라지는 선"
   },
   "widgets": {
     "AwakeOptionHours": "{0}시간",

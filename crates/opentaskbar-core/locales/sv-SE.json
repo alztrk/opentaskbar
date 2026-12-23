@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Rand i färgen för repositoryts status",
     "ChipLookRepoMinimalDesc": "Endast grenens namn",
     "ChipLookAllRepositories": "Alla repositoryn",
-    "ChipLookAllAccounts": "Alla konton"
+    "ChipLookAllAccounts": "Alla konton",
+    "ChipLookDeliveryBadgeDesc": "Skickade e-postmeddelanden med leveransgraden i ett märke",
+    "ChipLookIssuesBadgeDesc": "Tilldelade ärenden med de pågående i ett märke",
+    "ChipLookProjectBadgeDesc": "Förfrågningar med projektets status i ett märke",
+    "ChipLookProjectStackedDesc": "Projektnamn ovanför status och region",
+    "ChipLookAttentionStripeDesc": "Randen lyser när något kräver uppmärksamhet",
+    "ChipLookProjectTintDesc": "Tonad så länge projektet är felfritt",
+    "ChipLookSolvedDaysDesc": "Lösta problem med de senaste 10 dagarna",
+    "ChipLookSolvedTintDesc": "Tonad när du har skickat in en lösning i dag",
+    "ChipLookTrafficBadgeDesc": "Periodens total med ändringen i ett märke",
+    "ChipLookTrafficDotDesc": "Total med en punkt som lyser när det finns trafik",
+    "ChipLookTrafficTrendDesc": "Periodens total med en linje över dagsvärden",
+    "ChipLookUnderline": "Trendaccent",
+    "ChipLookUnderlineDesc": "Linje i färg efter ändringens riktning"
   },
   "widgets": {
     "AwakeOptionHours": "{0} timmar",

@@ -82,6 +82,18 @@ pub enum ChipLookFamily {
     Stars,
     /// Branch and state of a local repository.
     Repo,
+    /// Emails sent and delivered.
+    Delivery,
+    /// Assigned issues and the started ones.
+    Issues,
+    /// Requests, health and region of a hosted project.
+    Project,
+    /// Solved problems and the practice of the last days.
+    Solved,
+    /// Traffic of a period whose source reports no daily values.
+    Traffic,
+    /// Traffic of a period with daily values.
+    DailyTraffic,
 }
 
 impl ChipLookFamily {
@@ -108,6 +120,12 @@ impl ChipLookFamily {
             "DevGitHubActivity" => Some(Self::Contributions),
             "DevGitHubOverview" => Some(Self::Stars),
             "GitStatus" => Some(Self::Repo),
+            "DevResend" => Some(Self::Delivery),
+            "DevLinear" => Some(Self::Issues),
+            "DevSupabase" => Some(Self::Project),
+            "DevLeetCode" => Some(Self::Solved),
+            "DevPlausible" => Some(Self::Traffic),
+            "DevDataFast" | "DevDub" => Some(Self::DailyTraffic),
             _ => None,
         }
     }
@@ -223,7 +241,7 @@ impl ChipLookFamily {
                 Look::Stripe,
                 Look::Minimal,
             ],
-            Self::Contributions => &[
+            Self::Contributions | Self::Solved => &[
                 Look::Original,
                 Look::Streak,
                 Look::Days,
@@ -245,6 +263,30 @@ impl ChipLookFamily {
                 Look::Stacked,
                 Look::Commit,
                 Look::Stripe,
+                Look::Minimal,
+            ],
+            Self::Delivery | Self::Issues | Self::Project => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stacked,
+                Look::Stripe,
+                Look::Capsule,
+                Look::Minimal,
+            ],
+            Self::Traffic => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stacked,
+                Look::Dot,
+                Look::Bar,
+                Look::Minimal,
+            ],
+            Self::DailyTraffic => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stacked,
+                Look::Dot,
+                Look::Trend,
                 Look::Minimal,
             ],
         }
@@ -364,6 +406,54 @@ impl ChipLook {
             }
             (Self::Stripe, Family::Repo) => ("ChipLookStripe", "ChipLookRepoStripeDesc"),
             (Self::Minimal, Family::Repo) => ("ChipLookMinimal", "ChipLookRepoMinimalDesc"),
+            (Self::Badge, Family::Delivery) => {
+                ("DeveloperDeliveryRate", "ChipLookDeliveryBadgeDesc")
+            }
+            (Self::Stacked, Family::Delivery) => {
+                ("ClockAppearanceStackedClassic", "ChipLookStackedDesc")
+            }
+            (Self::Stripe, Family::Delivery) => ("ChipLookStripe", "ChipLookAttentionStripeDesc"),
+            (Self::Capsule, Family::Delivery) => {
+                ("OpenCodeAppearanceCapsules", "ChipLookCapsuleDesc")
+            }
+            (Self::Minimal, Family::Delivery) => ("ChipLookMinimal", "ChipLookMinimalDesc"),
+            (Self::Badge, Family::Issues) => ("DeveloperInProgress", "ChipLookIssuesBadgeDesc"),
+            (Self::Stacked, Family::Issues) => {
+                ("ClockAppearanceStackedClassic", "ChipLookStackedDesc")
+            }
+            (Self::Stripe, Family::Issues) => ("ChipLookStripe", "ChipLookAttentionStripeDesc"),
+            (Self::Capsule, Family::Issues) => {
+                ("OpenCodeAppearanceCapsules", "ChipLookCapsuleDesc")
+            }
+            (Self::Minimal, Family::Issues) => ("ChipLookMinimal", "ChipLookMinimalDesc"),
+            (Self::Badge, Family::Project) => ("ChipLookBadge", "ChipLookProjectBadgeDesc"),
+            (Self::Stacked, Family::Project) => (
+                "ClockAppearanceStackedClassic",
+                "ChipLookProjectStackedDesc",
+            ),
+            (Self::Stripe, Family::Project) => ("ChipLookStripe", "ChipLookAttentionStripeDesc"),
+            (Self::Capsule, Family::Project) => ("ChipLookTint", "ChipLookProjectTintDesc"),
+            (Self::Minimal, Family::Project) => ("ChipLookMinimal", "ChipLookMinimalDesc"),
+            (Self::Days, Family::Solved) => ("ChipLookDays", "ChipLookSolvedDaysDesc"),
+            (Self::Stacked, Family::Solved) => {
+                ("ClockAppearanceStackedClassic", "ChipLookStackedDesc")
+            }
+            (Self::Capsule, Family::Solved) => ("ChipLookTint", "ChipLookSolvedTintDesc"),
+            (Self::Minimal, Family::Solved) => ("ChipLookMinimal", "ChipLookMinimalDesc"),
+            (Self::Badge, Family::Traffic | Family::DailyTraffic) => {
+                ("ChipLookChange", "ChipLookTrafficBadgeDesc")
+            }
+            (Self::Stacked, Family::Traffic | Family::DailyTraffic) => {
+                ("ClockAppearanceStackedClassic", "ChipLookStackedDesc")
+            }
+            (Self::Dot, Family::Traffic | Family::DailyTraffic) => {
+                ("ChipLookDot", "ChipLookTrafficDotDesc")
+            }
+            (Self::Bar, Family::Traffic) => ("ChipLookUnderline", "ChipLookUnderlineDesc"),
+            (Self::Trend, Family::DailyTraffic) => ("ChipLookTrend", "ChipLookTrafficTrendDesc"),
+            (Self::Minimal, Family::Traffic | Family::DailyTraffic) => {
+                ("ChipLookMinimal", "ChipLookMinimalDesc")
+            }
             (Self::Ring, _) => ("ChipLookRing", "ChipLookRingDesc"),
             (Self::Segments, _) => ("ChipLookSegments", "ChipLookSegmentsDesc"),
             (Self::Remaining, Family::Prayer) => {

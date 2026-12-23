@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Streifen in der Farbe des Repository-Status",
     "ChipLookRepoMinimalDesc": "Nur Branch-Name",
     "ChipLookAllRepositories": "Alle Repositorys",
-    "ChipLookAllAccounts": "Alle Konten"
+    "ChipLookAllAccounts": "Alle Konten",
+    "ChipLookDeliveryBadgeDesc": "Gesendete E-Mails mit Zustellrate im Badge",
+    "ChipLookIssuesBadgeDesc": "Zugewiesene Aufgaben mit laufenden im Badge",
+    "ChipLookProjectBadgeDesc": "Anfragen mit Projektstatus im Badge",
+    "ChipLookProjectStackedDesc": "Projektname über Status und Region",
+    "ChipLookAttentionStripeDesc": "Streifen leuchtet, wenn etwas Aufmerksamkeit braucht",
+    "ChipLookProjectTintDesc": "Getönt, solange das Projekt fehlerfrei läuft",
+    "ChipLookSolvedDaysDesc": "Gelöste Aufgaben mit den letzten 10 Tagen",
+    "ChipLookSolvedTintDesc": "Getönt, sobald du heute eine Lösung einreichst",
+    "ChipLookTrafficBadgeDesc": "Gesamtwert des Zeitraums mit Änderung im Badge",
+    "ChipLookTrafficDotDesc": "Gesamtwert mit Punkt, der bei Zugriffen leuchtet",
+    "ChipLookTrafficTrendDesc": "Gesamtwert des Zeitraums mit Linie der Tageswerte",
+    "ChipLookUnderline": "Trendakzent",
+    "ChipLookUnderlineDesc": "Linie in der Farbe der Änderungsrichtung"
   },
   "widgets": {
     "AwakeOptionHours": "{0} Std.",

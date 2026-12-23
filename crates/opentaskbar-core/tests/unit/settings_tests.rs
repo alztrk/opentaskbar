@@ -3865,6 +3865,13 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "dev_github_overview",
         "githubactivity",
         "gitstatus",
+        "dev_resend",
+        "dev_linear",
+        "dev_supabase",
+        "dev_leetcode",
+        "dev_plausible",
+        "dev_datafast",
+        "dev_dub",
     ] {
         let family = ChipLookFamily::for_widget(id).expect(id);
         let looks = family.looks();
@@ -3903,6 +3910,7 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
     settings.set_chip_look("clock", ChipLook::Ring);
     settings.set_chip_look("bluetoothbattery", ChipLook::Ring);
     settings.set_chip_look("keyboard", ChipLook::Ring);
+    settings.set_chip_look("dev_plausible", ChipLook::Trend);
     assert!(settings.chip_looks.is_empty());
 }
 

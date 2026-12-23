@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "條紋顏色表示儲存庫狀態",
     "ChipLookRepoMinimalDesc": "僅分支名稱",
     "ChipLookAllRepositories": "所有儲存庫",
-    "ChipLookAllAccounts": "所有帳戶"
+    "ChipLookAllAccounts": "所有帳戶",
+    "ChipLookDeliveryBadgeDesc": "已傳送郵件與徽章中的送達率",
+    "ChipLookIssuesBadgeDesc": "分配的議題與徽章中的進行中數量",
+    "ChipLookProjectBadgeDesc": "請求數與徽章中的專案狀態",
+    "ChipLookProjectStackedDesc": "專案名稱位於狀態與區域上方",
+    "ChipLookAttentionStripeDesc": "有事項需要注意時條紋亮起",
+    "ChipLookProjectTintDesc": "專案正常時整體上色",
+    "ChipLookSolvedDaysDesc": "已解決題目與最近 10 天",
+    "ChipLookSolvedTintDesc": "今天提交解答後整體上色",
+    "ChipLookTrafficBadgeDesc": "期間總數與徽章中的變化",
+    "ChipLookTrafficDotDesc": "總數與有流量時亮起的圓點",
+    "ChipLookTrafficTrendDesc": "期間總數與每日數值走勢線",
+    "ChipLookUnderline": "趨勢強調",
+    "ChipLookUnderlineDesc": "線條顏色表示變化方向"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小時",

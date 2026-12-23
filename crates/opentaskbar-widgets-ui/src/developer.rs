@@ -378,7 +378,7 @@ pub(crate) fn status(error: Option<Error>, cached: bool) -> String {
     }
 }
 
-fn project_status(provider_status: &str) -> String {
+pub(crate) fn project_status(provider_status: &str) -> String {
     if provider_status == "ACTIVE_HEALTHY" {
         loc::t(loc::Key::DeveloperHealthy).to_owned()
     } else {
@@ -391,7 +391,7 @@ pub(crate) fn format_delta(growth: u64) -> String {
 }
 
 /// Delivered share of the emails sent in the rolling seven-day window.
-fn delivery_rate(sent: u64, delivered: u64) -> String {
+pub(crate) fn delivery_rate(sent: u64, delivered: u64) -> String {
     if sent == 0 {
         return "—".to_owned();
     }

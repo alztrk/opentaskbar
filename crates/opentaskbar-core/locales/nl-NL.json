@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Streep in de kleur van de repositorystatus",
     "ChipLookRepoMinimalDesc": "Alleen de branchnaam",
     "ChipLookAllRepositories": "Alle repositories",
-    "ChipLookAllAccounts": "Alle accounts"
+    "ChipLookAllAccounts": "Alle accounts",
+    "ChipLookDeliveryBadgeDesc": "Verzonden e-mails met het bezorgpercentage in een badge",
+    "ChipLookIssuesBadgeDesc": "Toegewezen issues met die in uitvoering in een badge",
+    "ChipLookProjectBadgeDesc": "Verzoeken met de projectstatus in een badge",
+    "ChipLookProjectStackedDesc": "Projectnaam boven status en regio",
+    "ChipLookAttentionStripeDesc": "Streep brandt als iets aandacht nodig heeft",
+    "ChipLookProjectTintDesc": "Gekleurd zolang het project operationeel is",
+    "ChipLookSolvedDaysDesc": "Opgeloste problemen met de laatste 10 dagen",
+    "ChipLookSolvedTintDesc": "Gekleurd zodra je vandaag een oplossing indient",
+    "ChipLookTrafficBadgeDesc": "Totaal van de periode met de wijziging in een badge",
+    "ChipLookTrafficDotDesc": "Totaal met een stip die brandt zolang er verkeer is",
+    "ChipLookTrafficTrendDesc": "Totaal van de periode met een lijn van dagwaarden",
+    "ChipLookUnderline": "Trendaccent",
+    "ChipLookUnderlineDesc": "Lijn in de kleur van de richting van de wijziging"
   },
   "widgets": {
     "AwakeOptionHours": "{0} uur",

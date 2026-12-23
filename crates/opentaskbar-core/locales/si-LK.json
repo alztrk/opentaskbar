@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "ගබඩාවේ තත්ත්වයේ වර්ණයෙන් ඉර",
     "ChipLookRepoMinimalDesc": "ශාඛාවේ නම පමණි",
     "ChipLookAllRepositories": "සියලු ගබඩා",
-    "ChipLookAllAccounts": "සියලු ගිණුම්"
+    "ChipLookAllAccounts": "සියලු ගිණුම්",
+    "ChipLookDeliveryBadgeDesc": "යැවූ ඊමේල් සහ ලාංඡනයක බෙදාහැරීමේ අනුපාතය",
+    "ChipLookIssuesBadgeDesc": "පවරා ඇති ගැටලු සහ ලාංඡනයක ප්‍රගතියේ ඇති ගණන",
+    "ChipLookProjectBadgeDesc": "ඉල්ලීම් සහ ලාංඡනයක ව්‍යාපෘති තත්ත්වය",
+    "ChipLookProjectStackedDesc": "තත්ත්වයට සහ කලාපයට ඉහළින් ව්‍යාපෘති නම",
+    "ChipLookAttentionStripeDesc": "යමකට අවධානය අවශ්‍ය විට ඉර දැල්වේ",
+    "ChipLookProjectTintDesc": "ව්‍යාපෘතිය නිරෝගී විට වර්ණවත් වේ",
+    "ChipLookSolvedDaysDesc": "විසඳූ ගැටලු සහ පසුගිය දින 10",
+    "ChipLookSolvedTintDesc": "අද විසඳුමක් යොමු කළ විට වර්ණවත් වේ",
+    "ChipLookTrafficBadgeDesc": "කාලසීමාවේ එකතුව සහ ලාංඡනයක වෙනස",
+    "ChipLookTrafficDotDesc": "එකතුව සහ පිවිසුම් ඇති විට දැල්වෙන තිත",
+    "ChipLookTrafficTrendDesc": "දෛනික අගයන්ගේ රේඛාවක් සමඟ කාලසීමාවේ එකතුව",
+    "ChipLookUnderline": "ප්‍රවණතා අවධාරණය",
+    "ChipLookUnderlineDesc": "වෙනසේ දිශාව අනුව වර්ණ ගැන්වෙන රේඛාව"
   },
   "widgets": {
     "AwakeOptionHours": "පැය {0}",

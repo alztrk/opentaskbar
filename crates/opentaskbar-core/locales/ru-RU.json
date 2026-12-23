@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Полоска цвета состояния репозитория",
     "ChipLookRepoMinimalDesc": "Только название ветки",
     "ChipLookAllRepositories": "Все репозитории",
-    "ChipLookAllAccounts": "Все учётные записи"
+    "ChipLookAllAccounts": "Все учётные записи",
+    "ChipLookDeliveryBadgeDesc": "Отправленные письма и доля доставленных на метке",
+    "ChipLookIssuesBadgeDesc": "Назначенные задачи и задачи в работе на метке",
+    "ChipLookProjectBadgeDesc": "Запросы и состояние проекта на метке",
+    "ChipLookProjectStackedDesc": "Название проекта над состоянием и регионом",
+    "ChipLookAttentionStripeDesc": "Полоска горит, когда что-то требует внимания",
+    "ChipLookProjectTintDesc": "Окрашена, пока проект работает исправно",
+    "ChipLookSolvedDaysDesc": "Решённые задачи и последние 10 дней",
+    "ChipLookSolvedTintDesc": "Окрашивается, когда вы отправили решение сегодня",
+    "ChipLookTrafficBadgeDesc": "Итог за период и изменение на метке",
+    "ChipLookTrafficDotDesc": "Итог и точка, которая горит при наличии трафика",
+    "ChipLookTrafficTrendDesc": "Итог за период и линия значений по дням",
+    "ChipLookUnderline": "Акцент тренда",
+    "ChipLookUnderlineDesc": "Линия, цвет которой показывает направление изменения"
   },
   "widgets": {
     "AwakeOptionHours": "{0} ч",

@@ -269,6 +269,25 @@ pub fn twitch_primary_label(
     }
 }
 
+/// Reason why an analytics chip has no count yet.
+pub(crate) fn analytics_status(
+    analytics: &telemetry::AnalyticsProviderMeta,
+    snap: &telemetry::AnalyticsSnapshot,
+    settings: &DockSettings,
+) -> &'static str {
+    loc::t(if !telemetry::analytics_has_api_key(analytics.id) {
+        "AnalyticsApiKeyMissing"
+    } else if analytics.requires_site_id && telemetry::plausible_site_id(settings).is_empty() {
+        "AnalyticsSiteMissing"
+    } else if snap.loading {
+        "AiUsageStatusLoading"
+    } else if let Some(err) = snap.error {
+        err.status_key()
+    } else {
+        "AnalyticsStatusUnavailable"
+    })
+}
+
 impl WidgetRuntime {
     fn crypto_chip(&self, raw_id: &str, settings: &DockSettings, daily: bool) -> WidgetChipSpec {
         let mut display =
@@ -1807,19 +1826,7 @@ impl WidgetRuntime {
                 }
                 return format!("{} · {count_text} {metric}", analytics.name);
             }
-            let status = if !telemetry::analytics_has_api_key(analytics.id) {
-                loc::t(loc::Key::AnalyticsApiKeyMissing)
-            } else if analytics.requires_site_id
-                && telemetry::plausible_site_id(settings).is_empty()
-            {
-                loc::t(loc::Key::AnalyticsSiteMissing)
-            } else if snap.loading {
-                loc::t(loc::Key::AiUsageStatusLoading)
-            } else if let Some(err) = snap.error {
-                loc::t(err.status_key())
-            } else {
-                loc::t(loc::Key::AnalyticsStatusUnavailable)
-            };
+            let status = analytics_status(analytics, &snap, settings);
             return format!("{} · {status}", analytics.name);
         }
         if let Some(ai) = telemetry::ai_provider_meta(id) {

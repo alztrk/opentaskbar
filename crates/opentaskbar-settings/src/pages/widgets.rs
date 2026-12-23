@@ -986,6 +986,13 @@ mod tests {
             ("dev_github_overview", ChipLook::Capsule),
             ("githubactivity@primary", ChipLook::Stacked),
             ("gitstatus@primary", ChipLook::Commit),
+            ("dev_resend", ChipLook::Badge),
+            ("dev_linear", ChipLook::Capsule),
+            ("dev_supabase", ChipLook::Stacked),
+            ("dev_leetcode", ChipLook::Days),
+            ("dev_plausible", ChipLook::Bar),
+            ("dev_datafast", ChipLook::Trend),
+            ("dev_dub", ChipLook::Dot),
         ] {
             settings.set_chip_look(id, look);
             assert_ne!(settings, expected, "{id}");

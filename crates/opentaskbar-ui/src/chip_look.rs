@@ -11,6 +11,7 @@ use crate::chip_marks::{
 use crate::chip_spec::{IslandDevIcon, quick_settings_layout};
 
 mod developer;
+mod services;
 
 const CONTENT_LEFT: f32 = 12.0;
 /// Longest city or prayer name before it is trimmed.
@@ -281,11 +282,14 @@ pub enum ChipLookData {
         open: bool,
         stale: bool,
     },
+    /// Practice of the last days: contributions or solved problems.
     Contributions {
-        today: String,
-        /// Localized name of the current day.
+        icon: IslandDevIcon,
+        /// Contributions of today, or every solved problem.
+        count: String,
+        /// Localized name of the current day, or the name of the service.
         label: String,
-        /// Something was contributed today.
+        /// Something was contributed or submitted today.
         active: bool,
         /// Localized length of the streak.
         streak: String,
@@ -315,6 +319,40 @@ pub enum ChipLookData {
         /// Short ID of the last commit.
         commit: Option<String>,
         tone: MarkTone,
+        stale: bool,
+    },
+    /// Main count of a hosted service with one detail.
+    Service {
+        icon: IslandDevIcon,
+        /// Main count, or the state of a service that reports none.
+        value: String,
+        /// What `value` counts.
+        caption: String,
+        /// Detail beside the value; `None` when the service reports none.
+        badge: Option<String>,
+        /// Both lines of the two-line look.
+        lines: [String; 2],
+        tone: MarkTone,
+        /// Something needs attention: bounced emails, urgent issues or an unhealthy project.
+        attention: bool,
+        /// Part of the chip its capsule fills; `None` leaves it empty.
+        fill: Option<u16>,
+        stale: bool,
+    },
+    /// Visitors or clicks of a period.
+    Traffic {
+        icon: IslandDevIcon,
+        name: String,
+        /// Localized period the count covers.
+        period: String,
+        count: String,
+        /// Localized change from the period before; `None` when the source reports none.
+        change: Option<String>,
+        movement: QuoteMove,
+        /// Daily counts from [`trend_points`]; empty when the source reports fewer than two.
+        trend: Vec<u16>,
+        /// The period has any traffic.
+        active: bool,
         stale: bool,
     },
     /// Developer widget without data: a placeholder and the reason for it.
@@ -512,6 +550,8 @@ impl Pen<'_> {
             | ChipLookData::Contributions { .. }
             | ChipLookData::Stars { .. }
             | ChipLookData::Repo { .. }
+            | ChipLookData::Service { .. }
+            | ChipLookData::Traffic { .. }
             | ChipLookData::Waiting { .. } => self.draw_developer(data, look, detail),
             ChipLookData::Controls { .. } | ChipLookData::Capture(_) => {}
         }
@@ -1594,6 +1634,7 @@ mod tests {
         }
         samples.push((Family::Quote, stale));
         samples.extend(developer::tests::samples());
+        samples.extend(services::tests::samples());
         samples
     }
 

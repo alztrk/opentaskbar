@@ -390,6 +390,13 @@ fn developer_widgets_are_found_by_their_chip_looks() {
         "dev_github_activity",
         "dev_github_overview",
         "gitstatus",
+        "dev_resend",
+        "dev_linear",
+        "dev_supabase",
+        "dev_leetcode",
+        "dev_plausible",
+        "dev_datafast",
+        "dev_dub",
     ];
     let widgets: Vec<_> = ids
         .map(|id| SearchWidgetRef {
@@ -405,7 +412,13 @@ fn developer_widgets_are_found_by_their_chip_looks() {
         ("pull requests badge", &ids[..2]),
         ("streak", &ids[2..3]),
         ("growth", &ids[3..4]),
-        ("sync commit", &ids[4..]),
+        ("sync commit", &ids[4..5]),
+        ("delivery rate", &ids[5..6]),
+        ("priority", &ids[6..7]),
+        ("region", &ids[7..8]),
+        ("solved", &ids[8..9]),
+        ("change badge", &ids[9..]),
+        ("trend", &ids[9..]),
     ] {
         let found: Vec<_> = search_widgets(&entries, query)
             .into_iter()

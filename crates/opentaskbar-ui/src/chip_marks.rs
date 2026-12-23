@@ -22,6 +22,7 @@ pub(crate) fn percent_text(ratio: f32) -> String {
 pub enum MarkInk {
     Primary,
     Secondary,
+    /// Colour of the provider logo, or of the service behind a [`ChipMark::Icon`].
     Brand,
     Level(Rgb),
     Tone(MarkTone),

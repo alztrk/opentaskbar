@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "条纹颜色表示仓库状态",
     "ChipLookRepoMinimalDesc": "仅分支名称",
     "ChipLookAllRepositories": "所有仓库",
-    "ChipLookAllAccounts": "所有账户"
+    "ChipLookAllAccounts": "所有账户",
+    "ChipLookDeliveryBadgeDesc": "已发送邮件和徽章中的送达率",
+    "ChipLookIssuesBadgeDesc": "分配的议题和徽章中的进行中数量",
+    "ChipLookProjectBadgeDesc": "请求数和徽章中的项目状态",
+    "ChipLookProjectStackedDesc": "项目名称位于状态和区域上方",
+    "ChipLookAttentionStripeDesc": "有事项需要注意时条纹亮起",
+    "ChipLookProjectTintDesc": "项目正常时整体着色",
+    "ChipLookSolvedDaysDesc": "已解决题目和最近 10 天",
+    "ChipLookSolvedTintDesc": "今天提交解答后整体着色",
+    "ChipLookTrafficBadgeDesc": "周期总数和徽章中的变化",
+    "ChipLookTrafficDotDesc": "总数和有流量时亮起的圆点",
+    "ChipLookTrafficTrendDesc": "周期总数和每日数值走势线",
+    "ChipLookUnderline": "趋势强调",
+    "ChipLookUnderlineDesc": "线条颜色表示变化方向"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小时",

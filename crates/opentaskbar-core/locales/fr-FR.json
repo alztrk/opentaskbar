@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Bande de la couleur de l’état du dépôt",
     "ChipLookRepoMinimalDesc": "Nom de la branche uniquement",
     "ChipLookAllRepositories": "Tous les dépôts",
-    "ChipLookAllAccounts": "Tous les comptes"
+    "ChipLookAllAccounts": "Tous les comptes",
+    "ChipLookDeliveryBadgeDesc": "E-mails envoyés et taux de livraison dans un badge",
+    "ChipLookIssuesBadgeDesc": "Tickets assignés et tickets en cours dans un badge",
+    "ChipLookProjectBadgeDesc": "Requêtes et état du projet dans un badge",
+    "ChipLookProjectStackedDesc": "Nom du projet au-dessus de l’état et de la région",
+    "ChipLookAttentionStripeDesc": "Bande allumée quand un élément demande votre attention",
+    "ChipLookProjectTintDesc": "Teintée tant que le projet est opérationnel",
+    "ChipLookSolvedDaysDesc": "Problèmes résolus et 10 derniers jours",
+    "ChipLookSolvedTintDesc": "Teintée dès que vous soumettez une solution aujourd’hui",
+    "ChipLookTrafficBadgeDesc": "Total de la période et variation dans un badge",
+    "ChipLookTrafficDotDesc": "Total et point allumé tant qu’il y a du trafic",
+    "ChipLookTrafficTrendDesc": "Total de la période et courbe des valeurs quotidiennes",
+    "ChipLookUnderline": "Accent de tendance",
+    "ChipLookUnderlineDesc": "Ligne colorée selon le sens de la variation"
   },
   "widgets": {
     "AwakeOptionHours": "{0} heures",

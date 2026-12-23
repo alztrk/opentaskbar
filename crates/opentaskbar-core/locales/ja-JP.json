@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "リポジトリの状態を示す色のライン",
     "ChipLookRepoMinimalDesc": "ブランチ名のみ",
     "ChipLookAllRepositories": "すべてのリポジトリ",
-    "ChipLookAllAccounts": "すべてのアカウント"
+    "ChipLookAllAccounts": "すべてのアカウント",
+    "ChipLookDeliveryBadgeDesc": "送信メール数と配信率のバッジ",
+    "ChipLookIssuesBadgeDesc": "担当中の課題と進行中の件数のバッジ",
+    "ChipLookProjectBadgeDesc": "リクエスト数とプロジェクト状態のバッジ",
+    "ChipLookProjectStackedDesc": "プロジェクト名の下に状態とリージョンを表示",
+    "ChipLookAttentionStripeDesc": "注意が必要なときにラインが点灯",
+    "ChipLookProjectTintDesc": "プロジェクトが正常な間は色が付きます",
+    "ChipLookSolvedDaysDesc": "解いた問題数と過去 10 日間",
+    "ChipLookSolvedTintDesc": "今日解答を提出すると色が付きます",
+    "ChipLookTrafficBadgeDesc": "期間の合計と変動を示すバッジ",
+    "ChipLookTrafficDotDesc": "合計とアクセスがある間に点灯するドット",
+    "ChipLookTrafficTrendDesc": "期間の合計と日ごとの値の折れ線",
+    "ChipLookUnderline": "トレンドアクセント",
+    "ChipLookUnderlineDesc": "変動の方向を色で示すライン"
   },
   "widgets": {
     "AwakeOptionHours": "{0}時間",

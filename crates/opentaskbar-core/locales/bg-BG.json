@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Ивица в цвета на състоянието на хранилището",
     "ChipLookRepoMinimalDesc": "Само името на клона",
     "ChipLookAllRepositories": "Всички хранилища",
-    "ChipLookAllAccounts": "Всички акаунти"
+    "ChipLookAllAccounts": "Всички акаунти",
+    "ChipLookDeliveryBadgeDesc": "Изпратени имейли и процент доставени в значка",
+    "ChipLookIssuesBadgeDesc": "Възложени проблеми и тези в процес в значка",
+    "ChipLookProjectBadgeDesc": "Заявки и състоянието на проекта в значка",
+    "ChipLookProjectStackedDesc": "Име на проекта над състоянието и региона",
+    "ChipLookAttentionStripeDesc": "Ивицата свети, когато нещо изисква внимание",
+    "ChipLookProjectTintDesc": "Оцветена, докато проектът е изправен",
+    "ChipLookSolvedDaysDesc": "Решени задачи и последните 10 дни",
+    "ChipLookSolvedTintDesc": "Оцветена, щом изпратите решение днес",
+    "ChipLookTrafficBadgeDesc": "Общо за периода и промяната в значка",
+    "ChipLookTrafficDotDesc": "Общо и точка, която свети при трафик",
+    "ChipLookTrafficTrendDesc": "Общо за периода с линия на дневните стойности",
+    "ChipLookUnderline": "Акцент на тенденцията",
+    "ChipLookUnderlineDesc": "Линия, оцветена според посоката на промяната"
   },
   "widgets": {
     "AwakeOptionHours": "{0} часа",

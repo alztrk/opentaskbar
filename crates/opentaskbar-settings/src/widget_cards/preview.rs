@@ -1061,11 +1061,10 @@ fn with_preview_fixtures(
                         *secondary = Some(widgets::format_percent(72));
                     }
                     "dev_supabase" => {
-                        *secondary = Some("99.9%".to_owned());
-                        *secondary_positive = true;
+                        *secondary = Some(opentaskbar_widgets_ui::developer::sample_value(id));
                     }
                     "dev_resend" => {
-                        *secondary = Some("99.3%".to_owned());
+                        *secondary = Some(widgets::format_percent(99));
                     }
                     "dev_leetcode" => {
                         *secondary = Some("126".to_owned());
@@ -2151,6 +2150,13 @@ mod tests {
             "dev_github_overview",
             "githubactivity",
             "gitstatus",
+            "dev_resend",
+            "dev_linear",
+            "dev_supabase",
+            "dev_leetcode",
+            "dev_plausible",
+            "dev_datafast",
+            "dev_dub",
         ] {
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &choice in &family.looks()[1..] {
@@ -2190,6 +2196,13 @@ mod tests {
                     }
                     ChipLookData::Repo { sync, commit, .. } => {
                         assert!(sync.is_some() && commit.is_some(), "{id}");
+                    }
+                    ChipLookData::Service { badge, fill, .. } => {
+                        assert!(badge.is_some() && fill.is_some(), "{id}");
+                    }
+                    ChipLookData::Traffic { change, trend, .. } => {
+                        assert!(change.is_some(), "{id}");
+                        assert_eq!(trend.is_empty(), id == "dev_plausible", "{id}");
                     }
                     ChipLookData::Contributions { .. }
                     | ChipLookData::Stars { .. }

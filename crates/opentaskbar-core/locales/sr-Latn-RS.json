@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Pruga u boji stanja repozitorijuma",
     "ChipLookRepoMinimalDesc": "Samo naziv grane",
     "ChipLookAllRepositories": "Svi repozitorijumi",
-    "ChipLookAllAccounts": "Svi nalozi"
+    "ChipLookAllAccounts": "Svi nalozi",
+    "ChipLookDeliveryBadgeDesc": "Poslate e-poruke i stopa isporuke u oznaci",
+    "ChipLookIssuesBadgeDesc": "Dodeljeni problemi i oni u toku u oznaci",
+    "ChipLookProjectBadgeDesc": "Zahtevi i stanje projekta u oznaci",
+    "ChipLookProjectStackedDesc": "Naziv projekta iznad stanja i regiona",
+    "ChipLookAttentionStripeDesc": "Pruga svetli kada nešto zahteva pažnju",
+    "ChipLookProjectTintDesc": "Obojena dok je projekat ispravan",
+    "ChipLookSolvedDaysDesc": "Rešeni zadaci i poslednjih 10 dana",
+    "ChipLookSolvedTintDesc": "Obojena kada danas pošaljete rešenje",
+    "ChipLookTrafficBadgeDesc": "Ukupno za period i promena u oznaci",
+    "ChipLookTrafficDotDesc": "Ukupno i tačka koja svetli dok ima saobraćaja",
+    "ChipLookTrafficTrendDesc": "Ukupno za period sa linijom dnevnih vrednosti",
+    "ChipLookUnderline": "Akcenat trenda",
+    "ChipLookUnderlineDesc": "Linija obojena prema smeru promene"
   },
   "widgets": {
     "AwakeOptionHours": "{0} sati",

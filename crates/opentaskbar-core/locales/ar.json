@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "خط بلون حالة المستودع",
     "ChipLookRepoMinimalDesc": "اسم الفرع فقط",
     "ChipLookAllRepositories": "كل المستودعات",
-    "ChipLookAllAccounts": "كل الحسابات"
+    "ChipLookAllAccounts": "كل الحسابات",
+    "ChipLookDeliveryBadgeDesc": "الرسائل المرسلة مع معدل التسليم في شارة",
+    "ChipLookIssuesBadgeDesc": "المهام المسندة مع الجاري تنفيذها في شارة",
+    "ChipLookProjectBadgeDesc": "الطلبات مع حالة المشروع في شارة",
+    "ChipLookProjectStackedDesc": "اسم المشروع فوق حالته ومنطقته",
+    "ChipLookAttentionStripeDesc": "يضيء الخط عندما يحتاج شيء إلى انتباهك",
+    "ChipLookProjectTintDesc": "ملوّنة ما دام المشروع سليمًا",
+    "ChipLookSolvedDaysDesc": "المسائل المحلولة مع آخر 10 أيام",
+    "ChipLookSolvedTintDesc": "تتلوّن عند إرسال حل اليوم",
+    "ChipLookTrafficBadgeDesc": "إجمالي الفترة مع التغيّر في شارة",
+    "ChipLookTrafficDotDesc": "الإجمالي مع نقطة تضيء عند وجود زيارات",
+    "ChipLookTrafficTrendDesc": "إجمالي الفترة مع خط للقيم اليومية",
+    "ChipLookUnderline": "تمييز الاتجاه",
+    "ChipLookUnderlineDesc": "خط ملوّن حسب اتجاه التغيّر"
   },
   "widgets": {
     "AwakeOptionHours": "{0} ساعة",

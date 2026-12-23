@@ -11,6 +11,7 @@ use opentaskbar_ui::chip_look::{
 };
 use opentaskbar_ui::chip_marks::MarkTone;
 
+mod analytics;
 mod developer;
 
 /// Minutes before a prayer at which its chip changes tone.
@@ -170,6 +171,7 @@ fn quote_change(change: Option<String>, percent: Option<f64>) -> (Option<String>
 pub fn fill_look_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSettings) {
     fill_quote_sample(spec, settings);
     developer::fill_sample(spec, id, settings);
+    analytics::fill_sample(spec, id);
 }
 
 /// Fills a finance chip that has no price yet with sample values for a settings preview.
@@ -310,8 +312,18 @@ impl WidgetRuntime {
             (ChipLookFamily::Pulls, _) if canonical_widget_id(id) == "githubactivity" => Some(
                 developer::activity_look(&self.github_activity_display_for_id(id)),
             ),
-            (ChipLookFamily::Pulls | ChipLookFamily::Contributions | ChipLookFamily::Stars, _) => {
-                developer::account_look_data(id, settings)
+            (
+                ChipLookFamily::Pulls
+                | ChipLookFamily::Contributions
+                | ChipLookFamily::Stars
+                | ChipLookFamily::Delivery
+                | ChipLookFamily::Issues
+                | ChipLookFamily::Project
+                | ChipLookFamily::Solved,
+                _,
+            ) => developer::account_look_data(id, settings),
+            (ChipLookFamily::Traffic | ChipLookFamily::DailyTraffic, _) => {
+                self.traffic_look_data(id, settings)
             }
             (ChipLookFamily::Repo, _) => Some(developer::repo_look(
                 &self.git_status_display_for_id(id),
@@ -513,7 +525,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
 
-    const WIDGETS: [&str; 29] = [
+    const WIDGETS: [&str; 36] = [
         "dayprogress",
         "weekprogress",
         "monthprogress",
@@ -543,6 +555,13 @@ mod tests {
         "githubactivity:1",
         "gitstatus",
         "gitstatus:1",
+        "dev_resend",
+        "dev_linear",
+        "dev_supabase",
+        "dev_leetcode",
+        "dev_plausible",
+        "dev_datafast",
+        "dev_dub",
     ];
 
     fn styled(runtime: &WidgetRuntime, id: &str, look: ChipLook) -> ChipLookData {

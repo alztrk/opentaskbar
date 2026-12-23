@@ -126,6 +126,11 @@ impl DcompEngine {
                     ink,
                 } => {
                     let (cx, cy, half) = (mirror_x(cx), cy + dy, size * chip.scale * 0.5);
+                    let color = if ink == MarkInk::Brand && inks.system_ink.is_none() {
+                        super::paint::island_dev_brand_color(icon, inks.palette)
+                    } else {
+                        level(ink)
+                    };
                     // SAFETY: `dc` and the factory are live COM objects.
                     unsafe {
                         design::brand_paths::draw_path_data_logo(
@@ -133,7 +138,7 @@ impl DcompEngine {
                             dc,
                             super::paint::island_dev_icon_path(icon),
                             rect(cx - half, cy - half, cx + half, cy + half),
-                            level(ink),
+                            color,
                             0.98,
                         )?;
                     }

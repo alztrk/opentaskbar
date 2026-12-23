@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Garis sewarna status repositori",
     "ChipLookRepoMinimalDesc": "Hanya nama cabang",
     "ChipLookAllRepositories": "Semua repositori",
-    "ChipLookAllAccounts": "Semua akun"
+    "ChipLookAllAccounts": "Semua akun",
+    "ChipLookDeliveryBadgeDesc": "Email terkirim dengan tingkat pengiriman dalam lencana",
+    "ChipLookIssuesBadgeDesc": "Issue yang ditugaskan dengan yang sedang dikerjakan dalam lencana",
+    "ChipLookProjectBadgeDesc": "Permintaan dengan status proyek dalam lencana",
+    "ChipLookProjectStackedDesc": "Nama proyek di atas status dan wilayah",
+    "ChipLookAttentionStripeDesc": "Garis menyala saat ada yang perlu diperhatikan",
+    "ChipLookProjectTintDesc": "Berwarna selama proyek sehat",
+    "ChipLookSolvedDaysDesc": "Soal terpecahkan dengan 10 hari terakhir",
+    "ChipLookSolvedTintDesc": "Berwarna setelah Anda mengirim solusi hari ini",
+    "ChipLookTrafficBadgeDesc": "Total periode dengan perubahan dalam lencana",
+    "ChipLookTrafficDotDesc": "Total dengan titik yang menyala saat ada lalu lintas",
+    "ChipLookTrafficTrendDesc": "Total periode dengan garis nilai harian",
+    "ChipLookUnderline": "Aksen Tren",
+    "ChipLookUnderlineDesc": "Garis berwarna sesuai arah perubahan"
   },
   "widgets": {
     "AwakeOptionHours": "{0} jam",

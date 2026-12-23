@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "रिपॉज़िटरी की स्थिति के रंग की धारी",
     "ChipLookRepoMinimalDesc": "केवल शाखा का नाम",
     "ChipLookAllRepositories": "सभी रिपॉज़िटरी",
-    "ChipLookAllAccounts": "सभी खाते"
+    "ChipLookAllAccounts": "सभी खाते",
+    "ChipLookDeliveryBadgeDesc": "भेजे गए ईमेल और बैज में डिलीवरी दर",
+    "ChipLookIssuesBadgeDesc": "असाइन किए गए इश्यू और बैज में प्रगति वाले",
+    "ChipLookProjectBadgeDesc": "अनुरोध और बैज में प्रोजेक्ट की स्थिति",
+    "ChipLookProjectStackedDesc": "स्थिति और क्षेत्र के ऊपर प्रोजेक्ट का नाम",
+    "ChipLookAttentionStripeDesc": "किसी चीज़ पर ध्यान देना हो तो धारी जलती है",
+    "ChipLookProjectTintDesc": "प्रोजेक्ट स्वस्थ रहने तक रंगीन",
+    "ChipLookSolvedDaysDesc": "हल किए गए प्रश्न और पिछले 10 दिन",
+    "ChipLookSolvedTintDesc": "आज हल सबमिट करने पर रंगीन",
+    "ChipLookTrafficBadgeDesc": "अवधि का कुल और बैज में बदलाव",
+    "ChipLookTrafficDotDesc": "कुल और ट्रैफ़िक होने पर जलने वाला बिंदु",
+    "ChipLookTrafficTrendDesc": "दैनिक मानों की रेखा के साथ अवधि का कुल",
+    "ChipLookUnderline": "रुझान संकेत",
+    "ChipLookUnderlineDesc": "बदलाव की दिशा के अनुसार रंगीन रेखा"
   },
   "widgets": {
     "AwakeOptionHours": "{0} घंटे",

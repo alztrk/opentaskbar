@@ -1,12 +1,12 @@
 //! Look data of the source code widgets, read from the caches their original chips show.
 
 use super::*;
-use crate::developer::{format_delta, snapshot, status};
+use crate::developer::{delivery_rate, format_delta, project_status, snapshot, status};
 use opentaskbar_ui::chip_marks::DAY_COLUMNS;
 use telemetry::{DeveloperData as Data, DeveloperError as Error, DeveloperWidget as Widget};
 
 /// Placeholder of a value that is still loading, or that cannot be read.
-fn placeholder(loading: bool) -> String {
+pub(super) fn placeholder(loading: bool) -> String {
     if loading { "…" } else { "—" }.to_owned()
 }
 
@@ -14,13 +14,13 @@ fn placeholder(loading: bool) -> String {
 pub(super) fn account_look_data(id: &str, settings: &DockSettings) -> Option<ChipLookData> {
     let widget = Widget::from_id(canonical_widget_id(id))?;
     let (data, error) = snapshot(widget, settings);
-    account_look(widget, data.as_deref(), error)
+    Some(account_look(widget, data.as_deref(), error))
 }
 
-fn account_look(widget: Widget, data: Option<&Data>, error: Option<Error>) -> Option<ChipLookData> {
+fn account_look(widget: Widget, data: Option<&Data>, error: Option<Error>) -> ChipLookData {
     let count = format::compact_count;
     let stale = error.is_some();
-    Some(match (widget, data) {
+    match (widget, data) {
         (
             Widget::GitHubNotifications,
             Some(Data::GitHubNotifications {
@@ -44,7 +44,8 @@ fn account_look(widget: Widget, data: Option<&Data>, error: Option<Error>) -> Op
                 ..
             }),
         ) => ChipLookData::Contributions {
-            today: count(*today),
+            icon: IslandDevIcon::GitHub,
+            count: count(*today),
             label: loc::t(loc::Key::Today).to_owned(),
             active: *today > 0,
             streak: loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
@@ -59,11 +60,56 @@ fn account_look(widget: Widget, data: Option<&Data>, error: Option<Error>) -> Op
                 ..
             }),
         ) => stars_look(*stars, *month_growth, stale),
+        (
+            Widget::Resend,
+            Some(Data::Resend {
+                sent,
+                delivered,
+                statuses,
+                ..
+            }),
+        ) => delivery_look(
+            *sent,
+            *delivered,
+            statuses.get("bounced").is_some_and(|count| *count > 0),
+            stale,
+        ),
+        (
+            Widget::Linear,
+            Some(Data::Linear {
+                assigned,
+                started,
+                high_priority,
+                ..
+            }),
+        ) => issues_look(*assigned, *started, *high_priority > 0, stale),
+        (
+            Widget::Supabase,
+            Some(Data::Supabase {
+                name,
+                status,
+                requests,
+                region,
+                ..
+            }),
+        ) => project_look(name, status, *requests, region.as_deref(), stale),
+        (
+            Widget::LeetCode,
+            Some(Data::LeetCode {
+                solved,
+                streak,
+                dock_cells,
+                ..
+            }),
+        ) => solved_look(*solved, *streak, dock_cells, stale),
         (Widget::GitHubNotifications, _) => waiting(IslandDevIcon::PullRequest, error),
         (Widget::GitHubActivity, _) => waiting(IslandDevIcon::GitHub, error),
         (Widget::GitHubOverview, _) => waiting(IslandDevIcon::Star, error),
-        _ => return None,
-    })
+        (Widget::Resend, _) => waiting(IslandDevIcon::Resend, error),
+        (Widget::Linear, _) => waiting(IslandDevIcon::Linear, error),
+        (Widget::Supabase, _) => waiting(IslandDevIcon::Supabase, error),
+        (Widget::LeetCode, _) => waiting(IslandDevIcon::LeetCode, error),
+    }
 }
 
 fn waiting(icon: IslandDevIcon, error: Option<Error>) -> ChipLookData {
@@ -103,6 +149,120 @@ fn stars_look(stars: u64, growth: u64, stale: bool) -> ChipLookData {
         },
         growing: growth > 0,
         period: loc::t(loc::Key::DeveloperMonth).to_owned(),
+        stale,
+    }
+}
+
+/// Part of `whole`; `None` when there is nothing to divide.
+fn share(part: u64, whole: u64) -> Option<u16> {
+    (whole > 0).then(|| permille((part as f64 / whole as f64) as f32))
+}
+
+/// Emails of the last seven days. Without any there is no delivered share either.
+fn delivery_look(sent: u64, delivered: u64, bounced: bool, stale: bool) -> ChipLookData {
+    let period = loc::t(loc::Key::DeveloperWeek).to_owned();
+    let value = format::compact_count(sent);
+    let rate = (sent > 0).then(|| delivery_rate(sent, delivered));
+    let detail = rate.as_ref().map_or_else(
+        || period.clone(),
+        |rate| format!("{} · {rate}", loc::t(loc::Key::DeveloperDelivered)),
+    );
+    ChipLookData::Service {
+        icon: IslandDevIcon::Resend,
+        lines: [value.clone(), detail],
+        value,
+        caption: period,
+        badge: rate,
+        tone: if bounced {
+            MarkTone::Warn
+        } else {
+            MarkTone::Good
+        },
+        attention: bounced,
+        fill: share(delivered, sent),
+        stale,
+    }
+}
+
+fn issues_look(assigned: u64, started: u64, urgent: bool, stale: bool) -> ChipLookData {
+    let value = format::compact_count(assigned);
+    let progress = format!(
+        "{} · {}",
+        loc::t(loc::Key::DeveloperInProgress),
+        format::compact_count(started)
+    );
+    ChipLookData::Service {
+        icon: IslandDevIcon::Linear,
+        lines: [value.clone(), progress.clone()],
+        value,
+        caption: loc::t(if urgent {
+            loc::Key::DeveloperHighPriority
+        } else {
+            loc::Key::DeveloperAssigned
+        })
+        .to_owned(),
+        badge: Some(progress),
+        tone: MarkTone::Accent,
+        attention: urgent,
+        fill: share(started, assigned),
+        stale,
+    }
+}
+
+/// Project whose plan may not report requests; its state then takes their place.
+fn project_look(
+    name: &str,
+    provider_status: &str,
+    requests: Option<u64>,
+    region: Option<&str>,
+    stale: bool,
+) -> ChipLookData {
+    let healthy = provider_status == "ACTIVE_HEALTHY";
+    let state = project_status(provider_status);
+    let detail = region.map_or_else(|| state.clone(), |region| format!("{state} · {region}"));
+    let (value, caption, badge) = match requests {
+        Some(requests) => (
+            format::compact_count(requests),
+            format!(
+                "{} · {}",
+                loc::t(loc::Key::DeveloperRequests),
+                loc::t(loc::Key::AnalyticsRange24h)
+            ),
+            Some(state),
+        ),
+        None => (state, name.to_owned(), region.map(str::to_owned)),
+    };
+    ChipLookData::Service {
+        icon: IslandDevIcon::Supabase,
+        value,
+        caption,
+        badge,
+        lines: [name.to_owned(), detail],
+        tone: if healthy {
+            MarkTone::Good
+        } else {
+            MarkTone::Warn
+        },
+        attention: !healthy,
+        fill: healthy.then_some(1000),
+        stale,
+    }
+}
+
+fn solved_look(
+    solved: u64,
+    streak: u64,
+    cells: &[u8; telemetry::HEATMAP_DOCK_DAYS],
+    stale: bool,
+) -> ChipLookData {
+    let days = last_days(cells);
+    ChipLookData::Contributions {
+        icon: IslandDevIcon::LeetCode,
+        count: format::compact_count(solved),
+        label: "LeetCode".to_owned(),
+        active: days[DAY_COLUMNS - 1] > 0,
+        streak: loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
+        days,
         stale,
     }
 }
@@ -198,7 +358,8 @@ pub(super) fn fill_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSe
             pulls_look(widget_name(id), Some(PULLS.0), Some(PULLS.1), false)
         }
         "dev_github_activity" => ChipLookData::Contributions {
-            today: format::compact_count(6),
+            icon: IslandDevIcon::GitHub,
+            count: format::compact_count(6),
             label: loc::t(loc::Key::Today).to_owned(),
             active: true,
             streak: loc::t(loc::Key::DeveloperDays.arg("14")),
@@ -207,6 +368,16 @@ pub(super) fn fill_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSe
         },
         "dev_github_overview" => stars_look(1_240, 34, false),
         "gitstatus" => repo_look(&sample_repository(), settings),
+        "dev_resend" => delivery_look(124, 123, false, false),
+        "dev_linear" => issues_look(25, 18, false, false),
+        "dev_supabase" => project_look(
+            "opentaskbar",
+            "ACTIVE_HEALTHY",
+            Some(41_800),
+            Some("eu-central-1"),
+            false,
+        ),
+        "dev_leetcode" => solved_look(126, 14, &crate::developer::sample_heatmap_cells(id), false),
         _ => return,
     };
 }
@@ -251,32 +422,35 @@ mod tests {
             Widget::GitHubNotifications,
             Widget::GitHubActivity,
             Widget::GitHubOverview,
+            Widget::Resend,
+            Widget::Linear,
+            Widget::Supabase,
+            Widget::LeetCode,
         ] {
             for (error, mark) in [(None, "…"), (Some(Error::Unconfigured), "—")] {
                 match account_look(widget, None, error) {
-                    Some(ChipLookData::Waiting {
+                    ChipLookData::Waiting {
                         placeholder,
                         status: reason,
                         ..
-                    }) => assert_eq!((placeholder.as_str(), reason), (mark, status(error, false))),
+                    } => assert_eq!((placeholder.as_str(), reason), (mark, status(error, false))),
                     other => panic!("{other:?}"),
                 }
             }
         }
-        assert_eq!(account_look(Widget::Resend, None, None), None);
     }
 
     #[test]
     fn cached_account_data_stays_and_is_marked_stale() {
         let read =
             |data: &Data, error| match account_look(Widget::GitHubOverview, Some(data), error) {
-                Some(ChipLookData::Stars {
+                ChipLookData::Stars {
                     stars,
                     growth,
                     growing,
                     stale,
                     ..
-                }) => (stars, growth, growing, stale),
+                } => (stars, growth, growing, stale),
                 other => panic!("{other:?}"),
             };
         let count = format::compact_count;
@@ -311,19 +485,162 @@ mod tests {
             island_start_day: 0,
         };
         match account_look(Widget::GitHubActivity, Some(&data), None) {
-            Some(ChipLookData::Contributions {
-                today,
+            ChipLookData::Contributions {
+                count,
                 active,
                 streak,
                 days,
                 ..
-            }) => {
-                assert_eq!((today.as_str(), active), ("0", false));
+            } => {
+                assert_eq!((count.as_str(), active), ("0", false));
                 assert_eq!(streak, loc::t(loc::Key::DeveloperDays.arg("0")));
                 assert_eq!(days, [0, 1, 2, 3, 4, 0, 1, 2, 3, 4]);
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn services_report_only_shares_they_can_divide() {
+        let read = |data| match data {
+            ChipLookData::Service {
+                value,
+                badge,
+                lines,
+                attention,
+                fill,
+                ..
+            } => (value, badge, lines, attention, fill),
+            other => panic!("{other:?}"),
+        };
+        let count = format::compact_count;
+        let resend = |sent, delivered, bounced: u64| Data::Resend {
+            sent,
+            delivered,
+            statuses: [("bounced".to_owned(), bounced)].into(),
+            domains: None,
+        };
+        let (value, badge, _, attention, fill) = read(account_look(
+            Widget::Resend,
+            Some(&resend(200, 150, 2)),
+            None,
+        ));
+        assert_eq!((value, badge), (count(200), Some(format_percent(75))));
+        assert_eq!((attention, fill), (true, Some(750)));
+        // No emails is a real zero without a delivery rate.
+        let (value, badge, lines, attention, fill) =
+            read(account_look(Widget::Resend, Some(&resend(0, 0, 0)), None));
+        assert_eq!(
+            (value, badge, attention, fill),
+            (count(0), None, false, None)
+        );
+        assert_eq!(lines[1], loc::t(loc::Key::DeveloperWeek));
+
+        let linear = |assigned, started, high_priority| Data::Linear {
+            name: "Ada".into(),
+            assigned,
+            started,
+            high_priority,
+            issues: Vec::new(),
+        };
+        let (value, _, _, attention, fill) =
+            read(account_look(Widget::Linear, Some(&linear(12, 3, 1)), None));
+        assert_eq!((value, attention, fill), (count(12), true, Some(250)));
+        let (value, badge, _, attention, fill) =
+            read(account_look(Widget::Linear, Some(&linear(0, 0, 0)), None));
+        assert_eq!((value, attention, fill), (count(0), false, None));
+        assert!(badge.is_some_and(|text| text.ends_with(&count(0))));
+    }
+
+    #[test]
+    fn projects_show_their_state_and_region_and_never_a_rate() {
+        let project = |status: &str, requests, region: Option<&str>| Data::Supabase {
+            name: "shop".into(),
+            status: status.into(),
+            project_ref: "ref".into(),
+            requests,
+            region: region.map(Into::into),
+        };
+        let read = |data: &Data| match account_look(Widget::Supabase, Some(data), None) {
+            ChipLookData::Service {
+                value,
+                badge,
+                lines,
+                attention,
+                fill,
+                ..
+            } => (value, badge, lines, attention, fill),
+            other => panic!("{other:?}"),
+        };
+        let healthy = loc::t(loc::Key::DeveloperHealthy).to_owned();
+        let some = |text: &str| Some(text.to_owned());
+        let shop = "shop".to_owned();
+        assert_eq!(
+            read(&project("ACTIVE_HEALTHY", Some(0), Some("eu-west-1"))),
+            (
+                format::compact_count(0),
+                Some(healthy.clone()),
+                [shop.clone(), format!("{healthy} · eu-west-1")],
+                false,
+                Some(1000)
+            )
+        );
+        // Without request counts the state is the value, not a zero.
+        assert_eq!(
+            read(&project("ACTIVE_HEALTHY", None, Some("eu-west-1"))).0,
+            healthy
+        );
+        assert_eq!(
+            read(&project("INACTIVE", None, None)),
+            (
+                "INACTIVE".to_owned(),
+                None,
+                [shop, "INACTIVE".to_owned()],
+                true,
+                None
+            )
+        );
+        assert_eq!(
+            read(&project("INACTIVE", Some(9), None)).1,
+            some("INACTIVE")
+        );
+    }
+
+    #[test]
+    fn solved_problems_keep_the_streak_and_the_newest_days() {
+        let mut dock_cells = [0; telemetry::HEATMAP_DOCK_DAYS];
+        dock_cells[telemetry::HEATMAP_DOCK_DAYS - 2] = 4;
+        let read = |dock_cells| {
+            let data = Data::LeetCode {
+                username: "ada".into(),
+                solved: 412,
+                easy: 200,
+                medium: 180,
+                hard: 32,
+                streak: 14,
+                active: 90,
+                ranking: None,
+                dock_cells,
+                flyout_cells: Vec::new(),
+            };
+            match account_look(Widget::LeetCode, Some(&data), Some(Error::Unavailable)) {
+                ChipLookData::Contributions {
+                    count,
+                    active,
+                    days,
+                    stale,
+                    ..
+                } => (count, active, days, stale),
+                other => panic!("{other:?}"),
+            }
+        };
+        let solved = format::compact_count(412);
+        assert_eq!(
+            read(dock_cells),
+            (solved.clone(), false, [0, 0, 0, 0, 0, 0, 0, 0, 4, 0], true)
+        );
+        dock_cells[telemetry::HEATMAP_DOCK_DAYS - 1] = 1;
+        assert!(read(dock_cells).1, "a submission today lights the chip");
     }
 
     #[test]

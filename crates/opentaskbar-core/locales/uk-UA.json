@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Смужка кольору стану репозиторію",
     "ChipLookRepoMinimalDesc": "Лише назва гілки",
     "ChipLookAllRepositories": "Усі репозиторії",
-    "ChipLookAllAccounts": "Усі облікові записи"
+    "ChipLookAllAccounts": "Усі облікові записи",
+    "ChipLookDeliveryBadgeDesc": "Надіслані листи та частка доставлених на мітці",
+    "ChipLookIssuesBadgeDesc": "Призначені завдання та ті, що в роботі, на мітці",
+    "ChipLookProjectBadgeDesc": "Запити та стан проєкту на мітці",
+    "ChipLookProjectStackedDesc": "Назва проєкту над станом і регіоном",
+    "ChipLookAttentionStripeDesc": "Смужка світиться, коли щось потребує уваги",
+    "ChipLookProjectTintDesc": "Забарвлена, поки проєкт працює справно",
+    "ChipLookSolvedDaysDesc": "Розв’язані задачі та останні 10 днів",
+    "ChipLookSolvedTintDesc": "Забарвлюється, коли ви надіслали розв’язок сьогодні",
+    "ChipLookTrafficBadgeDesc": "Підсумок за період і зміна на мітці",
+    "ChipLookTrafficDotDesc": "Підсумок і точка, що світиться за наявності трафіку",
+    "ChipLookTrafficTrendDesc": "Підсумок за період і лінія значень за днями",
+    "ChipLookUnderline": "Акцент тренду",
+    "ChipLookUnderlineDesc": "Лінія, колір якої показує напрямок зміни"
   },
   "widgets": {
     "AwakeOptionHours": "{0} год",

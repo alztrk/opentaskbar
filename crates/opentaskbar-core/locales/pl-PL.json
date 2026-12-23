@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Pasek w kolorze stanu repozytorium",
     "ChipLookRepoMinimalDesc": "Tylko nazwa gałęzi",
     "ChipLookAllRepositories": "Wszystkie repozytoria",
-    "ChipLookAllAccounts": "Wszystkie konta"
+    "ChipLookAllAccounts": "Wszystkie konta",
+    "ChipLookDeliveryBadgeDesc": "Wysłane e-maile i wskaźnik dostarczenia na plakietce",
+    "ChipLookIssuesBadgeDesc": "Przypisane zgłoszenia i te w toku na plakietce",
+    "ChipLookProjectBadgeDesc": "Żądania i stan projektu na plakietce",
+    "ChipLookProjectStackedDesc": "Nazwa projektu nad stanem i regionem",
+    "ChipLookAttentionStripeDesc": "Pasek świeci, gdy coś wymaga uwagi",
+    "ChipLookProjectTintDesc": "Zabarwiona, gdy projekt działa prawidłowo",
+    "ChipLookSolvedDaysDesc": "Rozwiązane zadania i ostatnie 10 dni",
+    "ChipLookSolvedTintDesc": "Zabarwiona, gdy prześlesz dziś rozwiązanie",
+    "ChipLookTrafficBadgeDesc": "Suma z okresu i zmiana na plakietce",
+    "ChipLookTrafficDotDesc": "Suma i kropka świecąca, gdy jest ruch",
+    "ChipLookTrafficTrendDesc": "Suma z okresu z linią wartości dziennych",
+    "ChipLookUnderline": "Akcent trendu",
+    "ChipLookUnderlineDesc": "Linia w kolorze kierunku zmiany"
   },
   "widgets": {
     "AwakeOptionHours": "{0} godz.",

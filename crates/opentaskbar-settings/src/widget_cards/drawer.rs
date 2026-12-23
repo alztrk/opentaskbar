@@ -655,7 +655,9 @@ impl SettingsView {
                 rows
             }
             "dev_plausible" | "dev_datafast" | "dev_dub" => {
-                self.render_analytics_provider_drawer(wid, t, window, cx)
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_analytics_provider_drawer(wid, t, window, cx));
+                rows
             }
             "social_youtube" => self.render_social_widget_drawer(wid, t, window, cx),
             "social_twitch" | "social_kick" | "social_instagram" | "social_x" => {

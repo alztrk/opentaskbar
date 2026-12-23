@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "間條跟儲存庫狀態嘅顏色",
     "ChipLookRepoMinimalDesc": "淨係分支名稱",
     "ChipLookAllRepositories": "所有儲存庫",
-    "ChipLookAllAccounts": "所有帳戶"
+    "ChipLookAllAccounts": "所有帳戶",
+    "ChipLookDeliveryBadgeDesc": "寄出嘅電郵同徽章入面嘅送達率",
+    "ChipLookIssuesBadgeDesc": "分配咗嘅議題同徽章入面進行緊嘅數量",
+    "ChipLookProjectBadgeDesc": "請求數同徽章入面嘅項目狀態",
+    "ChipLookProjectStackedDesc": "項目名喺狀態同地區上面",
+    "ChipLookAttentionStripeDesc": "有嘢要留意嗰陣間條會着燈",
+    "ChipLookProjectTintDesc": "項目正常嗰陣成個上色",
+    "ChipLookSolvedDaysDesc": "解決咗嘅題目同過去 10 日",
+    "ChipLookSolvedTintDesc": "今日交咗解答就會上色",
+    "ChipLookTrafficBadgeDesc": "期間總數同徽章入面嘅升跌",
+    "ChipLookTrafficDotDesc": "總數同有流量嗰陣着燈嘅圓點",
+    "ChipLookTrafficTrendDesc": "期間總數同每日數值嘅走勢線",
+    "ChipLookUnderline": "走勢重點",
+    "ChipLookUnderlineDesc": "線嘅顏色代表升跌方向"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小時",

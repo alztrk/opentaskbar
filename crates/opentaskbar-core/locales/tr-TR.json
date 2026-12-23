@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "Depo durumunun renginde şerit",
     "ChipLookRepoMinimalDesc": "Yalnızca dal adı",
     "ChipLookAllRepositories": "Tüm depolar",
-    "ChipLookAllAccounts": "Tüm hesaplar"
+    "ChipLookAllAccounts": "Tüm hesaplar",
+    "ChipLookDeliveryBadgeDesc": "Gönderilen e-postalar ve rozette teslim oranı",
+    "ChipLookIssuesBadgeDesc": "Atanan işler ve rozette devam edenler",
+    "ChipLookProjectBadgeDesc": "İstekler ve rozette proje durumu",
+    "ChipLookProjectStackedDesc": "Durum ve bölgenin üstünde proje adı",
+    "ChipLookAttentionStripeDesc": "Dikkat gerektiren bir şey varken yanan şerit",
+    "ChipLookProjectTintDesc": "Proje sağlıklıyken renklenen kapsül",
+    "ChipLookSolvedDaysDesc": "Çözülen sorular ve son 10 gün",
+    "ChipLookSolvedTintDesc": "Bugün çözüm gönderince renklenen kapsül",
+    "ChipLookTrafficBadgeDesc": "Dönem toplamı ve rozette değişim",
+    "ChipLookTrafficDotDesc": "Toplam ve trafik varken yanan nokta",
+    "ChipLookTrafficTrendDesc": "Dönem toplamı ve günlük değerlerin çizgisi",
+    "ChipLookUnderline": "Trend Vurgusu",
+    "ChipLookUnderlineDesc": "Değişimin yönüne göre renklenen çizgi"
   },
   "widgets": {
     "AwakeOptionHours": "{0} saat",

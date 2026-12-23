@@ -1723,6 +1723,13 @@ pub fn catalog(
             "dev_github_activity" => "dev_github_activity appearance style look contributions commits streak daily tint capsule".to_owned(),
             "dev_github_overview" => "dev_github_overview appearance style look stars growth badge stripe tint capsule".to_owned(),
             "gitstatus" => "gitstatus appearance style look repository branch sync ahead behind commit badge stripe".to_owned(),
+            "dev_resend" => "dev_resend appearance style look email sent delivered delivery rate bounced badge stripe capsule".to_owned(),
+            "dev_linear" => "dev_linear appearance style look issues tasks assigned progress priority badge stripe capsule".to_owned(),
+            "dev_supabase" => "dev_supabase appearance style look database project health region requests badge stripe tint capsule".to_owned(),
+            "dev_leetcode" => "dev_leetcode appearance style look problems solved streak daily tint capsule".to_owned(),
+            "dev_plausible" => "dev_plausible appearance style look analytics visitors traffic change badge dot trend underline".to_owned(),
+            "dev_datafast" => "dev_datafast appearance style look analytics visitors traffic change badge dot trend line daily".to_owned(),
+            "dev_dub" => "dev_dub appearance style look analytics link clicks traffic change badge dot trend line daily".to_owned(),
             "powermode" => {
                 "power mode plan efficiency balanced performance battery plugged ac dc gauge"
                     .to_owned()

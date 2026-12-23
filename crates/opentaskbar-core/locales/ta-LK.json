@@ -917,7 +917,20 @@
     "ChipLookRepoStripeDesc": "களஞ்சிய நிலையின் வண்ணத்தில் கோடு",
     "ChipLookRepoMinimalDesc": "கிளையின் பெயர் மட்டும்",
     "ChipLookAllRepositories": "எல்லாக் களஞ்சியங்களும்",
-    "ChipLookAllAccounts": "எல்லாக் கணக்குகளும்"
+    "ChipLookAllAccounts": "எல்லாக் கணக்குகளும்",
+    "ChipLookDeliveryBadgeDesc": "அனுப்பிய மின்னஞ்சல்களும் சின்னத்தில் வழங்கல் விகிதமும்",
+    "ChipLookIssuesBadgeDesc": "ஒதுக்கப்பட்ட பணிகளும் சின்னத்தில் செயல்பாட்டில் உள்ளவையும்",
+    "ChipLookProjectBadgeDesc": "கோரிக்கைகளும் சின்னத்தில் திட்ட நிலையும்",
+    "ChipLookProjectStackedDesc": "நிலைக்கும் பகுதிக்கும் மேலே திட்டப் பெயர்",
+    "ChipLookAttentionStripeDesc": "கவனம் தேவைப்படும்போது கோடு ஒளிரும்",
+    "ChipLookProjectTintDesc": "திட்டம் சீராக இருக்கும்போது வண்ணமாகும்",
+    "ChipLookSolvedDaysDesc": "தீர்த்த கணக்குகளும் கடந்த 10 நாட்களும்",
+    "ChipLookSolvedTintDesc": "இன்று தீர்வைச் சமர்ப்பித்ததும் வண்ணமாகும்",
+    "ChipLookTrafficBadgeDesc": "காலத்தின் மொத்தமும் சின்னத்தில் மாற்றமும்",
+    "ChipLookTrafficDotDesc": "மொத்தமும் வருகைகள் இருக்கும்போது ஒளிரும் புள்ளியும்",
+    "ChipLookTrafficTrendDesc": "தினசரி மதிப்புகளின் கோட்டுடன் காலத்தின் மொத்தம்",
+    "ChipLookUnderline": "போக்கு அழுத்தம்",
+    "ChipLookUnderlineDesc": "மாற்றத்தின் திசைக்கேற்ப வண்ணமாகும் கோடு"
   },
   "widgets": {
     "AwakeOptionHours": "{0} மணிநேரம்",

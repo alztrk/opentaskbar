@@ -22,7 +22,10 @@ use windows::Win32::Graphics::Direct2D::{
 };
 
 /// Brand color for Developer & Analytics marks on Dock chrome (`dock-chips-v4.html`).
-fn island_dev_brand_color(icon: crate::widgets::IslandDevIcon, pal: &design::Palette) -> Rgb {
+pub(super) fn island_dev_brand_color(
+    icon: crate::widgets::IslandDevIcon,
+    pal: &design::Palette,
+) -> Rgb {
     use crate::widgets::IslandDevIcon as Icon;
     match icon {
         Icon::Star => (0xe3, 0xa3, 0x36),
@@ -7511,10 +7514,11 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         open: pulls != "0",
         stale: issues.is_none(),
     };
-    let contributions = |today: &str, days| ChipLookData::Contributions {
-        today: today.into(),
+    let contributions = |count: &str, days| ChipLookData::Contributions {
+        icon: IslandDevIcon::GitHub,
+        count: count.into(),
         label: "Today".into(),
-        active: today != "0",
+        active: count != "0",
         streak: "14d".into(),
         days,
         stale: false,
@@ -7538,6 +7542,32 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         } else {
             MarkTone::Accent
         },
+        stale: false,
+    };
+    let service = |icon, value: &str, badge: Option<&str>, attention, fill| ChipLookData::Service {
+        icon,
+        value: value.into(),
+        caption: "Last 7 days".into(),
+        badge: badge.map(Into::into),
+        lines: [value.into(), "Delivered · 99%".into()],
+        tone: if attention {
+            MarkTone::Warn
+        } else {
+            MarkTone::Good
+        },
+        attention,
+        fill,
+        stale: badge.is_none(),
+    };
+    let traffic = |icon, count: &str, percent: Option<f64>, days: &[f64]| ChipLookData::Traffic {
+        icon,
+        name: "Plausible".into(),
+        period: "14 days".into(),
+        count: count.into(),
+        change: percent.map(|percent| format!("{percent:+.0}%")),
+        movement: QuoteMove::from_percent(percent),
+        trend: trend_points(days.iter().copied()),
+        active: count != "0",
         stale: false,
     };
     let samples = [
@@ -7797,6 +7827,76 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
                 placeholder: "—".into(),
                 status: "Choose a repository".into(),
             },
+        ),
+        (
+            "delivery",
+            Family::Delivery,
+            service(IslandDevIcon::Resend, "124", Some("99%"), true, Some(992)),
+        ),
+        (
+            "delivery-none",
+            Family::Delivery,
+            service(IslandDevIcon::Resend, "0", None, false, None),
+        ),
+        (
+            "issues",
+            Family::Issues,
+            service(
+                IslandDevIcon::Linear,
+                "25",
+                Some("In progress · 18"),
+                true,
+                Some(720),
+            ),
+        ),
+        (
+            "project",
+            Family::Project,
+            service(
+                IslandDevIcon::Supabase,
+                "41.8K",
+                Some("Healthy"),
+                false,
+                Some(1000),
+            ),
+        ),
+        (
+            "solved",
+            Family::Solved,
+            ChipLookData::Contributions {
+                icon: IslandDevIcon::LeetCode,
+                count: "412".into(),
+                label: "LeetCode".into(),
+                active: true,
+                streak: "14d".into(),
+                days: [1, 2, 4, 3, 1, 2, 3, 4, 2, 3],
+                stale: false,
+            },
+        ),
+        (
+            "traffic",
+            Family::Traffic,
+            traffic(IslandDevIcon::Plausible, "8.2K", Some(16.0), &[]),
+        ),
+        (
+            "traffic-none",
+            Family::Traffic,
+            traffic(IslandDevIcon::Plausible, "0", None, &[]),
+        ),
+        (
+            "daily-traffic",
+            Family::DailyTraffic,
+            traffic(
+                IslandDevIcon::DataFast,
+                "4.0K",
+                Some(-6.0),
+                &[9.0, 7.0, 8.0, 6.0, 6.5, 4.0],
+            ),
+        ),
+        (
+            "daily-traffic-short",
+            Family::DailyTraffic,
+            traffic(IslandDevIcon::Dub, "3.9K", Some(9.0), &[5.0]),
         ),
     ];
     let system = ((255, 255, 0), (0, 0, 128));
