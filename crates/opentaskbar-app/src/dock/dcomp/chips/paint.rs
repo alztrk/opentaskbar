@@ -37,6 +37,23 @@ pub(super) fn island_dev_brand_color(
         Icon::DataFast => (0x3b, 0x82, 0xf6),
         Icon::Resend | Icon::Dub => pal.text_primary,
         Icon::GitHub | Icon::PullRequest | Icon::Issue => pal.text_secondary,
+        Icon::Twitch | Icon::Kick | Icon::YouTube | Icon::Instagram | Icon::X => {
+            // Text is light on a dark theme.
+            let dark = pal.text_primary.1 > 127;
+            crate::widgets::ai_provider_color_for_theme(social_icon_id(icon), dark)
+        }
+    }
+}
+
+/// Widget whose brand mark and colour a social icon shares.
+fn social_icon_id(icon: crate::widgets::IslandDevIcon) -> &'static str {
+    use crate::widgets::IslandDevIcon as Icon;
+    match icon {
+        Icon::Twitch => "social_twitch",
+        Icon::Kick => "social_kick",
+        Icon::Instagram => "social_instagram",
+        Icon::X => "social_x",
+        _ => "social_youtube",
     }
 }
 
@@ -64,6 +81,10 @@ pub(crate) fn island_dev_icon_path(icon: crate::widgets::IslandDevIcon) -> &'sta
             .unwrap_or(design::brand_paths::GITHUB_PR_PATH),
         Icon::Dub => design::brand_paths::brand_path_data("dev_dub")
             .unwrap_or(design::brand_paths::GITHUB_PR_PATH),
+        Icon::Twitch | Icon::Kick | Icon::YouTube | Icon::Instagram | Icon::X => {
+            design::brand_paths::brand_path_data(social_icon_id(icon))
+                .unwrap_or(design::brand_paths::GITHUB_PR_PATH)
+        }
     }
 }
 
@@ -7647,6 +7668,27 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         active: count != "0",
         stale: false,
     };
+    let stream = |icon, name: &str, live: u16, viewers: Option<&str>| ChipLookData::Stream {
+        icon,
+        name: name.into(),
+        status: match live {
+            0 => "Offline".into(),
+            1 => "Live".into(),
+            live => format!("{live} Live Now"),
+        },
+        live: live > 0,
+        count: live.to_string(),
+        viewers: viewers.map(Into::into),
+        stale: false,
+    };
+    let audience = |icon, count: &str, following: Option<&str>| ChipLookData::Audience {
+        icon,
+        name: "@arda.dev".into(),
+        count: count.into(),
+        label: "Followers".into(),
+        following: following.map(|count| (count.into(), "Following".into())),
+        stale: false,
+    };
     let samples = [
         (
             "month",
@@ -7974,6 +8016,50 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             "daily-traffic-short",
             Family::DailyTraffic,
             traffic(IslandDevIcon::Dub, "3.9K", Some(9.0), &[5.0]),
+        ),
+        (
+            "stream-live",
+            Family::Stream,
+            stream(IslandDevIcon::Twitch, "denizplays", 1, Some("2.4K")),
+        ),
+        (
+            "stream-many",
+            Family::Stream,
+            stream(IslandDevIcon::Kick, "Kick", 3, None),
+        ),
+        (
+            "stream-offline",
+            Family::Stream,
+            stream(IslandDevIcon::Twitch, "denizplays", 0, None),
+        ),
+        (
+            "stream-missing",
+            Family::Stream,
+            ChipLookData::Waiting {
+                icon: IslandDevIcon::Kick,
+                placeholder: "—".into(),
+                status: "Add channels in Settings".into(),
+            },
+        ),
+        (
+            "audience-video",
+            Family::Audience,
+            audience(IslandDevIcon::YouTube, "134.5K", None),
+        ),
+        (
+            "audience",
+            Family::Audience,
+            audience(IslandDevIcon::Kick, "12.7K", None),
+        ),
+        (
+            "audience-pair",
+            Family::AudiencePair,
+            audience(IslandDevIcon::Instagram, "18.9K", Some("312")),
+        ),
+        (
+            "audience-pair-zero",
+            Family::AudiencePair,
+            audience(IslandDevIcon::X, "0", Some("—")),
         ),
     ];
     let system = ((255, 255, 0), (0, 0, 128));

@@ -14,6 +14,7 @@ use opentaskbar_ui::chip_marks::MarkTone;
 
 mod analytics;
 mod developer;
+mod social;
 
 /// Minutes before a prayer at which its chip changes tone.
 const PRAYER_SOON_MIN: u16 = 15;
@@ -173,6 +174,7 @@ pub fn fill_look_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSett
     fill_quote_sample(spec, settings);
     developer::fill_sample(spec, id, settings);
     analytics::fill_sample(spec, id);
+    social::fill_sample(spec);
 }
 
 /// Fills a finance chip that has no price yet with sample values for a settings preview.
@@ -334,6 +336,10 @@ impl WidgetRuntime {
             ) => developer::account_look_data(id, settings),
             (ChipLookFamily::Traffic | ChipLookFamily::DailyTraffic, _) => {
                 self.traffic_look_data(id, settings)
+            }
+            (ChipLookFamily::Stream, _) => self.stream_look_data(id, settings),
+            (ChipLookFamily::Audience | ChipLookFamily::AudiencePair, _) => {
+                self.audience_look_data(base)
             }
             (ChipLookFamily::Repo, _) => Some(developer::repo_look(
                 &self.git_status_display_for_id(id),
@@ -546,7 +552,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
 
-    const WIDGETS: [&str; 36] = [
+    const WIDGETS: [&str; 43] = [
         "dayprogress",
         "weekprogress",
         "monthprogress",
@@ -583,6 +589,13 @@ mod tests {
         "dev_plausible",
         "dev_datafast",
         "dev_dub",
+        "twitch",
+        "kick",
+        "social_youtube",
+        "social_twitch",
+        "social_kick",
+        "social_instagram",
+        "social_x",
     ];
 
     fn styled(runtime: &WidgetRuntime, id: &str, look: ChipLook) -> ChipLookData {

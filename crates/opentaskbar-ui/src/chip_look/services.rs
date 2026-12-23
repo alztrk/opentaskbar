@@ -8,9 +8,19 @@ const VALUE_MAX: f32 = 120.0;
 
 impl Pen<'_> {
     /// Main value, trimmed only when it is a long state name.
-    fn main_value(&mut self, value: &str, size: f32) {
+    pub(super) fn main_value(&mut self, value: &str, size: f32) {
         let width = self.time_width(value, size).min(VALUE_MAX);
         self.value_only(value, size, width);
+    }
+
+    /// Filled dot while `on`, otherwise an empty track that differs without its colour.
+    pub(super) fn state_dot(&mut self, on: bool) {
+        if on {
+            self.dot(MarkInk::Tone(MarkTone::Good));
+        } else {
+            self.bar(self.x, self.x + 7.0, 0.0, 7.0, None, MUTED);
+            self.x += 13.0;
+        }
     }
 
     pub(super) fn draw_service(&mut self, data: &ChipLookData, look: Look, detail: Detail) {
@@ -91,13 +101,7 @@ impl Pen<'_> {
         };
         let start = self.x;
         if look == Look::Dot {
-            if *active {
-                self.dot(MarkInk::Tone(MarkTone::Good));
-            } else {
-                // An empty track differs from the lit dot without its colour.
-                self.bar(self.x, self.x + 7.0, 0.0, 7.0, None, MUTED);
-                self.x += 13.0;
-            }
+            self.state_dot(*active);
         } else {
             self.icon(*icon, MarkInk::Brand);
         }

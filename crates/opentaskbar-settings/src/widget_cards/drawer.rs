@@ -659,9 +659,15 @@ impl SettingsView {
                 rows.extend(self.render_analytics_provider_drawer(wid, t, window, cx));
                 rows
             }
-            "social_youtube" => self.render_social_widget_drawer(wid, t, window, cx),
+            "social_youtube" => {
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_social_widget_drawer(wid, t, window, cx));
+                rows
+            }
             "social_twitch" | "social_kick" | "social_instagram" | "social_x" => {
-                self.render_social_follower_drawer(wid, t, window, cx)
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_social_follower_drawer(wid, t, window, cx));
+                rows
             }
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 self.render_period_progress_drawer(wid, t, cx)
@@ -2343,6 +2349,8 @@ impl SettingsView {
                 | "stockmarket"
                 | "gitstatus"
                 | "githubactivity"
+                | "twitch"
+                | "kick"
         ) {
             rows.splice(0..0, self.chip_look_rows(wid, t, cx));
         }

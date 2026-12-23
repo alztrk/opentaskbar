@@ -2157,6 +2157,13 @@ mod tests {
             "dev_plausible",
             "dev_datafast",
             "dev_dub",
+            "twitch",
+            "kick",
+            "social_youtube",
+            "social_twitch",
+            "social_kick",
+            "social_instagram",
+            "social_x",
         ] {
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &choice in &family.looks()[1..] {
@@ -2203,6 +2210,16 @@ mod tests {
                     ChipLookData::Traffic { change, trend, .. } => {
                         assert!(change.is_some(), "{id}");
                         assert_eq!(trend.is_empty(), id == "dev_plausible", "{id}");
+                    }
+                    ChipLookData::Stream { live, viewers, .. } => {
+                        assert!(*live && viewers.is_some(), "{id}");
+                    }
+                    ChipLookData::Audience {
+                        count, following, ..
+                    } => {
+                        assert_ne!(count, "—", "{id}");
+                        let pair = matches!(id, "social_instagram" | "social_x");
+                        assert_eq!(following.is_some(), pair, "{id}");
                     }
                     ChipLookData::Contributions { .. }
                     | ChipLookData::Stars { .. }

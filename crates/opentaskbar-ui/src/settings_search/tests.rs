@@ -432,6 +432,49 @@ fn developer_widgets_are_found_by_their_chip_looks() {
 }
 
 #[test]
+fn stream_and_follower_widgets_are_found_by_their_chip_looks() {
+    let ids = [
+        "twitch",
+        "kick",
+        "social_youtube",
+        "social_twitch",
+        "social_kick",
+        "social_instagram",
+        "social_x",
+    ];
+    let widgets: Vec<_> = ids
+        .map(|id| SearchWidgetRef {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            category: "Social".to_owned(),
+            category_label: "Social".to_owned(),
+        })
+        .into();
+    let entries = catalog(&DockSettings::default(), true, &widgets, true);
+    for (query, expected) in [
+        ("appearance", &ids[..]),
+        ("live viewers", &ids[..2]),
+        ("subscribers", &ids[2..3]),
+        ("brand stripe", &ids[2..]),
+        ("followers badge", &ids[3..]),
+        ("following columns", &ids[5..]),
+    ] {
+        let found: Vec<_> = search_widgets(&entries, query)
+            .into_iter()
+            .map(|entry| entry.row_id.as_str())
+            .collect();
+        for id in ids {
+            let row = format!("widget-{id}");
+            assert_eq!(
+                found.contains(&row.as_str()),
+                expected.contains(&id),
+                "{query}: {id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn finance_widgets_are_found_by_their_chip_looks() {
     let widgets: Vec<_> = ["currency", "crypto", "stockmarket"]
         .map(|id| SearchWidgetRef {

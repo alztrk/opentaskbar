@@ -26,7 +26,9 @@ impl Pen<'_> {
             | ChipLookData::Stars { stale, .. }
             | ChipLookData::Repo { stale, .. }
             | ChipLookData::Service { stale, .. }
-            | ChipLookData::Traffic { stale, .. } => *stale,
+            | ChipLookData::Traffic { stale, .. }
+            | ChipLookData::Stream { stale, .. }
+            | ChipLookData::Audience { stale, .. } => *stale,
             _ => false,
         };
         if stale && detail != Detail::Tiny {
@@ -57,6 +59,8 @@ impl Pen<'_> {
             ChipLookData::Repo { .. } => self.draw_repo(data, look, detail),
             ChipLookData::Service { .. } => self.draw_service(data, look, detail),
             ChipLookData::Traffic { .. } => self.draw_traffic(data, look, detail),
+            ChipLookData::Stream { .. } => self.draw_stream(data, look, detail),
+            ChipLookData::Audience { .. } => self.draw_audience(data, look, detail),
             ChipLookData::Waiting {
                 icon,
                 placeholder,

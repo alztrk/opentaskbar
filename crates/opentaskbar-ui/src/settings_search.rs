@@ -1730,6 +1730,13 @@ pub fn catalog(
             "dev_plausible" => "dev_plausible appearance style look analytics visitors traffic change badge dot trend underline".to_owned(),
             "dev_datafast" => "dev_datafast appearance style look analytics visitors traffic change badge dot trend line daily".to_owned(),
             "dev_dub" => "dev_dub appearance style look analytics link clicks traffic change badge dot trend line daily".to_owned(),
+            "twitch" => "twitch appearance style look live offline state dot viewers channel stripe count".to_owned(),
+            "kick" => "kick appearance style look live offline state dot viewers channel stripe count".to_owned(),
+            "social_youtube" => "social_youtube appearance style look subscribers count compact badge brand stripe".to_owned(),
+            "social_twitch" => "social_twitch appearance style look followers count compact badge brand stripe".to_owned(),
+            "social_kick" => "social_kick appearance style look followers count compact badge brand stripe".to_owned(),
+            "social_instagram" => "social_instagram appearance style look followers following count compact badge brand stripe columns".to_owned(),
+            "social_x" => "social_x appearance style look followers following count compact badge brand stripe columns".to_owned(),
             "powermode" => {
                 "power mode plan efficiency balanced performance battery plugged ac dc gauge"
                     .to_owned()

@@ -95,6 +95,12 @@ pub enum ChipLookFamily {
     Traffic,
     /// Traffic of a period with daily values.
     DailyTraffic,
+    /// Live state and viewers of the watched channels.
+    Stream,
+    /// Subscribers or followers of one account.
+    Audience,
+    /// Followers and followed accounts of one account.
+    AudiencePair,
 }
 
 impl ChipLookFamily {
@@ -132,6 +138,9 @@ impl ChipLookFamily {
             "DevLeetCode" => Some(Self::Solved),
             "DevPlausible" => Some(Self::Traffic),
             "DevDataFast" | "DevDub" => Some(Self::DailyTraffic),
+            "Twitch" | "Kick" => Some(Self::Stream),
+            "SocialYouTube" | "SocialTwitch" | "SocialKick" => Some(Self::Audience),
+            "SocialInstagram" | "SocialX" => Some(Self::AudiencePair),
             _ => None,
         }
     }
@@ -294,6 +303,30 @@ impl ChipLookFamily {
                 Look::Dot,
                 Look::Trend,
                 Look::Minimal,
+            ],
+            Self::Stream => &[
+                Look::Original,
+                Look::Dot,
+                Look::Count,
+                Look::Stacked,
+                Look::Stripe,
+                Look::Minimal,
+            ],
+            Self::Audience => &[
+                Look::Original,
+                Look::Labels,
+                Look::Stacked,
+                Look::Stripe,
+                Look::Badge,
+                Look::Minimal,
+            ],
+            Self::AudiencePair => &[
+                Look::Original,
+                Look::Labels,
+                Look::Single,
+                Look::Split,
+                Look::Stripe,
+                Look::Badge,
             ],
         }
     }
@@ -460,6 +493,31 @@ impl ChipLook {
             (Self::Minimal, Family::Traffic | Family::DailyTraffic) => {
                 ("ChipLookMinimal", "ChipLookMinimalDesc")
             }
+            (Self::Dot, Family::Stream) => ("ChipLookDot", "ChipLookLiveDotDesc"),
+            (Self::Count, Family::Stream) => ("ChipLookViewers", "ChipLookViewersDesc"),
+            (Self::Stacked, Family::Stream) => {
+                ("ClockAppearanceStackedClassic", "ChipLookStreamStackedDesc")
+            }
+            (Self::Stripe, Family::Stream) => ("ChipLookStripe", "ChipLookStreamStripeDesc"),
+            (Self::Minimal, Family::Stream) => ("ChipLookMinimal", "ChipLookLiveCountDesc"),
+            (Self::Labels, Family::Audience) => ("ChipLookCompact", "ChipLookCompactDesc"),
+            (Self::Labels, Family::AudiencePair) => ("ChipLookCompact", "ChipLookPairDesc"),
+            (Self::Stacked, Family::Audience) => (
+                "ClockAppearanceStackedClassic",
+                "ChipLookAudienceStackedDesc",
+            ),
+            (Self::Stripe, Family::Audience | Family::AudiencePair) => {
+                ("ChipLookBrandStripe", "ChipLookBrandStripeDesc")
+            }
+            (Self::Badge, Family::Audience) => ("ChipLookCountBadge", "ChipLookAudienceBadgeDesc"),
+            (Self::Badge, Family::AudiencePair) => {
+                ("ChipLookCountBadge", "ChipLookFollowerBadgeDesc")
+            }
+            (Self::Minimal, Family::Audience) => ("ChipLookMinimal", "ChipLookAudienceMinimalDesc"),
+            (Self::Single, Family::AudiencePair) => {
+                ("ChipLookFollowersOnly", "ChipLookFollowersOnlyDesc")
+            }
+            (Self::Split, Family::AudiencePair) => ("ChipLookColumns", "ChipLookColumnsDesc"),
             (Self::Ring, _) => ("ChipLookRing", "ChipLookRingDesc"),
             (Self::Segments, _) => ("ChipLookSegments", "ChipLookSegmentsDesc"),
             (Self::Remaining, Family::Prayer) => {

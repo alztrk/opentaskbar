@@ -12,6 +12,7 @@ use crate::chip_spec::{IslandDevIcon, quick_settings_layout};
 
 mod developer;
 mod services;
+mod social;
 
 const CONTENT_LEFT: f32 = 12.0;
 /// Longest city or prayer name before it is trimmed.
@@ -355,7 +356,33 @@ pub enum ChipLookData {
         active: bool,
         stale: bool,
     },
-    /// Developer widget without data: a placeholder and the reason for it.
+    /// Live state of the watched channels.
+    Stream {
+        icon: IslandDevIcon,
+        /// The channel the values belong to, or the platform when they cover several.
+        name: String,
+        /// Localized live or offline state, or the number of live channels.
+        status: String,
+        live: bool,
+        /// Number of live channels.
+        count: String,
+        /// Viewers of every live channel; `None` while offline or when one is unreported.
+        viewers: Option<String>,
+        stale: bool,
+    },
+    /// Subscribers or followers of one account.
+    Audience {
+        icon: IslandDevIcon,
+        name: String,
+        /// Main count; a dash when the account hides it.
+        count: String,
+        /// Localized name of `count`.
+        label: String,
+        /// Followed accounts and their localized name; `None` on platforms without one.
+        following: Option<(String, String)>,
+        stale: bool,
+    },
+    /// Developer or social widget without data: a placeholder and the reason for it.
     Waiting {
         icon: IslandDevIcon,
         placeholder: String,
@@ -552,6 +579,8 @@ impl Pen<'_> {
             | ChipLookData::Repo { .. }
             | ChipLookData::Service { .. }
             | ChipLookData::Traffic { .. }
+            | ChipLookData::Stream { .. }
+            | ChipLookData::Audience { .. }
             | ChipLookData::Waiting { .. } => self.draw_developer(data, look, detail),
             ChipLookData::Controls { .. } | ChipLookData::Capture(_) => {}
         }
@@ -1635,6 +1664,7 @@ mod tests {
         samples.push((Family::Quote, stale));
         samples.extend(developer::tests::samples());
         samples.extend(services::tests::samples());
+        samples.extend(social::tests::samples());
         samples
     }
 

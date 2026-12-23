@@ -3872,6 +3872,13 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "dev_plausible",
         "dev_datafast",
         "dev_dub",
+        "twitch",
+        "kick",
+        "social_youtube",
+        "social_twitch",
+        "social_kick",
+        "social_instagram",
+        "social_x",
     ] {
         let family = ChipLookFamily::for_widget(id).expect(id);
         let looks = family.looks();
@@ -3911,7 +3918,31 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
     settings.set_chip_look("bluetoothbattery", ChipLook::Ring);
     settings.set_chip_look("keyboard", ChipLook::Ring);
     settings.set_chip_look("dev_plausible", ChipLook::Trend);
+    settings.set_chip_look("social_youtube", ChipLook::Split);
+    settings.set_chip_look("social_x", ChipLook::Minimal);
     assert!(settings.chip_looks.is_empty());
+}
+
+#[test]
+fn stream_and_follower_looks_are_stored_under_the_canonical_id() {
+    let mut settings = DockSettings::default();
+    for (id, key) in [
+        ("twitch", "Twitch"),
+        ("kick", "Kick"),
+        ("youtube", "SocialYouTube"),
+        ("social_twitch", "SocialTwitch"),
+        ("SocialKick", "SocialKick"),
+        ("instagram", "SocialInstagram"),
+        ("twitter", "SocialX"),
+    ] {
+        settings.set_chip_look(id, ChipLook::Stripe);
+        // One chip covers every watched channel, so there is no look of a single channel.
+        settings.set_chip_look(&format!("{key}:elraenn"), ChipLook::Stacked);
+        assert_eq!(settings.chip_looks.keys().collect::<Vec<_>>(), [key]);
+        assert_eq!(settings.chip_look(key), ChipLook::Stripe, "{id}");
+        settings.set_chip_look(key, ChipLook::Original);
+        assert!(settings.chip_looks.is_empty(), "{id}");
+    }
 }
 
 #[test]

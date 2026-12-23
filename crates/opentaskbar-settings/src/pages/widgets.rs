@@ -993,6 +993,13 @@ mod tests {
             ("dev_plausible", ChipLook::Bar),
             ("dev_datafast", ChipLook::Trend),
             ("dev_dub", ChipLook::Dot),
+            ("twitch", ChipLook::Stacked),
+            ("kick", ChipLook::Count),
+            ("social_youtube", ChipLook::Labels),
+            ("social_twitch", ChipLook::Badge),
+            ("social_kick", ChipLook::Minimal),
+            ("social_instagram", ChipLook::Split),
+            ("social_x", ChipLook::Single),
         ] {
             settings.set_chip_look(id, look);
             assert_ne!(settings, expected, "{id}");

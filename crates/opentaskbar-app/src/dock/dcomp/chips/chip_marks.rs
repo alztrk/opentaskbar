@@ -56,7 +56,16 @@ impl DcompEngine {
         draw_text: &dyn Fn(&str, &IDWriteTextFormat, D2D_RECT_F, &ID2D1SolidColorBrush),
     ) -> Result<()> {
         let is_dark = inks.is_dark;
-        let brand = logo.map_or(inks.palette.text_secondary, |(_, brand)| brand);
+        // Without a provider logo, the brand is the one of the icon on the chip.
+        let brand = logo.map(|(_, brand)| brand).or_else(|| {
+            chip.marks.iter().find_map(|mark| match mark {
+                ChipMark::Icon { icon, .. } => {
+                    Some(super::paint::island_dev_brand_color(*icon, inks.palette))
+                }
+                _ => None,
+            })
+        });
+        let brand = brand.unwrap_or(inks.palette.text_secondary);
         let level = |ink: MarkInk| inks.rgb(ink, brand);
         let cy = height * 0.5;
         let dir = if chip.mirrored {

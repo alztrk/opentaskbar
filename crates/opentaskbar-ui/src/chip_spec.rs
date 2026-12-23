@@ -160,6 +160,11 @@ pub enum IslandDevIcon {
     Plausible,
     DataFast,
     Dub,
+    Twitch,
+    Kick,
+    YouTube,
+    Instagram,
+    X,
 }
 
 /// Explicit open-issue count state so unavailable readings never fabricate `"0"`.
