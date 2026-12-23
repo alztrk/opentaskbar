@@ -3145,15 +3145,15 @@ impl DockState {
         if stopped_blink && widgets::telemetry::chip_click_opens_claude(&id, &self.settings) {
             return;
         }
+        let vertical = layout::is_vertical(effective_edge(&self.settings));
         let outcome = if matches!(id.as_str(), "screenshot" | "awake") {
             // Keyboard activation selects the whole chip, never an inline control.
             widgets::DirectClickOutcome::OpenFlyout
+        } else if vertical && id == "media" {
+            self.widget_runtime
+                .handle_vertical_media_click(width * 0.5, width)
         } else {
-            let rel_x = layout::widget_direct_click_x(
-                &id,
-                width * 0.5,
-                layout::is_vertical(effective_edge(&self.settings)),
-            );
+            let rel_x = layout::widget_direct_click_x(&id, width * 0.5, vertical);
             self.widget_runtime
                 .handle_direct_click(&id, rel_x, width, &mut self.settings)
         };

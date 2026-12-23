@@ -1471,9 +1471,14 @@ impl DockState {
                             &self.settings,
                         )
                     }
-                } else if wid == "media" && !vertical {
-                    self.widget_runtime
-                        .handle_media_click(rel_x, width, height, &self.settings)
+                } else if wid == "media" {
+                    if vertical {
+                        self.widget_runtime
+                            .handle_vertical_media_click(rel_x, width)
+                    } else {
+                        self.widget_runtime
+                            .handle_media_click(rel_x, width, height, &self.settings)
+                    }
                 } else {
                     let rel_x = if wid == "screenshot" && !vertical {
                         layout::screenshot_click_x(self.settings.chip_look(&wid), rel_x, width)

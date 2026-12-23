@@ -2674,19 +2674,26 @@ impl WidgetRuntime {
         settings: &DockSettings,
     ) -> DirectClickOutcome {
         let has_media = !self.media_snapshot().title.is_empty();
-        let command = opentaskbar_ui::media_style::media_hit_button(
+        if let Some(vk) = media_click_command(
             settings.media_chip_style(),
             width_dips,
             height_dips,
             has_media,
             rel_x_dips,
-        )
-        .map(|(_, action)| match action {
-            opentaskbar_ui::media_style::MediaButtonAction::Prev => VK_MEDIA_PREV_TRACK,
-            opentaskbar_ui::media_style::MediaButtonAction::PlayPause => VK_MEDIA_PLAY_PAUSE,
-            opentaskbar_ui::media_style::MediaButtonAction::Next => VK_MEDIA_NEXT_TRACK,
-        });
-        if let Some(vk) = command {
+        ) {
+            self.dispatch_media_command(vk);
+        }
+        DirectClickOutcome::Handled
+    }
+
+    /// Handles a click on the Media cell of a vertical dock.
+    pub fn handle_vertical_media_click(
+        &mut self,
+        rel_x_dips: f32,
+        width_dips: f32,
+    ) -> DirectClickOutcome {
+        let has_media = !self.media_snapshot().title.is_empty();
+        if let Some(vk) = vertical_media_command(width_dips, has_media, rel_x_dips) {
             self.dispatch_media_command(vk);
         }
         DirectClickOutcome::Handled
@@ -3095,6 +3102,36 @@ pub fn clock_chip_spec(settings: &DockSettings) -> WidgetChipSpec {
     }
 }
 
+/// Media key of the transport button under `rel_x`.
+fn media_click_command(
+    style: opentaskbar_core::settings::MediaChipStyle,
+    width_dips: f32,
+    height_dips: f32,
+    has_media: bool,
+    rel_x: f32,
+) -> Option<u16> {
+    use opentaskbar_ui::media_style::{MediaButtonAction, media_hit_button};
+    media_hit_button(style, width_dips, height_dips, has_media, rel_x).map(|(_, action)| {
+        match action {
+            MediaButtonAction::Prev => VK_MEDIA_PREV_TRACK,
+            MediaButtonAction::PlayPause => VK_MEDIA_PLAY_PAUSE,
+            MediaButtonAction::Next => VK_MEDIA_NEXT_TRACK,
+        }
+    })
+}
+
+/// A vertical cell never paints the selected media style, so its click zones stay the
+/// original ones and do not move with buttons that are not on screen.
+fn vertical_media_command(width_dips: f32, has_media: bool, rel_x: f32) -> Option<u16> {
+    media_click_command(
+        opentaskbar_core::settings::MediaChipStyle::Original,
+        width_dips,
+        40.0,
+        has_media,
+        rel_x,
+    )
+}
+
 #[cfg(test)]
 mod chip_behavior_tests {
     use super::*;
@@ -3137,6 +3174,31 @@ mod chip_behavior_tests {
         assert_eq!(full_rows.len(), 2);
         assert!(full_rows[0].1.contains(" / "));
         assert!(full_rows[1].1.contains(" / "));
+    }
+
+    #[test]
+    fn vertical_media_clicks_keep_their_zones_for_every_style() {
+        let width = 56.0;
+        assert_eq!(
+            vertical_media_command(width, true, 10.0),
+            Some(VK_MEDIA_PREV_TRACK)
+        );
+        assert_eq!(
+            vertical_media_command(width, true, 40.0),
+            Some(VK_MEDIA_PLAY_PAUSE)
+        );
+        assert_eq!(vertical_media_command(width, false, 10.0), None);
+        assert_eq!(
+            vertical_media_command(width, false, 30.0),
+            Some(VK_MEDIA_PLAY_PAUSE)
+        );
+        // The horizontal styles hit other buttons at the same spot.
+        assert!(
+            opentaskbar_core::settings::MediaChipStyle::ALL
+                .into_iter()
+                .any(|style| media_click_command(style, width, 40.0, true, 10.0)
+                    != vertical_media_command(width, true, 10.0))
+        );
     }
 
     #[test]
