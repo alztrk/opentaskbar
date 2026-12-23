@@ -93,6 +93,9 @@ fn maximized_monitor_frame(monitor: usize) -> Option<(usize, RECT)> {
 
 impl DockState {
     fn replace_settings(&mut self, next: DockSettings) {
+        let previous_show_desktop_mode = self.settings.show_desktop_mode;
+        let mut next = next;
+        crate::runtime_mode::apply_overrides(&mut next);
         if self.settings != next {
             self.cancel_genie(true);
             self.invalidate_layout();
@@ -108,6 +111,14 @@ impl DockState {
         self.release_genie_snapshots_if_disabled();
         if had_widgets && self.renders_no_widgets() {
             self.release_widget_runtime_state();
+        }
+        // Turning `Win+D` interception off hands the shortcut back to Windows,
+        // which cannot restore windows this engine minimized: put them back first.
+        if crate::dock::layout::show_desktop_mode_change_needs_restore(
+            previous_show_desktop_mode,
+            self.settings.show_desktop_mode,
+        ) {
+            self.restore_show_desktop_after_mode_change();
         }
     }
 
@@ -310,7 +321,9 @@ impl DockState {
             Ok(Some(merged))
         })?
         .ok_or_else(|| std::io::Error::other("settings update did not produce a snapshot"))?;
-        self.settings = scoped_dock_settings(merged.clone(), &self.monitor, self.is_secondary);
+        let mut reloaded = scoped_dock_settings(merged.clone(), &self.monitor, self.is_secondary);
+        crate::runtime_mode::apply_overrides(&mut reloaded);
+        self.settings = reloaded;
         self.effective.refresh_widget_list(&self.settings);
         // Only a successful write becomes the new baseline: on failure memory and
         // disk still agree on the old baseline, so the next attempt re-merges.
@@ -390,7 +403,8 @@ impl DockState {
         }
         // A dragged slider reloads many times a second. Redraw only what depends
         // on size, and ignore a queued broadcast for a value already applied.
-        let theme_changed = self.is_dark != resolve_is_dark(next.theme);
+        let appearance = SystemAppearance::read(next.theme);
+        let theme_changed = self.applied_appearance() != appearance;
         if !theme_changed && is_animation_only_change(&self.settings, &next) {
             self.apply_animations_live(next);
             return;
@@ -420,6 +434,7 @@ impl DockState {
         set_win_key_reveal_gate(&self.settings);
         sync_replace_volume_osd(&self.settings);
         crate::dock::run::set_tray_keyboard_gate(&self.settings);
+        crate::dock::run::sync_show_desktop_shortcut(&self.settings);
         sync_keyboard_hook(keyboard_hook_required_for(&self.settings));
         crate::apply_native_flyout_reposition(&self.settings);
         self.refresh_shell_button_anchors();
@@ -446,7 +461,8 @@ impl DockState {
         let updated_fps = Self::compute_target_fps(&self.settings, &self.monitor.device_name);
         self.target_fps.store(updated_fps, Ordering::Relaxed);
         crate::ui::flyout::set_motion_prefs(self.animations_effective(), updated_fps);
-        self.is_dark = resolve_is_dark(self.settings.theme);
+        self.is_dark = appearance.is_dark;
+        self.system_colors = appearance.system_colors;
         if let Some(ref mut island) = self.dynamic_island {
             island.apply(&self.settings, &self.all_monitors, self.is_dark);
         }
@@ -578,7 +594,10 @@ impl DockState {
             let is_awake =
                 widgets::registry::canonical_widget_id(self.widget_visuals[index].id.as_str())
                     == "awake";
-            if !chip_geometry_changed && is_awake && self.awake_motion_enabled() {
+            if !chip_geometry_changed
+                && self.animates_awake_chip(&self.widget_visuals[index].id)
+                && self.awake_motion_enabled()
+            {
                 let (animating, _) = self.sync_awake_transition(index, width_dips);
                 awake_animating |= animating;
                 if animating {

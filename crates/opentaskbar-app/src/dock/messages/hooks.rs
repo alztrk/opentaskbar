@@ -279,12 +279,21 @@ impl DockState {
                     self.hide_preview_now();
                     self.disarm_hover_intent();
                     self.hover_flyout_pending = None;
-                } else if should_reassert_dock_topmost(
-                    launcher_active,
-                    restore_topmost,
-                    !self.is_suspended() && !self.target_hidden && !self.fullscreen_on_own_monitor,
-                ) {
-                    self.raise_dock_topmost();
+                } else {
+                    // Every foreground change is the earliest fullscreen
+                    // notice: refresh without the 1 s throttle before deciding
+                    // whether to re-promote, avoiding a Z-order fight with a
+                    // launching fullscreen game.
+                    self.refresh_fullscreen_state_now(Instant::now());
+                    if should_reassert_dock_topmost(
+                        launcher_active,
+                        restore_topmost,
+                        !self.is_suspended()
+                            && !self.target_hidden
+                            && !self.fullscreen_on_own_monitor,
+                    ) {
+                        self.raise_dock_topmost();
+                    }
                 }
                 crate::dock::run::post_fullscreen_recheck();
                 // Activation must update both the old and new active slots, even
@@ -737,7 +746,8 @@ impl DockState {
             return;
         }
 
-        self.hover_mouse_x = Some(mx);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        self.hover_mouse_x = Some(self.logical_main_coordinate(axis, mx, my));
         self.update_hovered_index_from_mouse();
 
         // Dropping files onto the Recycle Bin deletes them (move to bin, not permanent).
