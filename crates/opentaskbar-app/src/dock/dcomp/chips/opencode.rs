@@ -64,14 +64,6 @@ pub(crate) fn opencode_ring_inner_text(text: &str, fits_full: bool) -> &str {
     }
 }
 
-/// Returns whether a usage ratio (`0.0..=1.0`) should tint its percentage readout.
-#[must_use]
-pub(crate) fn opencode_should_tint_percent(used: Option<f32>, warning_threshold: u8) -> bool {
-    used.is_some_and(|u| {
-        (u.clamp(0.0, 1.0) * 100.0).round() as u8 >= warning_threshold.clamp(50, 91)
-    })
-}
-
 impl DcompEngine {
     /// Paints any of the 6 OpenCode usage appearances inside the chip body.
     #[allow(clippy::too_many_arguments)]
@@ -80,7 +72,6 @@ impl DcompEngine {
         dc: &ID2D1RenderTarget,
         columns: &[OpenCodeChipColumn],
         appearance: OpenCodeAppearance,
-        warning_threshold: u8,
         show_reset: bool,
         compact: bool,
         width_dips: f32,
@@ -93,6 +84,19 @@ impl DcompEngine {
         tnum_typo: &IDWriteTypography,
     ) -> Result<()> {
         let cy = height_dips * 0.5;
+        // The original look follows the reading direction like every other card.
+        let dir = match appearance.resolved() {
+            OpenCodeAppearance::Bars | OpenCodeAppearance::Unknown => {
+                opentaskbar_ui::direction::direction()
+            }
+            _ => opentaskbar_ui::direction::Direction::Ltr,
+        };
+        let mspan =
+            |l: f32, r: f32| opentaskbar_ui::direction::mirror_span(dir, 0.0, width_dips, l, r);
+        let mrect = |l: f32, t: f32, r: f32, b: f32| {
+            let (l, r) = mspan(l, r);
+            rect(l, t, r, b)
+        };
         let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark);
         // `unsafe_op_in_unsafe_fn` is denied workspace-wide: unsafe calls need a block.
         unsafe {
@@ -100,14 +104,14 @@ impl DcompEngine {
                 &self.d2d_factory,
                 dc,
                 "aiusage_opencode",
-                rect(10.0, cy - 8.0, 26.0, cy + 8.0),
+                mrect(10.0, cy - 8.0, 26.0, cy + 8.0),
                 brand_col,
                 0.98,
             )?;
         }
         let div_top = cy - 9.0;
         unsafe {
-            dc.FillRectangle(&rect(32.0, div_top, 33.0, div_top + 18.0), div_brush);
+            dc.FillRectangle(&mrect(32.0, div_top, 33.0, div_top + 18.0), div_brush);
         }
 
         let fmt_12_b_l = self.cached_text_format(design::fonts::scaled_size(12.0), true, 1)?;
@@ -187,53 +191,35 @@ impl DcompEngine {
                 let top_y = cy - block_h.min(height_dips - 6.0) * 0.5;
                 for (ci, (lbl, pct_txt, used, bar_col, reset_txt)) in visible.iter().enumerate() {
                     let cx_l = start_x + ci as f32 * (col_w + col_gap);
-                    if ci > 0 {
-                        let sep_x = cx_l - col_gap * 0.5;
-                        unsafe {
-                            dc.FillRectangle(
-                                &rect(sep_x, cy - 8.5, sep_x + 1.0, cy + 8.5),
-                                div_brush,
-                            );
-                        }
-                    }
                     let pct_w = self.measure_chip_text(pct_txt, &fmt_11_b_r, height_dips) + 2.0;
                     let pct_l = (cx_l + col_w - pct_w).max(cx_l + 12.0).min(cx_l + col_w);
                     let lbl_r = (pct_l - 1.0).max(cx_l);
                     draw_text(
                         lbl,
                         &fmt_10_l,
-                        rect(cx_l, top_y, lbl_r, top_y + 12.0),
+                        mrect(cx_l, top_y, lbl_r, top_y + 12.0),
                         s_brush,
                         false,
                     );
-                    let pct_brush = if opencode_should_tint_percent(*used, warning_threshold) {
-                        Some(unsafe {
-                            dc.CreateSolidColorBrush(
-                                &color_rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
-                                None,
-                            )?
-                        })
-                    } else {
-                        None
-                    };
                     draw_text(
                         pct_txt,
                         &fmt_11_b_r,
-                        rect(pct_l, top_y, cx_l + col_w, top_y + 12.0),
-                        pct_brush.as_ref().unwrap_or(p_brush),
+                        mrect(pct_l, top_y, cx_l + col_w, top_y + 12.0),
+                        p_brush,
                         false,
                     );
                     let by = top_y + 13.5;
-                    if let Some(u) = used {
+                    if let Some(used) = used {
+                        let (bar_l, bar_r) = mspan(cx_l, cx_l + col_w);
                         unsafe {
                             draw_bar(
                                 dc,
-                                cx_l,
+                                bar_l,
                                 by,
-                                col_w,
+                                bar_r - bar_l,
                                 3.0,
                                 1.5,
-                                u.clamp(0.0, 1.0),
+                                design::remaining_quota_ratio(*used),
                                 1.0,
                                 tr_brush,
                                 *bar_col,
@@ -245,7 +231,7 @@ impl DcompEngine {
                         draw_text(
                             reset_txt,
                             &fmt_9_l,
-                            rect(
+                            mrect(
                                 cx_l,
                                 by + 4.0,
                                 cx_l + col_w,
@@ -860,12 +846,74 @@ mod tests {
     }
 
     #[test]
-    fn opencode_tint_respects_threshold_and_missing_usage() {
-        assert!(!opencode_should_tint_percent(None, 75));
-        assert!(!opencode_should_tint_percent(Some(0.74), 75));
-        assert!(opencode_should_tint_percent(Some(0.75), 75));
-        assert!(!opencode_should_tint_percent(Some(0.82), 90));
-        assert!(opencode_should_tint_percent(Some(0.90), 90));
+    fn opencode_bars_fill_the_remaining_quota_without_separators() {
+        let engine = DcompEngine::for_previews().expect("headless preview");
+        let pal = design::active_palette(true);
+        let col = |label: &str, used: f32, color: Rgb| -> OpenCodeChipColumn {
+            (label.into(), "18%".into(), Some(used), color, "1h".into())
+        };
+        let (width, height, scale) = (216.0_f32, 40.0_f32, 2.0_f32);
+        let spec = WidgetChipSpec::AiOpenCode {
+            columns: vec![
+                col("5h", 0.82, pal.danger),
+                col("7d", 0.54, pal.warning),
+                col("30d", 0.31, pal.success),
+            ],
+            appearance: OpenCodeAppearance::Bars,
+            warning_threshold: 75,
+            show_reset: true,
+            compact: false,
+        };
+        let image = engine
+            .paint_widget_chip_surface(
+                &spec,
+                width,
+                height,
+                scale,
+                true,
+                WidgetInteraction::Idle,
+                None,
+                1.0,
+                ChipChrome::FrostedPill,
+                &ChipPaintData::Live,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            )
+            .expect("render OpenCode bars");
+        // Preview pixels are BGRA.
+        let at = |x: f32, y: f32| {
+            let [b, g, r, _] = image.get_pixel((x * scale) as u32, (y * scale) as u32).0;
+            (i32::from(r), i32::from(g), i32::from(b))
+        };
+        let col_w = ai_opencode_column_width(width);
+        let bar_y = height * 0.5 - 14.0 + 13.5 + 1.5;
+        for (index, (left, color)) in [(0.18, pal.danger), (0.46, pal.warning), (0.69, pal.success)]
+            .into_iter()
+            .enumerate()
+        {
+            let start = 39.0 + index as f32 * (col_w + 7.0);
+            let filled = (0..(col_w * scale) as u32)
+                .filter(|step| {
+                    let (r, g, b) = at(start + *step as f32 / scale, bar_y);
+                    (r - i32::from(color.0)).abs() < 24
+                        && (g - i32::from(color.1)).abs() < 24
+                        && (b - i32::from(color.2)).abs() < 24
+                })
+                .count() as f32
+                / (col_w * scale);
+            assert!((filled - left).abs() < 0.06, "bar {index} fills {filled}");
+            if index > 0 {
+                for y in [bar_y - 9.0, bar_y - 4.0, bar_y, bar_y + 5.0] {
+                    let (gap, card) = (at(start - 3.25, y), at(start - 1.25, y));
+                    let shift = (gap.0 - card.0).abs().max((gap.2 - card.2).abs());
+                    assert!(
+                        shift <= 3,
+                        "separator before column {index}: {gap:?} {card:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

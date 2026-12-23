@@ -1847,15 +1847,14 @@ impl DcompEngine {
                 WidgetChipSpec::AiOpenCode {
                     columns,
                     appearance,
-                    warning_threshold,
                     show_reset,
                     compact,
+                    ..
                 } => {
                     self.paint_opencode_chip(
                         dc,
                         columns,
                         *appearance,
-                        *warning_threshold,
                         *show_reset,
                         *compact,
                         width_dips,

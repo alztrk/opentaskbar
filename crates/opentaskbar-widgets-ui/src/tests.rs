@@ -1482,6 +1482,17 @@ fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
         panic!("expected AiOpenCode");
     };
     assert_eq!(highest_cols[0].0, "30d");
+    let left: Vec<_> = highest_cols.iter().map(|column| column.1.clone()).collect();
+    assert_eq!(left[0], format_percent(10));
+    // The island keeps the same card, so both show what is left of every quota.
+    let WidgetChipSpec::AiOpenCode {
+        columns: island_cols,
+        ..
+    } = runtime.island_chip_spec("aiusage_opencode", &settings, true)
+    else {
+        panic!("expected AiOpenCode");
+    };
+    assert_eq!(island_cols, highest_cols);
 
     // Per-provider override in settings.extra["AiUsageRingOverrides"] wins over global.
     settings.extra.insert(

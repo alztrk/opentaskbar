@@ -462,7 +462,12 @@ impl SettingsView {
                         s.net_speed_appearance = *choice;
                         ("netspeed", &*settings_override.insert(s))
                     }
-                    PreviewKey::OpenCodeAppearance(_) => ("aiusage_opencode", &previews.expanded),
+                    PreviewKey::OpenCodeAppearance(choice) => {
+                        // Bars reads remaining quota, the other looks read usage.
+                        let mut s = previews.expanded.clone();
+                        s.opencode_appearance = *choice;
+                        ("aiusage_opencode", &*settings_override.insert(s))
+                    }
                     PreviewKey::AiAppearance(id, appearance) => {
                         let mut s = previews.expanded.clone();
                         // Cards stay legible in two columns without the reset tail.
@@ -518,15 +523,13 @@ impl SettingsView {
                             && matches!(choice.resolved(), Look::Stacked | Look::SingleFocus);
                     }
                     (
-                        PreviewKey::OpenCodeAppearance(choice),
+                        PreviewKey::OpenCodeAppearance(_),
                         WidgetChipSpec::AiOpenCode {
-                            appearance,
                             show_reset,
                             compact,
                             ..
                         },
                     ) => {
-                        *appearance = *choice;
                         *show_reset = false;
                         *compact = false;
                     }
@@ -1287,13 +1290,18 @@ fn with_preview_fixtures(
         }
         WidgetChipSpec::AiOpenCode {
             columns,
+            appearance,
             warning_threshold,
             ..
         } => {
             if columns.iter().all(|(_, _, used, _, _)| used.is_none()) {
                 let focus = widgets::opencode::opencode_effective_focus_period(settings);
-                *columns =
-                    widgets::opencode::sample_opencode_columns(focus, *warning_threshold, &pal);
+                *columns = widgets::opencode::sample_opencode_columns(
+                    focus,
+                    *appearance,
+                    *warning_threshold,
+                    &pal,
+                );
             }
         }
         WidgetChipSpec::AiCopilot {
@@ -2020,6 +2028,18 @@ mod tests {
                         compact: false,
                     } if appearance == choice && columns.len() == 3 && columns.iter().all(|c| c.2.is_some())
                 ));
+                let WidgetChipSpec::AiOpenCode { columns, .. } = spec else {
+                    panic!("expected AiOpenCode preview spec");
+                };
+                let pal = opentaskbar_design::active_palette(dark);
+                let (percent, color) = if choice == OpenCodeAppearance::Bars {
+                    (18, pal.danger)
+                } else {
+                    (82, pal.warning)
+                };
+                assert_eq!(columns[0].2, Some(0.82));
+                assert_eq!(columns[0].1, widgets::format_percent(percent), "{choice:?}");
+                assert_eq!(columns[0].3, color, "{choice:?}");
             }
         }
 
