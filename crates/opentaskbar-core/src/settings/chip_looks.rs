@@ -10,7 +10,36 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::{DockSettings, prayer_instance_id_at, split_location_instance, widget_comparison_id};
+use super::{
+    DockSettings, parse_crypto_instance_id, parse_currency_instance_id,
+    parse_stock_market_instance_id, prayer_instance_id_at, split_location_instance,
+    widget_comparison_id,
+};
+
+/// Catalog ID of the widget behind a dock chip. Unlike [`widget_comparison_id`] it also
+/// resolves the pair and symbol chips, such as `currency:EUR-TRY` and `crypto:SOL`.
+fn look_widget_id(id: &str) -> &str {
+    if id.contains(':') {
+        if parse_currency_instance_id(id).is_some() {
+            return "Currency";
+        }
+        if parse_crypto_instance_id(id).is_some() {
+            return "Crypto";
+        }
+        if parse_stock_market_instance_id(id).is_some() {
+            return "StockMarket";
+        }
+    }
+    widget_comparison_id(id)
+}
+
+/// Widget part of a stored key or chip ID that names one location, pair or symbol.
+fn instance_base(id: &str) -> Option<&str> {
+    match split_location_instance(id) {
+        Some((base, _)) => Some(base),
+        None => id.trim().split_once(':').map(|(base, _)| base),
+    }
+}
 
 /// Kind of data a widget's chip shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,12 +59,14 @@ pub enum ChipLookFamily {
     Keyboard,
     Awake,
     Screenshot,
+    /// Exchange rate, crypto and stock prices.
+    Quote,
 }
 
 impl ChipLookFamily {
     #[must_use]
     pub fn for_widget(id: &str) -> Option<Self> {
-        match widget_comparison_id(id) {
+        match look_widget_id(id) {
             "DayProgress" | "WeekProgress" | "MonthProgress" | "YearProgress" => {
                 Some(Self::Progress)
             }
@@ -51,6 +82,7 @@ impl ChipLookFamily {
             "KeyboardLayout" => Some(Self::Keyboard),
             "Awake" => Some(Self::Awake),
             "Screenshot" => Some(Self::Screenshot),
+            "Currency" | "Crypto" | "StockMarket" => Some(Self::Quote),
             _ => None,
         }
     }
@@ -150,6 +182,14 @@ impl ChipLookFamily {
                 Look::Icon,
             ],
             Self::Screenshot => &[Look::Original, Look::Labels, Look::Single, Look::Split],
+            Self::Quote => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stacked,
+                Look::Arrow,
+                Look::Trend,
+                Look::Minimal,
+            ],
         }
     }
 }
@@ -208,6 +248,10 @@ pub enum ChipLook {
     Single,
     /// Primary action beside two quick ones.
     Split,
+    /// Direction arrow, price and symbol.
+    Arrow,
+    /// Price with a line of its recent values.
+    Trend,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -240,14 +284,19 @@ impl ChipLook {
             (Self::Minimal, Family::Battery | Family::Brightness) => {
                 ("ChipLookMinimal", "ChipLookIconValueDesc")
             }
+            (Self::Minimal, Family::Quote) => ("ChipLookPrice", "ChipLookPriceDesc"),
             (Self::Minimal, _) => ("ChipLookMinimal", "ChipLookMinimalDesc"),
             (Self::City, _) => ("ChipLookCity", "ChipLookCityDesc"),
             (Self::UtcBadge, _) => ("ChipLookUtcBadge", "ChipLookUtcBadgeDesc"),
+            (Self::Stacked, Family::Quote) => {
+                ("ClockAppearanceStackedClassic", "ChipLookQuoteStackedDesc")
+            }
             (Self::Stacked, _) => ("ClockAppearanceStackedClassic", "ChipLookStackedDesc"),
             (Self::DayNight, _) => ("ChipLookDayNight", "ChipLookDayNightDesc"),
             (Self::Bar, Family::Battery) => ("ChipLookBar", "ChipLookPercentBarDesc"),
             (Self::Bar, _) => ("ChipLookBar", "ChipLookBarDesc"),
             (Self::Badge, Family::Brightness) => ("ChipLookDisplays", "ChipLookDisplaysDesc"),
+            (Self::Badge, Family::Quote) => ("ChipLookChange", "ChipLookChangeDesc"),
             (Self::Badge, _) => ("ChipLookBadge", "ChipLookBadgeDesc"),
             (Self::Dot, Family::QuickSettings) => ("ChipLookDot", "ChipLookControlDotsDesc"),
             (Self::Dot, _) => ("ChipLookDot", "ChipLookDotDesc"),
@@ -264,6 +313,8 @@ impl ChipLook {
             (Self::Name, _) => ("ChipLookLayoutName", "ChipLookLayoutNameDesc"),
             (Self::Single, _) => ("ChipLookSingle", "ChipLookSingleDesc"),
             (Self::Split, _) => ("ChipLookSplit", "ChipLookSplitDesc"),
+            (Self::Arrow, _) => ("ChipLookArrow", "ChipLookArrowDesc"),
+            (Self::Trend, _) => ("ChipLookTrend", "ChipLookTrendDesc"),
         }
     }
 }
@@ -286,22 +337,22 @@ where
 }
 
 impl DockSettings {
-    /// Effective look of a dock chip. A single location of World Clock or Prayer Times
-    /// uses its own look when it has one and the widget's look otherwise.
+    /// Effective look of a dock chip. A single location, currency pair or symbol uses its
+    /// own look when it has one and the widget's look otherwise.
     #[must_use]
     pub fn chip_look(&self, id: &str) -> ChipLook {
         if self.chip_looks.is_empty() {
             return ChipLook::Original;
         }
-        self.chip_look_location_key(widget_comparison_id(id), id)
-            .and_then(|location| self.stored_chip_look(id, &location))
+        self.chip_look_instance_key(look_widget_id(id), id)
+            .and_then(|instance| self.stored_chip_look(id, &instance))
             .unwrap_or_else(|| self.widget_chip_look(id))
     }
 
-    /// Look shared by every location of a widget that has none of its own.
+    /// Look shared by every location, pair or symbol of a widget without its own look.
     #[must_use]
     pub fn widget_chip_look(&self, id: &str) -> ChipLook {
-        self.stored_chip_look(id, widget_comparison_id(id))
+        self.stored_chip_look(id, look_widget_id(id))
             .unwrap_or_default()
     }
 
@@ -321,30 +372,30 @@ impl DockSettings {
         Some(prayer_instance_id_at(country, city, 0))
     }
 
-    /// Stores a chip look. A plain widget ID covers every location and drops their own
-    /// looks; `worldclock@<city>` and `prayer@<place>` change that location only.
+    /// Stores a chip look. A plain widget ID covers every chip of the widget and drops
+    /// their own looks; `worldclock@<city>`, `prayer@<place>`, `currency:<pair>`,
+    /// `crypto:<symbol>` and `stockmarket:<symbol>` change that chip only.
     pub fn set_chip_look(&mut self, id: &str, look: ChipLook) {
         let Some(family) = ChipLookFamily::for_widget(id) else {
             return;
         };
-        let key = widget_comparison_id(id);
+        let key = look_widget_id(id);
         if !family.looks().contains(&look) {
             return;
         }
-        if split_location_instance(id).is_some() {
-            let Some(location) = self.chip_look_location_key(key, id) else {
+        if instance_base(id).is_some() {
+            let Some(instance) = self.chip_look_instance_key(key, id) else {
                 return;
             };
             if self.chip_looks.get(key).copied().unwrap_or_default() == look {
-                self.chip_looks.remove(&location);
+                self.chip_looks.remove(&instance);
             } else {
-                self.chip_looks.insert(location, look);
+                self.chip_looks.insert(instance, look);
             }
             return;
         }
-        self.chip_looks.retain(|stored, _| {
-            split_location_instance(stored).is_none_or(|(base, _)| base != key)
-        });
+        self.chip_looks
+            .retain(|stored, _| instance_base(stored).is_none_or(|base| base != key));
         if look.is_original() {
             self.chip_looks.remove(key);
         } else {
@@ -352,11 +403,32 @@ impl DockSettings {
         }
     }
 
-    /// Map key of the location a chip shows. The plain widget ID is the chip of the
-    /// first location, so its look follows that location when the list is reordered.
-    fn chip_look_location_key(&self, key: &str, id: &str) -> Option<String> {
-        if !matches!(key, "WorldClock" | "Prayer") {
-            return None;
+    /// Map key of the location, pair or symbol a chip shows. The plain widget ID is the
+    /// chip of the first one, so its look follows that item when the list is reordered.
+    fn chip_look_instance_key(&self, key: &str, id: &str) -> Option<String> {
+        // Any accepted spelling of the plain widget ID stands for its primary chip.
+        let chip = |primary| {
+            if instance_base(id).is_some() {
+                id
+            } else {
+                primary
+            }
+        };
+        match key {
+            "WorldClock" | "Prayer" => {}
+            "Currency" => {
+                let (base, quote) = self.currency_pair_for_widget(chip("currency"))?;
+                return Some(format!("{key}:{base}-{quote}"));
+            }
+            "Crypto" => {
+                let symbol = self.crypto_symbol_for_widget(chip("crypto"))?;
+                return Some(format!("{key}:{symbol}"));
+            }
+            "StockMarket" => {
+                let symbol = self.stock_market_symbol_for_widget(chip("stockmarket"))?;
+                return Some(format!("{key}:{symbol}"));
+            }
+            _ => return None,
         }
         let primary;
         let slug = if let Some((_, slug)) = split_location_instance(id) {

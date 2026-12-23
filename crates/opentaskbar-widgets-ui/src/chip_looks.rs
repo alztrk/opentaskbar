@@ -4,9 +4,11 @@
 //! a query, and a share the widget cannot know stays empty.
 
 use crate::*;
-use opentaskbar_core::settings::ChipLookFamily;
+use opentaskbar_core::settings::{ChipLook, ChipLookFamily};
 use opentaskbar_ui::atmosphere::CaffeineMood;
-use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState, permille};
+use opentaskbar_ui::chip_look::{
+    ChipLookData, QuoteMove, TimerKind, TimerState, permille, trend_points,
+};
 use opentaskbar_ui::chip_marks::MarkTone;
 
 /// Minutes before a prayer at which its chip changes tone.
@@ -150,6 +152,101 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
     })
 }
 
+/// Change text and direction of a quote. A change that rounds to zero has no sign.
+fn quote_change(change: Option<String>, percent: Option<f64>) -> (Option<String>, QuoteMove) {
+    let movement = QuoteMove::from_percent(percent);
+    let change = match movement {
+        QuoteMove::Unknown => None,
+        QuoteMove::Flat => change.map(|text| text.trim_start_matches(['+', '−']).to_owned()),
+        QuoteMove::Up | QuoteMove::Down => change,
+    };
+    (change, movement)
+}
+
+/// Fills a finance chip that has no price yet with sample values for a settings preview.
+/// A chip with a price, even an incomplete one, is left as reported.
+pub fn fill_quote_sample(spec: &mut WidgetChipSpec, settings: &DockSettings) {
+    const CHANGE: f64 = 1.24;
+    const HISTORY: [f64; 12] = [4.0, 5.0, 4.5, 6.0, 5.5, 5.0, 6.5, 7.5, 7.0, 8.5, 8.0, 9.5];
+    let sample_change = || Some(crate::stock_market::format_stock_percent(CHANGE));
+    match spec {
+        WidgetChipSpec::Currency {
+            rate: rate @ None,
+            change,
+            change_positive,
+            stale,
+            ..
+        } => {
+            *rate = Some(crate::currency::format_rate(1.2345));
+            if settings.currency_show_change() {
+                *change = sample_change();
+            }
+            (*change_positive, *stale) = (true, false);
+        }
+        WidgetChipSpec::Crypto {
+            price: price @ None,
+            change,
+            change_positive,
+            stale,
+            ..
+        } => {
+            let quote = settings.crypto_quote();
+            *price = Some(crate::crypto::format_quote_price(2480.5, &quote));
+            *change = sample_change();
+            (*change_positive, *stale) = (true, false);
+        }
+        WidgetChipSpec::StockMarket {
+            price: price @ None,
+            change,
+            change_positive,
+            stale,
+            ..
+        } => {
+            *price = Some(crate::stock_market::format_price(138.6));
+            *change = sample_change();
+            (*change_positive, *stale) = (true, false);
+        }
+        WidgetChipSpec::Styled {
+            base,
+            data:
+                ChipLookData::Quote {
+                    price: price @ None,
+                    change,
+                    movement,
+                    trend,
+                    stale,
+                    ..
+                },
+            ..
+        } => {
+            fill_quote_sample(base, settings);
+            if let WidgetChipSpec::Currency {
+                rate: sample,
+                change: sample_change,
+                ..
+            }
+            | WidgetChipSpec::Crypto {
+                price: sample,
+                change: sample_change,
+                ..
+            }
+            | WidgetChipSpec::StockMarket {
+                price: sample,
+                change: sample_change,
+                ..
+            } = &**base
+            {
+                price.clone_from(sample);
+                change.clone_from(sample_change);
+                *movement = QuoteMove::from_percent(change.is_some().then_some(CHANGE));
+                *trend = trend_points(HISTORY);
+                *stale = false;
+            }
+        }
+        _ => {}
+    }
+}
+
 fn timer_label(state: TimerState) -> String {
     loc::t(match state {
         TimerState::Ready => loc::Key::StopwatchStateReady,
@@ -200,6 +297,7 @@ impl WidgetRuntime {
     ) -> Option<ChipLookData> {
         let family = ChipLookFamily::for_widget(id)?;
         match (family, base) {
+            (ChipLookFamily::Quote, _) => self.quote_look_data(id, settings),
             (ChipLookFamily::Progress, WidgetChipSpec::DayProgress { ratio, percent, .. }) => {
                 let detail = telemetry::day_progress_detail();
                 let days = |days: u32| {
@@ -330,6 +428,65 @@ impl WidgetRuntime {
             (_, base) => control_look_data(base),
         }
     }
+
+    /// Price data of a currency, crypto or stock chip, read from the cache its original
+    /// chip shows. The history is copied only for the look that draws it.
+    fn quote_look_data(&self, id: &str, settings: &DockSettings) -> Option<ChipLookData> {
+        let with_history = settings.chip_look(id) == ChipLook::Trend;
+        let points = |history: &[Option<f32>]| {
+            if with_history {
+                trend_points(history.iter().flatten().map(|value| f64::from(*value)))
+            } else {
+                Vec::new()
+            }
+        };
+        Some(match canonical_widget_id(id) {
+            "currency" => {
+                let display = self.currency_widget_display(id, settings);
+                let (change, movement) = quote_change(display.change, display.change_percent);
+                ChipLookData::Quote {
+                    glyph: '\u{E8AB}',
+                    symbol: display.pair,
+                    price: display.rate,
+                    change,
+                    movement,
+                    trend: points(&display.history),
+                    stale: display.stale,
+                    status: loc::t(display.status_key).to_owned(),
+                }
+            }
+            "crypto" => {
+                let display =
+                    crypto_display_for_widget_from_shared(&self.crypto, id, settings, with_history);
+                let (change, movement) = quote_change(display.change, display.change_percent);
+                ChipLookData::Quote {
+                    glyph: '\u{E945}',
+                    symbol: display.symbol,
+                    price: display.price,
+                    change,
+                    movement,
+                    trend: points(&display.history),
+                    stale: display.stale,
+                    status: loc::t(display.status_key).to_owned(),
+                }
+            }
+            "stockmarket" => {
+                let display = self.stock_market_widget_display(id, settings, with_history);
+                let (change, movement) = quote_change(display.change, display.change_percent);
+                ChipLookData::Quote {
+                    glyph: '\u{E9D9}',
+                    symbol: display.symbol,
+                    price: display.price,
+                    change,
+                    movement,
+                    trend: trend_points(display.candles.iter().map(|candle| candle.close)),
+                    stale: display.stale,
+                    status: loc::t(display.status_key).to_owned(),
+                }
+            }
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -337,7 +494,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
 
-    const WIDGETS: [&str; 16] = [
+    const WIDGETS: [&str; 22] = [
         "dayprogress",
         "weekprogress",
         "monthprogress",
@@ -354,6 +511,12 @@ mod tests {
         "keyboard",
         "awake",
         "screenshot",
+        "currency",
+        "currency:EUR-GBP",
+        "crypto",
+        "crypto:ETH",
+        "stockmarket",
+        "stockmarket:NVDA",
     ];
 
     fn styled(runtime: &WidgetRuntime, id: &str, look: ChipLook) -> ChipLookData {
@@ -396,6 +559,106 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn changes_keep_their_direction_and_missing_ones_stay_missing() {
+        let read = |text: Option<&str>, percent| quote_change(text.map(str::to_owned), percent);
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            read(Some("+0.38%"), Some(0.38)),
+            (some("+0.38%"), QuoteMove::Up)
+        );
+        assert_eq!(
+            read(Some("−0.24%"), Some(-0.24)),
+            (some("−0.24%"), QuoteMove::Down)
+        );
+        assert_eq!(
+            read(Some("+0.00%"), Some(0.0)),
+            (some("0.00%"), QuoteMove::Flat)
+        );
+        assert_eq!(
+            read(Some("−0.00%"), Some(-0.001)),
+            (some("0.00%"), QuoteMove::Flat)
+        );
+        assert_eq!(read(None, None), (None, QuoteMove::Unknown));
+        assert_eq!(read(Some("—"), Some(f64::NAN)), (None, QuoteMove::Unknown));
+    }
+
+    fn currency_snapshot(rate: f64, change: Option<f64>) -> telemetry::CurrencyQuoteSnapshot {
+        let point = |value| telemetry::CurrencyRatePoint {
+            date: "2026-01-02".into(),
+            value,
+        };
+        telemetry::CurrencyQuoteSnapshot {
+            base: "USD".into(),
+            quote: "TRY".into(),
+            published_on: "2026-01-02".into(),
+            latest_reference_date: "2026-01-02".into(),
+            retrieved_at_unix_ms: 1,
+            rate,
+            change_percent: change,
+            history: vec![
+                point(Some(1.0)),
+                point(None),
+                point(Some(3.0)),
+                point(Some(2.0)),
+            ],
+            eur_to_quote: None,
+            gbp_to_quote: None,
+        }
+    }
+
+    #[test]
+    fn quote_looks_read_the_cache_of_their_own_chip() {
+        let mut settings = DockSettings::default();
+        settings.set_currency_extra_pairs(&[("EUR".into(), "GBP".into())]);
+        settings.set_chip_look("currency", ChipLook::Trend);
+        let runtime = WidgetRuntime::with_settings(&settings);
+        let read = |id: &str, settings: &DockSettings| match runtime.chip_spec(id, settings, true) {
+            WidgetChipSpec::Styled {
+                data:
+                    ChipLookData::Quote {
+                        symbol,
+                        price,
+                        change,
+                        movement,
+                        trend,
+                        stale,
+                        ..
+                    },
+                ..
+            } => (symbol, price, change, movement, trend, stale),
+            other => panic!("{other:?}"),
+        };
+        {
+            let mut cache = runtime.currency.lock().expect("cache");
+            cache.snapshot = Some(currency_snapshot(0.0312, Some(-0.5)));
+            cache.status = telemetry::CurrencyStatus::Stale;
+        }
+        let (symbol, price, change, movement, trend, stale) = read("currency", &settings);
+        assert_eq!(symbol, "USD/TRY");
+        assert_eq!(price, Some(currency::format_rate(0.0312)));
+        assert!(change.is_some_and(|change| change.starts_with('−')));
+        assert_eq!(movement, QuoteMove::Down);
+        assert_eq!(trend, [0, 1000, 500], "missing days are not readings");
+        assert!(stale);
+
+        // The other pair has no data yet and borrows none.
+        let (symbol, price, change, movement, trend, stale) = read("currency:EUR-GBP", &settings);
+        assert_eq!(symbol, "EUR/GBP");
+        assert_eq!((price, change), (None, None));
+        assert_eq!(
+            (movement, trend, stale),
+            (QuoteMove::Unknown, Vec::new(), false)
+        );
+
+        // Other looks do not copy the history, and a hidden change stays hidden.
+        settings.set_chip_look("currency", ChipLook::Badge);
+        settings.set_currency_show_change(false);
+        let (_, price, change, movement, trend, _) = read("currency", &settings);
+        assert!(price.is_some() && change.is_none() && trend.is_empty());
+        assert_eq!(movement, QuoteMove::Unknown);
     }
 
     fn level(base: WidgetChipSpec) -> (String, String, Option<u16>, MarkTone) {

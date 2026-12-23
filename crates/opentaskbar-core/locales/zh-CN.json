@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "每个图标下方的状态圆点",
     "ChipLookBatteryLow": "电量低",
     "ChipLookDisplayOn": "屏幕常亮",
-    "ChipLookNightShort": "夜间"
+    "ChipLookNightShort": "夜间",
+    "ChipLookChange": "涨跌徽章",
+    "ChipLookChangeDesc": "价格和彩色徽章中的涨跌",
+    "ChipLookQuoteStackedDesc": "价格上方显示代码和涨跌",
+    "ChipLookArrow": "方向箭头",
+    "ChipLookArrowDesc": "价格旁的上下箭头",
+    "ChipLookTrend": "走势线",
+    "ChipLookTrendDesc": "价格和近期数值走势线",
+    "ChipLookPrice": "仅价格",
+    "ChipLookPriceDesc": "代码和当前价格",
+    "ChipLookAllSymbols": "所有代码"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小时",

@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Statuspunkt unter jedem Symbol",
     "ChipLookBatteryLow": "Niedrig",
     "ChipLookDisplayOn": "Bildschirm an",
-    "ChipLookNightShort": "Nacht"
+    "ChipLookNightShort": "Nacht",
+    "ChipLookChange": "Änderungs-Badge",
+    "ChipLookChangeDesc": "Kurs mit Änderung in farbigem Badge",
+    "ChipLookQuoteStackedDesc": "Symbol und Änderung über dem Kurs",
+    "ChipLookArrow": "Richtungspfeil",
+    "ChipLookArrowDesc": "Pfeil nach oben oder unten neben dem Kurs",
+    "ChipLookTrend": "Trendlinie",
+    "ChipLookTrendDesc": "Kurs mit einer Linie der letzten Werte",
+    "ChipLookPrice": "Nur Kurs",
+    "ChipLookPriceDesc": "Symbol und aktueller Kurs",
+    "ChipLookAllSymbols": "Alle Symbole"
   },
   "widgets": {
     "AwakeOptionHours": "{0} Std.",

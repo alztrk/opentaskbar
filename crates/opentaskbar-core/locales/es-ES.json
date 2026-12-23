@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Punto de estado bajo cada icono",
     "ChipLookBatteryLow": "Baja",
     "ChipLookDisplayOn": "Pantalla encendida",
-    "ChipLookNightShort": "Noche"
+    "ChipLookNightShort": "Noche",
+    "ChipLookChange": "Insignia de variación",
+    "ChipLookChangeDesc": "Precio con la variación en una insignia de color",
+    "ChipLookQuoteStackedDesc": "Símbolo y variación sobre el precio",
+    "ChipLookArrow": "Flecha de dirección",
+    "ChipLookArrowDesc": "Flecha hacia arriba o abajo junto al precio",
+    "ChipLookTrend": "Línea de tendencia",
+    "ChipLookTrendDesc": "Precio con una línea de valores recientes",
+    "ChipLookPrice": "Solo precio",
+    "ChipLookPriceDesc": "Símbolo y precio actual",
+    "ChipLookAllSymbols": "Todos los símbolos"
   },
   "widgets": {
     "AwakeOptionHours": "{0} horas",

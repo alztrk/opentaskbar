@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Statusstip onder elk pictogram",
     "ChipLookBatteryLow": "Laag",
     "ChipLookDisplayOn": "Scherm aan",
-    "ChipLookNightShort": "Nacht"
+    "ChipLookNightShort": "Nacht",
+    "ChipLookChange": "Wijzigingsbadge",
+    "ChipLookChangeDesc": "Prijs met de wijziging in een gekleurde badge",
+    "ChipLookQuoteStackedDesc": "Symbool en wijziging boven de prijs",
+    "ChipLookArrow": "Richtingspijl",
+    "ChipLookArrowDesc": "Pijl omhoog of omlaag naast de prijs",
+    "ChipLookTrend": "Trendlijn",
+    "ChipLookTrendDesc": "Prijs met een lijn van recente waarden",
+    "ChipLookPrice": "Alleen prijs",
+    "ChipLookPriceDesc": "Symbool en huidige prijs",
+    "ChipLookAllSymbols": "Alle symbolen"
   },
   "widgets": {
     "AwakeOptionHours": "{0} uur",

@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Тачка стања испод сваке иконе",
     "ChipLookBatteryLow": "Ниска",
     "ChipLookDisplayOn": "Екран укључен",
-    "ChipLookNightShort": "Ноћ"
+    "ChipLookNightShort": "Ноћ",
+    "ChipLookChange": "Ознака промене",
+    "ChipLookChangeDesc": "Цена са променом у обојеној ознаци",
+    "ChipLookQuoteStackedDesc": "Симбол и промена изнад цене",
+    "ChipLookArrow": "Стрелица смера",
+    "ChipLookArrowDesc": "Стрелица нагоре или надоле поред цене",
+    "ChipLookTrend": "Линија тренда",
+    "ChipLookTrendDesc": "Цена са линијом недавних вредности",
+    "ChipLookPrice": "Само цена",
+    "ChipLookPriceDesc": "Симбол и тренутна цена",
+    "ChipLookAllSymbols": "Сви симболи"
   },
   "widgets": {
     "AwakeOptionHours": "{0} сати",

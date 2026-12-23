@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Statusprick under varje ikon",
     "ChipLookBatteryLow": "Låg",
     "ChipLookDisplayOn": "Skärmen på",
-    "ChipLookNightShort": "Natt"
+    "ChipLookNightShort": "Natt",
+    "ChipLookChange": "Förändringsmärke",
+    "ChipLookChangeDesc": "Pris med förändringen i ett färgat märke",
+    "ChipLookQuoteStackedDesc": "Symbol och förändring ovanför priset",
+    "ChipLookArrow": "Riktningspil",
+    "ChipLookArrowDesc": "Pil uppåt eller nedåt bredvid priset",
+    "ChipLookTrend": "Trendlinje",
+    "ChipLookTrendDesc": "Pris med en linje över senaste värden",
+    "ChipLookPrice": "Endast pris",
+    "ChipLookPriceDesc": "Symbol och aktuellt pris",
+    "ChipLookAllSymbols": "Alla symboler"
   },
   "widgets": {
     "AwakeOptionHours": "{0} timmar",

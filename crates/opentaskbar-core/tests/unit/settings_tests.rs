@@ -3857,6 +3857,9 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "keyboard",
         "awake",
         "screenshot",
+        "currency",
+        "crypto",
+        "stockmarket",
     ] {
         let family = ChipLookFamily::for_widget(id).expect(id);
         let looks = family.looks();
@@ -3931,6 +3934,71 @@ fn chip_looks_of_single_locations_override_the_widget_look() {
     settings.set_chip_look("worldclock", ChipLook::Original);
     assert!(settings.chip_look("worldclock@tokyo").is_original());
     assert_eq!(settings.chip_look("prayer"), ChipLook::Bar);
+}
+
+#[test]
+fn every_pair_and_symbol_can_keep_a_look_of_its_own() {
+    let mut settings = DockSettings::default();
+    settings.set_currency_extra_pairs(&[("EUR".into(), "TRY".into())]);
+    settings.set_crypto_watchlist(vec!["BTC".into(), "ETH".into()]);
+    settings.set_stock_market_extra_symbols(&["NVDA".into()]);
+    let configured = settings.clone();
+    for (widget, primary, extra) in [
+        ("currency", "currency:USD-TRY", "currency:EUR-TRY"),
+        ("crypto", "crypto:BTC", "crypto:ETH"),
+        ("stockmarket", "stockmarket:MSFT", "stockmarket:NVDA"),
+    ] {
+        settings.set_chip_look(widget, ChipLook::Badge);
+        assert_eq!(settings.chip_look(extra), ChipLook::Badge, "{widget}");
+        settings.set_chip_look(extra, ChipLook::Trend);
+        settings.set_chip_look(primary, ChipLook::Minimal);
+        assert_eq!(settings.chip_look(widget), ChipLook::Minimal, "{widget}");
+        assert_eq!(settings.chip_look(primary), ChipLook::Minimal, "{widget}");
+        assert_eq!(
+            settings.chip_look(&extra.to_ascii_uppercase()),
+            ChipLook::Trend
+        );
+        assert_eq!(settings.widget_chip_look(extra), ChipLook::Badge);
+        assert_eq!(settings.chip_looks.len(), 3, "{widget}");
+        let saved = serde_json::to_string(&settings).expect("serialize");
+        assert_eq!(
+            serde_json::from_str::<DockSettings>(&saved).expect("load"),
+            settings
+        );
+        // One chip can return to the original under a styled widget.
+        settings.set_chip_look(extra, ChipLook::Original);
+        assert!(settings.chip_look(extra).is_original());
+        settings.set_chip_look(widget, ChipLook::Original);
+        assert_eq!(settings, configured, "{widget} leaves a look behind");
+    }
+
+    // A pinned symbol takes the plain chip together with its look.
+    settings.set_chip_look("crypto:ETH", ChipLook::Arrow);
+    assert!(settings.chip_look("crypto").is_original());
+    settings.set_crypto_pinned("ETH");
+    assert_eq!(settings.chip_look("crypto"), ChipLook::Arrow);
+}
+
+#[test]
+fn legacy_markets_chips_have_no_looks_and_keep_their_settings() {
+    let mut settings = DockSettings::default();
+    settings.set_markets_symbols(&["BTC".into(), "ETH".into()]);
+    let before = settings.clone();
+    for id in [
+        "markets",
+        "Markets",
+        "markets:ETH",
+        "currency:EUR",
+        "crypto@x",
+    ] {
+        settings.set_chip_look(id, ChipLook::Badge);
+        assert!(settings.chip_look(id).is_original(), "{id}");
+    }
+    assert_eq!(settings, before);
+    assert_eq!(
+        settings.markets_symbol_for_widget("markets:ETH").as_deref(),
+        Some("ETH")
+    );
 }
 
 #[test]

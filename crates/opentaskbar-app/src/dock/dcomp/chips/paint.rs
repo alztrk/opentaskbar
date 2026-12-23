@@ -7459,7 +7459,7 @@ fn high_contrast_calendar_leaf_keeps_its_month_readable() {
 #[test]
 fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
     use opentaskbar_core::settings::ChipLookFamily as Family;
-    use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState};
+    use opentaskbar_ui::chip_look::{ChipLookData, QuoteMove, TimerKind, TimerState, trend_points};
 
     let engine = DcompEngine::for_previews().expect("headless preview");
     let dump = std::env::var_os("OPENTASKBAR_DUMP_CHIP_LOOKS").map(std::path::PathBuf::from);
@@ -7473,6 +7473,20 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         total: share.map(|_| "25:00".into()),
         share,
         label: label.into(),
+    };
+    let quote = |symbol: &str, price: Option<&str>, change: Option<(&str, f64)>, stale| {
+        ChipLookData::Quote {
+            glyph: '\u{E945}',
+            symbol: symbol.into(),
+            price: price.map(Into::into),
+            change: change.map(|(text, _)| text.into()),
+            movement: QuoteMove::from_percent(change.map(|(_, percent)| percent)),
+            trend: price.map_or_else(Vec::new, |_| {
+                trend_points([4.0, 5.0, 4.5, 6.0, 5.5, 5.0, 7.0, 6.0, 8.0])
+            }),
+            stale,
+            status: "Loading rates".into(),
+        }
     };
     let control = |base| crate::widgets::control_look_data(&base).expect("look data");
     let samples = [
@@ -7667,6 +7681,36 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
                 window_label: "Window",
                 fullscreen_label: "Full screen",
             }),
+        ),
+        (
+            "quote-up",
+            Family::Quote,
+            quote("BTC", Some("$96,420"), Some(("+2.84%", 2.84)), false),
+        ),
+        (
+            "quote-down",
+            Family::Quote,
+            quote("EUR/TRY", Some("37.1842"), Some(("−0.24%", -0.24)), false),
+        ),
+        (
+            "quote-flat",
+            Family::Quote,
+            quote("USD/TRY", Some("35.42"), Some(("0.00%", 0.0)), false),
+        ),
+        (
+            "quote-unknown",
+            Family::Quote,
+            quote("PEPE", Some("$0.00001234"), None, false),
+        ),
+        (
+            "quote-stale",
+            Family::Quote,
+            quote("NVDA", Some("$138.60"), Some(("+3.15%", 3.15)), true),
+        ),
+        (
+            "quote-loading",
+            Family::Quote,
+            quote("USD/TRY", None, None, false),
         ),
     ];
     let system = ((255, 255, 0), (0, 0, 128));

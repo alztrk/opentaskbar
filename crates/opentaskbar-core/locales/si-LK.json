@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "සෑම අයිකනයක් යටම තත්ත්ව තිතක්",
     "ChipLookBatteryLow": "අඩුයි",
     "ChipLookDisplayOn": "තිරය ක්‍රියාත්මකයි",
-    "ChipLookNightShort": "රාත්‍රී"
+    "ChipLookNightShort": "රාත්‍රී",
+    "ChipLookChange": "වෙනස් වීමේ ලාංඡනය",
+    "ChipLookChangeDesc": "වර්ණවත් ලාංඡනයක වෙනස සමඟ මිල",
+    "ChipLookQuoteStackedDesc": "මිලට ඉහළින් සංකේතය සහ වෙනස",
+    "ChipLookArrow": "දිශා ඊතලය",
+    "ChipLookArrowDesc": "මිල අසල ඉහළට හෝ පහළට ඊතලය",
+    "ChipLookTrend": "ප්‍රවණතා රේඛාව",
+    "ChipLookTrendDesc": "මෑත අගයන්ගේ රේඛාවක් සමඟ මිල",
+    "ChipLookPrice": "මිල පමණි",
+    "ChipLookPriceDesc": "සංකේතය සහ වත්මන් මිල",
+    "ChipLookAllSymbols": "සියලු සංකේත"
   },
   "widgets": {
     "AwakeOptionHours": "පැය {0}",

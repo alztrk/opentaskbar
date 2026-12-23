@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "نقطة حالة تحت كل أيقونة",
     "ChipLookBatteryLow": "منخفضة",
     "ChipLookDisplayOn": "الشاشة مضاءة",
-    "ChipLookNightShort": "ليل"
+    "ChipLookNightShort": "ليل",
+    "ChipLookChange": "شارة التغيّر",
+    "ChipLookChangeDesc": "السعر مع التغيّر في شارة ملوّنة",
+    "ChipLookQuoteStackedDesc": "الرمز والتغيّر فوق السعر",
+    "ChipLookArrow": "سهم الاتجاه",
+    "ChipLookArrowDesc": "سهم لأعلى أو لأسفل بجانب السعر",
+    "ChipLookTrend": "خط الاتجاه",
+    "ChipLookTrendDesc": "السعر مع خط لأحدث القيم",
+    "ChipLookPrice": "السعر فقط",
+    "ChipLookPriceDesc": "الرمز والسعر الحالي",
+    "ChipLookAllSymbols": "كل الرموز"
   },
   "widgets": {
     "AwakeOptionHours": "{0} ساعة",

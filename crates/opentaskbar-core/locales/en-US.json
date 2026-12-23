@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "State dot under every icon",
     "ChipLookBatteryLow": "Low",
     "ChipLookDisplayOn": "Display on",
-    "ChipLookNightShort": "Night"
+    "ChipLookNightShort": "Night",
+    "ChipLookChange": "Change Badge",
+    "ChipLookChangeDesc": "Price with the change in a colored badge",
+    "ChipLookQuoteStackedDesc": "Symbol and change above the price",
+    "ChipLookArrow": "Direction Arrow",
+    "ChipLookArrowDesc": "Up or down arrow beside the price",
+    "ChipLookTrend": "Trend Line",
+    "ChipLookTrendDesc": "Price with a line of recent values",
+    "ChipLookPrice": "Price Only",
+    "ChipLookPriceDesc": "Symbol and current price",
+    "ChipLookAllSymbols": "All symbols"
   },
   "widgets": {
     "AwakeOptionHours": "{0} hours",

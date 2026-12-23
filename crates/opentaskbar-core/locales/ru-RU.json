@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Точка состояния под каждым значком",
     "ChipLookBatteryLow": "Низкий",
     "ChipLookDisplayOn": "Экран включён",
-    "ChipLookNightShort": "Ночь"
+    "ChipLookNightShort": "Ночь",
+    "ChipLookChange": "Метка изменения",
+    "ChipLookChangeDesc": "Цена и изменение на цветной метке",
+    "ChipLookQuoteStackedDesc": "Символ и изменение над ценой",
+    "ChipLookArrow": "Стрелка направления",
+    "ChipLookArrowDesc": "Стрелка вверх или вниз рядом с ценой",
+    "ChipLookTrend": "Линия тренда",
+    "ChipLookTrendDesc": "Цена и линия последних значений",
+    "ChipLookPrice": "Только цена",
+    "ChipLookPriceDesc": "Символ и текущая цена",
+    "ChipLookAllSymbols": "Все символы"
   },
   "widgets": {
     "AwakeOptionHours": "{0} ч",

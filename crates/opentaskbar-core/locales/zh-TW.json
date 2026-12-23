@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "每個圖示下方的狀態圓點",
     "ChipLookBatteryLow": "電量低",
     "ChipLookDisplayOn": "螢幕保持開啟",
-    "ChipLookNightShort": "夜間"
+    "ChipLookNightShort": "夜間",
+    "ChipLookChange": "漲跌徽章",
+    "ChipLookChangeDesc": "價格與彩色徽章中的漲跌",
+    "ChipLookQuoteStackedDesc": "價格上方顯示代號與漲跌",
+    "ChipLookArrow": "方向箭頭",
+    "ChipLookArrowDesc": "價格旁的上下箭頭",
+    "ChipLookTrend": "走勢線",
+    "ChipLookTrendDesc": "價格與近期數值走勢線",
+    "ChipLookPrice": "僅價格",
+    "ChipLookPriceDesc": "代號與目前價格",
+    "ChipLookAllSymbols": "所有代號"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小時",

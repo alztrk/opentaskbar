@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "每個圖示下面嘅狀態圓點",
     "ChipLookBatteryLow": "電量低",
     "ChipLookDisplayOn": "螢幕開住",
-    "ChipLookNightShort": "夜間"
+    "ChipLookNightShort": "夜間",
+    "ChipLookChange": "升跌徽章",
+    "ChipLookChangeDesc": "價格同彩色徽章入面嘅升跌",
+    "ChipLookQuoteStackedDesc": "價格上面顯示代號同升跌",
+    "ChipLookArrow": "方向箭嘴",
+    "ChipLookArrowDesc": "價格旁邊嘅上下箭嘴",
+    "ChipLookTrend": "走勢線",
+    "ChipLookTrendDesc": "價格同近期數值嘅走勢線",
+    "ChipLookPrice": "淨係價格",
+    "ChipLookPriceDesc": "代號同而家嘅價格",
+    "ChipLookAllSymbols": "所有代號"
   },
   "widgets": {
     "AwakeOptionHours": "{0} 小時",

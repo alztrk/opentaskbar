@@ -2329,7 +2329,10 @@ impl SettingsView {
             }
             _ => Vec::new(),
         };
-        if matches!(wid, "audio" | "brightness" | "awake") {
+        if matches!(
+            wid,
+            "audio" | "brightness" | "awake" | "currency" | "crypto" | "stockmarket"
+        ) {
             rows.splice(0..0, self.chip_look_rows(wid, t, cx));
         }
         rows.extend(self.render_widget_shared_drawer_rows(wid, t, cx));

@@ -1715,6 +1715,9 @@ pub fn catalog(
             "keyboard" => "keyboard appearance style look layout language keycap name".to_owned(),
             "awake" => "keep awake appearance style look caffeine coffee sleep state label stripe capsule icon".to_owned(),
             "screenshot" => "screenshot appearance style look capture region window split button".to_owned(),
+            "currency" => "currency appearance style look exchange rate forex pair change badge arrow trend price".to_owned(),
+            "crypto" => "crypto appearance style look coin bitcoin symbol change badge arrow trend price".to_owned(),
+            "stockmarket" => "stockmarket appearance style look stock share ticker change badge arrow trend price".to_owned(),
             "powermode" => {
                 "power mode plan efficiency balanced performance battery plugged ac dc gauge"
                     .to_owned()

@@ -179,10 +179,14 @@ impl DcompEngine {
                     let (l, r) = mirror(left, right);
                     let half = size * 0.8;
                     let bounds = rect(l, cy + dy - half, r, cy + dy + half);
-                    let ink = if ink == MarkInk::Primary {
-                        inks.primary
-                    } else {
-                        inks.secondary
+                    let toned;
+                    let ink = match ink {
+                        MarkInk::Primary => inks.primary,
+                        MarkInk::Tone(_) => {
+                            toned = brush(level(ink), 0.98)?;
+                            &toned
+                        }
+                        _ => inks.secondary,
                     };
                     draw_text(text, &format, bounds, ink);
                 }
@@ -295,6 +299,39 @@ impl DcompEngine {
                     arc(extent, inks.track)?;
                     if let Some(ratio) = ratio.filter(|ratio| *ratio > 0.005) {
                         arc(extent * ratio, &fill)?;
+                    }
+                }
+                ChipMark::Trend {
+                    left,
+                    right,
+                    height,
+                    ref points,
+                    ink,
+                } => {
+                    let Some((&first, rest)) =
+                        points.split_first().filter(|(_, rest)| !rest.is_empty())
+                    else {
+                        continue;
+                    };
+                    // Time runs left to right in every language, like the other charts.
+                    let (l, r) = mirror(left, right);
+                    let step = (r - l) / rest.len() as f32;
+                    let at = |index: usize, value: u16| Vector2 {
+                        X: l + step * index as f32,
+                        Y: cy + height * (0.5 - f32::from(value) / 1000.0),
+                    };
+                    let line = brush(level(ink), 0.98)?;
+                    // SAFETY: the factory, `dc`, the brush and the stroke style are live.
+                    unsafe {
+                        let path = self.d2d_factory.CreatePathGeometry()?;
+                        let sink = path.Open()?;
+                        sink.BeginFigure(at(0, first), D2D1_FIGURE_BEGIN_HOLLOW);
+                        for (index, &value) in rest.iter().enumerate() {
+                            sink.AddLine(at(index + 1, value));
+                        }
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        sink.Close()?;
+                        dc.DrawGeometry(&path, &line, 1.6, Some(&self.round_stroke));
                     }
                 }
                 ChipMark::Clock { cx, radius } => {

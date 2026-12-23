@@ -381,3 +381,26 @@ fn conditional_rows_follow_the_current_settings() {
     }
     assert!(has(&no_mouseover_catalog, "AnimMouseoverEffect"));
 }
+
+#[test]
+fn finance_widgets_are_found_by_their_chip_looks() {
+    let widgets: Vec<_> = ["currency", "crypto", "stockmarket"]
+        .map(|id| SearchWidgetRef {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            category: "Finance".to_owned(),
+            category_label: "Finance".to_owned(),
+        })
+        .into();
+    let entries = catalog(&DockSettings::default(), true, &widgets, true);
+    for query in ["trend", "arrow", "change badge", "appearance"] {
+        let found: Vec<_> = search_widgets(&entries, query)
+            .into_iter()
+            .map(|entry| entry.row_id.as_str())
+            .collect();
+        for id in ["currency", "crypto", "stockmarket"] {
+            let row = format!("widget-{id}");
+            assert!(found.contains(&row.as_str()), "{query}: {id}");
+        }
+    }
+}

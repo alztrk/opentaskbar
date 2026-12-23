@@ -978,10 +978,14 @@ mod tests {
             ("keyboard", ChipLook::Keycap),
             ("awake", ChipLook::Stripe),
             ("screenshot", ChipLook::Split),
+            ("currency:EUR-TRY", ChipLook::Trend),
+            ("crypto:ETH", ChipLook::Arrow),
+            ("stockmarket", ChipLook::Badge),
         ] {
             settings.set_chip_look(id, look);
             assert_ne!(settings, expected, "{id}");
-            reset_widget_settings(&mut settings, WidgetEditor::Widget(id.to_owned()));
+            let widget = id.split_once(':').map_or(id, |(widget, _)| widget);
+            reset_widget_settings(&mut settings, WidgetEditor::Widget(widget.to_owned()));
             assert_eq!(settings, expected, "{id}");
         }
         settings.set_chip_look("worldclock", ChipLook::City);

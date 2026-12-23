@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Titik status di bawah setiap ikon",
     "ChipLookBatteryLow": "Lemah",
     "ChipLookDisplayOn": "Layar menyala",
-    "ChipLookNightShort": "Malam"
+    "ChipLookNightShort": "Malam",
+    "ChipLookChange": "Lencana Perubahan",
+    "ChipLookChangeDesc": "Harga dengan perubahan dalam lencana berwarna",
+    "ChipLookQuoteStackedDesc": "Simbol dan perubahan di atas harga",
+    "ChipLookArrow": "Panah Arah",
+    "ChipLookArrowDesc": "Panah naik atau turun di samping harga",
+    "ChipLookTrend": "Garis Tren",
+    "ChipLookTrendDesc": "Harga dengan garis nilai terbaru",
+    "ChipLookPrice": "Hanya Harga",
+    "ChipLookPriceDesc": "Simbol dan harga saat ini",
+    "ChipLookAllSymbols": "Semua simbol"
   },
   "widgets": {
     "AwakeOptionHours": "{0} jam",

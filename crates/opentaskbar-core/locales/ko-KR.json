@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "각 아이콘 아래의 상태 점",
     "ChipLookBatteryLow": "부족",
     "ChipLookDisplayOn": "화면 켜짐",
-    "ChipLookNightShort": "야간"
+    "ChipLookNightShort": "야간",
+    "ChipLookChange": "변동 배지",
+    "ChipLookChangeDesc": "가격과 변동을 표시하는 색상 배지",
+    "ChipLookQuoteStackedDesc": "가격 위에 종목과 변동 표시",
+    "ChipLookArrow": "방향 화살표",
+    "ChipLookArrowDesc": "가격 옆에 위 또는 아래 화살표",
+    "ChipLookTrend": "추세선",
+    "ChipLookTrendDesc": "가격과 최근 값의 선 그래프",
+    "ChipLookPrice": "가격만",
+    "ChipLookPriceDesc": "종목과 현재 가격",
+    "ChipLookAllSymbols": "모든 종목"
   },
   "widgets": {
     "AwakeOptionHours": "{0}시간",

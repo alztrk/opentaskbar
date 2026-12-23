@@ -127,6 +127,14 @@ pub enum ChipMark {
         cx: f32,
         radius: f32,
     },
+    /// Line through equally spaced readings in thousandths of `height`, oldest first.
+    Trend {
+        left: f32,
+        right: f32,
+        height: f32,
+        points: Vec<u16>,
+        ink: MarkInk,
+    },
 }
 
 impl ChipMark {
@@ -141,6 +149,7 @@ impl ChipMark {
             Self::Divider { x, .. } => (x, x + 1.0),
             Self::Text { left, right, .. }
             | Self::Bar { left, right, .. }
+            | Self::Trend { left, right, .. }
             | Self::Pill { left, right, .. } => (left, right),
             Self::Column { left, width, .. } => (left, left + width),
             Self::Arc {
@@ -162,6 +171,7 @@ impl ChipMark {
             Self::Column { left, .. } => *left += by,
             Self::Text { left, right, .. }
             | Self::Bar { left, right, .. }
+            | Self::Trend { left, right, .. }
             | Self::Pill { left, right, .. } => {
                 *left += by;
                 *right += by;
@@ -204,6 +214,7 @@ pub(crate) fn fit<D: Copy>(
             font,
             scale,
             graphic: (height - 10.0).clamp(14.0, 28.0),
+            available: available.map(|(width, _)| width),
             measure,
         };
         draw(&mut pen, detail);
@@ -245,6 +256,8 @@ pub(crate) struct Pen<'a> {
     pub(crate) scale: f32,
     /// Height available to rings, columns and dials.
     pub(crate) graphic: f32,
+    /// Width of the chip being fitted; `None` while its natural width is measured.
+    pub(crate) available: Option<f32>,
     pub(crate) measure: &'a dyn Fn(&str, f32, bool) -> f32,
 }
 

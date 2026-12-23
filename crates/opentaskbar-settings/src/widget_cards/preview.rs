@@ -498,6 +498,10 @@ impl SettingsView {
                 let (mut spec, data) =
                     preview_spec(&self.widget_runtime, id, settings, previews.dark);
                 match (&key, &mut spec) {
+                    // The original card compares with samples, not with a loading text.
+                    (PreviewKey::ChipLook(_, _), spec) => {
+                        widgets::fill_quote_sample(spec, settings);
+                    }
                     (
                         PreviewKey::NetSpeedAppearance(choice),
                         WidgetChipSpec::NetSpeed {
@@ -1017,11 +1021,12 @@ fn with_preview_fixtures(
     }
     if let WidgetChipSpec::Styled { base, look, data } = spec {
         let (base, paint) = with_preview_fixtures(runtime, id, settings, is_dark, *base);
-        let spec = WidgetChipSpec::Styled {
+        let mut spec = WidgetChipSpec::Styled {
             data: chip_look_sample(data, &base),
             base: Box::new(base),
             look,
         };
+        widgets::fill_quote_sample(&mut spec, settings);
         return (spec, paint);
     }
     let pal = opentaskbar_design::active_palette(is_dark);
@@ -2137,6 +2142,10 @@ mod tests {
             "keyboard",
             "awake",
             "screenshot",
+            "currency",
+            "currency:EUR-GBP",
+            "crypto",
+            "stockmarket",
         ] {
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &choice in &family.looks()[1..] {
@@ -2160,6 +2169,16 @@ mod tests {
                         assert!(share.is_some() && !value.is_empty(), "{id}: {data:?}");
                     }
                     ChipLookData::Awake { active, .. } => assert!(active),
+                    ChipLookData::Quote {
+                        price,
+                        change,
+                        trend,
+                        stale,
+                        ..
+                    } => {
+                        assert!(price.is_some() && change.is_some() && !stale, "{id}");
+                        assert!(trend.len() > 1, "{id}");
+                    }
                     ChipLookData::Period { .. }
                     | ChipLookData::City { .. }
                     | ChipLookData::Prayer { .. }
@@ -2171,6 +2190,40 @@ mod tests {
                 assert!((40.0..260.0).contains(&width), "{id} {choice:?}: {width}");
             }
         }
+    }
+
+    #[test]
+    fn quote_samples_never_replace_a_reported_price() {
+        let mut settings = DockSettings::default();
+        let chip = |rate: Option<&str>| WidgetChipSpec::Currency {
+            pair: "USD/TRY".into(),
+            rate: rate.map(str::to_owned),
+            change: None,
+            change_positive: false,
+            stale: true,
+            status: String::new(),
+        };
+        let read = |rate, settings: &DockSettings| {
+            let mut spec = chip(rate);
+            widgets::fill_quote_sample(&mut spec, settings);
+            match spec {
+                WidgetChipSpec::Currency {
+                    rate,
+                    change,
+                    stale,
+                    ..
+                } => (rate, change.is_some(), stale),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            read(Some("42.18"), &settings),
+            (Some("42.18".to_owned()), false, true)
+        );
+        let (rate, change, stale) = read(None, &settings);
+        assert!(rate.is_some() && change && !stale);
+        settings.set_currency_show_change(false);
+        assert!(!read(None, &settings).1, "a hidden change stays hidden");
     }
 
     #[test]

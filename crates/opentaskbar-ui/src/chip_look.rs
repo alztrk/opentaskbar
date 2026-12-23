@@ -1,4 +1,4 @@
-//! Layout of the opt-in looks of the time and progress chips.
+//! Layout of the opt-in chip looks.
 //!
 //! [`ChipLookData`] is what the chip knows at the moment it is drawn. A share that the
 //! widget cannot report stays `None` and draws an empty track, never a made-up value.
@@ -21,6 +21,9 @@ const GLYPH_FOCUS: char = '\u{E7C8}';
 const GLYPH_KEYBOARD: char = '\u{E765}';
 const GLYPH_AWAKE: char = '\u{EC32}';
 const GLYPH_CHEVRON: char = '\u{E70D}';
+const GLYPH_UP: char = '\u{E74A}';
+const GLYPH_DOWN: char = '\u{E74B}';
+const GLYPH_FLAT: char = '\u{E738}';
 /// Wi-Fi, Bluetooth and Night light.
 const CONTROL_GLYPHS: [char; 3] = ['\u{E701}', '\u{E702}', GLYPH_MOON];
 /// Region, window and full screen capture.
@@ -104,6 +107,56 @@ pub fn control_bounds(data: &ChipLookData, look: Look, width: f32, zone: u8) -> 
 #[must_use]
 pub fn permille(ratio: f32) -> u16 {
     (ratio.clamp(0.0, 1.0) * 1000.0).round() as u16
+}
+
+/// Most points of a trend line; longer histories are thinned out.
+const TREND_POINTS_MAX: usize = 24;
+
+/// Known readings of a price history scaled between their lowest and highest value.
+/// Fewer than two readings make no line, so the result is empty.
+#[must_use]
+pub fn trend_points(history: impl IntoIterator<Item = f64>) -> Vec<u16> {
+    let known: Vec<f64> = history.into_iter().filter(|v| v.is_finite()).collect();
+    if known.len() < 2 {
+        return Vec::new();
+    }
+    let low = known.iter().copied().fold(f64::INFINITY, f64::min);
+    let range = known.iter().copied().fold(f64::NEG_INFINITY, f64::max) - low;
+    let count = known.len().min(TREND_POINTS_MAX);
+    (0..count)
+        .map(|index| known[index * (known.len() - 1) / (count - 1)])
+        .map(|value| {
+            if range > 0.0 {
+                permille(((value - low) / range) as f32)
+            } else {
+                500
+            }
+        })
+        .collect()
+}
+
+/// Direction of a price change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuoteMove {
+    Up,
+    Down,
+    /// No change at the displayed precision.
+    Flat,
+    /// The source reports no change, or the user hides it.
+    Unknown,
+}
+
+impl QuoteMove {
+    /// Direction of a change shown with two decimals.
+    #[must_use]
+    pub fn from_percent(percent: Option<f64>) -> Self {
+        match percent.filter(|percent| percent.is_finite()) {
+            None => Self::Unknown,
+            Some(percent) if format!("{:.2}", percent.abs()) == "0.00" => Self::Flat,
+            Some(percent) if percent > 0.0 => Self::Up,
+            Some(_) => Self::Down,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +249,21 @@ pub enum ChipLookData {
     },
     /// Names of the region, window and full screen capture modes.
     Capture([String; 3]),
+    /// Exchange rate, crypto or stock price.
+    Quote {
+        glyph: char,
+        symbol: String,
+        /// Localized price; `None` while there is none, which shows `status` instead.
+        price: Option<String>,
+        /// Localized change; `None` when it is unknown or hidden.
+        change: Option<String>,
+        movement: QuoteMove,
+        /// Recent prices from [`trend_points`]; empty when the source has no history.
+        trend: Vec<u16>,
+        /// The price is older than its source promises.
+        stale: bool,
+        status: String,
+    },
 }
 
 /// How much of a look is drawn on a narrowing chip.
@@ -380,7 +448,167 @@ impl Pen<'_> {
                 look,
                 detail,
             ),
+            ChipLookData::Quote { .. } => self.draw_quote(data, look, detail),
             ChipLookData::Controls { .. } | ChipLookData::Capture(_) => {}
+        }
+    }
+
+    fn clock_mark(&mut self) {
+        self.marks.push(ChipMark::Clock {
+            cx: self.x + 6.0,
+            radius: 6.0,
+        });
+        self.x += 19.0;
+    }
+
+    fn move_mark(&mut self, movement: QuoteMove, ink: MarkInk) {
+        match movement {
+            QuoteMove::Up => self.glyph(GLYPH_UP, ink),
+            QuoteMove::Down => self.glyph(GLYPH_DOWN, ink),
+            QuoteMove::Flat => self.glyph(GLYPH_FLAT, ink),
+            QuoteMove::Unknown => self.dot(ink),
+        }
+    }
+
+    fn draw_quote(&mut self, data: &ChipLookData, look: Look, detail: Detail) {
+        let ChipLookData::Quote {
+            glyph,
+            symbol,
+            price,
+            change,
+            movement,
+            trend,
+            stale,
+            status,
+        } = data
+        else {
+            return;
+        };
+        let (movement, stale) = (*movement, *stale);
+        let tone = |movement| {
+            MarkInk::Tone(match movement {
+                _ if stale => MarkTone::Warn,
+                QuoteMove::Up => MarkTone::Good,
+                QuoteMove::Down => MarkTone::Alert,
+                QuoteMove::Flat | QuoteMove::Unknown => MarkTone::Muted,
+            })
+        };
+        let ink = tone(movement);
+        let full = detail == Detail::Full;
+        let Some(price) = price else {
+            let size = if detail == Detail::Tiny { 10.5 } else { 12.0 };
+            if !symbol.is_empty() {
+                let width = self.text_width(symbol, size, true).min(NAME_MAX);
+                self.value_only(symbol, size, width);
+                self.x += 7.0;
+            }
+            if full || symbol.is_empty() {
+                self.caption(status);
+            } else {
+                self.x -= 7.0;
+            }
+            return;
+        };
+        match detail {
+            Detail::Tiny => {
+                // A smaller price is still exact; a shortened one is not.
+                let width = self.time_width(price, 10.5);
+                let room = self.available.map_or(width, |chip| chip - self.x * 2.0);
+                let size = 10.5 * (room / width).clamp(0.72, 1.0);
+                let width = self.time_width(price, size);
+                return self.value_only(price, size, width);
+            }
+            Detail::Lean => {
+                if stale {
+                    self.clock_mark();
+                } else if look != Look::Minimal && movement != QuoteMove::Unknown {
+                    self.move_mark(movement, ink);
+                }
+                return self.time(price, 12.0);
+            }
+            Detail::Full => {}
+        }
+        if stale {
+            // Tells an old price apart without its colour as well.
+            self.clock_mark();
+        }
+        match look {
+            Look::Stacked => {
+                self.glyph(*glyph, MarkInk::Tone(MarkTone::Accent));
+                let change = change.as_deref().unwrap_or_default();
+                let symbol_width = self.text_width(symbol, 9.5, false).min(NAME_MAX);
+                let change_width = if change.is_empty() {
+                    0.0
+                } else {
+                    self.time_width(change, 9.5)
+                };
+                let left = self.x;
+                let right =
+                    left + (symbol_width + 7.0 + change_width).max(self.time_width(price, 12.5));
+                let lead = MarkAlign::Leading;
+                self.text(
+                    symbol,
+                    9.5,
+                    false,
+                    lead,
+                    left,
+                    left + symbol_width,
+                    -7.0,
+                    MarkInk::Secondary,
+                );
+                self.text(
+                    change,
+                    9.5,
+                    true,
+                    MarkAlign::Trailing,
+                    right - change_width,
+                    right,
+                    -7.0,
+                    ink,
+                );
+                self.text(price, 12.5, true, lead, left, right, 6.0, MarkInk::Primary);
+                self.x = right;
+            }
+            Look::Arrow => {
+                self.move_mark(movement, ink);
+                self.time(price, 13.0);
+                self.x += 7.0;
+                self.caption(symbol);
+            }
+            _ => {
+                self.caption(symbol);
+                self.x += 6.0;
+                self.time(price, if look == Look::Minimal { 14.0 } else { 13.0 });
+                match (look, change) {
+                    (Look::Badge, Some(change)) => {
+                        self.x += 8.0;
+                        self.badge(change, ink);
+                    }
+                    (Look::Trend, _) if trend.len() > 1 => {
+                        self.x += 9.0;
+                        let direction = match trend[trend.len() - 1].cmp(&trend[0]) {
+                            std::cmp::Ordering::Greater => QuoteMove::Up,
+                            std::cmp::Ordering::Less => QuoteMove::Down,
+                            std::cmp::Ordering::Equal => QuoteMove::Flat,
+                        };
+                        self.marks.push(ChipMark::Trend {
+                            left: self.x,
+                            right: self.x + 44.0,
+                            height: self.graphic * 0.55,
+                            points: trend.clone(),
+                            ink: tone(direction),
+                        });
+                        self.x += 44.0;
+                    }
+                    // Without a history the reported change takes the place of the line.
+                    (Look::Trend, Some(change)) => {
+                        self.x += 7.0;
+                        let width = self.time_width(change, 11.0);
+                        self.run(change, 11.0, true, width, ink);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -1288,8 +1516,35 @@ mod tests {
             ),
             (Family::Awake, awake(true)),
             (Family::Screenshot, capture()),
+            (Family::Quote, quote(Some("$96,420"), Some("+2.84%"), 2.84)),
+            (
+                Family::Quote,
+                quote(Some("0.00001234"), Some("−1.62%"), -1.62),
+            ),
+            (Family::Quote, quote(Some("42.1875"), Some("0.00%"), 0.0)),
+            (Family::Quote, quote(Some("₺1,234,567.89"), None, f64::NAN)),
+            (Family::Quote, quote(None, None, f64::NAN)),
         ]);
+        let mut stale = quote(Some("42.1875"), Some("+0.38%"), 0.38);
+        if let ChipLookData::Quote { stale, trend, .. } = &mut stale {
+            *stale = true;
+            trend.clear();
+        }
+        samples.push((Family::Quote, stale));
         samples
+    }
+
+    fn quote(price: Option<&str>, change: Option<&str>, percent: f64) -> ChipLookData {
+        ChipLookData::Quote {
+            glyph: GLYPH_SUN,
+            symbol: "USD/TRY".into(),
+            price: price.map(Into::into),
+            change: change.map(Into::into),
+            movement: QuoteMove::from_percent(Some(percent)),
+            trend: vec![0, 400, 1000],
+            stale: false,
+            status: "Loading reference rates".into(),
+        }
     }
 
     fn controls(on: [bool; 3]) -> ChipLookData {
@@ -1322,6 +1577,69 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn trend_points_hold_only_known_readings() {
+        assert_eq!(trend_points([1.0, f64::NAN, 3.0, 2.0]), [0, 1000, 500]);
+        assert_eq!(trend_points([5.0, 5.0]), [500, 500]);
+        assert_eq!(trend_points([]), [0; 0]);
+        assert_eq!(trend_points([7.0]), [0; 0], "one reading is no trend");
+        // Tiny prices keep their shape, and long histories keep both ends.
+        assert_eq!(trend_points([1.1e-7, 1.3e-7, 1.2e-7])[1], 1000);
+        let long = trend_points((0..500).map(f64::from));
+        assert_eq!((long.len(), long[0], long[23]), (24, 0, 1000));
+    }
+
+    #[test]
+    fn quote_looks_never_shorten_a_price_or_invent_a_change() {
+        let price = "0.00001234";
+        for &look in &Family::Quote.looks()[1..] {
+            let data = quote(Some(price), None, f64::NAN);
+            for width in [None, Some((90.0, 40.0)), Some((62.0, 30.0))] {
+                let chip = layout(&data, look, width, &measure);
+                let context = format!("{look:?} {width:?}");
+                assert!(texts(&chip).contains(&price), "{context}");
+                assert!(!texts(&chip).iter().any(|text| text.contains('%')));
+                let arrow = chip.marks.iter().any(|mark| {
+                    matches!(mark, ChipMark::Glyph { glyph, .. }
+                        if [GLYPH_UP, GLYPH_DOWN, GLYPH_FLAT].contains(glyph))
+                });
+                assert!(!arrow, "{context} shows a direction it does not know");
+                for mark in &chip.marks {
+                    if let ChipMark::Text {
+                        text,
+                        size,
+                        left,
+                        right,
+                        ..
+                    } = mark
+                        && text == price
+                    {
+                        let needed = measure(text, *size, true) * chip.scale;
+                        assert!(right - left >= needed, "{context} trims the price");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_quote_without_history_shows_its_change_instead_of_a_line() {
+        let line = |data: &ChipLookData| {
+            layout(data, Look::Trend, None, &measure)
+                .marks
+                .iter()
+                .any(|mark| matches!(mark, ChipMark::Trend { .. }))
+        };
+        let mut data = quote(Some("42.18"), Some("+0.38%"), 0.38);
+        assert!(line(&data));
+        if let ChipLookData::Quote { trend, .. } = &mut data {
+            trend.clear();
+        }
+        assert!(!line(&data));
+        let chip = layout(&data, Look::Trend, None, &measure);
+        assert!(texts(&chip).contains(&"+0.38%"));
     }
 
     #[test]

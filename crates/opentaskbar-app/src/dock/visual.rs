@@ -1374,10 +1374,12 @@ impl DockState {
             measured_with_spec(&|spec| self.dcomp.dock_clock_min_width(spec).unwrap_or(width))
         } else if id == "weather" {
             measured_with_spec(&|spec| self.dcomp.dock_weather_width(spec, width))
-        } else if matches!(
-            widgets::registry::canonical_widget_id(id),
-            "currency" | "crypto" | "stockmarket"
-        ) {
+        } else if self.settings.chip_look(id).is_original()
+            && matches!(
+                widgets::registry::canonical_widget_id(id),
+                "currency" | "crypto" | "stockmarket"
+            )
+        {
             measured_with_spec(&|spec| self.dcomp.dock_finance_width(spec, width))
         } else if self.animates_awake_chip(id) {
             // Size the chip to its measured label so the switch trails the

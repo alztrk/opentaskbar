@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "Her simgenin altında durum noktası",
     "ChipLookBatteryLow": "Düşük",
     "ChipLookDisplayOn": "Ekran açık",
-    "ChipLookNightShort": "Gece"
+    "ChipLookNightShort": "Gece",
+    "ChipLookChange": "Değişim Rozeti",
+    "ChipLookChangeDesc": "Fiyat ve renkli rozette değişim",
+    "ChipLookQuoteStackedDesc": "Üstte sembol ve değişim, altta fiyat",
+    "ChipLookArrow": "Yön Oku",
+    "ChipLookArrowDesc": "Fiyatın yanında yukarı veya aşağı ok",
+    "ChipLookTrend": "Trend Çizgisi",
+    "ChipLookTrendDesc": "Fiyat ve son değerlerin çizgisi",
+    "ChipLookPrice": "Yalnızca Fiyat",
+    "ChipLookPriceDesc": "Sembol ve güncel fiyat",
+    "ChipLookAllSymbols": "Tüm semboller"
   },
   "widgets": {
     "AwakeOptionHours": "{0} saat",

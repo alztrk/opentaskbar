@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "हर आइकन के नीचे स्थिति बिंदु",
     "ChipLookBatteryLow": "कम",
     "ChipLookDisplayOn": "डिस्प्ले चालू",
-    "ChipLookNightShort": "रात"
+    "ChipLookNightShort": "रात",
+    "ChipLookChange": "बदलाव बैज",
+    "ChipLookChangeDesc": "रंगीन बैज में बदलाव के साथ कीमत",
+    "ChipLookQuoteStackedDesc": "कीमत के ऊपर प्रतीक और बदलाव",
+    "ChipLookArrow": "दिशा तीर",
+    "ChipLookArrowDesc": "कीमत के पास ऊपर या नीचे का तीर",
+    "ChipLookTrend": "रुझान रेखा",
+    "ChipLookTrendDesc": "हाल के मानों की रेखा के साथ कीमत",
+    "ChipLookPrice": "केवल कीमत",
+    "ChipLookPriceDesc": "प्रतीक और मौजूदा कीमत",
+    "ChipLookAllSymbols": "सभी प्रतीक"
   },
   "widgets": {
     "AwakeOptionHours": "{0} घंटे",

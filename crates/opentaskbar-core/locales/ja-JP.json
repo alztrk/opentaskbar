@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "各アイコンの下に状態の点",
     "ChipLookBatteryLow": "残量低下",
     "ChipLookDisplayOn": "画面オン",
-    "ChipLookNightShort": "夜間"
+    "ChipLookNightShort": "夜間",
+    "ChipLookChange": "変動バッジ",
+    "ChipLookChangeDesc": "価格と変動を示す色付きバッジ",
+    "ChipLookQuoteStackedDesc": "価格の上に銘柄と変動を表示",
+    "ChipLookArrow": "方向矢印",
+    "ChipLookArrowDesc": "価格の横に上下の矢印を表示",
+    "ChipLookTrend": "トレンドライン",
+    "ChipLookTrendDesc": "価格と最近の値の折れ線",
+    "ChipLookPrice": "価格のみ",
+    "ChipLookPriceDesc": "銘柄と現在の価格",
+    "ChipLookAllSymbols": "すべての銘柄"
   },
   "widgets": {
     "AwakeOptionHours": "{0}時間",

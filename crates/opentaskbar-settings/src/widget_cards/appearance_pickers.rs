@@ -391,10 +391,47 @@ impl SettingsView {
         )
     }
 
-    /// Locations of World Clock and Prayer Times that can keep a look of their own, as
-    /// `(id, name)`; the first one is the plain widget chip.
-    fn chip_look_locations(&self, family: ChipLookFamily) -> Vec<(String, String)> {
+    /// Locations, currency pairs or symbols of a widget that can keep a look of their own,
+    /// as `(id, name)`; the first one is the plain widget chip.
+    fn chip_look_items(&self, wid: &str, family: ChipLookFamily) -> Vec<(String, String)> {
+        use opentaskbar_core::settings::{
+            crypto_instance_id, currency_instance_id, stock_market_instance_id,
+        };
         match family {
+            ChipLookFamily::Quote => match wid {
+                "currency" => self
+                    .settings
+                    .currency_pairs()
+                    .into_iter()
+                    .map(|(base, quote)| {
+                        (
+                            currency_instance_id(&base, &quote),
+                            format!("{base}/{quote}"),
+                        )
+                    })
+                    .collect(),
+                "crypto" => {
+                    // A pinned symbol takes the plain chip and may repeat on its own chip.
+                    let mut symbols: Vec<String> = Vec::new();
+                    for id in self.settings.crypto_instance_ids() {
+                        if let Some(symbol) = self.settings.crypto_symbol_for_widget(&id)
+                            && !symbols.contains(&symbol)
+                        {
+                            symbols.push(symbol);
+                        }
+                    }
+                    symbols
+                        .into_iter()
+                        .map(|symbol| (crypto_instance_id(&symbol), symbol))
+                        .collect()
+                }
+                _ => self
+                    .settings
+                    .stock_market_symbols()
+                    .into_iter()
+                    .map(|symbol| (stock_market_instance_id(&symbol), symbol))
+                    .collect(),
+            },
             ChipLookFamily::WorldClock => widgets::telemetry::tracked_world_cities(&self.settings)
                 .into_iter()
                 .map(|city| (format!("worldclock@{}", city.id), city.name.to_owned()))
@@ -416,7 +453,8 @@ impl SettingsView {
     }
 
     /// Appearance rows of a widget with opt-in chip looks: `Original` (default) and the
-    /// looks its data can fill. Widgets showing several locations add a scope row.
+    /// looks its data can fill. Widgets showing several locations, pairs or symbols add a
+    /// scope row.
     pub(crate) fn chip_look_rows(
         &self,
         wid: &'static str,
@@ -426,10 +464,15 @@ impl SettingsView {
         let Some(family) = ChipLookFamily::for_widget(wid) else {
             return Vec::new();
         };
-        let mut locations = self.chip_look_locations(family);
+        let mut locations = self.chip_look_items(wid, family);
         if locations.len() < 2 {
             locations.clear();
         }
+        let (all, scope_glyph) = if family == ChipLookFamily::Quote {
+            ("ChipLookAllSymbols", "\u{E8FD}")
+        } else {
+            ("ChipLookAllLocations", "\u{E774}")
+        };
         let scope = self
             .chip_look_scope
             .as_ref()
@@ -437,7 +480,7 @@ impl SettingsView {
         let mut rows = Vec::new();
         if !locations.is_empty() {
             let entity = cx.entity().downgrade();
-            let all = loc::t("ChipLookAllLocations").to_owned();
+            let all = loc::t(all).to_owned();
             let label = scope.map_or_else(|| all.clone(), |index| locations[index].1.clone());
             let options = std::iter::once((None, all))
                 .chain(
@@ -469,7 +512,7 @@ impl SettingsView {
             rows.push(self.setting_row(
                 None,
                 t,
-                Some("\u{E774}"),
+                Some(scope_glyph),
                 loc::t("ChipLookScope"),
                 None,
                 dropdown,

@@ -879,7 +879,17 @@
     "ChipLookControlDotsDesc": "ஒவ்வொரு ஐகானின் கீழும் நிலைப் புள்ளி",
     "ChipLookBatteryLow": "குறைவு",
     "ChipLookDisplayOn": "திரை இயக்கத்தில்",
-    "ChipLookNightShort": "இரவு"
+    "ChipLookNightShort": "இரவு",
+    "ChipLookChange": "மாற்றச் சின்னம்",
+    "ChipLookChangeDesc": "வண்ணச் சின்னத்தில் மாற்றத்துடன் விலை",
+    "ChipLookQuoteStackedDesc": "விலைக்கு மேல் குறியீடும் மாற்றமும்",
+    "ChipLookArrow": "திசை அம்பு",
+    "ChipLookArrowDesc": "விலைக்கு அருகில் மேல் அல்லது கீழ் அம்பு",
+    "ChipLookTrend": "போக்குக் கோடு",
+    "ChipLookTrendDesc": "சமீபத்திய மதிப்புகளின் கோட்டுடன் விலை",
+    "ChipLookPrice": "விலை மட்டும்",
+    "ChipLookPriceDesc": "குறியீடும் தற்போதைய விலையும்",
+    "ChipLookAllSymbols": "எல்லாக் குறியீடுகளும்"
   },
   "widgets": {
     "AwakeOptionHours": "{0} மணிநேரம்",
