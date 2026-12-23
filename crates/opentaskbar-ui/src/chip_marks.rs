@@ -7,7 +7,7 @@
 
 use opentaskbar_design::Rgb;
 
-use crate::chip_spec::format_percent;
+use crate::chip_spec::{IslandDevIcon, format_percent};
 
 const TRAILING_PAD: f32 = 10.0;
 /// Height the natural width is measured at; shorter chips scale their graphics down.
@@ -56,6 +56,14 @@ pub enum ChipMark {
     Glyph {
         glyph: char,
         cx: f32,
+        size: f32,
+        ink: MarkInk,
+    },
+    /// Vector icon of a developer service.
+    Icon {
+        icon: IslandDevIcon,
+        cx: f32,
+        dy: f32,
         size: f32,
         ink: MarkInk,
     },
@@ -135,21 +143,34 @@ pub enum ChipMark {
         points: Vec<u16>,
         ink: MarkInk,
     },
+    /// Activity of the last days as columns, oldest first. A column rises with its level
+    /// from 0 to 4, so the days differ without their colour as well.
+    Days {
+        left: f32,
+        right: f32,
+        height: f32,
+        levels: [u8; DAY_COLUMNS],
+        ink: MarkInk,
+    },
 }
+
+/// Days shown by [`ChipMark::Days`].
+pub const DAY_COLUMNS: usize = 10;
 
 impl ChipMark {
     /// Horizontal extent in DIPs; empty for the chip body, which follows the card.
     #[must_use]
     pub fn span(&self) -> (f32, f32) {
         match *self {
-            Self::Logo { cx, size } | Self::Glyph { cx, size, .. } => {
-                (cx - size * 0.5, cx + size * 0.5)
-            }
+            Self::Logo { cx, size }
+            | Self::Glyph { cx, size, .. }
+            | Self::Icon { cx, size, .. } => (cx - size * 0.5, cx + size * 0.5),
             Self::Body { .. } => (0.0, 0.0),
             Self::Divider { x, .. } => (x, x + 1.0),
             Self::Text { left, right, .. }
             | Self::Bar { left, right, .. }
             | Self::Trend { left, right, .. }
+            | Self::Days { left, right, .. }
             | Self::Pill { left, right, .. } => (left, right),
             Self::Column { left, width, .. } => (left, left + width),
             Self::Arc {
@@ -163,6 +184,7 @@ impl ChipMark {
         match self {
             Self::Logo { cx, .. }
             | Self::Glyph { cx, .. }
+            | Self::Icon { cx, .. }
             | Self::Dot { cx, .. }
             | Self::Arc { cx, .. }
             | Self::Clock { cx, .. } => *cx += by,
@@ -172,6 +194,7 @@ impl ChipMark {
             Self::Text { left, right, .. }
             | Self::Bar { left, right, .. }
             | Self::Trend { left, right, .. }
+            | Self::Days { left, right, .. }
             | Self::Pill { left, right, .. } => {
                 *left += by;
                 *right += by;

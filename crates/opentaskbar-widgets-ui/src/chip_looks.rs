@@ -11,6 +11,8 @@ use opentaskbar_ui::chip_look::{
 };
 use opentaskbar_ui::chip_marks::MarkTone;
 
+mod developer;
+
 /// Minutes before a prayer at which its chip changes tone.
 const PRAYER_SOON_MIN: u16 = 15;
 /// Seconds before the end at which a countdown changes tone.
@@ -163,9 +165,16 @@ fn quote_change(change: Option<String>, percent: Option<f64>) -> (Option<String>
     (change, movement)
 }
 
+/// Fills chip `id` with sample values for a settings preview when it has no data yet.
+/// Whatever the widget reported, zeros included, is shown as it is.
+pub fn fill_look_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSettings) {
+    fill_quote_sample(spec, settings);
+    developer::fill_sample(spec, id, settings);
+}
+
 /// Fills a finance chip that has no price yet with sample values for a settings preview.
 /// A chip with a price, even an incomplete one, is left as reported.
-pub fn fill_quote_sample(spec: &mut WidgetChipSpec, settings: &DockSettings) {
+fn fill_quote_sample(spec: &mut WidgetChipSpec, settings: &DockSettings) {
     const CHANGE: f64 = 1.24;
     const HISTORY: [f64; 12] = [4.0, 5.0, 4.5, 6.0, 5.5, 5.0, 6.5, 7.5, 7.0, 8.5, 8.0, 9.5];
     let sample_change = || Some(crate::stock_market::format_stock_percent(CHANGE));
@@ -298,6 +307,16 @@ impl WidgetRuntime {
         let family = ChipLookFamily::for_widget(id)?;
         match (family, base) {
             (ChipLookFamily::Quote, _) => self.quote_look_data(id, settings),
+            (ChipLookFamily::Pulls, _) if canonical_widget_id(id) == "githubactivity" => Some(
+                developer::activity_look(&self.github_activity_display_for_id(id)),
+            ),
+            (ChipLookFamily::Pulls | ChipLookFamily::Contributions | ChipLookFamily::Stars, _) => {
+                developer::account_look_data(id, settings)
+            }
+            (ChipLookFamily::Repo, _) => Some(developer::repo_look(
+                &self.git_status_display_for_id(id),
+                settings,
+            )),
             (ChipLookFamily::Progress, WidgetChipSpec::DayProgress { ratio, percent, .. }) => {
                 let detail = telemetry::day_progress_detail();
                 let days = |days: u32| {
@@ -494,7 +513,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
 
-    const WIDGETS: [&str; 22] = [
+    const WIDGETS: [&str; 29] = [
         "dayprogress",
         "weekprogress",
         "monthprogress",
@@ -517,6 +536,13 @@ mod tests {
         "crypto:ETH",
         "stockmarket",
         "stockmarket:NVDA",
+        "dev_github_notifications",
+        "dev_github_activity",
+        "dev_github_overview",
+        "githubactivity",
+        "githubactivity:1",
+        "gitstatus",
+        "gitstatus:1",
     ];
 
     fn styled(runtime: &WidgetRuntime, id: &str, look: ChipLook) -> ChipLookData {
@@ -530,14 +556,16 @@ mod tests {
 
     #[test]
     fn looks_wrap_the_original_spec_and_leave_defaults_and_the_island_untouched() {
-        let runtime = WidgetRuntime::with_settings(&DockSettings::default());
-        let defaults = DockSettings::default();
+        let mut defaults = DockSettings::default();
+        defaults.set_git_status_extra_repo_paths(vec![r"C:\repo".into()]);
+        defaults.set_github_activity_extra_usernames(vec!["octo-cat".into()]);
+        let runtime = WidgetRuntime::with_settings(&defaults);
         for id in WIDGETS {
             let original = runtime.chip_spec(id, &defaults, true);
             assert!(!matches!(original, WidgetChipSpec::Styled { .. }), "{id}");
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &look in &family.looks()[1..] {
-                let mut settings = DockSettings::default();
+                let mut settings = defaults.clone();
                 settings.set_chip_look(id, look);
                 let chip = runtime.chip_spec(id, &settings, true);
                 assert!(matches!(chip, WidgetChipSpec::Styled { .. }), "{id}");

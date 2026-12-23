@@ -5,8 +5,12 @@
 
 use opentaskbar_core::settings::ChipLook as Look;
 
-use crate::chip_marks::{ChipLayout, ChipMark, MarkAlign, MarkInk, MarkTone, Pen, fit};
-use crate::chip_spec::quick_settings_layout;
+use crate::chip_marks::{
+    ChipLayout, ChipMark, DAY_COLUMNS, MarkAlign, MarkInk, MarkTone, Pen, fit,
+};
+use crate::chip_spec::{IslandDevIcon, quick_settings_layout};
+
+mod developer;
 
 const CONTENT_LEFT: f32 = 12.0;
 /// Longest city or prayer name before it is trimmed.
@@ -264,6 +268,61 @@ pub enum ChipLookData {
         stale: bool,
         status: String,
     },
+    /// Open pull requests and issues.
+    Pulls {
+        /// Repository or account the counts belong to.
+        title: String,
+        /// `None` while the count is unknown, which draws a dash and never a zero.
+        pulls: Option<String>,
+        issues: Option<String>,
+        /// Both counts together, when both are known.
+        total: Option<String>,
+        /// At least one pull request or issue is open.
+        open: bool,
+        stale: bool,
+    },
+    Contributions {
+        today: String,
+        /// Localized name of the current day.
+        label: String,
+        /// Something was contributed today.
+        active: bool,
+        /// Localized length of the streak.
+        streak: String,
+        /// Levels of the last days from 0 to 4, oldest first.
+        days: [u8; DAY_COLUMNS],
+        stale: bool,
+    },
+    Stars {
+        stars: String,
+        /// Stars gained in `period`.
+        growth: String,
+        growing: bool,
+        /// Localized name of the period.
+        period: String,
+        stale: bool,
+    },
+    Repo {
+        name: String,
+        /// `None` when it is detached or the user hides it.
+        branch: Option<String>,
+        /// Commits ahead and behind; `None` when even or without an upstream.
+        sync: Option<String>,
+        /// Localized number of changed files; `None` when the user hides it.
+        changes: Option<String>,
+        /// Whether the working tree has no changes; `None` when the user hides them.
+        clean: Option<bool>,
+        /// Short ID of the last commit.
+        commit: Option<String>,
+        tone: MarkTone,
+        stale: bool,
+    },
+    /// Developer widget without data: a placeholder and the reason for it.
+    Waiting {
+        icon: IslandDevIcon,
+        placeholder: String,
+        status: String,
+    },
 }
 
 /// How much of a look is drawn on a narrowing chip.
@@ -449,8 +508,25 @@ impl Pen<'_> {
                 detail,
             ),
             ChipLookData::Quote { .. } => self.draw_quote(data, look, detail),
+            ChipLookData::Pulls { .. }
+            | ChipLookData::Contributions { .. }
+            | ChipLookData::Stars { .. }
+            | ChipLookData::Repo { .. }
+            | ChipLookData::Waiting { .. } => self.draw_developer(data, look, detail),
             ChipLookData::Controls { .. } | ChipLookData::Capture(_) => {}
         }
+    }
+
+    /// State stripe at the leading edge; unlit it is an empty track.
+    fn stripe(&mut self, lit: bool, ink: MarkInk) {
+        self.marks.push(ChipMark::Column {
+            left: self.x,
+            width: 3.0,
+            height: self.graphic - 8.0,
+            ratio: lit.then_some(1.0),
+            ink,
+        });
+        self.x += 10.0;
     }
 
     fn clock_mark(&mut self) {
@@ -763,14 +839,7 @@ impl Pen<'_> {
             return self.tiny(value);
         }
         if look == Look::Stripe {
-            self.marks.push(ChipMark::Column {
-                left: self.x,
-                width: 3.0,
-                height: self.graphic - 8.0,
-                ratio: Some(1.0),
-                ink,
-            });
-            self.x += 10.0;
+            self.stripe(true, ink);
         } else {
             self.glyph(GLYPH_AWAKE, ink);
         }
@@ -1390,14 +1459,7 @@ impl Pen<'_> {
                 self.captioned_time(label, time);
             }
             Look::Stripe => {
-                self.marks.push(ChipMark::Column {
-                    left: self.x,
-                    width: 3.0,
-                    height: self.graphic - 8.0,
-                    ratio: Some(1.0),
-                    ink,
-                });
-                self.x += 10.0;
+                self.stripe(true, ink);
                 self.value_only(time, 13.0, time_width);
                 self.x += 7.0;
                 self.caption(label);
@@ -1419,7 +1481,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLookFamily as Family;
 
-    fn measure(text: &str, size: f32, _bold: bool) -> f32 {
+    pub(super) fn measure(text: &str, size: f32, _bold: bool) -> f32 {
         text.chars().count() as f32 * size * 0.56
     }
 
@@ -1531,6 +1593,7 @@ mod tests {
             trend.clear();
         }
         samples.push((Family::Quote, stale));
+        samples.extend(developer::tests::samples());
         samples
     }
 
@@ -1568,7 +1631,7 @@ mod tests {
         }
     }
 
-    fn texts(layout: &ChipLayout) -> Vec<&str> {
+    pub(super) fn texts(layout: &ChipLayout) -> Vec<&str> {
         layout
             .marks
             .iter()
@@ -1653,7 +1716,9 @@ mod tests {
                     let (left, right) = mark.span();
                     let dy = match mark {
                         ChipMark::Body { .. } | ChipMark::Pill { .. } => continue,
-                        ChipMark::Text { dy, .. } | ChipMark::Bar { dy, .. } => *dy,
+                        ChipMark::Text { dy, .. }
+                        | ChipMark::Bar { dy, .. }
+                        | ChipMark::Icon { dy, .. } => *dy,
                         _ => 0.0,
                     };
                     assert!(

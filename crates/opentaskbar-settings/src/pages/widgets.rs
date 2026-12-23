@@ -981,10 +981,15 @@ mod tests {
             ("currency:EUR-TRY", ChipLook::Trend),
             ("crypto:ETH", ChipLook::Arrow),
             ("stockmarket", ChipLook::Badge),
+            ("dev_github_notifications", ChipLook::Count),
+            ("dev_github_activity", ChipLook::Streak),
+            ("dev_github_overview", ChipLook::Capsule),
+            ("githubactivity@primary", ChipLook::Stacked),
+            ("gitstatus@primary", ChipLook::Commit),
         ] {
             settings.set_chip_look(id, look);
             assert_ne!(settings, expected, "{id}");
-            let widget = id.split_once(':').map_or(id, |(widget, _)| widget);
+            let widget = id.split([':', '@']).next().unwrap_or(id);
             reset_widget_settings(&mut settings, WidgetEditor::Widget(widget.to_owned()));
             assert_eq!(settings, expected, "{id}");
         }

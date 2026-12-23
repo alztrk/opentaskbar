@@ -3860,6 +3860,11 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "currency",
         "crypto",
         "stockmarket",
+        "dev_github_notifications",
+        "dev_github_activity",
+        "dev_github_overview",
+        "githubactivity",
+        "gitstatus",
     ] {
         let family = ChipLookFamily::for_widget(id).expect(id);
         let looks = family.looks();
@@ -3977,6 +3982,70 @@ fn every_pair_and_symbol_can_keep_a_look_of_its_own() {
     assert!(settings.chip_look("crypto").is_original());
     settings.set_crypto_pinned("ETH");
     assert_eq!(settings.chip_look("crypto"), ChipLook::Arrow);
+}
+
+#[test]
+fn repositories_and_accounts_keep_their_look_when_the_list_changes() {
+    let mut settings = DockSettings::default();
+    let paths = [r"C:\Work\Api@v2", r"D:\Site", r"E:\Tools"].map(str::to_owned);
+    settings.set_git_status_extra_repo_paths(paths.to_vec());
+    settings.set_github_activity_extra_usernames(vec!["octo-cat".into(), "hubot".into()]);
+    let configured = settings.clone();
+
+    settings.set_chip_look("gitstatus", ChipLook::Badge);
+    settings.set_chip_look("gitstatus:1", ChipLook::Commit);
+    settings.set_chip_look("GitStatus:3", ChipLook::Stripe);
+    settings.set_chip_look("gitstatus@primary", ChipLook::Minimal);
+    let looks = |settings: &DockSettings| {
+        settings
+            .git_status_instance_ids()
+            .iter()
+            .map(|id| settings.chip_look(id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        looks(&settings),
+        [
+            ChipLook::Minimal,
+            ChipLook::Commit,
+            ChipLook::Badge,
+            ChipLook::Stripe
+        ]
+    );
+    let saved = serde_json::to_string(&settings).expect("serialize");
+    assert_eq!(
+        serde_json::from_str::<DockSettings>(&saved).expect("load"),
+        settings
+    );
+    // The third repository becomes the second chip and takes its look along.
+    assert!(settings.remove_git_status_instance("gitstatus:2"));
+    assert_eq!(
+        looks(&settings),
+        [ChipLook::Minimal, ChipLook::Commit, ChipLook::Stripe]
+    );
+
+    settings.set_chip_look("githubactivity:2", ChipLook::Count);
+    assert!(settings.chip_look("githubactivity").is_original());
+    assert!(settings.remove_github_activity_instance("githubactivity:1"));
+    assert_eq!(settings.chip_look("githubactivity:1"), ChipLook::Count);
+    assert_eq!(settings.chip_look("gitstatus"), ChipLook::Minimal);
+
+    // Chips that do not exist store nothing.
+    let before = settings.clone();
+    for id in [
+        "gitstatus:9",
+        "gitstatus:0",
+        "gitstatus@other",
+        "githubactivity:x",
+    ] {
+        settings.set_chip_look(id, ChipLook::Stacked);
+    }
+    assert_eq!(settings, before);
+
+    // The widget-wide choice drops every look of its own chips, whatever their path holds.
+    settings.set_chip_look("gitstatus", ChipLook::Original);
+    settings.set_chip_look("githubactivity", ChipLook::Original);
+    assert_eq!(settings.chip_looks, configured.chip_looks);
 }
 
 #[test]

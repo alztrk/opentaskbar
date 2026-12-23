@@ -25,6 +25,43 @@ struct AppearanceOption {
     preview: AnyElement,
 }
 
+/// Folder names of repositories; repositories in folders of the same name keep their path.
+fn repository_labels(paths: &[String]) -> Vec<String> {
+    let folder = |path: &String| {
+        std::path::Path::new(path)
+            .file_name()
+            .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned())
+    };
+    paths
+        .iter()
+        .map(|path| {
+            let name = folder(path);
+            let shared = paths.iter().filter(|other| folder(other) == name).count() > 1;
+            if shared { path.clone() } else { name }
+        })
+        .collect()
+}
+
+/// Look IDs and labels of a widget whose first chip keeps the plain widget ID.
+fn numbered_look_items(wid: &str, ids: Vec<String>, labels: Vec<String>) -> Vec<(String, String)> {
+    ids.into_iter()
+        .zip(labels)
+        .map(|(id, label)| {
+            let id = if id == wid {
+                format!("{wid}@primary")
+            } else {
+                id
+            };
+            let label = if label.is_empty() {
+                opentaskbar_widgets_ui::widget_name(wid)
+            } else {
+                label
+            };
+            (id, label)
+        })
+        .collect()
+}
+
 impl SettingsView {
     /// Renders an accessible stacked appearance picker row.
     ///
@@ -448,13 +485,26 @@ impl SettingsView {
                     })
                     .collect()
             }
+            ChipLookFamily::Repo => {
+                let mut paths = vec![self.settings.git_status_repo_path()];
+                paths.extend(self.settings.git_status_extra_repo_paths());
+                let ids = self.settings.git_status_instance_ids();
+                numbered_look_items(wid, ids, repository_labels(&paths))
+            }
+            ChipLookFamily::Pulls if wid == "githubactivity" => {
+                let primary = self.settings.github_activity_repositories();
+                let mut labels = vec![primary.into_iter().next().unwrap_or_default()];
+                let extras = self.settings.github_activity_extra_usernames();
+                labels.extend(extras.iter().map(|username| format!("@{username}")));
+                numbered_look_items(wid, self.settings.github_activity_instance_ids(), labels)
+            }
             _ => Vec::new(),
         }
     }
 
     /// Appearance rows of a widget with opt-in chip looks: `Original` (default) and the
-    /// looks its data can fill. Widgets showing several locations, pairs or symbols add a
-    /// scope row.
+    /// looks its data can fill. Widgets showing several locations, pairs, symbols,
+    /// repositories or accounts add a scope row.
     pub(crate) fn chip_look_rows(
         &self,
         wid: &'static str,
@@ -468,10 +518,11 @@ impl SettingsView {
         if locations.len() < 2 {
             locations.clear();
         }
-        let (all, scope_glyph) = if family == ChipLookFamily::Quote {
-            ("ChipLookAllSymbols", "\u{E8FD}")
-        } else {
-            ("ChipLookAllLocations", "\u{E774}")
+        let (all, scope_glyph) = match family {
+            ChipLookFamily::Quote => ("ChipLookAllSymbols", "\u{E8FD}"),
+            ChipLookFamily::Repo => ("ChipLookAllRepositories", "\u{E8FD}"),
+            ChipLookFamily::Pulls => ("ChipLookAllAccounts", "\u{E8FD}"),
+            _ => ("ChipLookAllLocations", "\u{E774}"),
         };
         let scope = self
             .chip_look_scope
@@ -609,5 +660,37 @@ impl SettingsView {
             t,
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentaskbar_core::settings::ChipLook;
+
+    #[test]
+    fn scope_items_name_every_repository_and_store_the_first_one_on_its_own() {
+        let mut settings = DockSettings::default();
+        let paths = [r"C:\Work\api", r"D:\Site", r"D:\Old\api"].map(str::to_owned);
+        settings.set_git_status_extra_repo_paths(paths.to_vec());
+        let mut names = vec![String::new()];
+        names.extend(settings.git_status_extra_repo_paths());
+        let items = numbered_look_items(
+            "gitstatus",
+            settings.git_status_instance_ids(),
+            repository_labels(&names),
+        );
+        let labels: Vec<_> = items.iter().map(|(_, label)| label.as_str()).collect();
+        let widget = opentaskbar_widgets_ui::widget_name("gitstatus");
+        assert_eq!(
+            labels,
+            [widget.as_str(), paths[0].as_str(), "Site", &paths[2]]
+        );
+        // Every row stores a look of its own.
+        for (index, (id, _)) in items.iter().enumerate() {
+            settings.set_chip_look(id, ChipLook::Commit);
+            assert_eq!(settings.chip_looks.len(), index + 1, "{id}");
+        }
+        assert!(settings.widget_chip_look("gitstatus").is_original());
     }
 }

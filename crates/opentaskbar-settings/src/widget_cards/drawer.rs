@@ -650,7 +650,9 @@ impl SettingsView {
             | "aiusage_deepseek" | "aiusage_kimi" | "aiusage_ollama" | "aiusage_openrouter"
             | "aiusage_cursor" => self.render_ai_provider_drawer(wid, t, window, cx),
             id if let Some(widget) = widgets::telemetry::DeveloperWidget::from_id(id) => {
-                self.render_developer_drawer(widget, t, window, cx)
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_developer_drawer(widget, t, window, cx));
+                rows
             }
             "dev_plausible" | "dev_datafast" | "dev_dub" => {
                 self.render_analytics_provider_drawer(wid, t, window, cx)
@@ -2331,7 +2333,14 @@ impl SettingsView {
         };
         if matches!(
             wid,
-            "audio" | "brightness" | "awake" | "currency" | "crypto" | "stockmarket"
+            "audio"
+                | "brightness"
+                | "awake"
+                | "currency"
+                | "crypto"
+                | "stockmarket"
+                | "gitstatus"
+                | "githubactivity"
         ) {
             rows.splice(0..0, self.chip_look_rows(wid, t, cx));
         }

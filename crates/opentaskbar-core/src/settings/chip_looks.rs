@@ -12,12 +12,13 @@ use serde_json::Value;
 
 use super::{
     DockSettings, parse_crypto_instance_id, parse_currency_instance_id,
+    parse_git_status_instance_id, parse_github_activity_instance_id,
     parse_stock_market_instance_id, prayer_instance_id_at, split_location_instance,
     widget_comparison_id,
 };
 
 /// Catalog ID of the widget behind a dock chip. Unlike [`widget_comparison_id`] it also
-/// resolves the pair and symbol chips, such as `currency:EUR-TRY` and `crypto:SOL`.
+/// resolves the pair, symbol and numbered chips, such as `crypto:SOL` and `gitstatus:1`.
 fn look_widget_id(id: &str) -> &str {
     if id.contains(':') {
         if parse_currency_instance_id(id).is_some() {
@@ -29,15 +30,27 @@ fn look_widget_id(id: &str) -> &str {
         if parse_stock_market_instance_id(id).is_some() {
             return "StockMarket";
         }
+        if parse_git_status_instance_id(id).is_some() {
+            return "GitStatus";
+        }
+        if parse_github_activity_instance_id(id).is_some() {
+            return "GitHubActivity";
+        }
     }
     widget_comparison_id(id)
 }
 
-/// Widget part of a stored key or chip ID that names one location, pair or symbol.
+/// Slug of the chip that shows the main repository or account on its own. Its dock chip
+/// keeps the plain widget ID, which stands for every chip when a look is stored.
+const PRIMARY_SLUG: &str = "primary";
+
+/// Widget part of a stored key or chip ID that names one location, pair, symbol,
+/// repository or account.
 fn instance_base(id: &str) -> Option<&str> {
     match split_location_instance(id) {
-        Some((base, _)) => Some(base),
-        None => id.trim().split_once(':').map(|(base, _)| base),
+        // A repository path after the first `:` may hold an `@` of its own.
+        Some((base, _)) if !base.contains(':') => Some(base),
+        _ => id.trim().split_once(':').map(|(base, _)| base),
     }
 }
 
@@ -61,6 +74,14 @@ pub enum ChipLookFamily {
     Screenshot,
     /// Exchange rate, crypto and stock prices.
     Quote,
+    /// Open pull requests and issues.
+    Pulls,
+    /// Contributions of the last days.
+    Contributions,
+    /// Repository stars.
+    Stars,
+    /// Branch and state of a local repository.
+    Repo,
 }
 
 impl ChipLookFamily {
@@ -83,6 +104,10 @@ impl ChipLookFamily {
             "Awake" => Some(Self::Awake),
             "Screenshot" => Some(Self::Screenshot),
             "Currency" | "Crypto" | "StockMarket" => Some(Self::Quote),
+            "DevGitHubNotifications" | "GitHubActivity" => Some(Self::Pulls),
+            "DevGitHubActivity" => Some(Self::Contributions),
+            "DevGitHubOverview" => Some(Self::Stars),
+            "GitStatus" => Some(Self::Repo),
             _ => None,
         }
     }
@@ -190,6 +215,38 @@ impl ChipLookFamily {
                 Look::Trend,
                 Look::Minimal,
             ],
+            Self::Pulls => &[
+                Look::Original,
+                Look::Badge,
+                Look::Count,
+                Look::Stacked,
+                Look::Stripe,
+                Look::Minimal,
+            ],
+            Self::Contributions => &[
+                Look::Original,
+                Look::Streak,
+                Look::Days,
+                Look::Stacked,
+                Look::Capsule,
+                Look::Minimal,
+            ],
+            Self::Stars => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stacked,
+                Look::Stripe,
+                Look::Capsule,
+                Look::Minimal,
+            ],
+            Self::Repo => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stacked,
+                Look::Commit,
+                Look::Stripe,
+                Look::Minimal,
+            ],
         }
     }
 }
@@ -252,6 +309,12 @@ pub enum ChipLook {
     Arrow,
     /// Price with a line of its recent values.
     Trend,
+    /// Current streak beside the last days.
+    Streak,
+    /// Today's count beside the last days.
+    Days,
+    /// Branch and short ID of its last commit.
+    Commit,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -271,6 +334,36 @@ impl ChipLook {
             (Self::Original | Self::Unknown, _) => {
                 ("ClockAppearanceOriginal", "ChipLookOriginalDesc")
             }
+            (Self::Badge, Family::Pulls) => ("ChipLookPullsBadge", "ChipLookPullsBadgeDesc"),
+            (Self::Count, Family::Pulls) => ("ChipLookTotal", "ChipLookTotalDesc"),
+            (Self::Stacked, Family::Pulls) => {
+                ("ClockAppearanceStackedClassic", "ChipLookPullsStackedDesc")
+            }
+            (Self::Stripe, Family::Pulls) => ("ChipLookStripe", "ChipLookPullsStripeDesc"),
+            (Self::Minimal, Family::Pulls) => ("ChipLookMinimal", "ChipLookPullsMinimalDesc"),
+            (Self::Stacked, Family::Contributions) => (
+                "ClockAppearanceStackedClassic",
+                "ChipLookContributionsStackedDesc",
+            ),
+            (Self::Capsule, Family::Contributions) => {
+                ("ChipLookTint", "ChipLookContributionsTintDesc")
+            }
+            (Self::Minimal, Family::Contributions) => {
+                ("ChipLookMinimal", "ChipLookContributionsMinimalDesc")
+            }
+            (Self::Badge, Family::Stars) => ("ChipLookStarsBadge", "ChipLookStarsBadgeDesc"),
+            (Self::Stacked, Family::Stars) => {
+                ("ClockAppearanceStackedClassic", "ChipLookStarsStackedDesc")
+            }
+            (Self::Stripe, Family::Stars) => ("ChipLookStripe", "ChipLookStarsStripeDesc"),
+            (Self::Capsule, Family::Stars) => ("ChipLookTint", "ChipLookStarsTintDesc"),
+            (Self::Minimal, Family::Stars) => ("ChipLookMinimal", "ChipLookStarsMinimalDesc"),
+            (Self::Badge, Family::Repo) => ("ChipLookSync", "ChipLookSyncDesc"),
+            (Self::Stacked, Family::Repo) => {
+                ("ClockAppearanceStackedClassic", "ChipLookRepoStackedDesc")
+            }
+            (Self::Stripe, Family::Repo) => ("ChipLookStripe", "ChipLookRepoStripeDesc"),
+            (Self::Minimal, Family::Repo) => ("ChipLookMinimal", "ChipLookRepoMinimalDesc"),
             (Self::Ring, _) => ("ChipLookRing", "ChipLookRingDesc"),
             (Self::Segments, _) => ("ChipLookSegments", "ChipLookSegmentsDesc"),
             (Self::Remaining, Family::Prayer) => {
@@ -315,6 +408,9 @@ impl ChipLook {
             (Self::Split, _) => ("ChipLookSplit", "ChipLookSplitDesc"),
             (Self::Arrow, _) => ("ChipLookArrow", "ChipLookArrowDesc"),
             (Self::Trend, _) => ("ChipLookTrend", "ChipLookTrendDesc"),
+            (Self::Streak, _) => ("ChipLookStreak", "ChipLookStreakDesc"),
+            (Self::Days, _) => ("ChipLookDays", "ChipLookDaysDesc"),
+            (Self::Commit, _) => ("GitStatusLastCommit", "ChipLookCommitDesc"),
         }
     }
 }
@@ -337,8 +433,8 @@ where
 }
 
 impl DockSettings {
-    /// Effective look of a dock chip. A single location, currency pair or symbol uses its
-    /// own look when it has one and the widget's look otherwise.
+    /// Effective look of a dock chip. A single location, currency pair, symbol, repository
+    /// or account uses its own look when it has one and the widget's look otherwise.
     #[must_use]
     pub fn chip_look(&self, id: &str) -> ChipLook {
         if self.chip_looks.is_empty() {
@@ -349,7 +445,7 @@ impl DockSettings {
             .unwrap_or_else(|| self.widget_chip_look(id))
     }
 
-    /// Look shared by every location, pair or symbol of a widget without its own look.
+    /// Look shared by every chip of a widget without its own look.
     #[must_use]
     pub fn widget_chip_look(&self, id: &str) -> ChipLook {
         self.stored_chip_look(id, look_widget_id(id))
@@ -374,7 +470,9 @@ impl DockSettings {
 
     /// Stores a chip look. A plain widget ID covers every chip of the widget and drops
     /// their own looks; `worldclock@<city>`, `prayer@<place>`, `currency:<pair>`,
-    /// `crypto:<symbol>` and `stockmarket:<symbol>` change that chip only.
+    /// `crypto:<symbol>`, `stockmarket:<symbol>`, `gitstatus:<n>` and `githubactivity:<n>`
+    /// change that chip only; `gitstatus@primary` and `githubactivity@primary` name the main
+    /// repository or account.
     pub fn set_chip_look(&mut self, id: &str, look: ChipLook) {
         let Some(family) = ChipLookFamily::for_widget(id) else {
             return;
@@ -403,7 +501,7 @@ impl DockSettings {
         }
     }
 
-    /// Map key of the location, pair or symbol a chip shows. The plain widget ID is the
+    /// Map key of the location, pair, symbol, repository or account a chip shows. The plain widget ID is the
     /// chip of the first one, so its look follows that item when the list is reordered.
     fn chip_look_instance_key(&self, key: &str, id: &str) -> Option<String> {
         // Any accepted spelling of the plain widget ID stands for its primary chip.
@@ -427,6 +525,23 @@ impl DockSettings {
             "StockMarket" => {
                 let symbol = self.stock_market_symbol_for_widget(chip("stockmarket"))?;
                 return Some(format!("{key}:{symbol}"));
+            }
+            "GitStatus" | "GitHubActivity" => {
+                let (index, extras) = if key == "GitStatus" {
+                    let index = parse_git_status_instance_id(id);
+                    (index, index.map(|_| self.git_status_extra_repo_paths()))
+                } else {
+                    let index = parse_github_activity_instance_id(id);
+                    (index, index.map(|_| self.github_activity_extra_usernames()))
+                };
+                // Numbered chips move up when one is removed, so the look follows the name.
+                if let (Some(index), Some(extras)) = (index, extras) {
+                    let name = extras.get(index - 1)?;
+                    return Some(format!("{key}:{}", name.to_ascii_lowercase()));
+                }
+                return split_location_instance(id)
+                    .is_none_or(|(_, slug)| slug.eq_ignore_ascii_case(PRIMARY_SLUG))
+                    .then(|| format!("{key}@{PRIMARY_SLUG}"));
             }
             _ => return None,
         }

@@ -1718,6 +1718,11 @@ pub fn catalog(
             "currency" => "currency appearance style look exchange rate forex pair change badge arrow trend price".to_owned(),
             "crypto" => "crypto appearance style look coin bitcoin symbol change badge arrow trend price".to_owned(),
             "stockmarket" => "stockmarket appearance style look stock share ticker change badge arrow trend price".to_owned(),
+            "dev_github_notifications" => "dev_github_notifications appearance style look pull requests issues badge total stripe".to_owned(),
+            "githubactivity" => "githubactivity appearance style look repository pull requests issues badge total stripe".to_owned(),
+            "dev_github_activity" => "dev_github_activity appearance style look contributions commits streak daily tint capsule".to_owned(),
+            "dev_github_overview" => "dev_github_overview appearance style look stars growth badge stripe tint capsule".to_owned(),
+            "gitstatus" => "gitstatus appearance style look repository branch sync ahead behind commit badge stripe".to_owned(),
             "powermode" => {
                 "power mode plan efficiency balanced performance battery plugged ac dc gauge"
                     .to_owned()

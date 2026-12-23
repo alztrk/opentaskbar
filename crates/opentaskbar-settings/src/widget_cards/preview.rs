@@ -500,7 +500,7 @@ impl SettingsView {
                 match (&key, &mut spec) {
                     // The original card compares with samples, not with a loading text.
                     (PreviewKey::ChipLook(_, _), spec) => {
-                        widgets::fill_quote_sample(spec, settings);
+                        widgets::fill_look_sample(spec, id, settings);
                     }
                     (
                         PreviewKey::NetSpeedAppearance(choice),
@@ -1026,7 +1026,7 @@ fn with_preview_fixtures(
             base: Box::new(base),
             look,
         };
-        widgets::fill_quote_sample(&mut spec, settings);
+        widgets::fill_look_sample(&mut spec, id, settings);
         return (spec, paint);
     }
     let pal = opentaskbar_design::active_palette(is_dark);
@@ -2146,6 +2146,11 @@ mod tests {
             "currency:EUR-GBP",
             "crypto",
             "stockmarket",
+            "dev_github_notifications",
+            "dev_github_activity",
+            "dev_github_overview",
+            "githubactivity",
+            "gitstatus",
         ] {
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &choice in &family.looks()[1..] {
@@ -2179,7 +2184,16 @@ mod tests {
                         assert!(price.is_some() && change.is_some() && !stale, "{id}");
                         assert!(trend.len() > 1, "{id}");
                     }
-                    ChipLookData::Period { .. }
+                    ChipLookData::Waiting { status, .. } => panic!("{id} preview shows {status}"),
+                    ChipLookData::Pulls { total, stale, .. } => {
+                        assert!(total.is_some() && !stale, "{id}");
+                    }
+                    ChipLookData::Repo { sync, commit, .. } => {
+                        assert!(sync.is_some() && commit.is_some(), "{id}");
+                    }
+                    ChipLookData::Contributions { .. }
+                    | ChipLookData::Stars { .. }
+                    | ChipLookData::Period { .. }
                     | ChipLookData::City { .. }
                     | ChipLookData::Prayer { .. }
                     | ChipLookData::Controls { .. }
@@ -2190,6 +2204,50 @@ mod tests {
                 assert!((40.0..260.0).contains(&width), "{id} {choice:?}: {width}");
             }
         }
+    }
+
+    #[test]
+    fn repository_samples_fill_the_original_card_and_never_replace_real_data() {
+        use opentaskbar_core::settings::ChipLook;
+        use opentaskbar_ui::chip_look::ChipLookData;
+        let mut settings = DockSettings::default();
+        let runtime = preview_runtime(&settings);
+        let original = |runtime: &widgets::WidgetRuntime, settings: &DockSettings| {
+            let (mut spec, _) = preview_spec(runtime, "gitstatus", settings, true);
+            widgets::fill_look_sample(&mut spec, "gitstatus", settings);
+            match spec {
+                WidgetChipSpec::IslandDevPill {
+                    primary, secondary, ..
+                } => (primary, secondary),
+                other => panic!("{other:?}"),
+            }
+        };
+        let (branch, state) = original(&runtime, &settings);
+        assert!(branch == "main" && state.is_some());
+
+        {
+            let mut cache = runtime.git_status.lock().expect("cache");
+            cache.snapshot = Some(widgets::telemetry::GitStatusSnapshot {
+                repository_name: "api".into(),
+                branch: Some("develop".into()),
+                ahead: Some(0),
+                behind: Some(0),
+                changed_files: 0,
+                last_commit: None,
+                retrieved_at_unix: 0,
+            });
+            cache.state = widgets::telemetry::GitStatusState::Available;
+        }
+        assert_eq!(original(&runtime, &settings).0, "develop");
+        settings.set_chip_look("gitstatus", ChipLook::Commit);
+        let (spec, _) = preview_spec(&runtime, "gitstatus", &settings, true);
+        assert!(matches!(
+            spec,
+            WidgetChipSpec::Styled {
+                data: ChipLookData::Repo { name, sync: None, clean: Some(true), commit: None, .. },
+                ..
+            } if name == "api"
+        ));
     }
 
     #[test]
@@ -2205,7 +2263,7 @@ mod tests {
         };
         let read = |rate, settings: &DockSettings| {
             let mut spec = chip(rate);
-            widgets::fill_quote_sample(&mut spec, settings);
+            widgets::fill_look_sample(&mut spec, "currency", settings);
             match spec {
                 WidgetChipSpec::Currency {
                     rate,

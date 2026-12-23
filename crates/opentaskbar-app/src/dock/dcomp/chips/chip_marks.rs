@@ -118,6 +118,26 @@ impl DcompEngine {
                         )?;
                     }
                 }
+                ChipMark::Icon {
+                    icon,
+                    cx,
+                    dy,
+                    size,
+                    ink,
+                } => {
+                    let (cx, cy, half) = (mirror_x(cx), cy + dy, size * chip.scale * 0.5);
+                    // SAFETY: `dc` and the factory are live COM objects.
+                    unsafe {
+                        design::brand_paths::draw_path_data_logo(
+                            &self.d2d_factory,
+                            dc,
+                            super::paint::island_dev_icon_path(icon),
+                            rect(cx - half, cy - half, cx + half, cy + half),
+                            level(ink),
+                            0.98,
+                        )?;
+                    }
+                }
                 ChipMark::Dot { cx, radius, ink } => {
                     let fill = brush(level(ink), 0.98)?;
                     let dot = D2D1_ELLIPSE {
@@ -332,6 +352,31 @@ impl DcompEngine {
                         sink.EndFigure(D2D1_FIGURE_END_OPEN);
                         sink.Close()?;
                         dc.DrawGeometry(&path, &line, 1.6, Some(&self.round_stroke));
+                    }
+                }
+                ChipMark::Days {
+                    left,
+                    right,
+                    height,
+                    levels,
+                    ink,
+                } => {
+                    const GAP: f32 = 1.5;
+                    // Days run left to right in every language, like the other charts.
+                    let (l, r) = mirror(left, right);
+                    let count = levels.len() as f32;
+                    let column = (r - l - GAP * (count - 1.0)) / count;
+                    let bottom = cy + height * 0.5;
+                    let fill = brush(level(ink), 0.98)?;
+                    for (index, day) in levels.into_iter().enumerate() {
+                        let x = l + index as f32 * (column + GAP);
+                        let share = f32::from(day.min(4)) / 4.0;
+                        // A day without activity keeps a faint stub on the base line.
+                        let rise = (height * share).max(2.0);
+                        let shape = rrect(x, bottom - rise, x + column, bottom, 1.0);
+                        let fill = if day == 0 { inks.track } else { &fill };
+                        // SAFETY: `dc` and both brushes are live COM objects.
+                        unsafe { dc.FillRoundedRectangle(&raw const shape, fill) };
                     }
                 }
                 ChipMark::Clock { cx, radius } => {

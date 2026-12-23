@@ -7470,8 +7470,10 @@ fn high_contrast_calendar_leaf_keeps_its_month_readable() {
 
 #[test]
 fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
+    use crate::widgets::IslandDevIcon;
     use opentaskbar_core::settings::ChipLookFamily as Family;
     use opentaskbar_ui::chip_look::{ChipLookData, QuoteMove, TimerKind, TimerState, trend_points};
+    use opentaskbar_ui::chip_marks::MarkTone;
 
     let engine = DcompEngine::for_previews().expect("headless preview");
     let dump = std::env::var_os("OPENTASKBAR_DUMP_CHIP_LOOKS").map(std::path::PathBuf::from);
@@ -7501,6 +7503,43 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         }
     };
     let control = |base| crate::widgets::control_look_data(&base).expect("look data");
+    let pulls = |pulls: &str, issues: Option<&str>, total: Option<&str>| ChipLookData::Pulls {
+        title: "opentaskbar".into(),
+        pulls: Some(pulls.into()),
+        issues: issues.map(Into::into),
+        total: total.map(Into::into),
+        open: pulls != "0",
+        stale: issues.is_none(),
+    };
+    let contributions = |today: &str, days| ChipLookData::Contributions {
+        today: today.into(),
+        label: "Today".into(),
+        active: today != "0",
+        streak: "14d".into(),
+        days,
+        stale: false,
+    };
+    let stars = |growth: &str, stale| ChipLookData::Stars {
+        stars: "18.4K".into(),
+        growth: growth.into(),
+        growing: growth != "0",
+        period: "Last 30 days".into(),
+        stale,
+    };
+    let repo = |branch: &str, sync: Option<&str>, clean: bool| ChipLookData::Repo {
+        name: "opentaskbar".into(),
+        branch: Some(branch.into()),
+        sync: sync.map(Into::into),
+        changes: Some(if clean { "Clean" } else { "3 changed" }.into()),
+        clean: Some(clean),
+        commit: Some("0496ac2".into()),
+        tone: if clean {
+            MarkTone::Good
+        } else {
+            MarkTone::Accent
+        },
+        stale: false,
+    };
     let samples = [
         (
             "month",
@@ -7723,6 +7762,41 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             "quote-loading",
             Family::Quote,
             quote("USD/TRY", None, None, false),
+        ),
+        ("pulls", Family::Pulls, pulls("4", Some("7"), Some("11"))),
+        (
+            "pulls-none",
+            Family::Pulls,
+            pulls("0", Some("0"), Some("0")),
+        ),
+        ("pulls-unknown", Family::Pulls, pulls("4", None, None)),
+        (
+            "contributions",
+            Family::Contributions,
+            contributions("6", [1, 3, 2, 4, 3, 2, 4, 0, 2, 4]),
+        ),
+        (
+            "contributions-none",
+            Family::Contributions,
+            contributions("0", [0; 10]),
+        ),
+        ("stars", Family::Stars, stars("+142", false)),
+        ("stars-still", Family::Stars, stars("0", true)),
+        ("repo", Family::Repo, repo("main", Some("↑2"), false)),
+        ("repo-clean", Family::Repo, repo("main", None, true)),
+        (
+            "repo-long",
+            Family::Repo,
+            repo("feature/a-very-long-branch-name", Some("↑1 ↓4"), false),
+        ),
+        (
+            "repo-waiting",
+            Family::Repo,
+            ChipLookData::Waiting {
+                icon: IslandDevIcon::GitBranch,
+                placeholder: "—".into(),
+                status: "Choose a repository".into(),
+            },
         ),
     ];
     let system = ((255, 255, 0), (0, 0, 128));

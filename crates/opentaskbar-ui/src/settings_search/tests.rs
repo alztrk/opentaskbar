@@ -383,6 +383,42 @@ fn conditional_rows_follow_the_current_settings() {
 }
 
 #[test]
+fn developer_widgets_are_found_by_their_chip_looks() {
+    let ids = [
+        "dev_github_notifications",
+        "githubactivity",
+        "dev_github_activity",
+        "dev_github_overview",
+        "gitstatus",
+    ];
+    let widgets: Vec<_> = ids
+        .map(|id| SearchWidgetRef {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            category: "Developer".to_owned(),
+            category_label: "Developer".to_owned(),
+        })
+        .into();
+    let entries = catalog(&DockSettings::default(), true, &widgets, true);
+    for (query, expected) in [
+        ("appearance", &ids[..]),
+        ("pull requests badge", &ids[..2]),
+        ("streak", &ids[2..3]),
+        ("growth", &ids[3..4]),
+        ("sync commit", &ids[4..]),
+    ] {
+        let found: Vec<_> = search_widgets(&entries, query)
+            .into_iter()
+            .map(|entry| entry.row_id.as_str())
+            .collect();
+        for id in expected {
+            let row = format!("widget-{id}");
+            assert!(found.contains(&row.as_str()), "{query}: {id}");
+        }
+    }
+}
+
+#[test]
 fn finance_widgets_are_found_by_their_chip_looks() {
     let widgets: Vec<_> = ["currency", "crypto", "stockmarket"]
         .map(|id| SearchWidgetRef {
