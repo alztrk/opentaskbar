@@ -585,7 +585,7 @@ fn settings_navigation_switches_to_an_icon_rail_at_the_design_breakpoints() {
         settings_layout_mode(f32::NAN),
         SettingsLayoutMode::FullSidebar
     );
-    assert_eq!(SettingsPage::TOP.len() + SettingsPage::BOTTOM.len(), 8);
+    assert_eq!(SettingsPage::TOP.len() + SettingsPage::BOTTOM.len(), 9);
 }
 
 #[test]
@@ -614,11 +614,18 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         include_str!("widget_cards.rs"),
         include_str!("widget_cards/ai_drawer.rs"),
         include_str!("widget_cards/analytics_drawer.rs"),
+        include_str!("widget_cards/appearance_pickers.rs"),
         include_str!("widget_cards/card.rs"),
         include_str!("widget_cards/developer_drawer.rs"),
         include_str!("widget_cards/drawer.rs"),
         include_str!("widget_cards/helpers.rs"),
+        include_str!("widget_cards/media_style_picker.rs"),
+        include_str!("widget_cards/net_speed.rs"),
+        include_str!("widget_cards/opencode_drawer.rs"),
         include_str!("widget_cards/preview.rs"),
+        include_str!("widget_cards/resource_pickers.rs"),
+        include_str!("widget_cards/screen_time.rs"),
+        include_str!("widget_cards/weather_appearance.rs"),
         include_str!("widget_cards/git_status.rs"),
         include_str!("widget_cards/github_activity.rs"),
         include_str!("widget_cards/email.rs"),
@@ -641,6 +648,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         include_str!("pages/themes/cards.rs"),
         include_str!("pages/themes/page.rs"),
         include_str!("pages/themes/studio.rs"),
+        include_str!("pages/troubleshooting.rs"),
         include_str!("pages/weather.rs"),
         include_str!("pages/widgets.rs"),
         include_str!("components.rs"),
@@ -681,7 +689,12 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         assert_eq!(hits[0].title, loc::t(row_id));
         assert_eq!(hits[0].section, loc::t(loc::Key::SectionInteractions));
     }
-    for row_id in ["LauncherHotkey", "DockHotkey", "HotkeyIslandToggle"] {
+    for row_id in [
+        "LauncherHotkey",
+        "DockHotkey",
+        "HotkeyIslandToggle",
+        "SettingShowDesktopMode",
+    ] {
         assert!(
             rendered_ids.contains(&row_id),
             "{row_id} is not a rendered setting_row id"
@@ -956,16 +969,7 @@ fn widget_has_card_drawer_matches_registry_settings_flag() {
     // Widgets whose drawer renders no widget-specific rows (the `_ => Vec::new()`
     // arm in `render_widget_inline_settings`): no gear button may be shown.
     // A new drawer arm must be added here as filled, never as empty.
-    const EMPTY_DRAWER_WIDGETS: &[&str] = &[
-        "stopwatch",
-        "battery",
-        "powermode",
-        "quicksettings",
-        "keyboard",
-        "stickynotes",
-        "screenshot",
-        "todo",
-    ];
+    const EMPTY_DRAWER_WIDGETS: &[&str] = &["powermode", "stickynotes", "todo"];
     assert_eq!(opentaskbar_widgets::telemetry::AI_PROVIDERS.len(), 9);
     for provider in opentaskbar_widgets::telemetry::AI_PROVIDERS {
         assert!(

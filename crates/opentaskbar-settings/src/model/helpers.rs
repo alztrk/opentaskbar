@@ -514,6 +514,10 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "DateStyleDayShort" => "SettingDescDateStyleDayShort",
         "ClockDateLayout" => "SettingDescClockDateLayout",
         "ClockDateFormat" => "SettingDescClockDateFormat",
+        "ClockAppearance" => "SettingDescClockAppearance",
+        "PowerModeAppearance" => "SettingDescPowerModeAppearance",
+        "PowerModeLabelMode" => "SettingDescPowerModeLabelMode",
+        "PowerModeColorEmphasis" => "SettingDescPowerModeColorEmphasis",
         "WorldClockWatchlist" => "WorldClockWatchlistDesc",
         "PrayerCountryLabel" => "SettingDescWeatherCountry",
         "PrayerCityLabel" => "SettingDescWeatherCity",
@@ -534,6 +538,11 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "RestoreIgnoredDevices" => "SettingDescRestoreIgnoredDevices",
         "WirelessMultiBrandEnabled" => "SettingDescWirelessMultiBrand",
         "StorageCompactMode" => "SettingDescStorageCompactMode",
+        "NetSpeedAppearance" => "SettingDescNetSpeedAppearance",
+        "NetSpeedUnit" => "SettingDescNetSpeedUnit",
+        "NetSpeedPollSeconds" => "SettingDescNetSpeedPollSeconds",
+        "NetSpeedShowIcon" => "SettingDescNetSpeedShowIcon",
+        "NetSpeedShowDecimals" => "SettingDescNetSpeedShowDecimals",
         "NetSpeedCompactMode" => "SettingDescNetSpeedCompactMode",
         "NetSpeedPerAppUsage" => "SettingDescNetSpeedPerAppUsage",
         "NetSpeedTestServer" => "SettingDescNetSpeedTestServer",
@@ -547,6 +556,8 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "FocusSessions" => "SettingDescFocusSessions",
         "ScreenTimeTrackingEnabled" => "SettingDescScreenTimeTracking",
         "ScreenTimeClearHistory" => "SettingDescScreenTimeClearHistory",
+        "ScreenTimeDailyGoalSecs" => "SettingDescScreenTimeDailyGoal",
+        "ScreenTimeDurationFormat" => "SettingDescScreenTimeDurationFormat",
         "AwakeKeepDisplay" => "AwakeKeepDisplayDesc",
         "AwakeDefaultMinutes" => "AwakeDefaultDurationDesc",
         "CountdownDefaultMinutes" => "SettingDescCountdownDefaultMinutes",
@@ -1150,6 +1161,9 @@ pub struct SettingsView {
     pub(crate) page_transition_started: Option<std::time::Instant>,
     pub(crate) page_slide_direction: f32,
     pub open_dropdown: Option<String>,
+    /// Location (`worldclock@<city>`, `prayer@<place>`) the appearance picker edits;
+    /// `None` edits the look shared by every location.
+    pub(crate) chip_look_scope: Option<String>,
     pub startup_enabled: bool,
     pub(crate) startup_elevated: bool,
     /// Localized error key from the last startup write/read (empty when both succeeded).
@@ -1200,6 +1214,14 @@ pub struct SettingsView {
     // Settings features
     pub backup_status: String,
     pub backup_preview: Option<BackupPreview>,
+    /// Sections selected for the next diagnostic package; changing them
+    /// invalidates the preview so saved bytes always match what was shown.
+    pub diagnostic_sections: opentaskbar_platform::diagnostics::SectionSet,
+    /// Collected package held in memory until the user saves or cancels it.
+    pub diagnostic_preview: Option<opentaskbar_platform::diagnostics::DiagnosticSnapshot>,
+    /// Index into `diagnostic_preview.files()` for the content pane.
+    pub diagnostic_selected_file: usize,
+    pub diagnostic_status: String,
     pub weather_country: String,
     /// City list for the selected country, refreshed from `country_city`.
     pub weather_cities: Vec<String>,

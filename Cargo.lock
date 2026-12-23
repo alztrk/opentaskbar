@@ -2094,6 +2094,7 @@ dependencies = [
 name = "opentaskbar-core"
 version = "0.3.6-stable"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
  "unicode-bidi",
@@ -2135,6 +2136,7 @@ dependencies = [
  "windows-core 0.62.2",
  "windows-future 0.3.2",
  "windows-sys",
+ "zip",
 ]
 
 [[package]]
@@ -2198,6 +2200,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "windows 0.62.2",
+ "windows-future 0.3.2",
  "windows-sys",
 ]
 

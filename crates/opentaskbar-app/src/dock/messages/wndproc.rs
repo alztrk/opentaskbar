@@ -9,7 +9,8 @@ use crate::dock::*;
 use windows_sys::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, MA_ACTIVATE, MA_NOACTIVATE, WM_CAPTURECHANGED, WM_COPYDATA,
-    WM_ENDSESSION, WM_MOUSEACTIVATE, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED,
+    WM_ENDSESSION, WM_MOUSEACTIVATE, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+    WM_THEMECHANGED,
 };
 
 const PBT_APMRESUMESUSPEND: u32 = 0x0007;
@@ -514,14 +515,14 @@ unsafe extern "system" fn dock_wnd_proc(
     let state = unsafe { &mut *ptr };
 
     // Windows can broadcast several notifications for one appearance change.
-    // Rebuild each dock when its effective light/dark mode changed, or when the
-    // accent/neutral ramp changed without a polarity flip.
-    if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED) {
-        let dark = resolve_is_dark(state.settings.theme);
+    // Rebuild each dock when its effective light/dark mode or high contrast pair
+    // changed, or when the accent/neutral ramp changed without a polarity flip.
+    if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE) {
+        let appearance = SystemAppearance::read(state.settings.theme);
         let palette_changed = opentaskbar_design::theme::windows_palette_differs(
-            &opentaskbar_design::windows_palette::read_for(dark),
+            &opentaskbar_design::windows_palette::read_for(appearance.is_dark),
         );
-        if state.is_dark != dark || palette_changed {
+        if state.applied_appearance() != appearance || palette_changed {
             // SAFETY: the dock HWND belongs to this thread.
             if unsafe { PostMessageW(hwnd, WM_APP_SYSTEM_THEME_CHANGED, 0, 0) } == 0 {
                 opentaskbar_core::log::error("Could not queue system theme change");
@@ -644,10 +645,10 @@ unsafe extern "system" fn dock_wnd_proc(
             crate::ui::flyout::dismiss_active_flyout();
             // Several WM_SETTINGCHANGE notifications can queue this message
             // before the first reload applies; re-check so duplicates are no-ops.
-            let dark = resolve_is_dark(state.settings.theme);
-            if state.is_dark != dark
+            let appearance = SystemAppearance::read(state.settings.theme);
+            if state.applied_appearance() != appearance
                 || opentaskbar_design::theme::windows_palette_differs(
-                    &opentaskbar_design::windows_palette::read_for(dark),
+                    &opentaskbar_design::windows_palette::read_for(appearance.is_dark),
                 )
             {
                 state.reload_settings_live();
@@ -1042,11 +1043,16 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             0
         }
+        WM_APP_SHOW_DESKTOP_SHORTCUT => {
+            state.toggle_show_desktop_from_shortcut(wparam);
+            0
+        }
         WM_APP_SHELL_WINDOW_EVENT => {
             state.handle_shell_hook(wparam, lparam as usize);
             0
         }
         WM_APP_WINDOW_MOVED => {
+            crate::dock::run::clear_window_move_pending();
             if !state.is_suspended() {
                 state.window_snapshot_dirty = true;
                 if state.sync_slots(true) {
@@ -1505,6 +1511,10 @@ unsafe extern "system" fn dock_wnd_proc(
                 // A keyup lost across the secure desktop can leave a synthetic
                 // modifier held down; release before the session is suspended.
                 opentaskbar_shell::taskbar::release_held_keys();
+                // Same for this process's hook bookkeeping and Alt+Tab
+                // gesture: the physical key-ups never arrive while locked.
+                crate::dock::run::reset_input_state_after_session();
+                crate::dock::alt_tab_3d::disable();
                 state.update_suspension_state(true, state.display_off);
             }
             if matches!(
@@ -1520,6 +1530,8 @@ unsafe extern "system" fn dock_wnd_proc(
                 // re-register both hotkeys and resync the cached state.
                 crate::platform::shell_shortcuts_ex::release_stuck_modifiers();
                 opentaskbar_shell::taskbar::release_held_keys();
+                // The switcher was dropped on lock; recreate it if enabled.
+                crate::dock::alt_tab_3d::apply_settings(&state.settings);
                 if !state.is_secondary {
                     register_global_hotkeys(hwnd, &state.settings);
                 }
@@ -1701,20 +1713,10 @@ unsafe extern "system" fn dock_wnd_proc(
             // consume it; a stale or duplicate WM_TIMER must not run the next
             // source up to one interval early.
             if let Some(due) = state.wakes.take_due_if_ready(Instant::now()) {
-                if due.contains(WakeSource::Poll) {
-                    state.tick_poll();
-                }
-                if due.contains(WakeSource::Widgets) {
-                    state.tick_widgets();
-                }
-                if due.contains(WakeSource::WindowClose) {
-                    state.tick_window_close();
-                }
-                if due.contains(WakeSource::ClockSecond) {
-                    state.tick_clock_second();
-                }
+                state.run_due_wakes_batch(due);
+            } else {
+                state.arm_wake_timer();
             }
-            state.arm_wake_timer();
             0
         }
         WM_TIMER if wparam == TIMER_WIDGETS => {
@@ -1788,6 +1790,9 @@ unsafe extern "system" fn dock_wnd_proc(
                 // Unhook on this thread, then persist the batched tracker data.
                 state.screen_time_hook = None;
                 opentaskbar_widgets_ui::screen_time::flush_shared_screen_time();
+            }
+            if let Some(fallback) = &state.wake_fallback {
+                fallback.cancel();
             }
             unsafe {
                 KillTimer(hwnd, TIMER_SCHEDULER);
@@ -2987,6 +2992,13 @@ impl DockState {
         let Some(cell) = index.and_then(|index| cells.get(index).cloned()) else {
             return;
         };
+        self.set_target_hidden(false);
+        self.raise_dock_topmost();
+        // SAFETY: the user pressed the dock hotkey, so this dock may request
+        // foreground; without it Tab/arrows stay with the focused application.
+        unsafe {
+            SetForegroundWindow(self.hwnd as HWND);
+        }
         self.set_keyboard_focus_cell(Some(cell), true);
     }
 
@@ -3145,15 +3157,15 @@ impl DockState {
         if stopped_blink && widgets::telemetry::chip_click_opens_claude(&id, &self.settings) {
             return;
         }
+        let vertical = layout::is_vertical(effective_edge(&self.settings));
         let outcome = if matches!(id.as_str(), "screenshot" | "awake") {
             // Keyboard activation selects the whole chip, never an inline control.
             widgets::DirectClickOutcome::OpenFlyout
+        } else if vertical && id == "media" {
+            self.widget_runtime
+                .handle_vertical_media_click(width * 0.5, width)
         } else {
-            let rel_x = layout::widget_direct_click_x(
-                &id,
-                width * 0.5,
-                layout::is_vertical(effective_edge(&self.settings)),
-            );
+            let rel_x = layout::widget_direct_click_x(&id, width * 0.5, vertical);
             self.widget_runtime
                 .handle_direct_click(&id, rel_x, width, &mut self.settings)
         };
@@ -3614,6 +3626,26 @@ impl DockState {
     }
 
     /// Periodic shell poll: reservation recovery, slots, tray and input region.
+    /// Runs all due wake sources while deferring intermediate re-arms so the OS
+    /// timer is armed at most once per batch (preserving bounded failure backoff).
+    fn run_due_wakes_batch(&mut self, due: WakeBatch) {
+        self.wakes.begin_arm_batch();
+        if due.contains(WakeSource::Poll) {
+            self.tick_poll();
+        }
+        if due.contains(WakeSource::Widgets) {
+            self.tick_widgets();
+        }
+        if due.contains(WakeSource::WindowClose) {
+            self.tick_window_close();
+        }
+        if due.contains(WakeSource::ClockSecond) {
+            self.tick_clock_second();
+        }
+        self.wakes.end_arm_batch();
+        self.arm_wake_timer();
+    }
+
     fn tick_poll(&mut self) {
         self.wakes.set_at(
             WakeSource::Poll,
@@ -3695,7 +3727,9 @@ impl DockState {
             self.hidden_refresh_at = None;
             if !self.is_animating() {
                 if self.refresh_widgets() || alerts_changed {
-                    self.update_visuals();
+                    // Widget size and structure changes already invalidate layout
+                    // during refresh. A changed chip surface alone keeps hit testing valid.
+                    self.draw_frame(None);
                 }
                 deadlines_fresh = self.polls_widget_telemetry();
             }
@@ -3773,8 +3807,7 @@ impl DockState {
                     self.wakes
                         .set_at(WakeSource::Poll, now + poll_interval(self.target_hidden));
                 }
-                self.wakes
-                    .arm_allowing(self.hwnd as HWND, TIMER_SCHEDULER, poll_only);
+                self.arm_wake_timer_allowing(poll_only);
             }
             _ if message == SHELLHOOK_MSG.load(Ordering::Relaxed) => {
                 self.handle_shell_hook(wparam, lparam as usize);

@@ -622,6 +622,10 @@ pub fn restore_from_journal() {
 
 pub(crate) fn restore_from_journal_owned() {
     LAST_RESTORE_VERIFIED.store(false, Ordering::SeqCst);
+    // `ms = 0` hid how long the restore took. This measures the pass up to the
+    // verified gate; the settle re-check is logged separately (Restore/Settled
+    // or Restore/Unstable).
+    let started = Instant::now();
     let can_commit = session::replacement_workers_stopped();
     let appbar_removed = unregister_appbar();
     // Flyouts are hosted by long-lived shell processes, so put them back first.
@@ -648,28 +652,37 @@ pub(crate) fn restore_from_journal_owned() {
     };
     let saved_content = journal::read_content();
     let content = saved_content.unwrap_or(0);
+    // When no content mask was recorded (older journal or missing file), still
+    // try revealing classic taskbar children that belong to the verified tray.
+    let reveal_mask = saved_content.unwrap_or(
+        native_tray::START_CONTENT
+            | native_tray::TASK_LIST_CONTENT
+            | native_tray::TASK_BAND_CONTENT,
+    );
     // Keep the whole lease (HWND + PID + class), not just the HWND: between
     // rounds Explorer may destroy its tray and the OS recycle the handle to
     // an unrelated visible window, whose visibility must never authorize
     // deleting the journal or signalling the watchdog clean exit.
-    let verified = match native_tray::try_acquire() {
-        None => false,
+    let mut final_content: Option<u32> = None;
+    let (ok, verified) = match native_tray::try_acquire() {
+        None => (false, false),
         Some(lease) => {
             let tray = lease.hwnd as HWND;
             // Mirror `watchdog.c` RestoreNativeTaskbars: at most 3 rounds of
-            // ABM_SETSTATE + SW_SHOW + SetWindowPos, requiring two consecutive visible
-            // observations. There is NO sleep after the final round.
+            // ABM_SETSTATE + SW_SHOW + SetWindowPos, requiring two consecutive
+            // visible observations of both the tray and its recorded children.
+            // There is NO sleep after the final round.
             let mut state_verified = false;
             let visible_verified =
-                session::verify_restored_with(lease, session::RESTORE_ATTEMPTS, || {
+                session::verify_restored_content_with(lease, session::RESTORE_ATTEMPTS, || {
                     if !lease.is_valid_primary() {
                         state_verified = false;
-                        return;
+                        return false;
                     }
                     state_verified = set_taskbar_state(prev);
                     if !lease.is_valid_primary() {
                         state_verified = false;
-                        return;
+                        return false;
                     }
                     // SAFETY: restoring Explorer's primary taskbar window with SWP_SHOWWINDOW | SWP_FRAMECHANGED.
                     unsafe {
@@ -690,22 +703,30 @@ pub(crate) fn restore_from_journal_owned() {
                         );
                     }
                     set_secondary_trays_visible(true);
-                    let _ = native_tray::primary_content(&lease, content);
+                    let observed = native_tray::primary_content(&lease, reveal_mask);
+                    native_tray::content_is_restored(content, observed)
                 });
-            appbar_removed
+            // One final reveal-free observation feeds the log only: a second query
+            // could wait another 900 ms in the XAML UIA path.
+            final_content = native_tray::primary_content(&lease, 0);
+            let ok = appbar_removed && state_verified && visible_verified;
+            let verified = ok
                 && can_commit
                 && session::replacement_workers_stopped()
-                && visible_verified
-                && state_verified
                 && (saved_content.is_some() || !journal::has_pending())
-                && lease.is_valid_primary()
-                && native_tray::content_is_restored(
-                    content,
-                    native_tray::primary_content(&lease, 0),
-                )
+                && lease.is_valid_primary();
+            (ok, verified)
         }
     };
-    opentaskbar_core::shell_result!("Restore", "Journal", true, verified, ms = 0);
+    opentaskbar_core::shell_result!(
+        "Restore",
+        "Journal",
+        ok,
+        verified,
+        ms = log::elapsed_ms(started),
+        content = content,
+        visible = visible_bits(final_content),
+    );
     // Always publish the post-restore numbers: a verified restore can still be
     // followed by a wrong work area, and the old verified-only log made that
     // look healthy. This stays diagnostic - other AppBars may legitimately
@@ -718,7 +739,75 @@ pub(crate) fn restore_from_journal_owned() {
     if !verified {
         return;
     }
-    if !session::shutdown_started() {
+    // Before committing the journal/clean-exit authorization, re-check without
+    // revealing: Explorer can re-hide the content right after the final reveal,
+    // and the single sample above would then authorize deleting the only
+    // recovery clue. On ambiguity both the journal and the watchdog authority
+    // are kept.
+    let settle_started = Instant::now();
+    let mut last_visible: Option<u32> = None;
+    let mut last_presented = false;
+    let mut cause = "no-lease";
+    let settled = native_tray::try_acquire().is_some_and(|lease| {
+        cause = "budget-expired";
+        session::verify_settled(
+            session::RESTORE_SETTLE_ATTEMPTS,
+            Duration::from_millis(session::HIDE_RETRY_SETTLE_SLEEP_MS),
+            Instant::now() + Duration::from_millis(session::RESTORE_SETTLE_BUDGET_MS),
+            || {
+                if !lease.is_valid_primary() {
+                    last_visible = None;
+                    last_presented = false;
+                    cause = "lease-dead";
+                    return None;
+                }
+                last_visible = native_tray::primary_content(&lease, 0);
+                last_presented = native_tray::tray_is_presented(&lease);
+                let Some(bits) = last_visible else {
+                    cause = "content-query-failed";
+                    return None;
+                };
+                if !last_presented {
+                    cause = "not-presented";
+                    return Some(false);
+                }
+                if !native_tray::content_is_restored(content, Some(bits)) {
+                    cause = "content-mismatch";
+                    return Some(false);
+                }
+                Some(true)
+            },
+        )
+    });
+    let commit = session::restore_commit(
+        verified && settled,
+        session::shutdown_started(),
+        flyouts_restored,
+    );
+    if !settled {
+        opentaskbar_core::shell_event!(
+            "Restore/Unstable",
+            cause = cause,
+            content = content,
+            visible = visible_bits(last_visible),
+            presented = last_presented,
+            ms = log::elapsed_ms(settle_started),
+        );
+        log::warn(
+            "Restore did not settle; keeping the recovery journal and the watchdog authority.",
+        );
+        // Deliberately no `TaskbarCreated` broadcast: it can churn the very
+        // content that just failed to settle. The next successful restore or
+        // the watchdog broadcasts after its own verification.
+        return;
+    }
+    opentaskbar_core::shell_event!(
+        "Restore/Settled",
+        visible = visible_bits(last_visible),
+        presented = last_presented,
+        ms = log::elapsed_ms(settle_started),
+    );
+    if commit.clear_journal {
         if let Err(error) = journal::clear() {
             log::warn(format!(
                 "Could not clear the taskbar recovery journal: {error}"
@@ -729,8 +818,15 @@ pub(crate) fn restore_from_journal_owned() {
     }
     // Final shutdown leaves the journal for the watchdog to verify again
     // after the process exits and queued shell messages have had time to run.
-    LAST_RESTORE_VERIFIED.store(flyouts_restored, Ordering::SeqCst);
+    if commit.authorize_exit {
+        LAST_RESTORE_VERIFIED.store(true, Ordering::SeqCst);
+    }
     broadcast_taskbar_created("restore");
+}
+
+/// Formats observed content bits for telemetry; `none` means no observation.
+fn visible_bits(visible: Option<u32>) -> String {
+    visible.map_or_else(|| "none".to_owned(), |bits| format!("{bits}"))
 }
 
 fn broadcast_taskbar_created(source: &str) {

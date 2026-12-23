@@ -145,10 +145,46 @@ impl DockState {
 
     /// Arms the single coalesced UI timer at the earliest scheduled deadline.
     pub(crate) fn arm_wake_timer(&mut self) {
+        self.arm_wake_timer_allowing(super::wake_scheduler::WakeBatch::all());
+    }
+
+    /// Arms the coalesced timer for `allowed` sources. When the USER timer API
+    /// fails, the same deadline is delivered through the threadpool fallback as
+    /// a posted `WM_TIMER`, so the scheduler keeps running instead of stopping
+    /// after one failure. The fallback is one reused timer per dock and is only
+    /// scheduled for a real deadline, never in a retry loop.
+    pub(crate) fn arm_wake_timer_allowing(&mut self, allowed: super::wake_scheduler::WakeBatch) {
         if self.is_suspended() {
             return;
         }
-        self.wakes.arm(self.hwnd as HWND, TIMER_SCHEDULER);
+        if self
+            .wakes
+            .arm_allowing(self.hwnd as HWND, TIMER_SCHEDULER, allowed)
+        {
+            return;
+        }
+        let Some(plan) = self.wakes.arm_plan(Instant::now(), allowed) else {
+            return;
+        };
+        if self.wake_fallback.is_none() {
+            self.wake_fallback = super::wake_scheduler::WakeFallback::new();
+            if self.wake_fallback.is_none() {
+                static REPORTED: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    opentaskbar_core::log::error(
+                        "WakeScheduler: USER timer failed and no threadpool fallback is available.",
+                    );
+                }
+                return;
+            }
+        }
+        if let Some(fallback) = &self.wake_fallback {
+            fallback.schedule(
+                self.hwnd as HWND,
+                Duration::from_millis(u64::from(plan.delay_ms)),
+            );
+        }
     }
 
     /// Registers this dock with the process-wide VSync producer, which serves
@@ -299,6 +335,7 @@ impl DockState {
         // A display-off transition can invalidate the D3D device silently;
         // rebuild the Genie renderer so it does not stay half-dead.
         super::genie::reset_renderer(&self.settings);
+        self.wakes.begin_arm_batch();
         self.wakes.set_at(
             super::wake_scheduler::WakeSource::Poll,
             Instant::now() + super::poll_interval(self.target_hidden),
@@ -316,6 +353,9 @@ impl DockState {
         }
         self.sync_slots(false);
         self.sync_window_close_timer();
+        self.sync_clock_second_timer();
+        self.wakes.end_arm_batch();
+        self.arm_wake_timer();
         let _ = self.refresh_widgets();
         self.display_care_tick();
         self.evaluate_auto_hide();
@@ -1196,7 +1236,7 @@ impl DockState {
         let width_dips = wv.width_dips;
         let visible = self.widget_anim_gate_open();
         if let Some(live) = &mut self.widget_visuals[index].live_ambient {
-            let source = spec.live_ambient();
+            let source = spec.dock_live_ambient(vertical);
             let palette = source.map(|s| s.palette);
             let mode = dynamic_island::live_ambient_mode(
                 source,
@@ -1374,12 +1414,14 @@ impl DockState {
             measured_with_spec(&|spec| self.dcomp.dock_clock_min_width(spec).unwrap_or(width))
         } else if id == "weather" {
             measured_with_spec(&|spec| self.dcomp.dock_weather_width(spec, width))
-        } else if matches!(
-            widgets::registry::canonical_widget_id(id),
-            "currency" | "crypto" | "stockmarket"
-        ) {
+        } else if self.settings.chip_look(id).is_original()
+            && matches!(
+                widgets::registry::canonical_widget_id(id),
+                "currency" | "crypto" | "stockmarket"
+            )
+        {
             measured_with_spec(&|spec| self.dcomp.dock_finance_width(spec, width))
-        } else if widgets::registry::canonical_widget_id(id) == "awake" {
+        } else if self.animates_awake_chip(id) {
             // Size the chip to its measured label so the switch trails the
             // text at the standard gap instead of the descriptor width,
             // which reserved room for the longest translation.
@@ -1389,12 +1431,21 @@ impl DockState {
             })
         } else if opentaskbar_ui::chip_spec::is_content_sized_count_widget(
             widgets::registry::canonical_widget_id(id),
-        ) {
+        ) || !self.settings.ai_widget_style(id).appearance.is_original()
+            || !self.settings.chip_look(id).is_original()
+        {
             measured_with_spec(&|spec| self.dcomp.dock_count_chip_width(spec).unwrap_or(width))
         } else {
             width
         };
         width * self.widget_fit_scale()
+    }
+
+    /// Whether `id` is a Keep Awake chip that eases its own width and content. The opt-in
+    /// looks resize like every other widget.
+    pub(crate) fn animates_awake_chip(&self, id: &str) -> bool {
+        widgets::registry::canonical_widget_id(id) == "awake"
+            && self.settings.chip_look(id).is_original()
     }
 
     fn clock_min_width_dips(&self) -> Option<f32> {
@@ -2076,6 +2127,9 @@ impl DockState {
     }
 
     fn refresh_widgets_inner(&mut self, poll: bool) -> bool {
+        if !crate::runtime_mode::widgets_enabled() {
+            return false;
+        }
         if dynamic_island::is_modal_flyout_active() {
             return false;
         }
@@ -2136,7 +2190,7 @@ impl DockState {
             .zip(&self.widget_visuals)
             .any(|(live_w, wv)| {
                 let cid = widgets::registry::canonical_widget_id(wv.id.as_str());
-                let self_animated = (awake_anim_allowed && cid == "awake")
+                let self_animated = (awake_anim_allowed && self.animates_awake_chip(&wv.id))
                     || (power_mode_anim_allowed && cid == "powermode");
                 !self_animated && (live_w - wv.width_dips).abs() > 0.5
             }) {
@@ -2149,7 +2203,7 @@ impl DockState {
             let id = self.widget_visuals[index].id.as_str();
             let (is_awake, is_power_mode, is_wireless) =
                 match widgets::registry::canonical_widget_id(id) {
-                    "awake" => (true, false, false),
+                    "awake" => (self.animates_awake_chip(id), false, false),
                     "powermode" => (false, true, false),
                     "bluetoothbattery" => (false, false, true),
                     _ => (false, false, false),
@@ -2167,6 +2221,7 @@ impl DockState {
                 width_changed |= needs_bounds;
             } else {
                 let wv = &mut self.widget_visuals[index];
+                wv.awake_anim = None;
                 if (live_w - wv.width_dips).abs() > 0.5 {
                     wv.width_dips = live_w;
                     wv.last_key.clear();

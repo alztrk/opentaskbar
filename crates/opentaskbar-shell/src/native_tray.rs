@@ -379,19 +379,38 @@ fn query_xaml_start(lease: TaskbarLease) -> bool {
     })
 }
 
-/// Returns the visible content classes under the current primary tray, and
-/// optionally reveals only classes recorded before replacement.
-pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
+/// Snapshot of Explorer's primary tray content, gathered in one synchronous
+/// child enumeration.
+struct Content {
+    primary: usize,
+    tray_rect: RECT,
+    pid: u32,
+    reveal: u32,
+    /// Classes that are visible inside the tray rectangle.
+    visible: u32,
+    /// Classes that exist at all, regardless of visibility.
+    present: u32,
+    xaml_host: bool,
+}
+
+/// Enumerates the primary tray's content once. `reveal` re-shows only the
+/// recorded classes (restore path); a zero mask is a pure observation.
+fn enumerate_content(lease: &TaskbarLease, reveal: u32) -> Option<Content> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumChildWindows, IsChild, SW_SHOWNOACTIVATE, ShowWindow,
     };
-
-    struct Content {
-        primary: usize,
-        pid: u32,
-        reveal: u32,
-        visible: u32,
-        xaml_host: bool,
+    fn rect_visible_in_tray(child: HWND, tray: &RECT) -> bool {
+        let mut rc = RECT::default();
+        // SAFETY: `child` is a validated child HWND from the synchronous enumeration.
+        if unsafe { GetWindowRect(child, &raw mut rc) } == 0 {
+            return false;
+        }
+        rc.right > rc.left
+            && rc.bottom > rc.top
+            && rc.right > tray.left
+            && rc.left < tray.right
+            && rc.bottom > tray.top
+            && rc.top < tray.bottom
     }
     unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> i32 {
         // SAFETY: EnumChildWindows is synchronous and the caller owns Content.
@@ -405,22 +424,27 @@ pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
         // SAFETY: hwnd is a child from the current synchronous enumeration.
         let visible = unsafe { IsWindowVisible(hwnd) } != 0;
         if class_name(hwnd) == "Windows.UI.Composition.DesktopWindowContentBridge" {
+            // The XAML host is Explorer's Start surface on Windows 11; its
+            // existence counts for readiness even while it is hidden.
+            content.present |= XAML_START_CONTENT;
             // Reveal only a host recorded as present before takeover.
             // SAFETY: hwnd is a validated child of the current Explorer tray.
             unsafe {
                 if content.reveal & XAML_START_CONTENT != 0 && !visible {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
-                content.xaml_host |= IsWindowVisible(hwnd) != 0;
+                content.xaml_host |=
+                    IsWindowVisible(hwnd) != 0 && rect_visible_in_tray(hwnd, &content.tray_rect);
             }
         }
         if bit != 0 {
+            content.present |= bit;
             // SAFETY: the child belongs to the validated shell process.
             unsafe {
                 if content.reveal & bit != 0 && IsWindowVisible(hwnd) == 0 {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
-                if IsWindowVisible(hwnd) != 0 {
+                if IsWindowVisible(hwnd) != 0 && rect_visible_in_tray(hwnd, &content.tray_rect) {
                     content.visible |= bit;
                 }
             }
@@ -430,11 +454,18 @@ pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
     if !lease.is_valid_primary() {
         return None;
     }
+    let mut tray_rect = RECT::default();
+    // SAFETY: the lease was just validated as the primary Explorer tray.
+    if unsafe { GetWindowRect(lease.hwnd as HWND, &raw mut tray_rect) } == 0 {
+        return None;
+    }
     let mut content = Content {
         primary: lease.hwnd,
+        tray_rect,
         pid: lease.pid,
         reveal,
         visible: 0,
+        present: 0,
         xaml_host: false,
     };
     // SAFETY: the stack value remains live until the synchronous enumeration ends.
@@ -445,6 +476,13 @@ pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
             (&raw mut content) as LPARAM,
         );
     }
+    lease.is_valid_primary().then_some(content)
+}
+
+/// Returns the visible content classes under the current primary tray, and
+/// optionally reveals only classes recorded before replacement.
+pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
+    let mut content = enumerate_content(lease, reveal)?;
     if content.xaml_host
         && content.visible & START_CONTENT == 0
         && content.visible & (TASK_LIST_CONTENT | TASK_BAND_CONTENT) != 0
@@ -452,7 +490,32 @@ pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
     {
         content.visible |= XAML_START_CONTENT;
     }
-    lease.is_valid_primary().then_some(content.visible)
+    Some(content.visible)
+}
+
+/// Returns the content classes that exist under the primary tray, regardless
+/// of visibility. Used to sequence shell interception: Explorer creates these
+/// windows before the taskbar is usable, and a fake `Shell_TrayWnd` installed
+/// before them can intercept the shell's own window lookups.
+pub fn primary_structure(lease: &TaskbarLease) -> Option<u32> {
+    enumerate_content(lease, 0).map(|content| content.present)
+}
+
+/// Whether the taskbar's core content really exists. A `Shell_TrayWnd` handle
+/// alone (or its response to `WM_NULL`) does not prove that Explorer finished
+/// building the taskbar; the Start surface and the task list/band do.
+#[must_use]
+pub const fn structure_is_initialized(present: u32) -> bool {
+    present & (START_CONTENT | XAML_START_CONTENT) != 0
+        && present & (TASK_LIST_CONTENT | TASK_BAND_CONTENT) != 0
+}
+
+/// Whether Explorer's primary taskbar has its core content. Cheap and
+/// visibility-independent: works while the native taskbar is hidden.
+pub fn is_shell_initialized() -> bool {
+    try_acquire()
+        .and_then(|lease| primary_structure(&lease))
+        .is_some_and(structure_is_initialized)
 }
 
 /// Explorer's primary taskbar, skipping any `Shell_TrayWnd` the shell does not own.
