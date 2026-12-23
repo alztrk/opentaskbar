@@ -1048,6 +1048,7 @@ unsafe extern "system" fn dock_wnd_proc(
             0
         }
         WM_APP_WINDOW_MOVED => {
+            crate::dock::run::clear_window_move_pending();
             if !state.is_suspended() {
                 state.window_snapshot_dirty = true;
                 if state.sync_slots(true) {
@@ -1702,20 +1703,10 @@ unsafe extern "system" fn dock_wnd_proc(
             // consume it; a stale or duplicate WM_TIMER must not run the next
             // source up to one interval early.
             if let Some(due) = state.wakes.take_due_if_ready(Instant::now()) {
-                if due.contains(WakeSource::Poll) {
-                    state.tick_poll();
-                }
-                if due.contains(WakeSource::Widgets) {
-                    state.tick_widgets();
-                }
-                if due.contains(WakeSource::WindowClose) {
-                    state.tick_window_close();
-                }
-                if due.contains(WakeSource::ClockSecond) {
-                    state.tick_clock_second();
-                }
+                state.run_due_wakes_batch(due);
+            } else {
+                state.arm_wake_timer();
             }
-            state.arm_wake_timer();
             0
         }
         WM_TIMER if wparam == TIMER_WIDGETS => {
@@ -1789,6 +1780,9 @@ unsafe extern "system" fn dock_wnd_proc(
                 // Unhook on this thread, then persist the batched tracker data.
                 state.screen_time_hook = None;
                 opentaskbar_widgets_ui::screen_time::flush_shared_screen_time();
+            }
+            if let Some(fallback) = &state.wake_fallback {
+                fallback.cancel();
             }
             unsafe {
                 KillTimer(hwnd, TIMER_SCHEDULER);
@@ -3615,6 +3609,26 @@ impl DockState {
     }
 
     /// Periodic shell poll: reservation recovery, slots, tray and input region.
+    /// Runs all due wake sources while deferring intermediate re-arms so the OS
+    /// timer is armed at most once per batch (preserving bounded failure backoff).
+    fn run_due_wakes_batch(&mut self, due: WakeBatch) {
+        self.wakes.begin_arm_batch();
+        if due.contains(WakeSource::Poll) {
+            self.tick_poll();
+        }
+        if due.contains(WakeSource::Widgets) {
+            self.tick_widgets();
+        }
+        if due.contains(WakeSource::WindowClose) {
+            self.tick_window_close();
+        }
+        if due.contains(WakeSource::ClockSecond) {
+            self.tick_clock_second();
+        }
+        self.wakes.end_arm_batch();
+        self.arm_wake_timer();
+    }
+
     fn tick_poll(&mut self) {
         self.wakes.set_at(
             WakeSource::Poll,
@@ -3774,8 +3788,7 @@ impl DockState {
                     self.wakes
                         .set_at(WakeSource::Poll, now + poll_interval(self.target_hidden));
                 }
-                self.wakes
-                    .arm_allowing(self.hwnd as HWND, TIMER_SCHEDULER, poll_only);
+                self.arm_wake_timer_allowing(poll_only);
             }
             _ if message == SHELLHOOK_MSG.load(Ordering::Relaxed) => {
                 self.handle_shell_hook(wparam, lparam as usize);

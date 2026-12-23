@@ -290,7 +290,7 @@ fn decimal_separator() -> char {
 
 fn group_separator() -> char {
     let language = loc::language().to_ascii_lowercase();
-    if ["fr", "pl", "ru", "uk"]
+    if ["bg", "fr", "pl", "ru", "sv", "uk"]
         .iter()
         .any(|prefix| language.starts_with(prefix))
     {
@@ -304,9 +304,11 @@ fn group_separator() -> char {
 
 fn locale_uses_decimal_comma() -> bool {
     let language = loc::language().to_ascii_lowercase();
-    ["de", "es", "fr", "it", "nl", "pl", "pt", "ru", "tr", "uk"]
-        .iter()
-        .any(|prefix| language.starts_with(prefix))
+    [
+        "bg", "de", "es", "fr", "id", "it", "nl", "pl", "pt", "ru", "sr", "sv", "tr", "uk",
+    ]
+    .iter()
+    .any(|prefix| language.starts_with(prefix))
 }
 
 #[cfg(test)]
