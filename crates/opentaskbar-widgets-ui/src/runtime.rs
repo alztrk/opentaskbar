@@ -2360,6 +2360,19 @@ impl WidgetRuntime {
     }
 
     /// Computes dynamic width directly from `settings` without waiting for the next `tick`.
+    /// Default width of an island page. The island always paints the original clock, so
+    /// the dock appearance must not size it.
+    pub fn island_width_dips(&self, id: &str, settings: &DockSettings) -> f32 {
+        if canonical_widget_id(id) == "clock" {
+            crate::registry::clock_width_dips_for(
+                settings,
+                opentaskbar_core::settings::ClockAppearance::Original,
+            )
+        } else {
+            self.widget_width_dips_with_settings(id, settings)
+        }
+    }
+
     pub fn widget_width_dips_with_settings(&self, id: &str, settings: &DockSettings) -> f32 {
         let canonical = if custom_widgets::is_custom(id) {
             id

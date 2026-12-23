@@ -3275,3 +3275,25 @@ fn visibility_tick_stays_fast_while_pointer_or_activity_needs_it() {
     }
     assert_eq!(VISIBILITY_FAST_INTERVAL_MS, 120);
 }
+
+#[test]
+fn live_pages_are_measured_on_the_chip_the_island_paints() {
+    use opentaskbar_core::settings::ChipLookFamily;
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let runtime = widgets::WidgetRuntime::default();
+    let defaults = DockSettings::default();
+    for id in ["twitch", "kick", "social_youtube"] {
+        let original = live_page_width(&engine, &runtime, id, &defaults, true);
+        let family = ChipLookFamily::for_widget(id).expect("live widget has looks");
+        for &look in family.looks() {
+            let mut settings = defaults.clone();
+            settings.set_chip_look(id, look);
+            assert_eq!(
+                live_page_width(&engine, &runtime, id, &settings, true),
+                original,
+                "{id} {look:?}"
+            );
+        }
+    }
+}

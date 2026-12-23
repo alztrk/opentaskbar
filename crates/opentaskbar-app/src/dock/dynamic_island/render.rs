@@ -714,15 +714,11 @@ impl DynamicIslandWindow {
                     );
                 }
                 // A live channel or a playing video sizes its pill to the measured content.
-                if widgets::LivePlatform::from_widget_id(id).is_some() {
-                    let spec = rt.chip_spec(id, &self.settings, self.is_dark);
-                    if let Some(width) = self
-                        .dcomp
-                        .live_pill_width(&spec)
-                        .or_else(|| self.dcomp.dock_count_chip_width(&spec))
-                    {
-                        return sanitize_width(width);
-                    }
+                if widgets::LivePlatform::from_widget_id(id).is_some()
+                    && let Some(width) =
+                        live_page_width(&self.dcomp, rt, id, &self.settings, self.is_dark)
+                {
+                    return sanitize_width(width);
                 }
                 if let Some(chip) = rt.productivity_chip(id, &self.settings) {
                     if let widgets::island_productivity::ProductivityChip::Awake {
@@ -760,9 +756,7 @@ impl DynamicIslandWindow {
                         let spec = rt.chip_spec(id, &self.settings, self.is_dark);
                         self.dcomp
                             .compact_island_chip_width(spec.unstyled())
-                            .unwrap_or_else(|| {
-                                rt.widget_width_dips_with_settings(id, &self.settings)
-                            })
+                            .unwrap_or_else(|| rt.island_width_dips(id, &self.settings))
                     } else {
                         rt.widget_width_dips_for_density(
                             id,
@@ -771,7 +765,7 @@ impl DynamicIslandWindow {
                         )
                     }
                 } else {
-                    rt.widget_width_dips_with_settings(id, &self.settings)
+                    rt.island_width_dips(id, &self.settings)
                 };
                 sanitize_width(width)
             })
@@ -2236,4 +2230,19 @@ impl DynamicIslandWindow {
         "hidden".clone_into(&mut self.detail_key);
         true
     }
+}
+
+/// Width of a live channel page, measured on the chip the island paints. The dock look
+/// of the widget has other content and must not size it.
+pub(crate) fn live_page_width(
+    engine: &DcompEngine,
+    runtime: &widgets::WidgetRuntime,
+    id: &str,
+    settings: &DockSettings,
+    is_dark: bool,
+) -> Option<f32> {
+    let spec = runtime.island_chip_spec(id, settings, is_dark);
+    engine
+        .live_pill_width(&spec)
+        .or_else(|| engine.dock_count_chip_width(&spec))
 }

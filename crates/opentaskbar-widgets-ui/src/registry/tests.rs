@@ -121,6 +121,24 @@ fn active_widgets_retires_stacks_and_keeps_metadata() {
 }
 
 #[test]
+fn island_clock_keeps_the_original_width_for_every_dock_appearance() {
+    use opentaskbar_core::settings::ClockAppearance;
+    let runtime = crate::WidgetRuntime::default();
+    let mut s = DockSettings::default();
+    let original = clock_width_dips(&s);
+    for appearance in [
+        ClockAppearance::CalendarLeaf,
+        ClockAppearance::AnalogDial,
+        ClockAppearance::DayProgress,
+        ClockAppearance::TimezoneCapsule,
+    ] {
+        s.clock_appearance = appearance;
+        assert_ne!(clock_width_dips(&s), original, "{appearance:?}");
+        assert_eq!(runtime.island_width_dips("clock", &s), original);
+    }
+}
+
+#[test]
 fn dynamic_width_helpers_adapt_to_settings_and_counts() {
     use opentaskbar_core::settings::{ClockDateLayout, ClockDateStyle};
     let mut s = DockSettings::default();

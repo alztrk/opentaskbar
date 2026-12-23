@@ -1348,6 +1348,14 @@ pub fn active_widgets(settings: &DockSettings) -> Vec<WidgetDescriptorHandle> {
 /// Dynamic Clock chip width accounting for seconds, 12-hour AM/PM suffix, date style,
 /// opt-in appearance, and beside-vs-below layout.
 pub fn clock_width_dips(settings: &DockSettings) -> f32 {
+    clock_width_dips_for(settings, settings.clock_appearance)
+}
+
+/// [`clock_width_dips`] for a host that paints `appearance` instead of the selected one.
+pub(crate) fn clock_width_dips_for(
+    settings: &DockSettings,
+    appearance: opentaskbar_core::settings::ClockAppearance,
+) -> f32 {
     use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout, ClockDateStyle};
     let time_w: f32 = match (settings.clock_24_hour, settings.clock_show_seconds) {
         (true, false) => 50.0,
@@ -1362,7 +1370,7 @@ pub fn clock_width_dips(settings: &DockSettings) -> f32 {
         ClockDateStyle::NumericDate => 78.0,
         ClockDateStyle::MonthDayWeekday => 78.0,
     };
-    match settings.clock_appearance.resolved() {
+    match appearance.resolved() {
         ClockAppearance::Original | ClockAppearance::Unknown => {
             if settings.date_style == ClockDateStyle::Hidden {
                 return (34.0 + time_w + 10.0).max(88.0);
