@@ -148,13 +148,14 @@ fn network_sampler_distinguishes_unavailable_zero_recovery_and_reset() {
 
 #[test]
 fn network_sampler_rates_consecutive_worker_samples_by_read_time() {
+    const INTERVAL: Duration = Duration::from_secs(1);
     let mut sampler = NetSpeedSampler::default();
     let start = Instant::now();
     let reading = |rx, tx| Some(NetCountersReading::single(rx, tx, "adapter"));
 
     // The first published read only seeds the rate baseline.
     assert_eq!(
-        sampler.apply_worker_sample(reading(1_000, 500), start, start),
+        sampler.apply_worker_sample(reading(1_000, 500), start, start, INTERVAL),
         None
     );
     // The rate comes from the worker read timestamps, not from when the UI applies them.
@@ -162,7 +163,8 @@ fn network_sampler_rates_consecutive_worker_samples_by_read_time() {
         sampler.apply_worker_sample(
             reading(3_000, 1_500),
             start + Duration::from_secs(2),
-            start + Duration::from_secs(2)
+            start + Duration::from_secs(2),
+            INTERVAL
         ),
         Some((1_000, 500))
     );
@@ -192,7 +194,7 @@ fn network_sampler_throttles_to_poll_interval_and_divides_by_real_elapsed_time()
         let mut sampler = NetSpeedSampler::default();
         assert!(sampler.claim_attempt(start, interval));
         assert_eq!(
-            sampler.apply_worker_sample(reading(1_000, 500), start, start),
+            sampler.apply_worker_sample(reading(1_000, 500), start, start, interval),
             None
         );
         let first = sampler.sample_generation;
@@ -207,6 +209,7 @@ fn network_sampler_throttles_to_poll_interval_and_divides_by_real_elapsed_time()
             reading(1_000 + 3_000_000 * secs, 500 + 250_000 * secs),
             start + interval,
             start + interval,
+            interval,
         );
         assert_eq!(rate, Some((3_000_000, 250_000)), "{secs} s");
         assert_eq!(sampler.sample_generation, first + 1);
@@ -218,12 +221,13 @@ fn network_sampler_throttles_to_poll_interval_and_divides_by_real_elapsed_time()
 
 #[test]
 fn network_sampler_resets_rate_across_a_stale_worker_sample() {
+    const INTERVAL: Duration = Duration::from_secs(1);
     let mut sampler = NetSpeedSampler::default();
     let start = Instant::now();
     let reading = |rx, tx| Some(NetCountersReading::single(rx, tx, "adapter"));
 
     assert_eq!(
-        sampler.apply_worker_sample(reading(1_000, 500), start, start),
+        sampler.apply_worker_sample(reading(1_000, 500), start, start, INTERVAL),
         None
     );
 
@@ -232,7 +236,12 @@ fn network_sampler_resets_rate_across_a_stale_worker_sample() {
     let read_before_sleep = start + Duration::from_secs(2);
     let after_resume = read_before_sleep + Duration::from_secs(60);
     assert_eq!(
-        sampler.apply_worker_sample(reading(5_000, 2_500), read_before_sleep, after_resume),
+        sampler.apply_worker_sample(
+            reading(5_000, 2_500),
+            read_before_sleep,
+            after_resume,
+            INTERVAL
+        ),
         None
     );
     assert_eq!(sampler.rx_bps, None);
@@ -240,14 +249,15 @@ fn network_sampler_resets_rate_across_a_stale_worker_sample() {
 
     // The first post-resume read seeds a new baseline, the next one rates normally.
     assert_eq!(
-        sampler.apply_worker_sample(reading(5_100, 2_600), after_resume, after_resume),
+        sampler.apply_worker_sample(reading(5_100, 2_600), after_resume, after_resume, INTERVAL),
         None
     );
     assert_eq!(
         sampler.apply_worker_sample(
             reading(6_100, 3_600),
             after_resume + Duration::from_secs(1),
-            after_resume + Duration::from_secs(1)
+            after_resume + Duration::from_secs(1),
+            INTERVAL
         ),
         Some((1_000, 1_000))
     );

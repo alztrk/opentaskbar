@@ -46,6 +46,16 @@ const NET_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 /// worker), not a rate baseline: the counters may have jumped across the gap.
 const MAX_SAMPLE_AGE: Duration = Duration::from_secs(5);
 
+/// How far a sampling tick may drift past its interval before the read it finds waiting
+/// counts as a discontinuity.
+const SAMPLE_JITTER: Duration = Duration::from_secs(2);
+
+/// Oldest worker read that still belongs to the current sampling run. A tick that only
+/// fires once per `min_interval` finds the previous read exactly that old.
+fn max_sample_age(min_interval: Duration) -> Duration {
+    MAX_SAMPLE_AGE.max(min_interval.saturating_add(SAMPLE_JITTER))
+}
+
 /// The worker only calls `GetIfTable2` and stores the result: a 256 KiB stack is
 /// plenty and saves the three quarters of a MiB Windows reserves per default thread.
 const NET_WORKER_STACK_BYTES: usize = 256 * 1024;
@@ -135,13 +145,6 @@ fn request_net_totals() {
     }
 }
 
-/// Consumes the newest finished worker read, if this sampler has not seen it yet.
-fn take_net_totals(seen: &mut u64) -> Option<NetRead> {
-    NET_TOTALS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take(seen)
-}
 #[derive(Default)]
 pub struct NetSpeedSampler {
     /// Previous counters per interface; a speed is the sum of per-LUID deltas, so an
@@ -173,47 +176,51 @@ impl NetSpeedSampler {
     /// The adapter read runs on the network worker.
     pub fn sample_with_interval(&mut self, min_interval: Duration) -> Option<(u64, u64)> {
         let now = Instant::now();
-        if !self.claim_attempt(now, min_interval) {
-            return self.rx_bps.zip(self.tx_bps);
+        if self.poll(&NET_TOTALS, now, min_interval) {
+            request_net_totals();
         }
-        request_net_totals();
-        let Some((totals, at)) = take_net_totals(&mut self.seen_generation) else {
-            return self.rx_bps.zip(self.tx_bps);
-        };
-        self.apply_worker_sample(totals, at, now)
+        self.rx_bps.zip(self.tx_bps)
+    }
+
+    /// Applies a finished worker read, then reports whether the next one is due. The read
+    /// is consumed on every tick: waiting for the next due attempt would age it by a whole
+    /// interval and discard it as stale at the longest one.
+    fn poll(
+        &mut self,
+        latest: &Mutex<NetTotalsSample>,
+        now: Instant,
+        min_interval: Duration,
+    ) -> bool {
+        let read = latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(&mut self.seen_generation);
+        if let Some((totals, at)) = read {
+            self.apply_worker_sample(totals, at, now, min_interval);
+        }
+        self.claim_attempt(now, min_interval)
     }
 
     /// Samples at most once per `min_interval` across every dock sharing
     /// `shared`, then mirrors the shared fields into `self`. The adapter read
-    /// runs on the network worker, so the lock only claims the attempt,
-    /// consumes the newest published totals and copies the fields.
+    /// runs on the network worker, so the lock only consumes the newest published
+    /// totals, claims the attempt and copies the fields.
     pub fn sample_shared(
         &mut self,
         shared: &Mutex<NetSpeedSampler>,
         min_interval: Duration,
     ) -> Option<(u64, u64)> {
         let now = Instant::now();
-        {
-            let mut guard = shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !guard.claim_attempt(now, min_interval) {
-                mirror_fields(self, &guard);
-                return guard.rx_bps.zip(guard.tx_bps);
-            }
-        }
-        request_net_totals();
         let mut guard = shared
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some((totals, at)) = take_net_totals(&mut guard.seen_generation) else {
-            mirror_fields(self, &guard);
-            return guard.rx_bps.zip(guard.tx_bps);
-        };
-        let result = guard.apply_worker_sample(totals, at, now);
+        let due = guard.poll(&NET_TOTALS, now, min_interval);
         mirror_fields(self, &guard);
         drop(guard);
-        result
+        if due {
+            request_net_totals();
+        }
+        self.rx_bps.zip(self.tx_bps)
     }
 
     /// Claims the shared attempt slot when `min_interval` has elapsed, so at most one
@@ -229,20 +236,29 @@ impl NetSpeedSampler {
         true
     }
 
-    /// Applies a worker read taken at `at`. A read older than [`MAX_SAMPLE_AGE`] is a
+    /// Applies a worker read taken at `at`. A read older than [`max_sample_age`] is a
     /// discontinuity: after sleep/resume (or a stalled worker) the counters may have
-    /// jumped, so it is dropped and the next read starts a fresh rate baseline.
+    /// jumped, so it is dropped and the next read starts a fresh rate baseline. The same
+    /// goes for a baseline that was already consumed before such a gap.
     pub(crate) fn apply_worker_sample(
         &mut self,
         totals: Option<NetCountersReading>,
         at: Instant,
         now: Instant,
+        min_interval: Duration,
     ) -> Option<(u64, u64)> {
-        if now.saturating_duration_since(at) > MAX_SAMPLE_AGE {
+        let max_age = max_sample_age(min_interval);
+        if now.saturating_duration_since(at) > max_age {
             self.prev_at = None;
             self.rx_bps = None;
             self.tx_bps = None;
             return None;
+        }
+        // One interval on top of the age limit leaves room for a single failed read.
+        if self.prev_at.is_some_and(|prev_at| {
+            at.saturating_duration_since(prev_at) > max_age.saturating_add(min_interval)
+        }) {
+            self.prev_at = None;
         }
         self.apply_sample(totals, at)
     }
@@ -490,6 +506,125 @@ mod tests {
             slot.take(&mut seen),
             Some((None, start + Duration::from_secs(1)))
         );
+    }
+
+    /// Ticks once per `tick`, finishing every requested read `latency` later, and returns
+    /// the rate shown after each tick together with the number of requested reads.
+    fn run_ticks(
+        sampler: &mut NetSpeedSampler,
+        start: Instant,
+        ticks: u32,
+        tick: Duration,
+        interval: Duration,
+        latency: Duration,
+    ) -> (Vec<Option<(u64, u64)>>, u32) {
+        let latest = Mutex::new(NetTotalsSample::default());
+        let mut pending: Option<Instant> = None;
+        let mut requests = 0;
+        let shown = (0..ticks)
+            .map(|index| {
+                let now = start + tick * index;
+                if let Some(at) = pending.filter(|at| *at <= now) {
+                    let bytes = (at.duration_since(start).as_millis() as u64) * 1_000;
+                    latest.lock().expect("latest read").publish(
+                        Some(NetCountersReading::single(bytes, bytes / 2, "adapter")),
+                        at,
+                    );
+                    pending = None;
+                }
+                if sampler.poll(&latest, now, interval) && pending.is_none() {
+                    pending = Some(now + latency);
+                    requests += 1;
+                }
+                sampler.rx_bps.zip(sampler.tx_bps)
+            })
+            .collect();
+        (shown, requests)
+    }
+
+    #[test]
+    fn delayed_reads_show_a_rate_at_every_interval() {
+        for secs in [1_u64, 2, 3, 5] {
+            let interval = Duration::from_secs(secs);
+            for latency in [15, 900].map(Duration::from_millis) {
+                // The dock ticks every second, or only when the next read is due (late by a
+                // scheduling delay).
+                for tick in [
+                    Duration::from_secs(1),
+                    interval + Duration::from_millis(300),
+                ] {
+                    let mut sampler = NetSpeedSampler::default();
+                    let (shown, requests) =
+                        run_ticks(&mut sampler, Instant::now(), 26, tick, interval, latency);
+                    let context = format!("{secs} s, tick {tick:?}, latency {latency:?}");
+                    let warm = shown
+                        .iter()
+                        .position(Option::is_some)
+                        .unwrap_or_else(|| panic!("{context}: no rate"));
+                    assert!(tick * warm as u32 <= (interval + tick) * 2, "{context}");
+                    for rate in &shown[warm..] {
+                        assert_eq!(*rate, Some((1_000_000, 500_000)), "{context}");
+                    }
+                    let elapsed = tick * 25;
+                    assert!(
+                        u128::from(requests) <= elapsed.as_millis() / interval.as_millis() + 1,
+                        "{context}: {requests} reads"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_ready_read_is_applied_before_the_next_attempt_is_due() {
+        let latest = Mutex::new(NetTotalsSample::default());
+        let interval = Duration::from_secs(5);
+        let start = Instant::now();
+        let mut sampler = NetSpeedSampler::default();
+        assert!(sampler.poll(&latest, start, interval));
+        latest
+            .lock()
+            .expect("latest read")
+            .publish(Some(NetCountersReading::single(1, 1, "adapter")), start);
+        assert!(!sampler.poll(&latest, start + Duration::from_secs(1), interval));
+        assert_eq!(sampler.sample_generation, 1);
+        assert_eq!(sampler.adapter_name, "adapter");
+    }
+
+    #[test]
+    fn a_long_gap_starts_a_new_baseline_at_every_interval() {
+        for secs in [1_u64, 2, 3, 5] {
+            let interval = Duration::from_secs(secs);
+            let start = Instant::now();
+            let latest = Mutex::new(NetTotalsSample::default());
+            let mut sampler = NetSpeedSampler::default();
+            let read = |sampler: &mut NetSpeedSampler, bytes, at, now| {
+                latest
+                    .lock()
+                    .expect("latest read")
+                    .publish(Some(NetCountersReading::single(bytes, bytes, "a")), at);
+                sampler.poll(&latest, now, interval);
+                sampler.rx_bps
+            };
+            assert_eq!(read(&mut sampler, 0, start, start), None);
+            let second = start + interval;
+            assert_eq!(
+                read(&mut sampler, 1_000 * secs, second, second),
+                Some(1_000)
+            );
+            // The baseline was consumed before the gap; the counters jumped across it.
+            let resumed = second + Duration::from_secs(60);
+            assert_eq!(read(&mut sampler, 900_000_000, resumed, resumed), None);
+            let next = resumed + interval;
+            assert_eq!(
+                read(&mut sampler, 900_000_000 + 2_000 * secs, next, next),
+                Some(2_000)
+            );
+            // A read left waiting past the interval and its jitter is stale.
+            let late = next + interval;
+            let now = late + max_sample_age(interval) + Duration::from_millis(1);
+            assert_eq!(read(&mut sampler, 910_000_000, late, now), None);
+        }
     }
 }
 
