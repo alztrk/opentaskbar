@@ -109,6 +109,20 @@ pub(crate) fn drag_reorder_target_centers(
 }
 
 impl DockState {
+    /// (Re-)arms the one-shot `TME_LEAVE` notification for this dock window.
+    fn register_mouse_leave(&self) {
+        let mut tme = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: self.hwnd as HWND,
+            dwHoverTime: 0,
+        };
+        // SAFETY: `tme` is a fully initialized TRACKMOUSEEVENT for a live HWND.
+        unsafe {
+            TrackMouseEvent(&mut tme);
+        }
+    }
+
     pub(crate) fn handle_mouse_move(&mut self, mx: f32, my: f32) {
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
         let phys_main = axis.main_coordinate(mx, my);
@@ -121,15 +135,7 @@ impl DockState {
             self.sync_input_region();
         }
         if !self.tracking_mouse {
-            let mut tme = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: self.hwnd as HWND,
-                dwHoverTime: 0,
-            };
-            unsafe {
-                TrackMouseEvent(&mut tme);
-            }
+            self.register_mouse_leave();
             self.tracking_mouse = true;
             self.evaluate_auto_hide();
         }
@@ -517,24 +523,24 @@ impl DockState {
                 let w = ((rc.2 - rc.0) / fit).max(1.0);
                 match id {
                     "media" => {
-                        let controls_l = w - 88.0;
-                        if rel_x < controls_l {
-                            None
-                        } else if rel_x < controls_l + 26.0 {
-                            Some(0)
-                        } else if rel_x < controls_l + 56.0 {
-                            Some(1)
-                        } else if rel_x < controls_l + 82.0 {
-                            Some(2)
-                        } else {
-                            Some(3)
-                        }
+                        let h = ((rc.3 - rc.1) / fit).max(1.0);
+                        let has_media = !self.widget_runtime.media_snapshot().title.is_empty();
+                        opentaskbar_ui::media_style::media_hit_button(
+                            self.settings.media_chip_style(),
+                            w,
+                            h,
+                            has_media,
+                            rel_x,
+                        )
+                        .map(|(sub, _)| sub)
                     }
                     // Wi-Fi and Bluetooth (each with a picker chevron), Night light and the
                     // Control Center chevron (`5`).
                     "quicksettings" => Some(layout::quick_settings_zone(rel_x, w)),
-                    "screenshot" => Some(crate::widgets::widget_screenshot::screenshot_chip_zone(
-                        rel_x, w,
+                    "screenshot" => Some(opentaskbar_ui::chip_look::capture_zone(
+                        self.settings.chip_look(id),
+                        rel_x,
+                        w,
                     )),
                     "bluetoothbattery" => {
                         self.widget_runtime
@@ -586,14 +592,14 @@ impl DockState {
             }
             if self
                 .hover_mouse_x
-                .is_some_and(|prev| (prev - mx).abs() < 0.75)
+                .is_some_and(|prev| (prev - main).abs() < 0.75)
             {
                 return;
             }
             let prev_idx = self.hovered_idx;
             // Freeze the resting layout for this hover session (P0-3/P1-5).
             self.begin_hover_session();
-            self.hover_mouse_x = Some(mx);
+            self.hover_mouse_x = Some(main);
             self.update_hovered_index_from_mouse();
             if self.hovered_idx != prev_idx {
                 self.sync_preview_hover();
@@ -702,11 +708,20 @@ impl DockState {
         }
         // A menu/popup/window covering the dock means the pointer is no longer
         // on the dock even if it is inside its rect: decay the magnification.
-        if self.has_active_hover()
-            && (self.is_cursor_covered_by_other_window() || !self.is_cursor_over_dock_hit_area())
-        {
-            self.handle_mouse_leave();
-        } else if (self.slots.iter().any(|s| (s.scale - 1.0).abs() > 0.004)
+        // A leave notification swallowed by the modal loop must be recovered
+        // here, otherwise `tracking_mouse` pins auto-hide open forever.
+        let pointer_elsewhere =
+            self.is_cursor_covered_by_other_window() || !self.is_cursor_over_dock_hit_area();
+        match layout::reconcile_pointer_action(
+            self.has_active_hover(),
+            self.tracking_mouse,
+            pointer_elsewhere,
+        ) {
+            layout::PointerReconcile::Leave => self.handle_mouse_leave(),
+            layout::PointerReconcile::RearmTracking => self.register_mouse_leave(),
+            layout::PointerReconcile::None => {}
+        }
+        if (self.slots.iter().any(|s| (s.scale - 1.0).abs() > 0.004)
             || self.shell_scales.iter().any(|s| (s - 1.0).abs() > 0.004)
             || (self.bin_hover_scale - 1.0).abs() > 0.004
             || self
@@ -1433,8 +1448,19 @@ impl DockState {
                 let fit = self.widget_fit_scale();
                 let rel_x = (mx - rc.0) / fit;
                 let width = ((rc.2 - rc.0) / fit).max(1.0);
+                let height = ((rc.3 - rc.1) / fit).max(1.0);
+                let vertical = layout::is_vertical(effective_edge(&self.settings));
                 // N6: the Media chip's album art cycles between SMTC sessions.
-                if dynamic_island::media_album_art_hit(&wid, rel_x, (rc.3 - rc.1) / fit) {
+                if wid == "media"
+                    && !vertical
+                    && opentaskbar_ui::media_style::media_art_hit(
+                        self.settings.media_chip_style(),
+                        width,
+                        height,
+                        !self.widget_runtime.media_snapshot().title.is_empty(),
+                        rel_x,
+                    )
+                {
                     dynamic_island::cycle_media_session_async();
                     self.refresh_widgets_throttled();
                     self.update_visuals();
@@ -1448,7 +1474,6 @@ impl DockState {
                     self.hide_tooltip_for_flyout();
                     self.flyout_focus_return = 0;
                 }
-                let vertical = layout::is_vertical(effective_edge(&self.settings));
                 let outcome = if wid == "awake" {
                     if vertical {
                         widgets::DirectClickOutcome::OpenFlyout
@@ -1457,12 +1482,24 @@ impl DockState {
                             rel_x,
                             (my - rc.1) / fit,
                             width,
-                            (rc.3 - rc.1) / fit,
+                            height,
                             &self.settings,
                         )
                     }
+                } else if wid == "media" {
+                    if vertical {
+                        self.widget_runtime
+                            .handle_vertical_media_click(rel_x, width)
+                    } else {
+                        self.widget_runtime
+                            .handle_media_click(rel_x, width, height, &self.settings)
+                    }
                 } else {
-                    let rel_x = layout::widget_direct_click_x(wid.as_str(), rel_x, vertical);
+                    let rel_x = if wid == "screenshot" && !vertical {
+                        layout::screenshot_click_x(self.settings.chip_look(&wid), rel_x, width)
+                    } else {
+                        layout::widget_direct_click_x(wid.as_str(), rel_x, vertical)
+                    };
                     self.widget_runtime.handle_direct_click(
                         wid.as_str(),
                         rel_x,
@@ -1657,6 +1694,9 @@ impl DockState {
             )
         };
         self.hover_flyout_open = false;
+        // Restore all wake sources after the tray flyout nested loop overwrote
+        // TIMER_SCHEDULER with WakeBatch::only(WakeSource::Poll).
+        self.arm_wake_timer();
         for (path, pinned) in pin_changes {
             self.set_background_pin(&path, pinned);
         }
@@ -1812,6 +1852,11 @@ impl DockState {
 
     /// Starts a seek drag when a press lands on the Media chip's timeline row of a seekable item.
     fn begin_media_scrub(&mut self, rc: (f32, f32, f32, f32), mx: f32, my: f32) -> bool {
+        if !opentaskbar_ui::media_style::media_supports_timeline_scrub(
+            self.settings.media_chip_style(),
+        ) {
+            return false;
+        }
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
         if axis == layout::DockAxis::Vertical {
             return false;
@@ -2340,6 +2385,7 @@ impl Drop for DockState {
             &self.show_desktop_restore_monitor_key,
             self.show_desktop_restore_all_monitors,
             &self.show_desktop_hidden,
+            self.show_desktop_foreground,
         );
         crate::platform::live_tray::unsubscribe_updates(self.hwnd);
         if self.power_notify != 0 {

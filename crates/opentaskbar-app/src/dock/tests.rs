@@ -373,6 +373,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("widget_transfer.rs"),
         include_str!("window_move.rs"),
         include_str!("alt_tab_3d/cache.rs"),
+        include_str!("alt_tab_3d/accessible.rs"),
         include_str!("alt_tab_3d/capture.rs"),
         include_str!("alt_tab_3d/layout.rs"),
         include_str!("alt_tab_3d/mod.rs"),
@@ -425,6 +426,15 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1227,6 +1237,15 @@ fn wm_close_path_restores_taskbar_and_quits() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1354,6 +1373,15 @@ fn dock_hotkey_starts_keyboard_navigation_not_focus_mode_toggle() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1469,6 +1497,15 @@ fn gesture_timers_and_input_guards_are_wired_to_their_policies() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1563,6 +1600,15 @@ fn secondary_docks_use_profile_shelf_and_fullscreen_guard() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1663,6 +1709,15 @@ fn mirror_dock_registers_and_releases_its_own_appbar() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1754,6 +1809,15 @@ fn multi_window_click_activates_windows_without_picker() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -1858,6 +1922,15 @@ fn session_unlock_releases_physical_modifiers() {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -2132,6 +2205,7 @@ fn dock_production_sources() -> String {
     [
         include_str!("widget_overflow.rs"),
         include_str!("alt_tab_3d/cache.rs"),
+        include_str!("alt_tab_3d/accessible.rs"),
         include_str!("alt_tab_3d/capture.rs"),
         include_str!("alt_tab_3d/layout.rs"),
         include_str!("alt_tab_3d/mod.rs"),
@@ -2180,6 +2254,15 @@ fn dock_production_sources() -> String {
         include_str!("dcomp/chips/geometry.rs"),
         include_str!("dcomp/chips/helpers.rs"),
         include_str!("dcomp/chips/paint.rs"),
+        include_str!("dcomp/chips/clock_styles.rs"),
+        include_str!("dcomp/chips/media_styles.rs"),
+        include_str!("dcomp/chips/net_speed.rs"),
+        include_str!("dcomp/chips/chip_marks.rs"),
+        include_str!("dcomp/chips/opencode.rs"),
+        include_str!("dcomp/chips/power_mode_styles.rs"),
+        include_str!("dcomp/chips/resources.rs"),
+        include_str!("dcomp/chips/screen_time.rs"),
+        include_str!("dcomp/chips/weather.rs"),
         include_str!("dcomp/chips/wireless_battery.rs"),
         include_str!("dcomp/chips/text.rs"),
         include_str!("dcomp/chips/productivity.rs"),
@@ -5271,6 +5354,23 @@ fn custom_magnification_overrides_the_preset_and_may_exceed_it() {
 }
 
 #[test]
+fn extreme_magnify_size_values_stay_in_range() {
+    let settings = DockSettings::default();
+    for percent in [i32::MIN, -100, 0, 100, 101, 200, i32::MAX] {
+        let animations = IconAnimationSettings {
+            magnify_size: Some(percent),
+            ..IconAnimationSettings::default()
+        };
+        let peak = profile_peak_with_animations(&settings, &animations);
+        assert!(peak.is_finite(), "{percent} -> {peak}");
+        assert!(
+            (0.0..=(MAX_FISHEYE_SCALE - 1.0)).contains(&peak),
+            "{percent} -> {peak}"
+        );
+    }
+}
+
+#[test]
 fn animation_edits_apply_live_and_survive_the_settings_file() {
     use opentaskbar_core::settings::{VanishEffect, load_from, save_to};
 
@@ -5317,6 +5417,18 @@ fn reserved_strip_ends_at_the_top_of_the_visible_bar() {
         auto.reserved_strip_px(&settings, 1.0),
         pill_height_dips(&settings).ceil() as i32
     );
+}
+
+#[test]
+fn recycle_bin_visual_only_updates_for_a_change_or_missing_active_surface() {
+    use crate::dock::state::recycle_bin_visual_is_current;
+
+    for full in [false, true] {
+        assert!(recycle_bin_visual_is_current(full, full, true));
+        assert!(!recycle_bin_visual_is_current(full, full, false));
+        assert!(!recycle_bin_visual_is_current(full, !full, true));
+        assert!(!recycle_bin_visual_is_current(full, !full, false));
+    }
 }
 
 #[test]
@@ -5466,10 +5578,19 @@ fn dock_surface_key_tracks_quarter_hours_and_visible_clock_seconds_independently
     let key = |minutes, time: &str, layout| {
         let spec = dcomp::WidgetChipSpec::Clock {
             layout,
+            appearance: opentaskbar_core::settings::ClockAppearance::Original,
             sky_time: SkyTime::from_minutes(minutes),
             time: time.to_owned(),
             date: String::new(),
             weekday: String::new(),
+            hour: 10,
+            minute: 0,
+            day: 22,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Tuesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+0".to_owned(),
+            numeric_date: false,
         };
         let mut key = String::new();
         spec.write_cache_key(&mut key);
@@ -5481,6 +5602,47 @@ fn dock_surface_key_tracks_quarter_hours_and_visible_clock_seconds_independently
     assert_ne!(key(600, "10:00:00", Beside), key(600, "10:00:01", Beside));
     assert_ne!(key(600, "10:00", Beside), key(600, "10:00", DateFirst));
     assert_ne!(key(600, "10:00", Beside), key(600, "10:00", Below));
+
+    // Midnight rollover (23:59 Dec 22 -> 00:00 Dec 23) invalidates cache key for every appearance.
+    for appearance in opentaskbar_core::settings::ClockAppearance::ALL {
+        let before = dcomp::WidgetChipSpec::Clock {
+            layout: Beside,
+            appearance,
+            sky_time: SkyTime::from_minutes(23 * 60 + 59),
+            time: "23:59".to_owned(),
+            date: "Tue 22 Dec".to_owned(),
+            weekday: "Tue".to_owned(),
+            hour: 23,
+            minute: 59,
+            day: 22,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Tuesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+3".to_owned(),
+            numeric_date: false,
+        };
+        let after = dcomp::WidgetChipSpec::Clock {
+            layout: Beside,
+            appearance,
+            sky_time: SkyTime::from_minutes(0),
+            time: "00:00".to_owned(),
+            date: "Wed 23 Dec".to_owned(),
+            weekday: "Wed".to_owned(),
+            hour: 0,
+            minute: 0,
+            day: 23,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Wednesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+3".to_owned(),
+            numeric_date: false,
+        };
+        let mut k_before = String::new();
+        let mut k_after = String::new();
+        before.write_cache_key(&mut k_before);
+        after.write_cache_key(&mut k_after);
+        assert_ne!(k_before, k_after);
+    }
 }
 
 #[test]
