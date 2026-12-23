@@ -6,6 +6,7 @@
 //! [`ChipLook::Original`]: the existing painter and width.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -99,7 +100,12 @@ pub enum ChipLookFamily {
 impl ChipLookFamily {
     #[must_use]
     pub fn for_widget(id: &str) -> Option<Self> {
-        match look_widget_id(id) {
+        Self::for_key(look_widget_id(id))
+    }
+
+    /// Family of a canonical ID from [`look_widget_id`].
+    fn for_key(key: &str) -> Option<Self> {
+        match key {
             "DayProgress" | "WeekProgress" | "MonthProgress" | "YearProgress" => {
                 Some(Self::Progress)
             }
@@ -530,24 +536,40 @@ impl DockSettings {
         if self.chip_looks.is_empty() {
             return ChipLook::Original;
         }
-        self.chip_look_instance_key(look_widget_id(id), id)
-            .and_then(|instance| self.stored_chip_look(id, &instance))
-            .unwrap_or_else(|| self.widget_chip_look(id))
+        // Every chip is resolved on each dock pass, so the ID is looked up once and an
+        // instance key is only built for a widget with a look of its own on some chip.
+        let key = look_widget_id(id);
+        let Some(family) = ChipLookFamily::for_key(key) else {
+            return ChipLook::Original;
+        };
+        let from_key = (Bound::Included(key), Bound::Unbounded);
+        let has_instance_look = self
+            .chip_looks
+            .range::<str, _>(from_key)
+            .take_while(|(stored, _)| stored.starts_with(key))
+            .any(|(stored, _)| stored.len() > key.len());
+        has_instance_look
+            .then(|| self.chip_look_instance_key(key, id))
+            .flatten()
+            .and_then(|instance| self.stored_chip_look(family, &instance))
+            .or_else(|| self.stored_chip_look(family, key))
+            .unwrap_or_default()
     }
 
     /// Look shared by every chip of a widget without its own look.
     #[must_use]
     pub fn widget_chip_look(&self, id: &str) -> ChipLook {
-        self.stored_chip_look(id, look_widget_id(id))
+        let key = look_widget_id(id);
+        ChipLookFamily::for_key(key)
+            .and_then(|family| self.stored_chip_look(family, key))
             .unwrap_or_default()
     }
 
-    fn stored_chip_look(&self, id: &str, key: &str) -> Option<ChipLook> {
-        let looks = ChipLookFamily::for_widget(id)?.looks();
+    fn stored_chip_look(&self, family: ChipLookFamily, key: &str) -> Option<ChipLook> {
         self.chip_looks
             .get(key)
             .copied()
-            .filter(|look| looks.contains(look))
+            .filter(|look| family.looks().contains(look))
     }
 
     /// ID that names the primary prayer location on its own. Its dock chip keeps the

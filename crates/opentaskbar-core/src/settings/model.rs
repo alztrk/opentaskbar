@@ -1786,16 +1786,15 @@ pub fn eq_compact_ascii(a: &str, b: &str) -> bool {
 /// any built-in widget or legacy alias.
 pub fn canonical_builtin_widget_id(id: &str) -> Option<&'static str> {
     let id = id.trim();
-    if let Some(&canonical) = SUPPORTED_WIDGET_IDS
-        .iter()
-        .find(|known| known.eq_ignore_ascii_case(id))
-    {
-        return Some(canonical);
-    }
-    if let Some(&canonical) = SUPPORTED_WIDGET_IDS
-        .iter()
-        .find(|known| eq_compact_ascii(known, id))
-    {
+    let first = id
+        .bytes()
+        .find(u8::is_ascii_alphanumeric)?
+        .to_ascii_lowercase();
+    // Compact catalog IDs are unique, so this also finds every exact spelling. The first
+    // letter rules out most of the catalog, because each dock pass resolves every chip.
+    if let Some(&canonical) = SUPPORTED_WIDGET_IDS.iter().find(|known| {
+        known.as_bytes()[0].to_ascii_lowercase() == first && eq_compact_ascii(known, id)
+    }) {
         return Some(canonical);
     }
     // Historic snake_case spellings that do not compact to a catalog ID.

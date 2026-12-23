@@ -269,6 +269,53 @@ pub fn twitch_primary_label(
     }
 }
 
+pub(crate) fn currency_spec(display: CurrencyDisplay) -> WidgetChipSpec {
+    WidgetChipSpec::Currency {
+        pair: display.pair,
+        rate: display.rate,
+        change: display.change,
+        change_positive: display.change_positive,
+        stale: display.stale,
+        status: loc::t(display.status_key).to_owned(),
+    }
+}
+
+pub(crate) fn crypto_spec(display: CryptoDisplay) -> WidgetChipSpec {
+    let icon = opentaskbar_design::brand_paths::crypto_brand_path(&display.symbol)
+        .or_else(|| opentaskbar_design::icons::lucide("IconZap"))
+        .map_or(WidgetIcon::Glyph(0xE945), |path| {
+            WidgetIcon::PathData(path.to_owned())
+        });
+    WidgetChipSpec::Crypto {
+        icon,
+        symbol: display.symbol,
+        pair: display.pair,
+        price: display.price,
+        change: display.change,
+        period: display.period_label,
+        change_positive: display.change_positive,
+        stale: display.stale,
+        status: loc::t(display.status_key).to_owned(),
+    }
+}
+
+pub(crate) fn stock_market_spec(display: StockMarketDisplay) -> WidgetChipSpec {
+    let icon = opentaskbar_design::brand_paths::stock_brand_path(&display.symbol)
+        .map_or(WidgetIcon::Glyph(0xE9D9), |path| {
+            WidgetIcon::PathData(path.to_owned())
+        });
+    WidgetChipSpec::StockMarket {
+        icon,
+        symbol: display.symbol,
+        price: display.price,
+        change: display.change,
+        change_positive: display.change_positive,
+        freshness: display.freshness,
+        stale: display.stale,
+        status: loc::t(display.status_key).to_owned(),
+    }
+}
+
 /// Reason why an analytics chip has no count yet.
 pub(crate) fn analytics_status(
     analytics: &telemetry::AnalyticsProviderMeta,
@@ -303,22 +350,7 @@ impl WidgetRuntime {
                 .as_deref()
                 .is_some_and(|change| change.starts_with('+'));
         }
-        let icon = opentaskbar_design::brand_paths::crypto_brand_path(&display.symbol)
-            .or_else(|| opentaskbar_design::icons::lucide("IconZap"))
-            .map_or(WidgetIcon::Glyph(0xE945), |path| {
-                WidgetIcon::PathData(path.to_owned())
-            });
-        WidgetChipSpec::Crypto {
-            icon,
-            symbol: display.symbol,
-            pair: display.pair,
-            price: display.price,
-            change: display.change,
-            period: display.period_label,
-            change_positive: display.change_positive,
-            stale: display.stale,
-            status: loc::t(display.status_key).to_owned(),
-        }
+        crypto_spec(display)
     }
 
     fn gitstatus_dev_pill(&self, id: &str) -> WidgetChipSpec {
@@ -774,33 +806,11 @@ impl WidgetRuntime {
             }
             "currency" => {
                 // `raw_id` keeps the pair of an additional `currency:<BASE>-<QUOTE>` chip.
-                let display = self.currency_widget_display(raw_id, settings);
-                WidgetChipSpec::Currency {
-                    pair: display.pair,
-                    rate: display.rate,
-                    change: display.change,
-                    change_positive: display.change_positive,
-                    stale: display.stale,
-                    status: loc::t(display.status_key).to_owned(),
-                }
+                currency_spec(self.currency_widget_display(raw_id, settings))
             }
             "crypto" => self.crypto_chip(raw_id, settings, false),
             "stockmarket" => {
-                let display = self.stock_market_widget_display(raw_id, settings, false);
-                let icon = opentaskbar_design::brand_paths::stock_brand_path(&display.symbol)
-                    .map_or(WidgetIcon::Glyph(0xE9D9), |path| {
-                        WidgetIcon::PathData(path.to_owned())
-                    });
-                WidgetChipSpec::StockMarket {
-                    icon,
-                    symbol: display.symbol,
-                    price: display.price,
-                    change: display.change,
-                    change_positive: display.change_positive,
-                    freshness: display.freshness,
-                    stale: display.stale,
-                    status: loc::t(display.status_key).to_owned(),
-                }
+                stock_market_spec(self.stock_market_widget_display(raw_id, settings, false))
             }
             "gitstatus" => self.gitstatus_dev_pill(raw_id),
             "githubactivity" => self.githubactivity_pr_issues_chip(raw_id),

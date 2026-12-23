@@ -3,6 +3,7 @@
 //! Everything here is read from state the original chip already keeps: a look never adds
 //! a query, and a share the widget cannot know stays empty.
 
+use crate::chips::{crypto_spec, currency_spec, stock_market_spec};
 use crate::*;
 use opentaskbar_core::settings::{ChipLook, ChipLookFamily};
 use opentaskbar_ui::atmosphere::CaffeineMood;
@@ -285,12 +286,22 @@ fn share_left(remaining: u64, total: u64) -> Option<u16> {
 impl WidgetRuntime {
     /// Chip of a dock widget in the look chosen for it.
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
-        let base = self.original_chip_spec(id, settings, is_dark);
         let look = settings.chip_look(id);
         if look.is_original() {
-            return base;
+            return self.original_chip_spec(id, settings, is_dark);
         }
-        match self.chip_look_data(id, settings, &base) {
+        let family = ChipLookFamily::for_widget(id);
+        if family == Some(ChipLookFamily::Quote)
+            && let Some((base, data)) = self.quote_chip(id, settings, look)
+        {
+            return WidgetChipSpec::Styled {
+                base: Box::new(base),
+                look,
+                data,
+            };
+        }
+        let base = self.original_chip_spec(id, settings, is_dark);
+        match family.and_then(|family| self.chip_look_data(id, family, settings, &base)) {
             Some(data) => WidgetChipSpec::Styled {
                 base: Box::new(base),
                 look,
@@ -303,12 +314,11 @@ impl WidgetRuntime {
     fn chip_look_data(
         &self,
         id: &str,
+        family: ChipLookFamily,
         settings: &DockSettings,
         base: &WidgetChipSpec,
     ) -> Option<ChipLookData> {
-        let family = ChipLookFamily::for_widget(id)?;
         match (family, base) {
-            (ChipLookFamily::Quote, _) => self.quote_look_data(id, settings),
             (ChipLookFamily::Pulls, _) if canonical_widget_id(id) == "githubactivity" => Some(
                 developer::activity_look(&self.github_activity_display_for_id(id)),
             ),
@@ -460,10 +470,15 @@ impl WidgetRuntime {
         }
     }
 
-    /// Price data of a currency, crypto or stock chip, read from the cache its original
-    /// chip shows. The history is copied only for the look that draws it.
-    fn quote_look_data(&self, id: &str, settings: &DockSettings) -> Option<ChipLookData> {
-        let with_history = settings.chip_look(id) == ChipLook::Trend;
+    /// Original chip and price data of a currency, crypto or stock widget. Both come from one
+    /// reading of its cache, and the history is copied only for the look that draws it.
+    fn quote_chip(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        look: ChipLook,
+    ) -> Option<(WidgetChipSpec, ChipLookData)> {
+        let with_history = look == ChipLook::Trend;
         let points = |history: &[Option<f32>]| {
             if with_history {
                 trend_points(history.iter().flatten().map(|value| f64::from(*value)))
@@ -474,46 +489,52 @@ impl WidgetRuntime {
         Some(match canonical_widget_id(id) {
             "currency" => {
                 let display = self.currency_widget_display(id, settings);
-                let (change, movement) = quote_change(display.change, display.change_percent);
-                ChipLookData::Quote {
+                let (change, movement) =
+                    quote_change(display.change.clone(), display.change_percent);
+                let data = ChipLookData::Quote {
                     glyph: '\u{E8AB}',
-                    symbol: display.pair,
-                    price: display.rate,
+                    symbol: display.pair.clone(),
+                    price: display.rate.clone(),
                     change,
                     movement,
                     trend: points(&display.history),
                     stale: display.stale,
                     status: loc::t(display.status_key).to_owned(),
-                }
+                };
+                (currency_spec(display), data)
             }
             "crypto" => {
                 let display =
                     crypto_display_for_widget_from_shared(&self.crypto, id, settings, with_history);
-                let (change, movement) = quote_change(display.change, display.change_percent);
-                ChipLookData::Quote {
+                let (change, movement) =
+                    quote_change(display.change.clone(), display.change_percent);
+                let data = ChipLookData::Quote {
                     glyph: '\u{E945}',
-                    symbol: display.symbol,
-                    price: display.price,
+                    symbol: display.symbol.clone(),
+                    price: display.price.clone(),
                     change,
                     movement,
                     trend: points(&display.history),
                     stale: display.stale,
                     status: loc::t(display.status_key).to_owned(),
-                }
+                };
+                (crypto_spec(display), data)
             }
             "stockmarket" => {
                 let display = self.stock_market_widget_display(id, settings, with_history);
-                let (change, movement) = quote_change(display.change, display.change_percent);
-                ChipLookData::Quote {
+                let (change, movement) =
+                    quote_change(display.change.clone(), display.change_percent);
+                let data = ChipLookData::Quote {
                     glyph: '\u{E9D9}',
-                    symbol: display.symbol,
-                    price: display.price,
+                    symbol: display.symbol.clone(),
+                    price: display.price.clone(),
                     change,
                     movement,
                     trend: trend_points(display.candles.iter().map(|candle| candle.close)),
                     stale: display.stale,
                     status: loc::t(display.status_key).to_owned(),
-                }
+                };
+                (stock_market_spec(display), data)
             }
             _ => return None,
         })
@@ -689,6 +710,17 @@ mod tests {
         assert!(change.is_some_and(|change| change.starts_with('−')));
         assert_eq!(movement, QuoteMove::Down);
         assert_eq!(trend, [0, 1000, 500], "missing days are not readings");
+        assert_eq!(
+            format!(
+                "{:?}",
+                runtime.chip_spec("currency", &settings, true).unstyled()
+            ),
+            format!(
+                "{:?}",
+                runtime.chip_spec("currency", &DockSettings::default(), true)
+            ),
+            "the original chip inside a look shows the same quote"
+        );
         assert!(stale);
 
         // The other pair has no data yet and borrows none.

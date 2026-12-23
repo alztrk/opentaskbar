@@ -7471,6 +7471,83 @@ fn high_contrast_calendar_leaf_keeps_its_month_readable() {
     }
 }
 
+/// Median cost of one dock pass over every built-in chip: measuring looks whose texts are
+/// cached, and drawing each chip into an offscreen Direct2D target.
+#[test]
+#[ignore = "manual width and drawing benchmark"]
+fn chip_look_width_and_paint_cost() {
+    use opentaskbar_core::settings::{ChipLook, ChipLookFamily, DockSettings};
+    use std::time::{Duration, Instant};
+
+    fn median(rounds: usize, mut pass: impl FnMut()) -> (Duration, Duration, Duration) {
+        for _ in 0..3 {
+            pass();
+        }
+        let mut times: Vec<_> = (0..rounds)
+            .map(|_| {
+                let start = Instant::now();
+                pass();
+                start.elapsed()
+            })
+            .collect();
+        times.sort_unstable();
+        (times[rounds / 2], times[0], times[rounds - 1])
+    }
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let runtime = crate::widgets::WidgetRuntime::default();
+    let ids: Vec<&str> = crate::widgets::registry::BUILTINS
+        .iter()
+        .filter(|widget| widget.catalog)
+        .map(|widget| widget.id.as_ref())
+        .collect();
+    let mut mixed = DockSettings::default();
+    mixed.set_chip_look("battery", ChipLook::Ring);
+    let mut selected = DockSettings::default();
+    for id in &ids {
+        if let Some(family) = ChipLookFamily::for_widget(id) {
+            selected.set_chip_look(id, family.looks()[1]);
+        }
+    }
+    for (name, settings) in [
+        ("default", DockSettings::default()),
+        ("mixed", mixed),
+        ("selected", selected),
+    ] {
+        let specs: Vec<_> = ids
+            .iter()
+            .map(|id| runtime.chip_spec(id, &settings, true))
+            .collect();
+        let width = median(101, || {
+            for spec in &specs {
+                std::hint::black_box(engine.dock_count_chip_width(spec));
+            }
+        });
+        let paint = median(21, || {
+            for spec in &specs {
+                engine
+                    .paint_widget_chip_surface(
+                        spec,
+                        engine.dock_count_chip_width(spec).unwrap_or(140.0),
+                        40.0,
+                        1.0,
+                        true,
+                        WidgetInteraction::Idle,
+                        None,
+                        1.0,
+                        ChipChrome::FrostedPill,
+                        &ChipPaintData::Live,
+                        |engine, width, height, paint| {
+                            engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                        },
+                    )
+                    .expect("render chip");
+            }
+        });
+        eprintln!("{name}: width {width:?}, offscreen paint {paint:?} (median, min, max)");
+    }
+}
+
 #[test]
 fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
     use crate::widgets::IslandDevIcon;

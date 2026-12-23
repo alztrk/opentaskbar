@@ -3950,6 +3950,31 @@ fn chip_looks_of_single_locations_override_the_widget_look() {
 }
 
 #[test]
+fn every_catalog_spelling_resolves_to_its_own_widget() {
+    for (index, known) in SUPPORTED_WIDGET_IDS.iter().enumerate() {
+        assert!(known.as_bytes()[0].is_ascii_alphanumeric(), "{known}");
+        assert!(
+            SUPPORTED_WIDGET_IDS[..index]
+                .iter()
+                .all(|other| !eq_compact_ascii(known, other)),
+            "{known} shares its compact ID"
+        );
+        let split: String = known.chars().flat_map(|c| ['_', c]).collect();
+        for id in [
+            (*known).to_owned(),
+            known.to_ascii_lowercase(),
+            format!("  {} ", known.to_ascii_uppercase()),
+            split,
+        ] {
+            assert_eq!(canonical_builtin_widget_id(&id), Some(*known), "{id}");
+        }
+    }
+    for id in ["", " ", "_", "é", "custom:clock", "clocks", "crypto:ETH"] {
+        assert_eq!(canonical_builtin_widget_id(id), None, "{id}");
+    }
+}
+
+#[test]
 fn every_pair_and_symbol_can_keep_a_look_of_its_own() {
     let mut settings = DockSettings::default();
     settings.set_currency_extra_pairs(&[("EUR".into(), "TRY".into())]);
