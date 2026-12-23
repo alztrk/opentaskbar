@@ -1,11 +1,15 @@
-//! Selectable real-preview style cards and title-width control for the Media widget modal.
+//! Appearance radio group with real previews and title-width control for the Media widget
+//! modal.
 
+use std::rc::Rc;
+
+use super::appearance_pickers::AppearanceOption;
 use crate::components::DisabledReasons;
 use crate::*;
 use opentaskbar_core::settings::{MediaChipStyle, MediaTitleWidth};
 
 impl SettingsView {
-    /// Renders the Appearance section (2-column grid of real offscreen-rendered
+    /// Renders the Appearance section (the shared picker with real offscreen-rendered
     /// Media chip previews) plus the Title Width setting row.
     pub(crate) fn render_media_appearance_controls(
         &self,
@@ -14,18 +18,38 @@ impl SettingsView {
     ) -> Vec<AnyElement> {
         let selected_style = self.settings.media_chip_style();
 
-        let mut rows_grid = div().w_full().flex().flex_col().gap(px(10.0));
-        for pair in MediaChipStyle::ALL.chunks(2) {
-            let mut row = div().w_full().flex().items_stretch().gap(px(10.0));
-            for &style in pair {
-                row =
-                    row.child(self.render_media_style_card(style, style == selected_style, t, cx));
+        let active_index = MediaChipStyle::ALL
+            .iter()
+            .position(|&style| style == selected_style)
+            .unwrap_or(0);
+        let options = MediaChipStyle::ALL
+            .into_iter()
+            .map(|style| AppearanceOption {
+                key: style.title_locale_key(),
+                title: loc::t(style.title_locale_key()).to_owned(),
+                description: loc::t(style.description_locale_key()).to_owned(),
+                preview: self.render_media_style_preview(style),
+            })
+            .collect();
+        let on_select = Rc::new(cx.listener(|this, index: &usize, _, cx| {
+            let Some(&style) = MediaChipStyle::ALL.get(*index) else {
+                return;
+            };
+            if this.settings.media_chip_style() != style {
+                this.settings.set_media_chip_style(style);
+                this.auto_save(cx);
+                cx.notify();
             }
-            if pair.len() == 1 {
-                row = row.child(div().flex_1().min_w_0());
-            }
-            rows_grid = rows_grid.child(row);
-        }
+        }));
+        let picker = self.render_appearance_options(
+            loc::t("MediaAppearance").to_owned(),
+            options,
+            active_index,
+            true,
+            on_select,
+            t,
+            cx,
+        );
 
         let appearance_block = div()
             .w_full()
@@ -38,7 +62,7 @@ impl SettingsView {
                 Some("\u{E790}"),
                 loc::t("MediaAppearance"),
                 None,
-                rows_grid.into_any_element(),
+                picker,
                 SettingRowLayout::Stack,
             ))
             .into_any_element();
@@ -101,99 +125,5 @@ impl SettingsView {
         .into_any_element();
 
         vec![appearance_block, title_width_row]
-    }
-
-    fn render_media_style_card(
-        &self,
-        style: MediaChipStyle,
-        selected: bool,
-        t: &UiTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let card_bg = if selected { t.accent_soft } else { t.surface };
-        let border_col = if selected { t.accent } else { t.border };
-
-        div()
-            .id(SharedString::from(format!(
-                "media-style-card-{}",
-                style.as_str()
-            )))
-            .flex_1()
-            .min_w_0()
-            .p(px(9.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(rgba(border_col))
-            .bg(rgba(card_bg))
-            .cursor_pointer()
-            .hover(|s| {
-                if selected {
-                    s.border_color(rgba(t.accent))
-                } else {
-                    s.bg(rgba(style_card_hover(t)))
-                }
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.settings.media_chip_style() != style {
-                    this.settings.set_media_chip_style(style);
-                    this.auto_save(cx);
-                }
-            }))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(46.0))
-                    .px(px(6.0))
-                    .rounded(px(7.0))
-                    .bg(rgba(t.canvas_bg))
-                    .border_1()
-                    .border_color(rgba(t.border))
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(self.render_media_style_preview(style)),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(fonts::scaled_size(12.5)))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(t.text_primary))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(loc::t(style.title_locale_key())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(fonts::scaled_size(11.0)))
-                                    .text_color(rgba(t.text_secondary))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(loc::t(style.description_locale_key())),
-                            ),
-                    )
-                    .child(style_check_dot(selected, t)),
-            )
-            .into_any_element()
     }
 }

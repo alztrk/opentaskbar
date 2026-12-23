@@ -18,11 +18,47 @@ use plainui::semantic_actions::{ActionError, SemanticAction};
 
 use crate::*;
 
-struct AppearanceOption {
-    key: &'static str,
-    title: String,
-    description: String,
-    preview: AnyElement,
+pub(super) struct AppearanceOption {
+    pub(super) key: &'static str,
+    pub(super) title: String,
+    pub(super) description: String,
+    pub(super) preview: AnyElement,
+}
+
+/// Option reached from `index` with an unmodified `key` in the two-column picker grid,
+/// or `None` when the picker does not handle the key.
+fn appearance_key_target(
+    key: &str,
+    index: usize,
+    count: usize,
+    lead_full_width: bool,
+) -> Option<usize> {
+    Some(match key {
+        "space" | "enter" => index,
+        "left" => (index + count - 1) % count,
+        "right" => (index + 1) % count,
+        "up" => {
+            if lead_full_width && index <= 2 {
+                0
+            } else if index >= 2 {
+                index - 2
+            } else {
+                count - 1
+            }
+        }
+        "down" => {
+            if lead_full_width && index == 0 {
+                1.min(count - 1)
+            } else if index + 2 < count {
+                index + 2
+            } else {
+                0
+            }
+        }
+        "home" => 0,
+        "end" => count - 1,
+        _ => return None,
+    })
 }
 
 /// Folder names of repositories; repositories in folders of the same name keep their path.
@@ -63,16 +99,15 @@ fn numbered_look_items(wid: &str, ids: Vec<String>, labels: Vec<String>) -> Vec<
 }
 
 impl SettingsView {
-    /// Renders an accessible stacked appearance picker row.
+    /// Renders the accessible radio group of an appearance picker.
     ///
     /// When `lead_full_width` is true, index `0` renders as a full-width card above
     /// the 2-column grid of remaining options (used by Clock so `Original` stands
     /// cleanly above the 2x3 opt-in appearance grid).
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    fn render_appearance_picker(
+    pub(super) fn render_appearance_options(
         &self,
         title: String,
-        glyph: &'static str,
         options: Vec<AppearanceOption>,
         active_index: usize,
         lead_full_width: bool,
@@ -224,31 +259,13 @@ impl SettingsView {
                 {
                     return;
                 }
-                let next = match event.keystroke.key.as_str() {
-                    "space" | "enter" => index,
-                    "left" => (index + count - 1) % count,
-                    "right" => (index + 1) % count,
-                    "up" => {
-                        if lead_full_width && index <= 2 {
-                            0
-                        } else if index >= 2 {
-                            index - 2
-                        } else {
-                            count - 1
-                        }
-                    }
-                    "down" => {
-                        if lead_full_width && index == 0 {
-                            1.min(count - 1)
-                        } else if index + 2 < count {
-                            index + 2
-                        } else {
-                            0
-                        }
-                    }
-                    "home" => 0,
-                    "end" => count - 1,
-                    _ => return,
+                let Some(next) = appearance_key_target(
+                    event.keystroke.key.as_str(),
+                    index,
+                    count,
+                    lead_full_width,
+                ) else {
+                    return;
                 };
                 key_select(&next, win, app);
                 app.stop_propagation();
@@ -293,10 +310,34 @@ impl SettingsView {
         }
 
         let mut group_info = AccessibilityInfo::for_role(SemanticRole::RadioGroup);
-        group_info.name = Some(title.clone().into());
+        group_info.name = Some(title.into());
         group_info.selection_required = true;
-        let group = wrap_accessible(grid.into_any_element(), group_info, None);
+        wrap_accessible(grid.into_any_element(), group_info, None)
+    }
 
+    /// Renders an accessible stacked appearance picker row: a header above
+    /// [`Self::render_appearance_options`].
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn render_appearance_picker(
+        &self,
+        title: String,
+        glyph: &'static str,
+        options: Vec<AppearanceOption>,
+        active_index: usize,
+        lead_full_width: bool,
+        on_select: Rc<dyn Fn(&usize, &mut Window, &mut App)>,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let group = self.render_appearance_options(
+            title.clone(),
+            options,
+            active_index,
+            lead_full_width,
+            on_select,
+            t,
+            cx,
+        );
         div()
             .w_full()
             .flex_shrink_0()
@@ -667,6 +708,25 @@ impl SettingsView {
 mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
+
+    #[test]
+    fn keys_walk_the_grid_below_a_full_width_lead_card() {
+        // Rows: 0 / 1 2 / 3 4 / 5 6, as in the Clock and Media pickers.
+        let target = |key, index| appearance_key_target(key, index, 7, true);
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6].map(|i| target("up", i)),
+            [0, 0, 0, 1, 2, 3, 4].map(Some)
+        );
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6].map(|i| target("down", i)),
+            [1, 3, 4, 5, 6, 0, 0].map(Some)
+        );
+        assert_eq!([0, 6].map(|i| target("left", i)), [6, 5].map(Some));
+        assert_eq!([0, 6].map(|i| target("right", i)), [1, 0].map(Some));
+        assert_eq!([target("home", 5), target("end", 1)], [Some(0), Some(6)]);
+        assert_eq!([target("space", 3), target("enter", 3)], [Some(3), Some(3)]);
+        assert_eq!(target("a", 3), None);
+    }
 
     #[test]
     fn scope_items_name_every_repository_and_store_the_first_one_on_its_own() {
