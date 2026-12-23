@@ -7,7 +7,7 @@
 
 use opentaskbar_design::Rgb;
 
-use crate::chip_spec::{IslandDevIcon, format_percent};
+use crate::chip_spec::{IslandDevIcon, WidgetIcon, format_percent};
 
 const TRAILING_PAD: f32 = 10.0;
 /// Height the natural width is measured at; shorter chips scale their graphics down.
@@ -65,6 +65,13 @@ pub enum ChipMark {
         icon: IslandDevIcon,
         cx: f32,
         dy: f32,
+        size: f32,
+        ink: MarkInk,
+    },
+    /// Icon of a user-created widget; an image keeps its own colours.
+    Picture {
+        icon: WidgetIcon,
+        cx: f32,
         size: f32,
         ink: MarkInk,
     },
@@ -165,6 +172,7 @@ impl ChipMark {
         match *self {
             Self::Logo { cx, size }
             | Self::Glyph { cx, size, .. }
+            | Self::Picture { cx, size, .. }
             | Self::Icon { cx, size, .. } => (cx - size * 0.5, cx + size * 0.5),
             Self::Body { .. } => (0.0, 0.0),
             Self::Divider { x, .. } => (x, x + 1.0),
@@ -186,6 +194,7 @@ impl ChipMark {
             Self::Logo { cx, .. }
             | Self::Glyph { cx, .. }
             | Self::Icon { cx, .. }
+            | Self::Picture { cx, .. }
             | Self::Dot { cx, .. }
             | Self::Arc { cx, .. }
             | Self::Clock { cx, .. } => *cx += by,

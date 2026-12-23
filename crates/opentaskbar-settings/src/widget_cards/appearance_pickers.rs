@@ -507,7 +507,7 @@ impl SettingsView {
     /// repositories or accounts add a scope row.
     pub(crate) fn chip_look_rows(
         &self,
-        wid: &'static str,
+        wid: &str,
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {

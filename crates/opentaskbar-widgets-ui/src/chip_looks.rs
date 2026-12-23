@@ -14,6 +14,7 @@ use opentaskbar_ui::chip_marks::MarkTone;
 
 mod analytics;
 mod developer;
+mod personal;
 mod social;
 
 /// Minutes before a prayer at which its chip changes tone.
@@ -169,12 +170,23 @@ fn quote_change(change: Option<String>, percent: Option<f64>) -> (Option<String>
 }
 
 /// Fills chip `id` with sample values for a settings preview when it has no data yet.
-/// Whatever the widget reported, zeros included, is shown as it is.
+/// Whatever the widget reported, zeros included, is shown as it is; only notes, tasks,
+/// files, clips, emails and user-created widgets always show samples.
 pub fn fill_look_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSettings) {
     fill_quote_sample(spec, settings);
     developer::fill_sample(spec, id, settings);
     analytics::fill_sample(spec, id);
     social::fill_sample(spec);
+    personal::fill_sample(spec, id, settings);
+}
+
+/// Replaces the user's notes, tasks, files, clips and emails on an original chip with
+/// samples for a settings preview.
+pub fn fill_personal_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSettings) {
+    // The card of a user-created widget shows what the widget draws right now.
+    if !matches!(spec, WidgetChipSpec::Custom { .. }) {
+        personal::fill_sample(spec, id, settings);
+    }
 }
 
 /// Fills a finance chip that has no price yet with sample values for a settings preview.
@@ -338,6 +350,15 @@ impl WidgetRuntime {
                 self.traffic_look_data(id, settings)
             }
             (ChipLookFamily::Stream, _) => self.stream_look_data(id, settings),
+            (
+                ChipLookFamily::Notes
+                | ChipLookFamily::Tasks
+                | ChipLookFamily::Files
+                | ChipLookFamily::Clips
+                | ChipLookFamily::Mail
+                | ChipLookFamily::Custom,
+                base,
+            ) => self.personal_look_data(id, family, settings, base),
             (ChipLookFamily::Audience | ChipLookFamily::AudiencePair, _) => {
                 self.audience_look_data(base)
             }
@@ -552,7 +573,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
 
-    const WIDGETS: [&str; 43] = [
+    const WIDGETS: [&str; 51] = [
         "dayprogress",
         "weekprogress",
         "monthprogress",
@@ -596,6 +617,14 @@ mod tests {
         "social_kick",
         "social_instagram",
         "social_x",
+        "quicknotes",
+        "stickynotes",
+        "todo",
+        "filedrop",
+        "clipboardhistory",
+        "email",
+        "email:1",
+        "custom:look-test",
     ];
 
     fn styled(runtime: &WidgetRuntime, id: &str, look: ChipLook) -> ChipLookData {

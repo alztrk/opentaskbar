@@ -3879,6 +3879,13 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "social_kick",
         "social_instagram",
         "social_x",
+        "quicknotes",
+        "stickynotes",
+        "todo",
+        "filedrop",
+        "clipboardhistory",
+        "email",
+        "custom:usd-try",
     ] {
         let family = ChipLookFamily::for_widget(id).expect(id);
         let looks = family.looks();
@@ -3920,6 +3927,10 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
     settings.set_chip_look("dev_plausible", ChipLook::Trend);
     settings.set_chip_look("social_youtube", ChipLook::Split);
     settings.set_chip_look("social_x", ChipLook::Minimal);
+    settings.set_chip_look("clipboardhistory", ChipLook::Capsule);
+    settings.set_chip_look("custom:usd-try", ChipLook::Badge);
+    settings.set_chip_look("custom:../secret", ChipLook::Ring);
+    settings.set_chip_look("custom:", ChipLook::Ring);
     assert!(settings.chip_looks.is_empty());
 }
 
@@ -3943,6 +3954,54 @@ fn stream_and_follower_looks_are_stored_under_the_canonical_id() {
         settings.set_chip_look(key, ChipLook::Original);
         assert!(settings.chip_looks.is_empty(), "{id}");
     }
+}
+
+#[test]
+fn every_email_chip_shares_one_look_without_an_address_or_position() {
+    let mut settings = DockSettings::default();
+    for id in ["email", "Email", "email:0", "EMAIL:3"] {
+        settings.set_chip_look(id, ChipLook::Badge);
+        assert_eq!(settings.chip_looks.keys().collect::<Vec<_>>(), ["Email"]);
+        for chip in ["email", "email:0", "email:7"] {
+            assert_eq!(settings.chip_look(chip), ChipLook::Badge, "{id} {chip}");
+        }
+        assert_eq!(settings.widget_chip_look("email:1"), ChipLook::Badge);
+        settings.set_chip_look(id, ChipLook::Original);
+        assert!(settings.chip_looks.is_empty(), "{id}");
+    }
+    settings.set_chip_look("email:user@example.com", ChipLook::Badge);
+    assert!(settings.chip_looks.is_empty(), "an address is never a key");
+}
+
+#[test]
+fn every_custom_widget_keeps_a_look_of_its_own() {
+    let mut settings = DockSettings::default();
+    settings.set_chip_look("custom:foo", ChipLook::Ring);
+    settings.set_chip_look("CUSTOM:foobar", ChipLook::Stripe);
+    settings.set_chip_look("crypto", ChipLook::Trend);
+    assert_eq!(
+        settings.chip_looks.keys().collect::<Vec<_>>(),
+        ["Crypto", "custom:foo", "custom:foobar"]
+    );
+    for (id, look) in [
+        ("custom:foo", ChipLook::Ring),
+        ("Custom:foo", ChipLook::Ring),
+        ("custom:foobar", ChipLook::Stripe),
+        ("custom:fo", ChipLook::Original),
+        ("custom:crypto", ChipLook::Original),
+    ] {
+        assert_eq!(settings.chip_look(id), look, "{id}");
+        assert_eq!(settings.widget_chip_look(id), look, "{id}");
+    }
+    let saved = serde_json::to_string(&settings).expect("serialize looks");
+    assert_eq!(
+        serde_json::from_str::<DockSettings>(&saved).expect("load looks"),
+        settings
+    );
+    settings.set_chip_look("custom:foo", ChipLook::Original);
+    assert_eq!(settings.chip_look("custom:foobar"), ChipLook::Stripe);
+    assert_eq!(settings.chip_look("crypto"), ChipLook::Trend);
+    assert_eq!(settings.chip_looks.len(), 2);
 }
 
 #[test]

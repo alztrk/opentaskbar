@@ -5,6 +5,7 @@
 //! settings field of its own. A widget without a stored look keeps
 //! [`ChipLook::Original`]: the existing painter and width.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
@@ -12,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::{
-    DockSettings, parse_crypto_instance_id, parse_currency_instance_id,
+    DockSettings, custom_widget_slug, parse_crypto_instance_id, parse_currency_instance_id,
     parse_git_status_instance_id, parse_github_activity_instance_id,
     parse_stock_market_instance_id, prayer_instance_id_at, split_location_instance,
     widget_comparison_id,
@@ -20,6 +21,9 @@ use super::{
 
 /// Catalog ID of the widget behind a dock chip. Unlike [`widget_comparison_id`] it also
 /// resolves the pair, symbol and numbered chips, such as `crypto:SOL` and `gitstatus:1`.
+///
+/// The number of an `email:<n>` chip is only a position in the account list, and the
+/// address is too private for a settings key, so every email chip shares the widget's look.
 fn look_widget_id(id: &str) -> &str {
     if id.contains(':') {
         if parse_currency_instance_id(id).is_some() {
@@ -37,8 +41,29 @@ fn look_widget_id(id: &str) -> &str {
         if parse_github_activity_instance_id(id).is_some() {
             return "GitHubActivity";
         }
+        if is_numbered_email(id) {
+            return "Email";
+        }
     }
     widget_comparison_id(id)
+}
+
+fn is_numbered_email(id: &str) -> bool {
+    id.trim().split_once(':').is_some_and(|(base, index)| {
+        base.eq_ignore_ascii_case("email") && index.parse::<usize>().is_ok()
+    })
+}
+
+/// Map key of a user-created widget. Every slug has a look of its own.
+fn custom_look_key(id: &str) -> Option<Cow<'_, str>> {
+    const PREFIX: &str = "custom:";
+    let id = id.trim();
+    let slug = custom_widget_slug(id)?;
+    Some(if id.starts_with(PREFIX) {
+        Cow::Borrowed(id)
+    } else {
+        Cow::Owned(format!("{PREFIX}{slug}"))
+    })
 }
 
 /// Slug of the chip that shows the main repository or account on its own. Its dock chip
@@ -101,11 +126,26 @@ pub enum ChipLookFamily {
     Audience,
     /// Followers and followed accounts of one account.
     AudiencePair,
+    /// Latest note and the number of notes.
+    Notes,
+    /// Next task and the number of tasks left.
+    Tasks,
+    /// Number and types of the shelved files.
+    Files,
+    /// Kind of the latest clip and the number of clips.
+    Clips,
+    /// Unread emails of an account.
+    Mail,
+    /// Label, value and optional level of a user-created widget.
+    Custom,
 }
 
 impl ChipLookFamily {
     #[must_use]
     pub fn for_widget(id: &str) -> Option<Self> {
+        if custom_look_key(id).is_some() {
+            return Some(Self::Custom);
+        }
         Self::for_key(look_widget_id(id))
     }
 
@@ -141,6 +181,11 @@ impl ChipLookFamily {
             "Twitch" | "Kick" => Some(Self::Stream),
             "SocialYouTube" | "SocialTwitch" | "SocialKick" => Some(Self::Audience),
             "SocialInstagram" | "SocialX" => Some(Self::AudiencePair),
+            "QuickNotes" | "StickyNotes" => Some(Self::Notes),
+            "Todo" => Some(Self::Tasks),
+            "FileDrop" => Some(Self::Files),
+            "ClipboardHistory" => Some(Self::Clips),
+            "Email" => Some(Self::Mail),
             _ => None,
         }
     }
@@ -280,7 +325,13 @@ impl ChipLookFamily {
                 Look::Stripe,
                 Look::Minimal,
             ],
-            Self::Delivery | Self::Issues | Self::Project => &[
+            Self::Delivery
+            | Self::Issues
+            | Self::Project
+            | Self::Notes
+            | Self::Tasks
+            | Self::Files
+            | Self::Mail => &[
                 Look::Original,
                 Look::Badge,
                 Look::Stacked,
@@ -327,6 +378,22 @@ impl ChipLookFamily {
                 Look::Split,
                 Look::Stripe,
                 Look::Badge,
+            ],
+            Self::Clips => &[
+                Look::Original,
+                Look::Labels,
+                Look::Badge,
+                Look::Stacked,
+                Look::Stripe,
+                Look::Icon,
+            ],
+            Self::Custom => &[
+                Look::Original,
+                Look::Labels,
+                Look::Ring,
+                Look::Capsule,
+                Look::Stripe,
+                Look::Minimal,
             ],
         }
     }
@@ -518,6 +585,36 @@ impl ChipLook {
                 ("ChipLookFollowersOnly", "ChipLookFollowersOnlyDesc")
             }
             (Self::Split, Family::AudiencePair) => ("ChipLookColumns", "ChipLookColumnsDesc"),
+            (Self::Badge, Family::Notes | Family::Tasks | Family::Clips) => {
+                ("ChipLookCountBadge", "ChipLookItemsBadgeDesc")
+            }
+            (Self::Badge, Family::Files) => ("ChipLookFileTypes", "ChipLookFileTypesDesc"),
+            (Self::Badge, Family::Mail) => ("ChipLookCountBadge", "ChipLookMailBadgeDesc"),
+            (Self::Stacked, Family::Notes | Family::Tasks | Family::Clips) => {
+                ("ClockAppearanceStackedClassic", "ChipLookItemsStackedDesc")
+            }
+            (Self::Stacked, Family::Files) => {
+                ("ClockAppearanceStackedClassic", "ChipLookFilesStackedDesc")
+            }
+            (Self::Stacked, Family::Mail) => {
+                ("ClockAppearanceStackedClassic", "ChipLookMailStackedDesc")
+            }
+            (
+                Self::Stripe,
+                Family::Notes | Family::Tasks | Family::Files | Family::Clips | Family::Mail,
+            ) => ("ChipLookStripe", "ChipLookItemsStripeDesc"),
+            (Self::Capsule, Family::Tasks) => ("ChipLookTint", "ChipLookTasksTintDesc"),
+            (Self::Capsule, Family::Notes | Family::Files | Family::Mail) => {
+                ("ChipLookTint", "ChipLookItemsTintDesc")
+            }
+            (Self::Minimal, Family::Notes | Family::Tasks | Family::Files | Family::Mail) => {
+                ("ChipLookMinimal", "ChipLookAudienceMinimalDesc")
+            }
+            (Self::Labels, Family::Clips) => ("ChipLookCompact", "ChipLookClipsCompactDesc"),
+            (Self::Labels, Family::Custom) => ("ChipLookCompact", "ChipLookCustomCompactDesc"),
+            (Self::Ring, Family::Custom) => ("ChipLookRing", "ChipLookCustomRingDesc"),
+            (Self::Stripe, Family::Custom) => ("ChipLookStripe", "ChipLookCustomStripeDesc"),
+            (Self::Minimal, Family::Custom) => ("ChipLookMinimal", "ChipLookCustomMinimalDesc"),
             (Self::Ring, _) => ("ChipLookRing", "ChipLookRingDesc"),
             (Self::Segments, _) => ("ChipLookSegments", "ChipLookSegmentsDesc"),
             (Self::Remaining, Family::Prayer) => {
@@ -594,6 +691,11 @@ impl DockSettings {
         if self.chip_looks.is_empty() {
             return ChipLook::Original;
         }
+        if let Some(key) = custom_look_key(id) {
+            return self
+                .stored_chip_look(ChipLookFamily::Custom, &key)
+                .unwrap_or_default();
+        }
         // Every chip is resolved on each dock pass, so the ID is looked up once and an
         // instance key is only built for a widget with a look of its own on some chip.
         let key = look_widget_id(id);
@@ -617,6 +719,9 @@ impl DockSettings {
     /// Look shared by every chip of a widget without its own look.
     #[must_use]
     pub fn widget_chip_look(&self, id: &str) -> ChipLook {
+        if custom_look_key(id).is_some() {
+            return self.chip_look(id);
+        }
         let key = look_widget_id(id);
         ChipLookFamily::for_key(key)
             .and_then(|family| self.stored_chip_look(family, key))
@@ -642,7 +747,8 @@ impl DockSettings {
     /// their own looks; `worldclock@<city>`, `prayer@<place>`, `currency:<pair>`,
     /// `crypto:<symbol>`, `stockmarket:<symbol>`, `gitstatus:<n>` and `githubactivity:<n>`
     /// change that chip only; `gitstatus@primary` and `githubactivity@primary` name the main
-    /// repository or account.
+    /// repository or account. `custom:<slug>` is a widget of its own, and `email:<n>` stands
+    /// for the whole Email widget.
     pub fn set_chip_look(&mut self, id: &str, look: ChipLook) {
         let Some(family) = ChipLookFamily::for_widget(id) else {
             return;
@@ -651,7 +757,15 @@ impl DockSettings {
         if !family.looks().contains(&look) {
             return;
         }
-        if instance_base(id).is_some() {
+        if let Some(key) = custom_look_key(id) {
+            if look.is_original() {
+                self.chip_looks.remove(key.as_ref());
+            } else {
+                self.chip_looks.insert(key.into_owned(), look);
+            }
+            return;
+        }
+        if instance_base(id).is_some() && !is_numbered_email(id) {
             let Some(instance) = self.chip_look_instance_key(key, id) else {
                 return;
             };

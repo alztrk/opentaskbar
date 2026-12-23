@@ -1000,10 +1000,21 @@ mod tests {
             ("social_kick", ChipLook::Minimal),
             ("social_instagram", ChipLook::Split),
             ("social_x", ChipLook::Single),
+            ("quicknotes", ChipLook::Badge),
+            ("stickynotes", ChipLook::Capsule),
+            ("todo", ChipLook::Stripe),
+            ("filedrop", ChipLook::Stacked),
+            ("clipboardhistory", ChipLook::Icon),
+            ("email:1", ChipLook::Minimal),
+            ("custom:usd-try", ChipLook::Ring),
         ] {
             settings.set_chip_look(id, look);
             assert_ne!(settings, expected, "{id}");
-            let widget = id.split([':', '@']).next().unwrap_or(id);
+            let widget = if id.starts_with("custom:") {
+                id
+            } else {
+                id.split([':', '@']).next().unwrap_or(id)
+            };
             reset_widget_settings(&mut settings, WidgetEditor::Widget(widget.to_owned()));
             assert_eq!(settings, expected, "{id}");
         }

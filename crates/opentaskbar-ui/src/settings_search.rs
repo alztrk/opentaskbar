@@ -1737,6 +1737,15 @@ pub fn catalog(
             "social_kick" => "social_kick appearance style look followers count compact badge brand stripe".to_owned(),
             "social_instagram" => "social_instagram appearance style look followers following count compact badge brand stripe columns".to_owned(),
             "social_x" => "social_x appearance style look followers following count compact badge brand stripe columns".to_owned(),
+            "quicknotes" => "quicknotes appearance style look notes title count badge stripe tint capsule".to_owned(),
+            "stickynotes" => "stickynotes appearance style look sticky notes title count badge stripe tint capsule".to_owned(),
+            "todo" => "todo appearance style look tasks remaining count badge stripe tint capsule".to_owned(),
+            "filedrop" => "filedrop appearance style look files shelf types count badge stripe tint capsule".to_owned(),
+            "clipboardhistory" => "clipboardhistory appearance style look clipboard copy clips kind count badge stripe icon".to_owned(),
+            "email" => "email appearance style look mail inbox unread count badge stripe tint capsule".to_owned(),
+            id if id.starts_with("custom:") => {
+                format!("{id} appearance style look compact ring capsule stripe icon")
+            }
             "powermode" => {
                 "power mode plan efficiency balanced performance battery plugged ac dc gauge"
                     .to_owned()

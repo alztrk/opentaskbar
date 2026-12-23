@@ -152,6 +152,26 @@ impl DcompEngine {
                         )?;
                     }
                 }
+                ChipMark::Picture {
+                    ref icon,
+                    cx,
+                    size,
+                    ink,
+                } => {
+                    // SAFETY: `dc` and the factory are live COM objects.
+                    unsafe {
+                        draw_chip_icon(
+                            self,
+                            &self.d2d_factory,
+                            dc,
+                            icon,
+                            mirror_x(cx),
+                            cy,
+                            size * chip.scale,
+                            level(ink),
+                        )?;
+                    }
+                }
                 ChipMark::Dot { cx, radius, ink } => {
                     let fill = brush(level(ink), 0.98)?;
                     let dot = D2D1_ELLIPSE {

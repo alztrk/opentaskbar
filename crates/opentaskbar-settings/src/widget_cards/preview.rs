@@ -1430,29 +1430,8 @@ fn with_preview_fixtures(
         {
             "42".clone_into(value);
         }
-        WidgetChipSpec::IslandProductivity(
-            widgets::island_productivity::ProductivityChip::Notes { latest, count },
-        ) => {
-            loc::t(loc::Key::CalendarSampleMeeting).clone_into(latest);
-            *count = 3;
-        }
-        WidgetChipSpec::IslandProductivity(
-            widgets::island_productivity::ProductivityChip::Clipboard { latest },
-        ) => {
-            "opentaskbar".clone_into(latest);
-        }
         WidgetChipSpec::Timed { text, .. } if id == "stopwatch" => {
             "02:34.56".clone_into(text);
-        }
-        WidgetChipSpec::Email {
-            signed_out,
-            address,
-            unread_count,
-            ..
-        } if *signed_out || unread_count.is_none() => {
-            *signed_out = false;
-            "mail@example.com".clone_into(address);
-            *unread_count = Some(5);
         }
         WidgetChipSpec::Prayer {
             available,
@@ -1493,7 +1472,8 @@ fn with_preview_fixtures(
             }
             *available = true;
         }
-        _ => {}
+        // The user's own notes, tasks, files, clips and emails never reach a preview.
+        spec => widgets::fill_personal_sample(spec, id, settings),
     }
     (spec, ChipPaintData::Live)
 }
@@ -2164,6 +2144,13 @@ mod tests {
             "social_kick",
             "social_instagram",
             "social_x",
+            "quicknotes",
+            "stickynotes",
+            "todo",
+            "filedrop",
+            "clipboardhistory",
+            "email",
+            "custom:preview-test",
         ] {
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &choice in &family.looks()[1..] {
@@ -2220,6 +2207,13 @@ mod tests {
                         assert_ne!(count, "—", "{id}");
                         let pair = matches!(id, "social_instagram" | "social_x");
                         assert_eq!(following.is_some(), pair, "{id}");
+                    }
+                    ChipLookData::Items { state, count, .. } => {
+                        assert_eq!(*state, opentaskbar_ui::chip_look::ItemState::Filled, "{id}");
+                        assert_eq!(count.as_deref(), Some("3"), "{id}");
+                    }
+                    ChipLookData::Custom { share, value, .. } => {
+                        assert!(share.is_some() && value != "!", "{id}: {data:?}");
                     }
                     ChipLookData::Contributions { .. }
                     | ChipLookData::Stars { .. }

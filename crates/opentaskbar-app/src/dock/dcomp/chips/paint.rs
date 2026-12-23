@@ -7573,7 +7573,9 @@ fn chip_look_width_and_paint_cost() {
 fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
     use crate::widgets::IslandDevIcon;
     use opentaskbar_core::settings::ChipLookFamily as Family;
-    use opentaskbar_ui::chip_look::{ChipLookData, QuoteMove, TimerKind, TimerState, trend_points};
+    use opentaskbar_ui::chip_look::{
+        ChipLookData, ItemKind, ItemState, QuoteMove, TimerKind, TimerState, trend_points,
+    };
     use opentaskbar_ui::chip_marks::MarkTone;
 
     let engine = DcompEngine::for_previews().expect("headless preview");
@@ -7688,6 +7690,27 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         label: "Followers".into(),
         following: following.map(|count| (count.into(), "Following".into())),
         stale: false,
+    };
+    let items =
+        |kind, state, glyph, title: &str, count: Option<&str>, summary: &str| ChipLookData::Items {
+            kind,
+            state,
+            glyph,
+            title: title.into(),
+            count: count.map(Into::into),
+            summary: summary.into(),
+            tags: if kind == ItemKind::Files && count.is_some_and(|count| count != "0") {
+                ["PDF", "PNG", "ZIP"].map(Into::into).into()
+            } else {
+                Vec::new()
+            },
+        };
+    let custom = |value: &str, share, icon| ChipLookData::Custom {
+        label: "Disk usage".into(),
+        value: value.into(),
+        share,
+        icon,
+        tone: MarkTone::Accent,
     };
     let samples = [
         (
@@ -8061,6 +8084,186 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             Family::AudiencePair,
             audience(IslandDevIcon::X, "0", Some("—")),
         ),
+        (
+            "notes",
+            Family::Notes,
+            items(
+                ItemKind::Notes,
+                ItemState::Filled,
+                '\u{E70B}',
+                "Weekly plan",
+                Some("6"),
+                "6 notes",
+            ),
+        ),
+        (
+            "notes-none",
+            Family::Notes,
+            items(
+                ItemKind::Notes,
+                ItemState::Empty,
+                '\u{E70B}',
+                "Quick Notes",
+                Some("0"),
+                "No notes yet",
+            ),
+        ),
+        (
+            "tasks",
+            Family::Tasks,
+            items(
+                ItemKind::Tasks,
+                ItemState::Filled,
+                '\u{E9D5}',
+                "Review report",
+                Some("3"),
+                "3 left",
+            ),
+        ),
+        (
+            "tasks-done",
+            Family::Tasks,
+            items(
+                ItemKind::Tasks,
+                ItemState::Empty,
+                '\u{E8FB}',
+                "Todo",
+                Some("0"),
+                "All Clear",
+            ),
+        ),
+        (
+            "files",
+            Family::Files,
+            items(
+                ItemKind::Files,
+                ItemState::Filled,
+                '\u{E8B7}',
+                "3 items",
+                Some("3"),
+                "PDF · PNG · ZIP",
+            ),
+        ),
+        (
+            "files-none",
+            Family::Files,
+            items(
+                ItemKind::Files,
+                ItemState::Empty,
+                '\u{E8B7}',
+                "File Drop",
+                Some("0"),
+                "Shelf is empty",
+            ),
+        ),
+        (
+            "clips",
+            Family::Clips,
+            items(
+                ItemKind::Clips,
+                ItemState::Filled,
+                '\u{E8C8}',
+                "Link",
+                Some("12"),
+                "12 clips",
+            ),
+        ),
+        (
+            "clips-paused",
+            Family::Clips,
+            items(
+                ItemKind::Clips,
+                ItemState::Blocked,
+                '\u{E769}',
+                "Clipboard history",
+                None,
+                "Paused",
+            ),
+        ),
+        (
+            "clips-none",
+            Family::Clips,
+            items(
+                ItemKind::Clips,
+                ItemState::Empty,
+                '\u{E8C8}',
+                "Clipboard history",
+                Some("0"),
+                "No History",
+            ),
+        ),
+        (
+            "mail",
+            Family::Mail,
+            items(
+                ItemKind::Mail,
+                ItemState::Filled,
+                '\u{E715}',
+                "Outlook",
+                Some("5"),
+                "Unread: 5",
+            ),
+        ),
+        (
+            "mail-zero",
+            Family::Mail,
+            items(
+                ItemKind::Mail,
+                ItemState::Empty,
+                '\u{E715}',
+                "Outlook",
+                Some("0"),
+                "Unread: 0",
+            ),
+        ),
+        (
+            "mail-unknown",
+            Family::Mail,
+            items(
+                ItemKind::Mail,
+                ItemState::Unknown,
+                '\u{E783}',
+                "Outlook",
+                None,
+                "Unavailable",
+            ),
+        ),
+        (
+            "mail-signed-out",
+            Family::Mail,
+            items(
+                ItemKind::Mail,
+                ItemState::Blocked,
+                '\u{E715}',
+                "Email",
+                None,
+                "Sign in required",
+            ),
+        ),
+        (
+            "custom",
+            Family::Custom,
+            custom("72%", Some(720), WidgetIcon::Glyph(0xE81E)),
+        ),
+        (
+            "custom-zero",
+            Family::Custom,
+            custom("0", Some(0), WidgetIcon::Glyph(0xE81E)),
+        ),
+        (
+            "custom-plain",
+            Family::Custom,
+            custom("1.24", None, WidgetIcon::Glyph(0xE81E)),
+        ),
+        (
+            "custom-empty",
+            Family::Custom,
+            custom(
+                "",
+                None,
+                WidgetIcon::PathData("M2 2L22 2L22 22L2 22Z".into()),
+            ),
+        ),
     ];
     let system = ((255, 255, 0), (0, 0, 128));
     for (theme, dark, pair) in [
@@ -8128,6 +8331,17 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
                             })
                             .count();
                         assert!(drawn > 40, "{context} painted no icon: {drawn}");
+                    }
+                    if *family == Family::Custom && look == ChipLook::Minimal && tier == "full" {
+                        let card = image.get_pixel(w / 2, 6).0;
+                        let drawn = image
+                            .enumerate_pixels()
+                            .filter(|(x, y, _)| (22..54).contains(x) && (20..h - 20).contains(y))
+                            .filter(|(_, _, pixel)| {
+                                (0..3).any(|c| pixel.0[c].abs_diff(card[c]) > 60)
+                            })
+                            .count();
+                        assert!(drawn > 40, "{context} painted no widget icon: {drawn}");
                     }
                     let mut lit = 0;
                     for (x, y, pixel) in image.enumerate_pixels() {

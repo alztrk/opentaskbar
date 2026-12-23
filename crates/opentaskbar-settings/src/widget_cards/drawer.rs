@@ -643,7 +643,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(wid) = widgets::builtin_widget_id(wid) else {
-            return self.render_widget_shared_drawer_rows(wid, t, cx);
+            let mut rows = self.chip_look_rows(wid, t, cx);
+            rows.extend(self.render_widget_shared_drawer_rows(wid, t, cx));
+            return rows;
         };
         let mut rows: Vec<AnyElement> = match wid {
             "aiusage_claude" | "aiusage_codex" | "aiusage_opencode" | "aiusage_copilot"
@@ -680,7 +682,11 @@ impl SettingsView {
             "stopwatch" | "battery" | "quicksettings" | "keyboard" | "screenshot" => {
                 self.chip_look_rows(wid, t, cx)
             }
-            "email" => self.render_email_drawer(t, window, cx),
+            "email" => {
+                let mut rows = self.chip_look_rows(wid, t, cx);
+                rows.extend(self.render_email_drawer(t, window, cx));
+                rows
+            }
             "worldclock" => {
                 let mut rows = self.chip_look_rows(wid, t, cx);
                 rows.extend(self.render_worldclock_watchlist(t, cx));
@@ -2351,6 +2357,11 @@ impl SettingsView {
                 | "githubactivity"
                 | "twitch"
                 | "kick"
+                | "quicknotes"
+                | "stickynotes"
+                | "todo"
+                | "filedrop"
+                | "clipboardhistory"
         ) {
             rows.splice(0..0, self.chip_look_rows(wid, t, cx));
         }

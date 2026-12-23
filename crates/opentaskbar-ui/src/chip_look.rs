@@ -8,11 +8,14 @@ use opentaskbar_core::settings::ChipLook as Look;
 use crate::chip_marks::{
     ChipLayout, ChipMark, DAY_COLUMNS, MarkAlign, MarkInk, MarkTone, Pen, fit,
 };
-use crate::chip_spec::{IslandDevIcon, quick_settings_layout};
+use crate::chip_spec::{IslandDevIcon, WidgetIcon, quick_settings_layout};
 
 mod developer;
+mod personal;
 mod services;
 mod social;
+
+pub use personal::{ItemKind, ItemState};
 
 const CONTENT_LEFT: f32 = 12.0;
 /// Longest city or prayer name before it is trimmed.
@@ -382,6 +385,30 @@ pub enum ChipLookData {
         following: Option<(String, String)>,
         stale: bool,
     },
+    /// Notes, tasks, shelved files, clips or unread emails. Clipboard contents, file paths
+    /// and email addresses never get here.
+    Items {
+        kind: ItemKind,
+        state: ItemState,
+        glyph: char,
+        /// Latest or next item, or the widget's name while there is none to show.
+        title: String,
+        /// `None` when it is unknown.
+        count: Option<String>,
+        /// Localized count, or the state in words.
+        summary: String,
+        /// Types of the shelved files.
+        tags: Vec<String>,
+    },
+    /// Chip of a user-created widget.
+    Custom {
+        label: String,
+        value: String,
+        /// Level the widget reports; `None` when it reports none.
+        share: Option<u16>,
+        icon: WidgetIcon,
+        tone: MarkTone,
+    },
     /// Developer or social widget without data: a placeholder and the reason for it.
     Waiting {
         icon: IslandDevIcon,
@@ -582,6 +609,8 @@ impl Pen<'_> {
             | ChipLookData::Stream { .. }
             | ChipLookData::Audience { .. }
             | ChipLookData::Waiting { .. } => self.draw_developer(data, look, detail),
+            ChipLookData::Items { .. } => self.draw_items(data, look, detail),
+            ChipLookData::Custom { .. } => self.draw_custom(data, look, detail),
             ChipLookData::Controls { .. } | ChipLookData::Capture(_) => {}
         }
     }
@@ -1665,6 +1694,7 @@ mod tests {
         samples.extend(developer::tests::samples());
         samples.extend(services::tests::samples());
         samples.extend(social::tests::samples());
+        samples.extend(personal::tests::samples());
         samples
     }
 
@@ -1782,11 +1812,17 @@ mod tests {
             for &look in &family.looks()[1..] {
                 let layout = layout(&data, look, None, &measure);
                 let context = format!("{look:?} {data:?}");
+                let ring = layout.marks.iter().find_map(|mark| match mark {
+                    ChipMark::Arc { cx, .. } => Some(*cx),
+                    _ => None,
+                });
                 let mut boxes: Vec<(f32, f32, f32)> = Vec::new();
                 for mark in &layout.marks {
                     let (left, right) = mark.span();
                     let dy = match mark {
                         ChipMark::Body { .. } | ChipMark::Pill { .. } => continue,
+                        // Drawn inside its ring on purpose.
+                        ChipMark::Picture { cx, .. } if ring == Some(*cx) => continue,
                         ChipMark::Text { dy, .. }
                         | ChipMark::Bar { dy, .. }
                         | ChipMark::Icon { dy, .. } => *dy,

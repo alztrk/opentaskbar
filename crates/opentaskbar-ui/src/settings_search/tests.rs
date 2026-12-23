@@ -475,6 +475,51 @@ fn stream_and_follower_widgets_are_found_by_their_chip_looks() {
 }
 
 #[test]
+fn personal_and_custom_widgets_are_found_by_their_chip_looks() {
+    let ids = [
+        "quicknotes",
+        "stickynotes",
+        "todo",
+        "filedrop",
+        "clipboardhistory",
+        "email",
+        "custom:usd-try",
+    ];
+    let widgets: Vec<_> = ids
+        .map(|id| SearchWidgetRef {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            category: "Productivity".to_owned(),
+            category_label: "Productivity".to_owned(),
+        })
+        .into();
+    let entries = catalog(&DockSettings::default(), true, &widgets, true);
+    for (query, expected) in [
+        ("appearance", &ids[..]),
+        ("notes badge", &ids[..2]),
+        ("tasks remaining", &ids[2..3]),
+        ("shelf types", &ids[3..4]),
+        ("clips kind", &ids[4..5]),
+        ("unread badge", &ids[5..6]),
+        ("look ring", &ids[6..]),
+        ("usd-try", &ids[6..]),
+    ] {
+        let found: Vec<_> = search_widgets(&entries, query)
+            .into_iter()
+            .map(|entry| entry.row_id.as_str())
+            .collect();
+        for id in ids {
+            let row = format!("widget-{id}");
+            assert_eq!(
+                found.contains(&row.as_str()),
+                expected.contains(&id),
+                "{query}: {id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn finance_widgets_are_found_by_their_chip_looks() {
     let widgets: Vec<_> = ["currency", "crypto", "stockmarket"]
         .map(|id| SearchWidgetRef {
