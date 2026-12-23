@@ -667,7 +667,9 @@ impl SettingsView {
                 rows.extend(self.render_prayer_picker(t, window, cx));
                 rows
             }
-            "stopwatch" => self.chip_look_rows(wid, t, cx),
+            "stopwatch" | "battery" | "quicksettings" | "keyboard" | "screenshot" => {
+                self.chip_look_rows(wid, t, cx)
+            }
             "email" => self.render_email_drawer(t, window, cx),
             "worldclock" => {
                 let mut rows = self.chip_look_rows(wid, t, cx);
@@ -2327,6 +2329,9 @@ impl SettingsView {
             }
             _ => Vec::new(),
         };
+        if matches!(wid, "audio" | "brightness" | "awake") {
+            rows.splice(0..0, self.chip_look_rows(wid, t, cx));
+        }
         rows.extend(self.render_widget_shared_drawer_rows(wid, t, cx));
         rows
     }

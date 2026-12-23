@@ -188,6 +188,7 @@ pub use telemetry::{
 pub use widget_snapshot::{POLL_TTL, SNAPSHOT_TTL, WidgetPollSnapshot};
 
 mod chip_looks;
+pub use chip_looks::control_look_data;
 mod chips;
 pub use chips::clock_chip_spec;
 mod crypto;

@@ -1379,7 +1379,7 @@ impl DockState {
             "currency" | "crypto" | "stockmarket"
         ) {
             measured_with_spec(&|spec| self.dcomp.dock_finance_width(spec, width))
-        } else if widgets::registry::canonical_widget_id(id) == "awake" {
+        } else if self.animates_awake_chip(id) {
             // Size the chip to its measured label so the switch trails the
             // text at the standard gap instead of the descriptor width,
             // which reserved room for the longest translation.
@@ -1397,6 +1397,13 @@ impl DockState {
             width
         };
         width * self.widget_fit_scale()
+    }
+
+    /// Whether `id` is a Keep Awake chip that eases its own width and content. The opt-in
+    /// looks resize like every other widget.
+    pub(crate) fn animates_awake_chip(&self, id: &str) -> bool {
+        widgets::registry::canonical_widget_id(id) == "awake"
+            && self.settings.chip_look(id).is_original()
     }
 
     fn clock_min_width_dips(&self) -> Option<f32> {
@@ -2138,7 +2145,7 @@ impl DockState {
             .zip(&self.widget_visuals)
             .any(|(live_w, wv)| {
                 let cid = widgets::registry::canonical_widget_id(wv.id.as_str());
-                let self_animated = (awake_anim_allowed && cid == "awake")
+                let self_animated = (awake_anim_allowed && self.animates_awake_chip(&wv.id))
                     || (power_mode_anim_allowed && cid == "powermode");
                 !self_animated && (live_w - wv.width_dips).abs() > 0.5
             }) {
@@ -2151,7 +2158,7 @@ impl DockState {
             let id = self.widget_visuals[index].id.as_str();
             let (is_awake, is_power_mode, is_wireless) =
                 match widgets::registry::canonical_widget_id(id) {
-                    "awake" => (true, false, false),
+                    "awake" => (self.animates_awake_chip(id), false, false),
                     "powermode" => (false, true, false),
                     "bluetoothbattery" => (false, false, true),
                     _ => (false, false, false),
@@ -2169,6 +2176,7 @@ impl DockState {
                 width_changed |= needs_bounds;
             } else {
                 let wv = &mut self.widget_visuals[index];
+                wv.awake_anim = None;
                 if (live_w - wv.width_dips).abs() > 0.5 {
                     wv.width_dips = live_w;
                     wv.last_key.clear();

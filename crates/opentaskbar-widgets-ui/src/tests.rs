@@ -1624,6 +1624,9 @@ fn battery_wave_obeys_focus_and_animation_settings() {
     settings.set_widget_enabled("battery", true);
     let elapsed = Duration::from_millis(670);
     assert!(runtime.needs_animation_tick_with_os(&settings, true));
+    settings.set_chip_look("battery", opentaskbar_core::settings::ChipLook::Ring);
+    assert!(!runtime.needs_animation_tick_with_os(&settings, true));
+    settings.set_chip_look("battery", opentaskbar_core::settings::ChipLook::Original);
     assert!(battery_wave_phase_with_os(&settings, true, true, elapsed, true) > 0.0);
     assert_eq!(
         battery_wave_phase_with_os(&settings, false, true, elapsed, true),

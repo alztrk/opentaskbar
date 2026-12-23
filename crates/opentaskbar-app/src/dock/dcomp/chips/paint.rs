@@ -2512,6 +2512,21 @@ impl DcompEngine {
                         Some((width_dips, height_dips)),
                         &measure_mark_text,
                     );
+                    if let Some((left, right)) = active_sub.and_then(|zone| {
+                        opentaskbar_ui::chip_look::control_bounds(data, *look, width_dips, zone)
+                    }) {
+                        let (ink, alpha) = match system_colors {
+                            Some((ink, _)) => (ink, 0.30),
+                            None => (pal.text_primary, 0.12),
+                        };
+                        let hover =
+                            dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, alpha), None)?;
+                        let half = ((height_dips - 8.0) * 0.5).clamp(8.0, 15.0);
+                        dc.FillRoundedRectangle(
+                            &rrect(left, cy - half, right, cy + half, 8.0),
+                            &hover,
+                        );
+                    }
                     draw_marks(&layout, None)?;
                 }
                 WidgetChipSpec::WorldClock {
@@ -7442,7 +7457,7 @@ fn high_contrast_calendar_leaf_keeps_its_month_readable() {
 }
 
 #[test]
-fn chip_looks_render_for_every_time_widget_in_both_themes_and_high_contrast() {
+fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
     use opentaskbar_core::settings::ChipLookFamily as Family;
     use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState};
 
@@ -7459,6 +7474,7 @@ fn chip_looks_render_for_every_time_widget_in_both_themes_and_high_contrast() {
         share,
         label: label.into(),
     };
+    let control = |base| crate::widgets::control_look_data(&base).expect("look data");
     let samples = [
         (
             "month",
@@ -7542,6 +7558,116 @@ fn chip_looks_render_for_every_time_widget_in_both_themes_and_high_contrast() {
                 "Focus",
             ),
         ),
+        (
+            "battery",
+            Family::Battery,
+            control(WidgetChipSpec::BatteryLiquid {
+                present: true,
+                percent: 78,
+                charging: false,
+                wave_phase: 0.0,
+            }),
+        ),
+        (
+            "battery-charging",
+            Family::Battery,
+            control(WidgetChipSpec::BatteryLiquid {
+                present: true,
+                percent: 64,
+                charging: true,
+                wave_phase: 0.0,
+            }),
+        ),
+        (
+            "battery-low",
+            Family::Battery,
+            control(WidgetChipSpec::BatteryLiquid {
+                present: true,
+                percent: 14,
+                charging: false,
+                wave_phase: 0.0,
+            }),
+        ),
+        (
+            "battery-none",
+            Family::Battery,
+            control(WidgetChipSpec::BatteryLiquid {
+                present: false,
+                percent: 0,
+                charging: false,
+                wave_phase: 0.0,
+            }),
+        ),
+        (
+            "audio",
+            Family::Audio,
+            control(WidgetChipSpec::Audio {
+                volume: 68,
+                muted: false,
+            }),
+        ),
+        (
+            "audio-muted",
+            Family::Audio,
+            control(WidgetChipSpec::Audio {
+                volume: 68,
+                muted: true,
+            }),
+        ),
+        (
+            "brightness",
+            Family::Brightness,
+            control(WidgetChipSpec::Brightness {
+                percent: Some(75),
+                monitor_count: 2,
+                linked: true,
+                show_percent: true,
+            }),
+        ),
+        (
+            "quicksettings",
+            Family::QuickSettings,
+            control(WidgetChipSpec::QuickSettings {
+                pills: [true, false, true].map(|on| (String::new(), on)),
+            }),
+        ),
+        (
+            "keyboard",
+            Family::Keyboard,
+            control(WidgetChipSpec::Keyboard {
+                code: "TRQ".into(),
+                display_name: "Türkçe Q".into(),
+            }),
+        ),
+        (
+            "awake",
+            Family::Awake,
+            control(WidgetChipSpec::Awake {
+                mood: crate::widgets::CaffeineMood::ActiveTimed,
+                label: "Awake",
+                remaining: Some("1h 30m".into()),
+                keep_display: true,
+            }),
+        ),
+        (
+            "awake-off",
+            Family::Awake,
+            control(WidgetChipSpec::Awake {
+                mood: crate::widgets::CaffeineMood::Off,
+                label: "Awake",
+                remaining: None,
+                keep_display: false,
+            }),
+        ),
+        (
+            "screenshot",
+            Family::Screenshot,
+            control(WidgetChipSpec::Screenshot {
+                region_label: "Region",
+                window_label: "Window",
+                fullscreen_label: "Full screen",
+            }),
+        ),
     ];
     let system = ((255, 255, 0), (0, 0, 128));
     for (theme, dark, pair) in [
@@ -7590,6 +7716,26 @@ fn chip_looks_render_for_every_time_widget_in_both_themes_and_high_contrast() {
                         .expect("render chip look");
                     let context = format!("{theme} {name} {look:?} {tier}");
                     let (w, h) = image.dimensions();
+                    use opentaskbar_core::settings::ChipLook;
+                    // Icons take the colour of their state instead of the primary ink.
+                    let icons_only =
+                        matches!(look, ChipLook::Icon | ChipLook::Joined | ChipLook::Active);
+                    if icons_only {
+                        let card = image.get_pixel(w / 2, 6).0;
+                        let (from, to) = if look == ChipLook::Icon {
+                            (w / 2 - 14, w / 2 + 14)
+                        } else {
+                            (h / 2, w - h / 2)
+                        };
+                        let drawn = image
+                            .enumerate_pixels()
+                            .filter(|(x, y, _)| (from..to).contains(x) && (12..h - 12).contains(y))
+                            .filter(|(_, _, pixel)| {
+                                (0..3).any(|c| pixel.0[c].abs_diff(card[c]) > 60)
+                            })
+                            .count();
+                        assert!(drawn > 40, "{context} painted no icon: {drawn}");
+                    }
                     let mut lit = 0;
                     for (x, y, pixel) in image.enumerate_pixels() {
                         if x < h / 2 || x >= w - h / 2 || y < 6 || y >= h - 6 {
@@ -7606,7 +7752,10 @@ fn chip_looks_render_for_every_time_widget_in_both_themes_and_high_contrast() {
                         // Primary ink is near white on dark and near black on light.
                         lit += u32::from(if dark { g > 190 } else { g < 90 });
                     }
-                    assert!(lit > 20, "{context} painted no readable content");
+                    assert!(
+                        lit > 20 || icons_only,
+                        "{context} painted no readable content"
+                    );
                     if let Some(dir) = &dump {
                         for pixel in image.pixels_mut() {
                             pixel.0.swap(0, 2);

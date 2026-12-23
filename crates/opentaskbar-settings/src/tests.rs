@@ -963,16 +963,7 @@ fn widget_has_card_drawer_matches_registry_settings_flag() {
     // Widgets whose drawer renders no widget-specific rows (the `_ => Vec::new()`
     // arm in `render_widget_inline_settings`): no gear button may be shown.
     // A new drawer arm must be added here as filled, never as empty.
-    const EMPTY_DRAWER_WIDGETS: &[&str] = &[
-        "stopwatch",
-        "battery",
-        "powermode",
-        "quicksettings",
-        "keyboard",
-        "stickynotes",
-        "screenshot",
-        "todo",
-    ];
+    const EMPTY_DRAWER_WIDGETS: &[&str] = &["powermode", "stickynotes", "todo"];
     assert_eq!(opentaskbar_widgets::telemetry::AI_PROVIDERS.len(), 9);
     for provider in opentaskbar_widgets::telemetry::AI_PROVIDERS {
         assert!(

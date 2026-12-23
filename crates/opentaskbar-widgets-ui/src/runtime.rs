@@ -2333,6 +2333,8 @@ impl WidgetRuntime {
         )
         .allows_motion()
             && settings.is_widget_enabled("battery")
+            // Only the original battery chip draws the wave.
+            && settings.chip_look("battery").is_original()
             && self.battery_charging
     }
 

@@ -29,9 +29,8 @@ impl ChipMarkInks<'_> {
         match ink {
             MarkInk::Level(rgb) => rgb,
             MarkInk::Brand => brand,
-            MarkInk::Primary | MarkInk::Secondary | MarkInk::Tone(MarkTone::Muted) => {
-                pal.text_secondary
-            }
+            MarkInk::Primary => pal.text_primary,
+            MarkInk::Secondary | MarkInk::Tone(MarkTone::Muted) => pal.text_secondary,
             MarkInk::Tone(MarkTone::Accent) => pal.widget_blue,
             MarkInk::Tone(MarkTone::Night) => pal.widget_blue,
             MarkInk::Tone(MarkTone::Good) => pal.success,
@@ -60,7 +59,11 @@ impl DcompEngine {
         let brand = logo.map_or(inks.palette.text_secondary, |(_, brand)| brand);
         let level = |ink: MarkInk| inks.rgb(ink, brand);
         let cy = height * 0.5;
-        let dir = opentaskbar_ui::direction::direction();
+        let dir = if chip.mirrored {
+            opentaskbar_ui::direction::direction()
+        } else {
+            opentaskbar_core::i18n::Direction::Ltr
+        };
         let mirror = |l: f32, r: f32| opentaskbar_ui::direction::mirror_span(dir, 0.0, width, l, r);
         let mirror_x = |x: f32| mirror(x, x).0;
         let brush = |rgb: Rgb, alpha: f32| {
@@ -95,6 +98,13 @@ impl DcompEngine {
                 } => {
                     // The glyph box is wider than its ink, so its side bearings never wrap.
                     let (cx, half) = (mirror_x(cx), size * 0.7);
+                    // High contrast has one ink, so a switched-off icon is fainter instead.
+                    let off = ink == MarkInk::Tone(MarkTone::Muted);
+                    let alpha = if off && inks.system_ink.is_some() {
+                        0.60
+                    } else {
+                        0.98
+                    };
                     // SAFETY: `dc` is a live render target (function contract).
                     unsafe {
                         draw_fluent_str_d2d(
@@ -104,7 +114,7 @@ impl DcompEngine {
                             rect(cx - half, cy - half, cx + half, cy + half),
                             size * chip.scale,
                             level(ink),
-                            0.98,
+                            alpha,
                         )?;
                     }
                 }

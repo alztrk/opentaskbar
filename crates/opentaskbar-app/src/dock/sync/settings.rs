@@ -578,7 +578,10 @@ impl DockState {
             let is_awake =
                 widgets::registry::canonical_widget_id(self.widget_visuals[index].id.as_str())
                     == "awake";
-            if !chip_geometry_changed && is_awake && self.awake_motion_enabled() {
+            if !chip_geometry_changed
+                && self.animates_awake_chip(&self.widget_visuals[index].id)
+                && self.awake_motion_enabled()
+            {
                 let (animating, _) = self.sync_awake_transition(index, width_dips);
                 awake_animating |= animating;
                 if animating {

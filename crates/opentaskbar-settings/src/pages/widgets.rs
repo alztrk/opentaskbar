@@ -970,6 +970,20 @@ mod tests {
             reset_widget_settings(&mut settings, WidgetEditor::Widget(id.to_owned()));
             assert_eq!(settings, expected, "{id}");
         }
+        for (id, look) in [
+            ("battery", ChipLook::Bar),
+            ("audio", ChipLook::Slider),
+            ("brightness", ChipLook::Icon),
+            ("quicksettings", ChipLook::Count),
+            ("keyboard", ChipLook::Keycap),
+            ("awake", ChipLook::Stripe),
+            ("screenshot", ChipLook::Split),
+        ] {
+            settings.set_chip_look(id, look);
+            assert_ne!(settings, expected, "{id}");
+            reset_widget_settings(&mut settings, WidgetEditor::Widget(id.to_owned()));
+            assert_eq!(settings, expected, "{id}");
+        }
         settings.set_chip_look("worldclock", ChipLook::City);
         settings.set_chip_look("worldclock@tokyo", ChipLook::UtcBadge);
         reset_widget_settings(&mut settings, WidgetEditor::Widget("worldclock".to_owned()));

@@ -22,6 +22,14 @@ pub enum ChipLookFamily {
     Stopwatch,
     Countdown,
     Focus,
+    /// Battery of this PC.
+    Battery,
+    Audio,
+    Brightness,
+    QuickSettings,
+    Keyboard,
+    Awake,
+    Screenshot,
 }
 
 impl ChipLookFamily {
@@ -36,6 +44,13 @@ impl ChipLookFamily {
             "Stopwatch" => Some(Self::Stopwatch),
             "Countdown" => Some(Self::Countdown),
             "Focus" => Some(Self::Focus),
+            "Battery" => Some(Self::Battery),
+            "Audio" => Some(Self::Audio),
+            "Brightness" => Some(Self::Brightness),
+            "QuickSettings" => Some(Self::QuickSettings),
+            "KeyboardLayout" => Some(Self::Keyboard),
+            "Awake" => Some(Self::Awake),
+            "Screenshot" => Some(Self::Screenshot),
             _ => None,
         }
     }
@@ -93,6 +108,48 @@ impl ChipLookFamily {
                 Look::Stacked,
                 Look::Minimal,
             ],
+            Self::Battery => &[
+                Look::Original,
+                Look::Ring,
+                Look::Capsule,
+                Look::Bar,
+                Look::Stacked,
+                Look::Minimal,
+            ],
+            Self::Audio => &[
+                Look::Original,
+                Look::Slider,
+                Look::Levels,
+                Look::Capsule,
+                Look::Ring,
+                Look::Icon,
+            ],
+            Self::Brightness => &[
+                Look::Original,
+                Look::Minimal,
+                Look::Badge,
+                Look::Ring,
+                Look::Capsule,
+                Look::Icon,
+            ],
+            Self::QuickSettings => &[
+                Look::Original,
+                Look::Dot,
+                Look::Count,
+                Look::Joined,
+                Look::Active,
+                Look::Labels,
+            ],
+            Self::Keyboard => &[Look::Original, Look::Keycap, Look::Name, Look::Stacked],
+            Self::Awake => &[
+                Look::Original,
+                Look::Badge,
+                Look::Stripe,
+                Look::Stacked,
+                Look::Capsule,
+                Look::Icon,
+            ],
+            Self::Screenshot => &[Look::Original, Look::Labels, Look::Single, Look::Split],
         }
     }
 }
@@ -129,6 +186,28 @@ pub enum ChipLook {
     Dot,
     /// Time with a state stripe at the leading edge.
     Stripe,
+    /// Icon, level bar and value.
+    Slider,
+    /// Icon and five rising level steps.
+    Levels,
+    /// Icon in its state colour, without text.
+    Icon,
+    /// Controls with the number of active ones.
+    Count,
+    /// Controls in one divided strip.
+    Joined,
+    /// Icons of the active controls only.
+    Active,
+    /// Controls named by short labels.
+    Labels,
+    /// Keyboard layout code on a key.
+    Keycap,
+    /// Full keyboard layout name.
+    Name,
+    /// One button for the primary action.
+    Single,
+    /// Primary action beside two quick ones.
+    Split,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -154,17 +233,37 @@ impl ChipLook {
                 ("ChipLookRemaining", "ChipLookPrayerRemainingDesc")
             }
             (Self::Remaining, _) => ("ChipLookRemaining", "ChipLookRemainingDesc"),
-            (Self::Capsule, Family::Stopwatch) => ("ChipLookTint", "ChipLookTintDesc"),
+            (Self::Capsule, Family::Stopwatch | Family::Awake) => {
+                ("ChipLookTint", "ChipLookTintDesc")
+            }
             (Self::Capsule, _) => ("OpenCodeAppearanceCapsules", "ChipLookCapsuleDesc"),
+            (Self::Minimal, Family::Battery | Family::Brightness) => {
+                ("ChipLookMinimal", "ChipLookIconValueDesc")
+            }
             (Self::Minimal, _) => ("ChipLookMinimal", "ChipLookMinimalDesc"),
             (Self::City, _) => ("ChipLookCity", "ChipLookCityDesc"),
             (Self::UtcBadge, _) => ("ChipLookUtcBadge", "ChipLookUtcBadgeDesc"),
             (Self::Stacked, _) => ("ClockAppearanceStackedClassic", "ChipLookStackedDesc"),
             (Self::DayNight, _) => ("ChipLookDayNight", "ChipLookDayNightDesc"),
+            (Self::Bar, Family::Battery) => ("ChipLookBar", "ChipLookPercentBarDesc"),
             (Self::Bar, _) => ("ChipLookBar", "ChipLookBarDesc"),
+            (Self::Badge, Family::Brightness) => ("ChipLookDisplays", "ChipLookDisplaysDesc"),
             (Self::Badge, _) => ("ChipLookBadge", "ChipLookBadgeDesc"),
+            (Self::Dot, Family::QuickSettings) => ("ChipLookDot", "ChipLookControlDotsDesc"),
             (Self::Dot, _) => ("ChipLookDot", "ChipLookDotDesc"),
             (Self::Stripe, _) => ("ChipLookStripe", "ChipLookStripeDesc"),
+            (Self::Slider, _) => ("ChipLookSlider", "ChipLookSliderDesc"),
+            (Self::Levels, _) => ("ChipLookLevels", "ChipLookLevelsDesc"),
+            (Self::Icon, _) => ("ChipLookIcon", "ChipLookIconDesc"),
+            (Self::Count, _) => ("ChipLookCount", "ChipLookCountDesc"),
+            (Self::Joined, _) => ("ChipLookJoined", "ChipLookJoinedDesc"),
+            (Self::Active, _) => ("ChipLookActive", "ChipLookActiveDesc"),
+            (Self::Labels, Family::Screenshot) => ("ChipLookLabels", "ChipLookCaptureLabelsDesc"),
+            (Self::Labels, _) => ("ChipLookLabels", "ChipLookLabelsDesc"),
+            (Self::Keycap, _) => ("ChipLookKeycap", "ChipLookKeycapDesc"),
+            (Self::Name, _) => ("ChipLookLayoutName", "ChipLookLayoutNameDesc"),
+            (Self::Single, _) => ("ChipLookSingle", "ChipLookSingleDesc"),
+            (Self::Split, _) => ("ChipLookSplit", "ChipLookSplitDesc"),
         }
     }
 }

@@ -915,8 +915,9 @@ fn preview_spec(
     with_preview_fixtures(runtime, id, settings, is_dark, spec)
 }
 
-/// Sample of an idle timer or of prayer times without a location. Anything with a live
-/// value, including a finished countdown at zero, is shown as reported.
+/// Sample of an idle timer, an idle Keep Awake session, a missing battery or display, or
+/// of prayer times without a location. Anything with a live value, including a finished
+/// countdown at zero, is shown as reported.
 fn chip_look_sample(
     data: opentaskbar_ui::chip_look::ChipLookData,
     base: &WidgetChipSpec,
@@ -965,7 +966,18 @@ fn chip_look_sample(
                 label,
             }
         }
-        (data, _) => data,
+        // The fixtures already filled a missing battery or display into `base`.
+        (data, base) => match widgets::control_look_data(base) {
+            Some(ChipLookData::Awake { active: false, .. }) => ChipLookData::Awake {
+                active: true,
+                value: widgets::awake::duration_label(90),
+                status: loc::t(loc::Key::WidgetDetailOn).to_owned(),
+                detail: loc::t(loc::Key::ChipLookDisplayOn).to_owned(),
+                tone: opentaskbar_ui::chip_marks::MarkTone::Warn,
+            },
+            Some(sample) => sample,
+            None => data,
+        },
     }
 }
 
@@ -2118,6 +2130,13 @@ mod tests {
             "stopwatch",
             "countdown",
             "focus",
+            "battery",
+            "audio",
+            "brightness",
+            "quicksettings",
+            "keyboard",
+            "awake",
+            "screenshot",
         ] {
             let family = ChipLookFamily::for_widget(id).expect(id);
             for &choice in &family.looks()[1..] {
@@ -2137,9 +2156,16 @@ mod tests {
                         assert_eq!(*state, TimerState::Running, "{id}");
                         assert_eq!(share.is_some(), *kind != TimerKind::Stopwatch, "{id}");
                     }
+                    ChipLookData::Level { value, share, .. } => {
+                        assert!(share.is_some() && !value.is_empty(), "{id}: {data:?}");
+                    }
+                    ChipLookData::Awake { active, .. } => assert!(active),
                     ChipLookData::Period { .. }
                     | ChipLookData::City { .. }
-                    | ChipLookData::Prayer { .. } => {}
+                    | ChipLookData::Prayer { .. }
+                    | ChipLookData::Controls { .. }
+                    | ChipLookData::Layout { .. }
+                    | ChipLookData::Capture(_) => {}
                 }
                 let width = preview_width_for_spec(&spec, 0.0, &settings, 1.0);
                 assert!((40.0..260.0).contains(&width), "{id} {choice:?}: {width}");

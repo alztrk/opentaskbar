@@ -531,8 +531,10 @@ impl DockState {
                     // Wi-Fi and Bluetooth (each with a picker chevron), Night light and the
                     // Control Center chevron (`5`).
                     "quicksettings" => Some(layout::quick_settings_zone(rel_x, w)),
-                    "screenshot" => Some(crate::widgets::widget_screenshot::screenshot_chip_zone(
-                        rel_x, w,
+                    "screenshot" => Some(opentaskbar_ui::chip_look::capture_zone(
+                        self.settings.chip_look(id),
+                        rel_x,
+                        w,
                     )),
                     "bluetoothbattery" => {
                         self.widget_runtime
@@ -1473,7 +1475,11 @@ impl DockState {
                     self.widget_runtime
                         .handle_media_click(rel_x, width, height, &self.settings)
                 } else {
-                    let rel_x = layout::widget_direct_click_x(wid.as_str(), rel_x, vertical);
+                    let rel_x = if wid == "screenshot" && !vertical {
+                        layout::screenshot_click_x(self.settings.chip_look(&wid), rel_x, width)
+                    } else {
+                        layout::widget_direct_click_x(wid.as_str(), rel_x, vertical)
+                    };
                     self.widget_runtime.handle_direct_click(
                         wid.as_str(),
                         rel_x,

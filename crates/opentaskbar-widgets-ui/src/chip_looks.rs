@@ -5,12 +5,150 @@
 
 use crate::*;
 use opentaskbar_core::settings::ChipLookFamily;
+use opentaskbar_ui::atmosphere::CaffeineMood;
 use opentaskbar_ui::chip_look::{ChipLookData, TimerKind, TimerState, permille};
+use opentaskbar_ui::chip_marks::MarkTone;
 
 /// Minutes before a prayer at which its chip changes tone.
 const PRAYER_SOON_MIN: u16 = 15;
 /// Seconds before the end at which a countdown changes tone.
 const COUNTDOWN_ENDING_SECS: u64 = 60;
+/// Charge at which the original battery chip turns red as well.
+const BATTERY_LOW_PERCENT: u32 = 25;
+
+/// Look data of the chips whose original spec already holds every value they show.
+#[must_use]
+pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
+    let text = |key: loc::Key| loc::t(key).to_owned();
+    let share = |percent: u32| Some(permille(percent as f32 / 100.0));
+    Some(match base {
+        WidgetChipSpec::BatteryLiquid { present: false, .. } => ChipLookData::Level {
+            glyph: '\u{E83E}',
+            value: text(loc::Key::BatteryAc),
+            caption: text(loc::Key::WidgetDetailNoBattery),
+            share: None,
+            tone: MarkTone::Muted,
+        },
+        WidgetChipSpec::BatteryLiquid {
+            percent, charging, ..
+        } => {
+            let (glyph, caption, tone) = if *charging {
+                ('\u{E945}', loc::Key::Charging, MarkTone::Accent)
+            } else if *percent <= BATTERY_LOW_PERCENT {
+                ('\u{E851}', loc::Key::ChipLookBatteryLow, MarkTone::Alert)
+            } else {
+                ('\u{E83F}', loc::Key::WidgetDetailOnBattery, MarkTone::Good)
+            };
+            ChipLookData::Level {
+                glyph,
+                value: format_percent(*percent),
+                caption: text(caption),
+                share: share(*percent),
+                tone,
+            }
+        }
+        WidgetChipSpec::Audio { volume, muted } => {
+            let volume = *volume;
+            let (glyph, value, level, tone) = if *muted {
+                let label = text(loc::Key::WidgetDetailMuted);
+                ('\u{E74F}', label, 0, MarkTone::Alert)
+            } else {
+                let (glyph, tone) = match volume {
+                    0 => ('\u{E74F}', MarkTone::Muted),
+                    1..50 => ('\u{E993}', MarkTone::Accent),
+                    _ => ('\u{E995}', MarkTone::Accent),
+                };
+                (glyph, format_percent(volume), volume, tone)
+            };
+            ChipLookData::Level {
+                glyph,
+                value,
+                caption: String::new(),
+                share: share(level),
+                tone,
+            }
+        }
+        WidgetChipSpec::Brightness {
+            percent,
+            monitor_count,
+            linked,
+            show_percent,
+        } => ChipLookData::Level {
+            glyph: '\u{E706}',
+            value: match percent {
+                Some(_) if !show_percent => String::new(),
+                Some(percent) => format_percent(u32::from(*percent)),
+                None => "—".to_owned(),
+            },
+            caption: match monitor_count {
+                0 => String::new(),
+                count if *linked && *count > 1 => {
+                    format!("{count} · {}", loc::t(loc::Key::BrightnessLinked))
+                }
+                // The plural sentence does not fit a single display.
+                1 => "1".to_owned(),
+                count => loc::t(loc::Key::BrightnessDisplayCount.arg(&count.to_string())),
+            },
+            share: percent.and_then(|percent| share(u32::from(percent))),
+            tone: if percent.is_some() {
+                MarkTone::Warn
+            } else {
+                MarkTone::Muted
+            },
+        },
+        WidgetChipSpec::QuickSettings { pills } => ChipLookData::Controls {
+            on: pills.each_ref().map(|(_, on)| *on),
+            labels: [
+                text(loc::Key::WiFi),
+                "BT".to_owned(),
+                text(loc::Key::ChipLookNightShort),
+            ],
+        },
+        WidgetChipSpec::Keyboard { code, display_name } => ChipLookData::Layout {
+            code: code.clone(),
+            name: display_name.clone(),
+        },
+        WidgetChipSpec::Awake {
+            mood,
+            label,
+            remaining,
+            keep_display,
+        } => {
+            let active = mood.is_active();
+            let label = (*label).to_owned();
+            ChipLookData::Awake {
+                active,
+                value: match remaining {
+                    Some(remaining) if active => remaining.clone(),
+                    _ => label,
+                },
+                status: text(if active {
+                    loc::Key::WidgetDetailOn
+                } else {
+                    loc::Key::WidgetDetailOff
+                }),
+                detail: text(match (active, keep_display) {
+                    (false, _) => loc::Key::WidgetDetailOff,
+                    (true, true) => loc::Key::ChipLookDisplayOn,
+                    (true, false) => loc::Key::AwakeSystemOnly,
+                }),
+                tone: match mood {
+                    CaffeineMood::Off => MarkTone::Muted,
+                    CaffeineMood::ActiveTimed => MarkTone::Warn,
+                    CaffeineMood::ActiveIndefinite => MarkTone::Alert,
+                },
+            }
+        }
+        WidgetChipSpec::Screenshot {
+            region_label,
+            window_label,
+            fullscreen_label,
+        } => ChipLookData::Capture(
+            [region_label, window_label, fullscreen_label].map(|label| (*label).to_owned()),
+        ),
+        _ => return None,
+    })
+}
 
 fn timer_label(state: TimerState) -> String {
     loc::t(match state {
@@ -189,7 +327,7 @@ impl WidgetRuntime {
                     label: loc::t(phase).to_owned(),
                 })
             }
-            _ => None,
+            (_, base) => control_look_data(base),
         }
     }
 }
@@ -199,7 +337,7 @@ mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLook;
 
-    const WIDGETS: [&str; 9] = [
+    const WIDGETS: [&str; 16] = [
         "dayprogress",
         "weekprogress",
         "monthprogress",
@@ -209,6 +347,13 @@ mod tests {
         "stopwatch",
         "countdown",
         "focus",
+        "battery",
+        "audio",
+        "brightness",
+        "quicksettings",
+        "keyboard",
+        "awake",
+        "screenshot",
     ];
 
     fn styled(runtime: &WidgetRuntime, id: &str, look: ChipLook) -> ChipLookData {
@@ -251,6 +396,106 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn level(base: WidgetChipSpec) -> (String, String, Option<u16>, MarkTone) {
+        match control_look_data(&base) {
+            Some(ChipLookData::Level {
+                value,
+                caption,
+                share,
+                tone,
+                ..
+            }) => (value, caption, share, tone),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn level_looks_report_the_state_and_leave_missing_readings_empty() {
+        let battery = |present, percent, charging| {
+            level(WidgetChipSpec::BatteryLiquid {
+                present,
+                percent,
+                charging,
+                wave_phase: 0.0,
+            })
+        };
+        let read = |(_, _, share, tone)| (share, tone);
+        assert_eq!(read(battery(true, 78, false)), (Some(780), MarkTone::Good));
+        assert_eq!(read(battery(true, 14, true)), (Some(140), MarkTone::Accent));
+        assert_eq!(read(battery(true, 25, false)), (Some(250), MarkTone::Alert));
+        assert_eq!(read(battery(false, 0, false)), (None, MarkTone::Muted));
+
+        let audio = |volume, muted| level(WidgetChipSpec::Audio { volume, muted });
+        assert_eq!(read(audio(68, false)), (Some(680), MarkTone::Accent));
+        assert_eq!(read(audio(68, true)), (Some(0), MarkTone::Alert));
+        assert_eq!(audio(68, true).0, loc::t(loc::Key::WidgetDetailMuted));
+
+        let brightness = |percent, monitor_count, linked, show_percent| {
+            level(WidgetChipSpec::Brightness {
+                percent,
+                monitor_count,
+                linked,
+                show_percent,
+            })
+        };
+        let (value, caption, share, _) = brightness(Some(75), 2, true, true);
+        assert_eq!((value, share), (format_percent(75), Some(750)));
+        assert!(caption.starts_with("2 · "), "{caption}");
+        assert_eq!(brightness(Some(75), 2, true, false).0, "");
+        let (value, caption, share, _) = brightness(None, 0, false, true);
+        assert_eq!((value.as_str(), caption.as_str(), share), ("—", "", None));
+    }
+
+    #[test]
+    fn awake_looks_follow_the_session() {
+        let read = |mood, remaining: Option<&str>, keep_display| {
+            let base = WidgetChipSpec::Awake {
+                mood,
+                label: "Awake",
+                remaining: remaining.map(str::to_owned),
+                keep_display,
+            };
+            match control_look_data(&base) {
+                Some(ChipLookData::Awake {
+                    active,
+                    value,
+                    detail,
+                    tone,
+                    ..
+                }) => (active, value, detail, tone),
+                other => panic!("{other:?}"),
+            }
+        };
+        let text = |key: loc::Key| loc::t(key).to_owned();
+        assert_eq!(
+            read(CaffeineMood::Off, None, true),
+            (
+                false,
+                "Awake".to_owned(),
+                text(loc::Key::WidgetDetailOff),
+                MarkTone::Muted
+            )
+        );
+        assert_eq!(
+            read(CaffeineMood::ActiveTimed, Some("1h 30m"), true),
+            (
+                true,
+                "1h 30m".to_owned(),
+                text(loc::Key::ChipLookDisplayOn),
+                MarkTone::Warn
+            )
+        );
+        assert_eq!(
+            read(CaffeineMood::ActiveIndefinite, Some("∞"), false),
+            (
+                true,
+                "∞".to_owned(),
+                text(loc::Key::AwakeSystemOnly),
+                MarkTone::Alert
+            )
+        );
     }
 
     #[test]

@@ -1706,10 +1706,15 @@ pub fn catalog(
 
     for widget in widgets {
         let keywords = match widget.id.as_str() {
-            "brightness" => {
-                "brightness monitorian ddc ci screen backlight display dimmer sun unison link"
-                    .to_owned()
-            }
+            "brightness" => "brightness monitorian ddc ci screen backlight display dimmer sun unison link \
+                 appearance style ring capsule icon"
+                .to_owned(),
+            "battery" => "battery appearance style look charge level ring capsule bar".to_owned(),
+            "audio" => "audio appearance style look volume slider steps ring capsule icon".to_owned(),
+            "quicksettings" => "quicksettings appearance style look quick settings network bluetooth night light dots count strip labels".to_owned(),
+            "keyboard" => "keyboard appearance style look layout language keycap name".to_owned(),
+            "awake" => "keep awake appearance style look caffeine coffee sleep state label stripe capsule icon".to_owned(),
+            "screenshot" => "screenshot appearance style look capture region window split button".to_owned(),
             "powermode" => {
                 "power mode plan efficiency balanced performance battery plugged ac dc gauge"
                     .to_owned()

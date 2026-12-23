@@ -175,6 +175,9 @@ pub struct ChipLayout {
     pub width: f32,
     /// Scale of text sizes and vertical offsets on a chip too short for the nominal stack.
     pub scale: f32,
+    /// Whether the painter mirrors the marks for right-to-left languages. Chips with inline
+    /// controls keep one order, like their original chip and its click zones.
+    pub mirrored: bool,
     pub marks: Vec<ChipMark>,
 }
 
@@ -250,6 +253,7 @@ impl Pen<'_> {
         ChipLayout {
             width: (self.x + self.trailing).ceil(),
             scale: self.scale,
+            mirrored: true,
             marks: self.marks,
         }
     }

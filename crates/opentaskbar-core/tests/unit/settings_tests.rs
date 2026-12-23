@@ -3850,9 +3850,25 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "stopwatch",
         "countdown",
         "focus",
+        "battery",
+        "audio",
+        "brightness",
+        "quicksettings",
+        "keyboard",
+        "awake",
+        "screenshot",
     ] {
-        let looks = ChipLookFamily::for_widget(id).expect(id).looks();
-        assert_eq!((looks.len(), looks[0]), (6, ChipLook::Original), "{id}");
+        let family = ChipLookFamily::for_widget(id).expect(id);
+        let looks = family.looks();
+        let count = if matches!(id, "keyboard" | "screenshot") {
+            4
+        } else {
+            6
+        };
+        assert_eq!((looks.len(), looks[0]), (count, ChipLook::Original), "{id}");
+        let titles: std::collections::HashSet<_> =
+            looks.iter().map(|look| look.text_keys(family).0).collect();
+        assert_eq!(titles.len(), count, "{id}: titles must be distinct");
         assert!(settings.chip_look(id).is_original(), "{id}");
         for &look in &looks[1..] {
             settings.set_chip_look(id, look);
@@ -3877,6 +3893,8 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
     // Looks the data cannot fill and widgets without looks are never stored.
     settings.set_chip_look("stopwatch", ChipLook::Ring);
     settings.set_chip_look("clock", ChipLook::Ring);
+    settings.set_chip_look("bluetoothbattery", ChipLook::Ring);
+    settings.set_chip_look("keyboard", ChipLook::Ring);
     assert!(settings.chip_looks.is_empty());
 }
 

@@ -6,6 +6,7 @@
 use opentaskbar_core::settings::ChipLook as Look;
 
 use crate::chip_marks::{ChipLayout, ChipMark, MarkAlign, MarkInk, MarkTone, Pen, fit};
+use crate::chip_spec::quick_settings_layout;
 
 const CONTENT_LEFT: f32 = 12.0;
 /// Longest city or prayer name before it is trimmed.
@@ -17,6 +18,87 @@ const GLYPH_GLOBE: char = '\u{E774}';
 const GLYPH_STOPWATCH: char = '\u{E916}';
 const GLYPH_COUNTDOWN: char = '\u{EA8F}';
 const GLYPH_FOCUS: char = '\u{E7C8}';
+const GLYPH_KEYBOARD: char = '\u{E765}';
+const GLYPH_AWAKE: char = '\u{EC32}';
+const GLYPH_CHEVRON: char = '\u{E70D}';
+/// Wi-Fi, Bluetooth and Night light.
+const CONTROL_GLYPHS: [char; 3] = ['\u{E701}', '\u{E702}', GLYPH_MOON];
+/// Region, window and full screen capture.
+const CAPTURE_GLYPHS: [char; 3] = ['\u{E7A8}', '\u{E737}', '\u{E7F4}'];
+/// Natural width of the Quick Settings chip in every look.
+const CONTROLS_WIDTH: f32 = 216.0;
+/// Longest capture mode name in the three-name look before it is trimmed.
+const CAPTURE_NAME_MAX: f32 = 66.0;
+/// Room kept for the inline Keep Awake switch at any chip height.
+const SWITCH_RESERVE: f32 = 45.0;
+
+/// Horizontal padding of the Keep Awake chip.
+#[must_use]
+pub fn awake_side_pad(height: f32) -> f32 {
+    if height <= 42.0 { 10.0 } else { 12.0 }
+}
+
+/// Width of the inline Keep Awake switch shown in the OFF state.
+#[must_use]
+pub fn awake_switch_width(height: f32) -> f32 {
+    if height <= 42.0 { 24.0 } else { 26.0 }
+}
+
+/// Click and paint bounds of the inline Keep Awake switch. A chip as narrow as its icon
+/// has no switch.
+#[must_use]
+pub fn awake_switch_bounds(width: f32, height: f32) -> Option<(f32, f32, f32, f32)> {
+    if width < 56.0 {
+        return None;
+    }
+    let h = if height <= 42.0 { 14.0 } else { 16.0 };
+    let right = width - awake_side_pad(height);
+    let left = right - awake_switch_width(height);
+    Some((left, (height - h) * 0.5, right, (height + h) * 0.5))
+}
+
+/// Click zones of the Screenshot chip: region, window and full screen capture. A mode the
+/// look does not offer has an empty zone.
+fn capture_zones(look: Look, width: f32) -> [(f32, f32); 3] {
+    match look {
+        Look::Single => [(0.0, width), (width, width), (width, width)],
+        Look::Split => {
+            let side = (width * 0.2).min(30.0);
+            let (window, full) = (width - side * 2.0 - 4.0, width - side - 4.0);
+            [(0.0, window), (window, full), (full, width)]
+        }
+        _ => {
+            let third = width / 3.0;
+            [(0.0, third), (third, third * 2.0), (third * 2.0, width)]
+        }
+    }
+}
+
+/// Capture mode under `x` on the Screenshot chip.
+#[must_use]
+pub fn capture_zone(look: Look, x: f32, width: f32) -> u8 {
+    if !x.is_finite() || width <= 0.0 {
+        return 0;
+    }
+    capture_zones(look, width)
+        .iter()
+        .rposition(|&(left, right)| right > left && x >= left)
+        .unwrap_or(0) as u8
+}
+
+/// Horizontal bounds of an inline control, for its hover highlight.
+#[must_use]
+pub fn control_bounds(data: &ChipLookData, look: Look, width: f32, zone: u8) -> Option<(f32, f32)> {
+    let zone = usize::from(zone);
+    match data {
+        ChipLookData::Controls { .. } => quick_settings_layout(width).zones.get(zone).copied(),
+        ChipLookData::Capture(_) => capture_zones(look, width)
+            .get(zone)
+            .map(|&(left, right)| (left.max(4.0), right.min(width - 4.0))),
+        _ => None,
+    }
+    .filter(|(left, right)| right > left)
+}
 
 /// Share in thousandths, so equal chips compare equal and share one cached surface.
 #[must_use]
@@ -84,6 +166,36 @@ pub enum ChipLookData {
         /// Localized state, or the phase of a focus session.
         label: String,
     },
+    /// Battery charge, volume or screen brightness.
+    Level {
+        glyph: char,
+        /// Percentage or state; empty while the widget hides its value.
+        value: String,
+        /// Charging state, or the number of displays.
+        caption: String,
+        share: Option<u16>,
+        tone: MarkTone,
+    },
+    /// Quick Settings: Wi-Fi, Bluetooth and Night light.
+    Controls {
+        on: [bool; 3],
+        labels: [String; 3],
+    },
+    Layout {
+        code: String,
+        name: String,
+    },
+    Awake {
+        active: bool,
+        /// Time left while active, otherwise the widget's name.
+        value: String,
+        /// Localized on or off.
+        status: String,
+        detail: String,
+        tone: MarkTone,
+    },
+    /// Names of the region, window and full screen capture modes.
+    Capture([String; 3]),
 }
 
 /// How much of a look is drawn on a narrowing chip.
@@ -103,16 +215,71 @@ pub fn layout(
     available: Option<(f32, f32)>,
     measure: &dyn Fn(&str, f32, bool) -> f32,
 ) -> ChipLayout {
+    if let ChipLookData::Controls { .. } | ChipLookData::Capture(_) = data {
+        // Inline controls sit in their click zones, which follow the chip's own width.
+        let mut chip = fit(0.0, available, &[()], measure, |pen, ()| {
+            let width = available.map(|(width, _)| width);
+            pen.x = match data {
+                ChipLookData::Controls { on, labels } => {
+                    pen.draw_controls(*on, labels, look, width.unwrap_or(CONTROLS_WIDTH))
+                }
+                ChipLookData::Capture(names) => pen.draw_capture(names, look, width),
+                _ => return,
+            };
+            pen.trailing = 0.0;
+        });
+        chip.mirrored = false;
+        return chip;
+    }
     let details = [Detail::Full, Detail::Lean, Detail::Tiny];
-    fit(CONTENT_LEFT, available, &details, measure, |pen, detail| {
+    let switch = matches!(data, ChipLookData::Awake { active: false, .. })
+        && available.map_or(look != Look::Icon, |(width, _)| width >= 56.0);
+    let mut chip = fit(CONTENT_LEFT, available, &details, measure, |pen, detail| {
         pen.x = if detail == Detail::Tiny {
             7.0
         } else {
             CONTENT_LEFT
         };
-        pen.trailing = pen.x;
+        pen.trailing = if switch { SWITCH_RESERVE } else { pen.x };
         pen.draw_look(data, look, detail);
-    })
+    });
+    if matches!(data, ChipLookData::Awake { .. }) {
+        chip.mirrored = false;
+    }
+    let height = available.map_or(40.0, |(_, height)| height);
+    if switch && let Some(bounds) = awake_switch_bounds(chip.width, height) {
+        push_switch(&mut chip, bounds);
+    }
+    chip
+}
+
+/// Inline Keep Awake switch in its OFF position, exactly over its click target.
+fn push_switch(chip: &mut ChipLayout, (left, top, right, bottom): (f32, f32, f32, f32)) {
+    for mark in &mut chip.marks {
+        if let ChipMark::Text {
+            left: l, right: r, ..
+        }
+        | ChipMark::Pill {
+            left: l, right: r, ..
+        } = mark
+        {
+            *r = r.min(left - 4.0).max(*l);
+        }
+    }
+    let height = bottom - top;
+    chip.marks.push(ChipMark::Bar {
+        left,
+        right,
+        dy: 0.0,
+        thickness: height,
+        ratio: None,
+        ink: MarkInk::Secondary,
+    });
+    chip.marks.push(ChipMark::Dot {
+        cx: left + height * 0.5,
+        radius: height * 0.5 - 3.0,
+        ink: MarkInk::Secondary,
+    });
 }
 
 fn ratio(share: u16) -> f32 {
@@ -185,7 +352,372 @@ impl Pen<'_> {
                 look,
                 detail,
             ),
+            ChipLookData::Level {
+                glyph,
+                value,
+                caption,
+                share,
+                tone,
+            } => self.draw_level(
+                *glyph,
+                (value, caption),
+                share.map(ratio),
+                MarkInk::Tone(*tone),
+                look,
+                detail,
+            ),
+            ChipLookData::Layout { code, name } => self.draw_keyboard(code, name, look, detail),
+            ChipLookData::Awake {
+                active,
+                value,
+                status,
+                detail: caption,
+                tone,
+            } => self.draw_awake(
+                *active,
+                (value, status, caption),
+                MarkInk::Tone(*tone),
+                look,
+                detail,
+            ),
+            ChipLookData::Controls { .. } | ChipLookData::Capture(_) => {}
         }
+    }
+
+    /// Chip with nothing but its icon.
+    fn lone_glyph(&mut self, glyph: char, ink: MarkInk, detail: Detail) {
+        let pad = if detail == Detail::Tiny { 7.0 } else { 15.0 };
+        self.x = pad;
+        self.glyph(glyph, ink);
+        self.x -= 6.0;
+        self.trailing = self.trailing.max(pad);
+    }
+
+    /// Value over a small caption of limited length.
+    fn detailed(&mut self, value: &str, caption: &str, size: f32) {
+        let width = self
+            .text_width(caption, 9.0, false)
+            .max(self.text_width(value, size, true))
+            .min(NAME_MAX);
+        let (left, right, lead) = (self.x, self.x + width, MarkAlign::Leading);
+        self.text(value, size, true, lead, left, right, -5.5, MarkInk::Primary);
+        self.text(
+            caption,
+            9.0,
+            false,
+            lead,
+            left,
+            right,
+            7.5,
+            MarkInk::Secondary,
+        );
+        self.x = right;
+    }
+
+    fn draw_level(
+        &mut self,
+        glyph: char,
+        (value, caption): (&str, &str),
+        share: Option<f32>,
+        ink: MarkInk,
+        look: Look,
+        detail: Detail,
+    ) {
+        if look == Look::Capsule {
+            self.body(share, ink);
+        }
+        let full = detail == Detail::Full;
+        if look == Look::Icon || (value.is_empty() && !full) {
+            return self.lone_glyph(glyph, ink, detail);
+        }
+        if detail == Detail::Tiny {
+            let width = self.percent_width(value, 10.5);
+            return self.value_only(value, 10.5, width);
+        }
+        if look == Look::Ring {
+            self.ring(share, ink);
+        } else {
+            self.glyph(glyph, ink);
+        }
+        match look {
+            Look::Slider if full => {
+                self.bar(self.x, self.x + 44.0, 0.0, 4.0, share, ink);
+                self.x += 52.0;
+            }
+            Look::Levels if full => {
+                let lit = share.map_or(0, |share| (share * 5.0).ceil() as u8);
+                for step in 0..5_u8 {
+                    self.marks.push(ChipMark::Column {
+                        left: self.x,
+                        width: 3.0,
+                        height: (6.0 + f32::from(step) * 3.0) * self.scale,
+                        ratio: (step < lit).then_some(1.0),
+                        ink,
+                    });
+                    self.x += 5.0;
+                }
+                self.x += 5.0;
+            }
+            Look::Bar if full => {
+                let right = self.x + self.percent_width(value, 12.0).max(44.0);
+                return self.over_bar(value, right, share, ink);
+            }
+            Look::Stacked if full => return self.detailed(value, caption, 12.5),
+            _ => {}
+        }
+        if value.is_empty() {
+            // Drop the gap that led to the value.
+            self.x -= 6.0;
+        } else {
+            let width = self.percent_width(value, 13.0);
+            self.value_only(value, 13.0, width);
+        }
+        if look == Look::Badge && full && !caption.is_empty() {
+            self.x += 8.0;
+            self.badge(caption, ink);
+        }
+    }
+
+    fn draw_keyboard(&mut self, code: &str, name: &str, look: Look, detail: Detail) {
+        match (look, detail) {
+            (_, Detail::Tiny) => self.tiny(code),
+            (Look::Keycap, _) => {
+                let width = self.text_width(code, 12.0, true).max(18.0);
+                self.marks.push(ChipMark::Pill {
+                    left: self.x,
+                    right: self.x + width + 16.0,
+                    height: 24.0 * self.font * self.scale,
+                    ratio: Some(1.0),
+                    ink: MarkInk::Tone(MarkTone::Muted),
+                });
+                let left = self.x + 8.0;
+                self.text(
+                    code,
+                    12.0,
+                    true,
+                    MarkAlign::Center,
+                    left,
+                    left + width,
+                    0.0,
+                    MarkInk::Primary,
+                );
+                self.x = left + width + 8.0;
+            }
+            (Look::Name, _) => {
+                self.glyph(GLYPH_KEYBOARD, MarkInk::Tone(MarkTone::Accent));
+                let text = if detail == Detail::Full { name } else { code };
+                let width = self.text_width(text, 12.0, true).min(NAME_MAX + 20.0);
+                self.value_only(text, 12.0, width);
+            }
+            (_, Detail::Full) => self.detailed(code, name, 12.5),
+            _ => {
+                let width = self.text_width(code, 12.5, true);
+                self.value_only(code, 12.5, width);
+            }
+        }
+    }
+
+    fn draw_awake(
+        &mut self,
+        active: bool,
+        (value, status, caption): (&str, &str, &str),
+        ink: MarkInk,
+        look: Look,
+        detail: Detail,
+    ) {
+        if look == Look::Capsule {
+            self.body(active.then_some(1.0), ink);
+        }
+        if look == Look::Icon {
+            return self.lone_glyph(GLYPH_AWAKE, ink, detail);
+        }
+        if detail == Detail::Tiny {
+            return self.tiny(value);
+        }
+        if look == Look::Stripe {
+            self.marks.push(ChipMark::Column {
+                left: self.x,
+                width: 3.0,
+                height: self.graphic - 8.0,
+                ratio: Some(1.0),
+                ink,
+            });
+            self.x += 10.0;
+        } else {
+            self.glyph(GLYPH_AWAKE, ink);
+        }
+        let full = detail == Detail::Full;
+        match look {
+            Look::Stacked if full => return self.detailed(value, caption, 12.0),
+            Look::Badge if full => {
+                self.badge(status, ink);
+                if !active {
+                    return;
+                }
+                self.x += 8.0;
+            }
+            _ => {}
+        }
+        let width = self.time_width(value, 12.5).min(NAME_MAX);
+        self.value_only(value, 12.5, width);
+        if look == Look::Stripe && full {
+            self.x += 7.0;
+            self.caption(caption);
+        }
+    }
+
+    /// Small icon at the middle of a click zone.
+    fn zone_glyph(&mut self, glyph: char, (left, right): (f32, f32), size: f32, ink: MarkInk) {
+        self.marks.push(ChipMark::Glyph {
+            glyph,
+            cx: (left + right) * 0.5,
+            size,
+            ink,
+        });
+    }
+
+    /// Text centred in a click zone, set smaller when the zone is narrower than it.
+    fn zone_text(&mut self, text: &str, (left, right): (f32, f32), size: f32, ink: MarkInk) {
+        let room = (right - left).max(1.0);
+        let fitted = size * (room / self.text_width(text, size, true)).clamp(0.72, 1.0);
+        self.text(text, fitted, true, MarkAlign::Center, left, right, 0.0, ink);
+    }
+
+    /// Draws the Quick Settings controls into their click zones and returns the width.
+    fn draw_controls(
+        &mut self,
+        on: [bool; 3],
+        labels: &[String; 3],
+        look: Look,
+        width: f32,
+    ) -> f32 {
+        let layout = quick_settings_layout(width);
+        let (zones, scale) = (layout.zones, layout.scale);
+        let accent = MarkInk::Tone(MarkTone::Accent);
+        let muted = MarkInk::Tone(MarkTone::Muted);
+        // Wi-Fi and Bluetooth reach over their picker arrow.
+        let groups = [(zones[0].0, zones[1].1), (zones[2].0, zones[3].1), zones[4]];
+        if look == Look::Joined {
+            self.marks.push(ChipMark::Pill {
+                left: zones[0].0 - 4.0 * scale,
+                right: zones[5].1 + 4.0 * scale,
+                height: self.graphic.min(26.0),
+                ratio: None,
+                ink: muted,
+            });
+            for (before, after) in [(1, 2), (3, 4), (4, 5)] {
+                self.marks.push(ChipMark::Divider {
+                    x: (zones[before].1 + zones[after].0) * 0.5,
+                    height: self.graphic * 0.5,
+                });
+            }
+        }
+        for (index, active) in on.into_iter().enumerate() {
+            let zone = zones[index * 2];
+            let ink = match (active, look) {
+                // The dot below already carries the accent.
+                (true, Look::Dot) => MarkInk::Primary,
+                (true, _) => accent,
+                (false, _) => muted,
+            };
+            match look {
+                Look::Labels => {
+                    self.marks.push(ChipMark::Pill {
+                        left: groups[index].0,
+                        right: groups[index].1,
+                        height: self.graphic.min(26.0),
+                        ratio: active.then_some(1.0),
+                        ink: accent,
+                    });
+                    let text = if active {
+                        MarkInk::Primary
+                    } else {
+                        MarkInk::Secondary
+                    };
+                    let inner = (zone.0 + 3.0 * scale, zone.1 - scale);
+                    self.zone_text(&labels[index], inner, 10.0, text);
+                }
+                Look::Active if !active => self.marks.push(ChipMark::Dot {
+                    cx: (zone.0 + zone.1) * 0.5,
+                    radius: 2.0,
+                    ink,
+                }),
+                _ => self.zone_glyph(CONTROL_GLYPHS[index], zone, 15.0 * scale, ink),
+            }
+            if look == Look::Dot {
+                let cx = (zone.0 + zone.1) * 0.5;
+                let lit = active.then_some(1.0);
+                self.bar(cx - 2.5, cx + 2.5, 12.5, 4.0, lit, accent);
+            }
+        }
+        for zone in [zones[1], zones[3]] {
+            self.zone_glyph(GLYPH_CHEVRON, zone, 8.0 * scale, MarkInk::Secondary);
+        }
+        if look == Look::Count {
+            let count = on.into_iter().filter(|on| *on).count();
+            let text = format!("{count}/3");
+            self.zone_text(&text, zones[5], 11.0, MarkInk::Primary);
+        } else {
+            self.zone_glyph(GLYPH_CHEVRON, zones[5], 11.0 * scale, MarkInk::Secondary);
+        }
+        width
+    }
+
+    /// Draws the capture modes into their click zones and returns the width.
+    fn draw_capture(&mut self, names: &[String; 3], look: Look, width: Option<f32>) -> f32 {
+        let accent = MarkInk::Tone(MarkTone::Accent);
+        if look == Look::Labels {
+            let width = width.unwrap_or_else(|| {
+                let name = |name: &String| self.text_width(name, 11.0, true);
+                let widest = names.iter().map(name).fold(24.0, f32::max);
+                ((widest.min(CAPTURE_NAME_MAX) + 14.0) * 3.0).ceil()
+            });
+            for (index, (left, right)) in capture_zones(look, width).into_iter().enumerate() {
+                if index > 0 {
+                    let height = self.graphic * 0.5;
+                    self.marks.push(ChipMark::Divider { x: left, height });
+                }
+                let zone = (left + 7.0, right - 7.0);
+                self.zone_text(&names[index], zone, 11.0, MarkInk::Primary);
+            }
+            return width;
+        }
+        let split = look == Look::Split;
+        let width = width.unwrap_or_else(|| {
+            let name = self.text_width(&names[0], 12.0, true).min(NAME_MAX);
+            let side = if split { 72.0 } else { CONTENT_LEFT };
+            (CONTENT_LEFT + 20.0 + name + side).ceil().max(56.0)
+        });
+        let zones = capture_zones(look, width);
+        self.x = CONTENT_LEFT.min(width * 0.12);
+        self.glyph(CAPTURE_GLYPHS[0], accent);
+        let right = zones[0].1 - if split { 8.0 } else { 7.0 };
+        let zone = (self.x, right.max(self.x));
+        let size =
+            12.0 * ((zone.1 - zone.0) / self.text_width(&names[0], 12.0, true)).clamp(0.8, 1.0);
+        self.text(
+            &names[0],
+            size,
+            true,
+            MarkAlign::Leading,
+            zone.0,
+            zone.1,
+            0.0,
+            MarkInk::Primary,
+        );
+        if split {
+            let height = self.graphic * 0.5;
+            self.marks.push(ChipMark::Divider {
+                x: zones[1].0,
+                height,
+            });
+            for index in [1, 2] {
+                let zone = zones[index];
+                let size = 14.0_f32.min(zone.1 - zone.0);
+                self.zone_glyph(CAPTURE_GLYPHS[index], zone, size, MarkInk::Secondary);
+            }
+        }
+        width
     }
 
     /// One centred text run, advancing past it.
@@ -730,7 +1262,55 @@ mod tests {
                 samples.push((family, timer(kind, state, time, share)));
             }
         }
+        let level = |value: &str, caption: &str, share| ChipLookData::Level {
+            glyph: GLYPH_SUN,
+            value: value.into(),
+            caption: caption.into(),
+            share,
+            tone: MarkTone::Good,
+        };
+        samples.extend([
+            (Family::Battery, level("78%", "On battery", Some(780))),
+            (Family::Battery, level("AC", "No battery", None)),
+            (Family::Audio, level("68%", "", Some(680))),
+            (Family::Audio, level("Muted by the system", "", Some(0))),
+            (Family::Brightness, level("100%", "2 · Linked", Some(1000))),
+            (Family::Brightness, level("", "3 displays", Some(500))),
+            (Family::Brightness, level("—", "", None)),
+            (Family::QuickSettings, controls([true, false, true])),
+            (Family::QuickSettings, controls([false; 3])),
+            (
+                Family::Keyboard,
+                ChipLookData::Layout {
+                    code: "ENG".into(),
+                    name: "English with a long layout name".into(),
+                },
+            ),
+            (Family::Awake, awake(true)),
+            (Family::Screenshot, capture()),
+        ]);
         samples
+    }
+
+    fn controls(on: [bool; 3]) -> ChipLookData {
+        ChipLookData::Controls {
+            on,
+            labels: ["Wi-Fi", "BT", "Night"].map(Into::into),
+        }
+    }
+
+    fn capture() -> ChipLookData {
+        ChipLookData::Capture(["Region", "Window", "Entire desktop area"].map(Into::into))
+    }
+
+    fn awake(active: bool) -> ChipLookData {
+        ChipLookData::Awake {
+            active,
+            value: if active { "1h 30m" } else { "Awake" }.into(),
+            status: if active { "On" } else { "Off" }.into(),
+            detail: "Display on".into(),
+            tone: MarkTone::Warn,
+        }
     }
 
     fn texts(layout: &ChipLayout) -> Vec<&str> {
@@ -787,9 +1367,106 @@ mod tests {
                             "{look:?} {width}x{height}: {mark:?}"
                         );
                     }
-                    assert!(!texts(&fitted).is_empty(), "{look:?} {data:?}");
+                    // Icon chips and inline controls may have no text to keep.
+                    let icons = look == Look::Icon
+                        || matches!(&data, ChipLookData::Controls { .. })
+                        || matches!(&data, ChipLookData::Level { value, .. } if value.is_empty());
+                    let kept = if icons {
+                        !fitted.marks.is_empty()
+                    } else {
+                        !texts(&fitted).is_empty()
+                    };
+                    assert!(kept, "{look:?} {data:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_awake_switch_is_drawn_exactly_over_its_click_target() {
+        for &look in &Family::Awake.looks()[1..] {
+            let natural = layout(&awake(false), look, None, &measure).width;
+            for (width, height) in [
+                (natural, 40.0),
+                (natural, 28.0),
+                (natural, 52.0),
+                (natural + 30.0, 48.0),
+                (70.0, 40.0),
+                (44.0, 40.0),
+            ] {
+                let context = format!("{look:?} {width}x{height}");
+                let chip = layout(&awake(false), look, Some((width, height)), &measure);
+                assert!(!chip.mirrored, "{context}");
+                let target = awake_switch_bounds(width, height);
+                let drawn = chip.marks.iter().find_map(|mark| match mark {
+                    ChipMark::Bar {
+                        left,
+                        right,
+                        thickness,
+                        ..
+                    } => Some((*left, *right, *thickness)),
+                    _ => None,
+                });
+                let expected = target.map(|(l, t, r, b)| (l, r, b - t));
+                assert_eq!(drawn, expected, "{context}");
+                if let Some((left, ..)) = drawn {
+                    for mark in &chip.marks {
+                        if matches!(mark, ChipMark::Text { .. } | ChipMark::Glyph { .. }) {
+                            assert!(mark.span().1 <= left, "{context}: {mark:?}");
+                        }
+                    }
+                }
+                let active = layout(&awake(true), look, Some((width, height)), &measure);
+                assert!(
+                    !active
+                        .marks
+                        .iter()
+                        .any(|mark| matches!(mark, ChipMark::Bar { .. })),
+                    "{context}: a running session has no switch"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn quick_settings_looks_keep_the_original_width_and_a_mark_in_every_zone() {
+        for on in [[true, false, true], [false; 3], [true; 3]] {
+            for &look in &Family::QuickSettings.looks()[1..] {
+                assert_eq!(layout(&controls(on), look, None, &measure).width, 216.0);
+                for width in [216.0, 177.12, 80.0] {
+                    let chip = layout(&controls(on), look, Some((width, 40.0)), &measure);
+                    assert!(!chip.mirrored);
+                    for (zone, (left, right)) in
+                        quick_settings_layout(width).zones.into_iter().enumerate()
+                    {
+                        let marked = chip.marks.iter().any(|mark| {
+                            let (l, r) = mark.span();
+                            let center = (l + r) * 0.5;
+                            (left..=right).contains(&center)
+                                && !matches!(mark, ChipMark::Pill { .. })
+                        });
+                        assert!(marked, "{look:?} {width}: zone {zone} is empty");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn capture_looks_draw_each_mode_inside_its_click_zone() {
+        for (look, modes) in [(Look::Labels, 3), (Look::Single, 1), (Look::Split, 3)] {
+            let chip = layout(&capture(), look, None, &measure);
+            assert!(!chip.mirrored);
+            let mut seen = [false; 3];
+            for mark in &chip.marks {
+                if matches!(mark, ChipMark::Text { .. } | ChipMark::Glyph { .. }) {
+                    let (left, right) = mark.span();
+                    let zone = capture_zone(look, left, chip.width);
+                    assert_eq!(zone, capture_zone(look, right, chip.width), "{look:?}");
+                    seen[usize::from(zone)] = true;
+                }
+            }
+            assert_eq!(seen.iter().filter(|seen| **seen).count(), modes, "{look:?}");
         }
     }
 
