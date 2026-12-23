@@ -390,7 +390,8 @@ impl DockState {
         }
         // A dragged slider reloads many times a second. Redraw only what depends
         // on size, and ignore a queued broadcast for a value already applied.
-        let theme_changed = self.is_dark != resolve_is_dark(next.theme);
+        let appearance = SystemAppearance::read(next.theme);
+        let theme_changed = self.applied_appearance() != appearance;
         if !theme_changed && is_animation_only_change(&self.settings, &next) {
             self.apply_animations_live(next);
             return;
@@ -446,7 +447,8 @@ impl DockState {
         let updated_fps = Self::compute_target_fps(&self.settings, &self.monitor.device_name);
         self.target_fps.store(updated_fps, Ordering::Relaxed);
         crate::ui::flyout::set_motion_prefs(self.animations_effective(), updated_fps);
-        self.is_dark = resolve_is_dark(self.settings.theme);
+        self.is_dark = appearance.is_dark;
+        self.system_colors = appearance.system_colors;
         if let Some(ref mut island) = self.dynamic_island {
             island.apply(&self.settings, &self.all_monitors, self.is_dark);
         }

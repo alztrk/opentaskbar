@@ -1196,7 +1196,7 @@ impl DockState {
         let width_dips = wv.width_dips;
         let visible = self.widget_anim_gate_open();
         if let Some(live) = &mut self.widget_visuals[index].live_ambient {
-            let source = spec.live_ambient();
+            let source = spec.dock_live_ambient(vertical);
             let palette = source.map(|s| s.palette);
             let mode = dynamic_island::live_ambient_mode(
                 source,

@@ -839,15 +839,61 @@ fn chip_system_colors() -> Option<(Rgb, Rgb)> {
 }
 
 /// Cards without sky chrome whose painter takes every ink from the system pair in
-/// high contrast. `draw_card` lays the matching system background under them.
-const fn inks_from_system_colors(spec: &WidgetChipSpec) -> bool {
-    matches!(
-        spec,
+/// high contrast. `draw_card` lays the matching system background under them. The
+/// original cards of the widgets with opt-in styles keep the theme palette.
+fn inks_from_system_colors(
+    spec: &WidgetChipSpec,
+    media: Option<&crate::widgets::MediaChipHint>,
+) -> bool {
+    use opentaskbar_core::settings::{MediaChipStyle, NetSpeedAppearance, OpenCodeAppearance};
+    match spec {
         WidgetChipSpec::PowerMode { .. }
-            | WidgetChipSpec::ScreenTime { .. }
-            | WidgetChipSpec::Styled { .. }
-            | WidgetChipSpec::AiStyled { .. }
-    )
+        | WidgetChipSpec::ScreenTime { .. }
+        | WidgetChipSpec::Styled { .. }
+        | WidgetChipSpec::AiStyled { .. } => true,
+        WidgetChipSpec::SystemStats { appearance, .. } => !appearance.is_original(),
+        WidgetChipSpec::Storage { appearance, .. } => !appearance.is_original(),
+        WidgetChipSpec::NetSpeed { appearance, .. } => {
+            appearance.resolved() != NetSpeedAppearance::Original
+        }
+        WidgetChipSpec::AiOpenCode { appearance, .. } => {
+            appearance.resolved() != OpenCodeAppearance::Bars
+        }
+        WidgetChipSpec::Media { .. } => {
+            media.is_some_and(|hint| hint.style != MediaChipStyle::Original)
+        }
+        _ => false,
+    }
+}
+
+/// Surface key of a vertical cell. It holds what the cell paints instead of the spec: the
+/// chip look decides which fields the spec key carries, and a cell shows others.
+#[allow(clippy::too_many_arguments)] // mirrors the inputs of the vertical painter
+pub(crate) fn write_vertical_surface_key(
+    out: &mut String,
+    id: &str,
+    spec: &WidgetChipSpec,
+    (width, height): (f32, f32),
+    is_dark: bool,
+    (border_rgb, border_width): (Option<Rgb>, f32),
+    interaction: WidgetInteraction,
+    chrome: ChipChrome,
+) {
+    use std::fmt::Write as _;
+    let (icon, color, primary, secondary, ratio) = vertical_widget_summary(id, spec, is_dark);
+    // The bar is at most a few hundred pixels wide.
+    let ratio = ratio.map(|ratio| (ratio.clamp(0.0, 1.0) * 200.0).round() as u32);
+    let live = spec.dock_live_ambient(true).is_some();
+    out.clear();
+    let _ = write!(
+        out,
+        "vertical|{id}|{icon:?}|{color:?}|{primary:?}|{secondary:?}|{ratio:?}|{live}",
+    );
+    opentaskbar_ui::chip_spec::write_system_colors_key(out, chip_system_colors());
+    let _ = write!(
+        out,
+        "|{width:.1}|{height:.1}|{is_dark}|{border_rgb:?}|{border_width}|{interaction:?}|{chrome:?}",
+    );
 }
 
 impl DcompEngine {
@@ -1257,6 +1303,9 @@ impl DcompEngine {
             self.cached_text_format(design::fonts::scaled_size(9.0), false, 0)?;
         let palette = design::active_palette(is_dark);
         let live = crate::widgets::LivePlatform::from_widget_id(id);
+        let live_active = spec.dock_live_ambient(true).is_some();
+        let system_colors = chip_system_colors();
+        let color = system_colors.map_or(color, |(ink, _)| ink);
         let text_primary = color_rgba(
             palette.text_primary.0,
             palette.text_primary.1,
@@ -1269,14 +1318,13 @@ impl DcompEngine {
             palette.text_secondary.2,
             1.0,
         );
-        let (text_primary, text_secondary) = if live.is_some() && spec.live_ambient().is_some() {
-            let (r, g, b) = crate::platform::win32::forced_window_colors()
-                .map_or_else(|| SurfaceAtmosphere::ink(is_dark), |(ink, _)| ink);
-            let ink = color_rgba(r, g, b, 1.0);
+        let ink = system_colors
+            .map(|(ink, _)| ink)
+            .or_else(|| (live.is_some() && live_active).then(|| SurfaceAtmosphere::ink(is_dark)));
+        let (text_primary, text_secondary) = ink.map_or((text_primary, text_secondary), |ink| {
+            let ink = color_rgba(ink.0, ink.1, ink.2, 1.0);
             (ink, ink)
-        } else {
-            (text_primary, text_secondary)
-        };
+        });
         let icon_center_x = if has_figma_vertical_icon {
             width_dips * 0.5 + VERTICAL_WIDGET_ICON_CENTER_X_OFFSET_DIPS
         } else {
@@ -1290,7 +1338,7 @@ impl DcompEngine {
 
         self.draw_chip_to(target, w_px, h_px, |dc| unsafe {
             let _prev = set_dpi_transform(dc, dpi);
-            if spec.live_ambient().is_some() {
+            if live_active {
                 draw_live_backdrop(
                     dc,
                     (width_dips, height_dips),
@@ -1311,14 +1359,27 @@ impl DcompEngine {
                     border_rgb,
                     border_width_dips,
                 )?;
+                if let Some((_, background)) = system_colors {
+                    let fill = dc.CreateSolidColorBrush(
+                        &color_rgba(background.0, background.1, background.2, 1.0),
+                        None,
+                    )?;
+                    dc.FillRoundedRectangle(
+                        &rrect(
+                            1.0,
+                            1.0,
+                            width_dips - 1.0,
+                            height_dips - 1.0,
+                            (card_style.radius(height_dips) - 1.0).max(0.0),
+                        ),
+                        &fill,
+                    );
+                }
             }
             let icon_size = 15.0_f32.min(width_dips * 0.5);
             if let Some(platform) = live {
-                let brand = crate::platform::win32::forced_window_colors().map_or_else(
-                    || {
-                        crate::widgets::live_wash(platform, spec.live_ambient().is_some(), is_dark)
-                            .accent
-                    },
+                let brand = system_colors.map_or_else(
+                    || crate::widgets::live_wash(platform, live_active, is_dark).accent,
                     |(ink, _)| ink,
                 );
                 design::brand_paths::draw_brand_logo(
@@ -1372,15 +1433,8 @@ impl DcompEngine {
                 draw_line(&secondary, &secondary_format, &secondary_brush, 44.0, 56.0);
             }
             if let Some(ratio) = ratio {
-                let track = dc.CreateSolidColorBrush(
-                    &color_rgba(
-                        palette.text_secondary.0,
-                        palette.text_secondary.1,
-                        palette.text_secondary.2,
-                        0.2,
-                    ),
-                    None,
-                )?;
+                let (r, g, b) = system_colors.map_or(palette.text_secondary, |(ink, _)| ink);
+                let track = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 0.2), None)?;
                 dc.FillRoundedRectangle(
                     &rrect(
                         5.0,
@@ -1446,12 +1500,17 @@ impl DcompEngine {
                 | WidgetChipSpec::Kick { .. }
                 | WidgetChipSpec::Twitch { .. }
         );
+        let media_hint = matches!(spec, WidgetChipSpec::Media { .. }).then(|| match data {
+            ChipPaintData::Media(hint) => hint.clone(),
+            _ => crate::widgets::chip_media_hint(),
+        });
         let system_colors = (has_sky_chrome
             || live_active
-            || (chrome != ChipChrome::Bare && inks_from_system_colors(spec)))
+            || (chrome != ChipChrome::Bare && inks_from_system_colors(spec, media_hint.as_ref())))
         .then(chip_system_colors)
         .flatten();
         let forced_colors = system_colors.is_some();
+        let tone = super::ChipTone::new(system_colors);
         let dark_sky = is_dark || card_style.surface.background == SurfaceBackground::TrueBlack;
         let atmosphere = sky
             .filter(|scene| {
@@ -1860,6 +1919,7 @@ impl DcompEngine {
                         width_dips,
                         height_dips,
                         is_dark,
+                        tone,
                         &p_brush,
                         &s_brush,
                         &tr_brush,
@@ -3024,6 +3084,7 @@ impl DcompEngine {
                                 width_dips,
                                 height_dips,
                                 dark_sky,
+                                tone,
                                 &p_brush,
                                 &s_brush,
                                 &tr_brush,
@@ -3382,6 +3443,7 @@ impl DcompEngine {
                             height_dips,
                             card_style.radius(height_dips),
                             is_dark,
+                            tone,
                             &pal,
                             &p_brush,
                             &s_brush,
@@ -3651,6 +3713,7 @@ impl DcompEngine {
                             width_dips,
                             height_dips,
                             is_dark,
+                            tone,
                             &pal,
                             &p_brush,
                             &s_brush,
@@ -4016,6 +4079,7 @@ impl DcompEngine {
                             height_dips,
                             card_style.radius(height_dips),
                             is_dark,
+                            tone,
                             &pal,
                             &p_brush,
                             &s_brush,
@@ -4076,13 +4140,12 @@ impl DcompEngine {
                     duration_text,
                     progress,
                 } => {
-                    let hint = match data {
-                        ChipPaintData::Media(hint) => hint.clone(),
-                        _ => crate::widgets::chip_media_hint(),
-                    };
+                    let hint = media_hint
+                        .clone()
+                        .unwrap_or_else(crate::widgets::chip_media_hint);
                     let is_bare = chrome == ChipChrome::Bare;
                     if !is_bare {
-                        if hint.adaptive_backdrop_active && hint.has_media {
+                        if hint.adaptive_backdrop_active && hint.has_media && !forced_colors {
                             // Adaptive ambient gradient sits in a dedicated DirectComposition visual
                             // behind this foreground surface. Paint a translucent contrast scrim
                             // clipped to the exact card radius so text/icons remain crisp at 100%
@@ -4132,6 +4195,7 @@ impl DcompEngine {
                                 is_dark,
                                 active_sub,
                                 pal: &pal,
+                                tone,
                                 fmt_11_b_l: &fmt_11_b_l,
                                 fmt_10_l: &fmt_10_l,
                                 fmt_9_l: &fmt_9_l,
@@ -6164,8 +6228,8 @@ fn draw_live_backdrop(
     (border, thickness): (Option<Rgb>, f32),
 ) -> Result<()> {
     let bounds = rrect(0.0, 0.0, width, height, radius);
-    let ((r, g, b), alpha) = crate::platform::win32::forced_window_colors()
-        .map_or_else(|| crate::widgets::live_scrim(dark), |(_, bg)| (bg, 1.0));
+    let ((r, g, b), alpha) =
+        chip_system_colors().map_or_else(|| crate::widgets::live_scrim(dark), |(_, bg)| (bg, 1.0));
     // SAFETY: the brushes and target belong to this surface's active draw call.
     unsafe {
         draw_chip_overlay(dc, width, height, dark, interaction)?;
@@ -7344,11 +7408,28 @@ fn render_with_system_colors(
     dark: bool,
     pair: (Rgb, Rgb),
 ) -> image::RgbaImage {
+    let width = engine.dock_count_chip_width(spec).unwrap_or(140.0);
+    render_sized_with_system_colors(engine, spec, width, &ChipPaintData::Live, dark, pair)
+}
+
+#[cfg(test)]
+fn render_sized_with_system_colors(
+    engine: &DcompEngine,
+    spec: &WidgetChipSpec,
+    width: f32,
+    data: &ChipPaintData,
+    dark: bool,
+    pair: (Rgb, Rgb),
+) -> image::RgbaImage {
+    assert!(
+        spec.can_follow_system_colors(),
+        "the surface key misses the system pair"
+    );
     let _colors = TestSystemColors::set(Some(pair));
     engine
         .paint_widget_chip_surface(
             spec,
-            engine.dock_count_chip_width(spec).unwrap_or(140.0),
+            width,
             40.0,
             2.0,
             dark,
@@ -7356,7 +7437,7 @@ fn render_with_system_colors(
             None,
             1.0,
             ChipChrome::FrostedPill,
-            &ChipPaintData::Live,
+            data,
             |engine, width, height, paint| {
                 engine.preview_pixels(width, height, &mut |dc| paint(dc))
             },
@@ -7369,7 +7450,16 @@ fn render_with_system_colors(
 /// theme gray, accent or brand colour is visible.
 #[cfg(test)]
 fn assert_only_system_pair(engine: &DcompEngine, spec: &WidgetChipSpec, context: &str) {
-    let image = render_with_system_colors(engine, spec, true, ((255, 255, 0), (0, 0, 128)));
+    let image = render_with_system_colors(engine, spec, true, TEST_CONTRAST_PAIR);
+    assert_image_only_system_pair(&image, context);
+}
+
+/// Yellow on navy.
+#[cfg(test)]
+const TEST_CONTRAST_PAIR: (Rgb, Rgb) = ((255, 255, 0), (0, 0, 128));
+
+#[cfg(test)]
+fn assert_image_only_system_pair(image: &image::RgbaImage, context: &str) {
     let (w, h) = image.dimensions();
     let radius = f64::from(h.min(w)) * 0.5;
     let mut lit = 0;
@@ -7454,6 +7544,487 @@ fn high_contrast_power_mode_uses_only_the_system_pair() {
             };
             let context = format!("{appearance:?} emphasis={color_emphasis}");
             assert_only_system_pair(&engine, &spec, &context);
+        }
+    }
+}
+
+#[test]
+fn high_contrast_resource_looks_use_only_the_system_pair() {
+    use opentaskbar_core::settings::{
+        NetSpeedAppearance, OpenCodeAppearance, StorageAppearance, SystemStatsAppearance,
+    };
+    use opentaskbar_ui::chip_spec::{StorageChipEntry, SystemStatColumn};
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let check = |spec: &WidgetChipSpec, width: f32, context: &str| {
+        let data = ChipPaintData::Live;
+        let image =
+            render_sized_with_system_colors(&engine, spec, width, &data, true, TEST_CONTRAST_PAIR);
+        assert_image_only_system_pair(&image, context);
+    };
+    for appearance in [
+        NetSpeedAppearance::Stacked,
+        NetSpeedAppearance::Horizontal,
+        NetSpeedAppearance::DirectionBars,
+        NetSpeedAppearance::CompactColumns,
+        NetSpeedAppearance::FilledCapsule,
+        NetSpeedAppearance::SingleFocus,
+    ] {
+        let spec = WidgetChipSpec::NetSpeed {
+            down: "12.4 MB/s".into(),
+            up: "820 KB/s".into(),
+            down_history: vec![0.2, 0.8, 0.5],
+            up_history: vec![0.1, 0.3, 0.2],
+            compact: false,
+            appearance,
+            show_icon: true,
+            down_ratio: 0.7,
+            up_ratio: 0.3,
+            down_dominant: true,
+        };
+        check(&spec, 180.0, &format!("network {appearance:?}"));
+    }
+    for appearance in [
+        OpenCodeAppearance::Focus,
+        OpenCodeAppearance::Rings,
+        OpenCodeAppearance::Columns,
+        OpenCodeAppearance::Capsules,
+        OpenCodeAppearance::Reset,
+    ] {
+        let column = |label: &str, used: f32, color| {
+            (
+                label.to_owned(),
+                "82%".to_owned(),
+                Some(used),
+                color,
+                "2h".to_owned(),
+            )
+        };
+        let spec = WidgetChipSpec::AiOpenCode {
+            columns: vec![
+                column("5h", 0.82, (229, 89, 89)),
+                column("7d", 0.54, (240, 170, 60)),
+                column("30d", 0.31, (42, 181, 138)),
+            ],
+            appearance,
+            warning_threshold: 75,
+            show_reset: true,
+            compact: false,
+        };
+        check(&spec, 216.0, &format!("OpenCode {appearance:?}"));
+    }
+    for appearance in [
+        SystemStatsAppearance::Columns,
+        SystemStatsAppearance::Sparklines,
+        SystemStatsAppearance::Rings,
+        SystemStatsAppearance::InlineCompact,
+        SystemStatsAppearance::StackedBars,
+        SystemStatsAppearance::DominantCapsule,
+    ] {
+        let column = |label, ratio: f32| SystemStatColumn {
+            label,
+            value_text: format!("{:.0}%", ratio * 100.0),
+            ratio,
+            bar_color: (92, 142, 255),
+            warm_text: ratio > 0.9,
+        };
+        let spec = WidgetChipSpec::SystemStats {
+            columns: vec![
+                column("CPU", 0.42),
+                column("RAM", 0.78),
+                column("GPU", 0.95),
+            ],
+            appearance,
+            alert_colors: true,
+            temp_text: Some("88°C".into()),
+            temp_alert: 2,
+            histories: vec![vec![0.2, 0.7, 0.4]; 3],
+        };
+        check(&spec, 230.0, &format!("stats {appearance:?}"));
+    }
+    for appearance in [
+        StorageAppearance::DriveBar,
+        StorageAppearance::RingGauge,
+        StorageAppearance::CompactBadge,
+        StorageAppearance::SplitRatio,
+        StorageAppearance::MultiStrip,
+        StorageAppearance::FillCapsule,
+    ] {
+        let entry = |letter: &str, used_ratio, focused| StorageChipEntry {
+            letter: letter.into(),
+            metric_text: "118 GB free".into(),
+            compact_text: "118 GB".into(),
+            pair_text: "118 / 476 GB".into(),
+            used_ratio,
+            focused,
+        };
+        let entries = vec![entry("C:", 0.95, true), entry("D:", 0.4, false)];
+        let spec = WidgetChipSpec::Storage {
+            drives: vec![("C:".into(), "95%".into())],
+            appearance,
+            all_entries: entries.clone(),
+            entries,
+            alert_colors: true,
+            show_all_drives: true,
+        };
+        check(&spec, 200.0, &format!("storage {appearance:?}"));
+    }
+}
+
+#[test]
+fn high_contrast_weather_looks_use_only_the_system_pair() {
+    use crate::widgets::WeatherKind;
+    use opentaskbar_core::settings::{WeatherAppearance, WeatherDetailMode};
+    use opentaskbar_ui::weather_style::{WeatherChipStyleData, WeatherHourlyChipPoint};
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    for appearance in &WeatherAppearance::ALL[1..] {
+        for kind in [WeatherKind::Clear, WeatherKind::Rain] {
+            let hour = |hour: &str| WeatherHourlyChipPoint {
+                hour: hour.into(),
+                temp: "23°".into(),
+                kind,
+            };
+            let spec = WidgetChipSpec::Weather {
+                sky_time: crate::dock::dynamic_island::SkyTime::default(),
+                available: true,
+                icon_only: false,
+                icon_color: (250, 190, 60),
+                kind,
+                temp: "22°C".into(),
+                place: "Istanbul".into(),
+                condition: "Clear".into(),
+                today_range: Some("24° / 14°".into()),
+                style: Some(Box::new(WeatherChipStyleData {
+                    appearance: *appearance,
+                    detail: WeatherDetailMode::PrecipWind,
+                    temp_short: "22°".into(),
+                    feels_like: Some("21°".into()),
+                    lo_label: Some("14°".into()),
+                    hi_label: Some("24°".into()),
+                    range_permille: Some(700),
+                    humidity: Some("48%".into()),
+                    wind: Some("9 mph".into()),
+                    precip_prob: Some(40),
+                    hourly: vec![hour("15"), hour("16"), hour("17")],
+                    mini: false,
+                })),
+            };
+            let width = engine.dock_weather_width(&spec, 196.0);
+            let image = render_sized_with_system_colors(
+                &engine,
+                &spec,
+                width,
+                &ChipPaintData::Live,
+                true,
+                TEST_CONTRAST_PAIR,
+            );
+            assert_image_only_system_pair(&image, &format!("weather {appearance:?} {kind:?}"));
+        }
+    }
+}
+
+#[test]
+fn high_contrast_media_styles_use_only_the_system_pair() {
+    use crate::widgets::MediaChipHint;
+    use opentaskbar_core::settings::{MediaChipStyle, MediaTitleWidth};
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let spec = WidgetChipSpec::Media {
+        title: "Midnight City".into(),
+        artist: "M83".into(),
+        position_text: "1:12".into(),
+        duration_text: "4:03".into(),
+        progress: 0.3,
+    };
+    for style in &MediaChipStyle::ALL[1..] {
+        for playing in [false, true] {
+            let title_width = MediaTitleWidth::default();
+            let hint = MediaChipHint {
+                playing,
+                progress: 0.3,
+                has_media: true,
+                style: *style,
+                title_width,
+                adaptive_bg_enabled: true,
+                ambient_accent: Some((220, 60, 140)),
+                color_intensity: 80,
+                ..MediaChipHint::default()
+            };
+            let width =
+                opentaskbar_ui::media_style::media_chip_width_dips(*style, title_width, true);
+            let image = render_sized_with_system_colors(
+                &engine,
+                &spec,
+                width,
+                &ChipPaintData::Media(hint),
+                true,
+                TEST_CONTRAST_PAIR,
+            );
+            assert_image_only_system_pair(&image, &format!("media {style:?} playing={playing}"));
+        }
+    }
+}
+
+#[cfg(test)]
+fn render_vertical_cell(engine: &DcompEngine, id: &str, spec: &WidgetChipSpec) -> image::RgbaImage {
+    engine
+        .paint_vertical_widget_chip_surface(
+            id,
+            spec,
+            &opentaskbar_core::settings::DockSettings::default(),
+            56.0,
+            60.0,
+            2.0,
+            true,
+            WidgetInteraction::Idle,
+            None,
+            1.0,
+            ChipChrome::FrostedPill,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+        .expect("vertical cell render")
+}
+
+#[cfg(test)]
+fn vertical_test_stock(freshness: &str) -> WidgetChipSpec {
+    WidgetChipSpec::StockMarket {
+        icon: WidgetIcon::Glyph(0xE9D9),
+        symbol: "AAPL".into(),
+        price: Some("425".into()),
+        change: Some("+1.2%".into()),
+        change_positive: true,
+        freshness: Some(freshness.into()),
+        stale: false,
+        status: "Unavailable".into(),
+    }
+}
+
+#[cfg(test)]
+fn styled_for_test(base: WidgetChipSpec) -> WidgetChipSpec {
+    WidgetChipSpec::Styled {
+        base: Box::new(base),
+        look: opentaskbar_core::settings::ChipLook::Minimal,
+        data: opentaskbar_ui::chip_look::ChipLookData::Custom {
+            label: String::new(),
+            value: "425".into(),
+            share: None,
+            icon: WidgetIcon::Glyph(0xE81E),
+            tone: opentaskbar_ui::chip_marks::MarkTone::Accent,
+        },
+    }
+}
+
+#[cfg(test)]
+fn live_channel_for_test() -> WidgetChipSpec {
+    WidgetChipSpec::Social {
+        widget_id: "social_youtube",
+        brand_color: (255, 0, 0),
+        label: "Channel".into(),
+        value_text: "48K".into(),
+        configured: true,
+        playback: None,
+        ambient: Some(opentaskbar_ui::chip_spec::LiveAmbient {
+            palette: crate::widgets::media_ambient::AmbientPalette {
+                colors: [(200, 40, 40), (60, 20, 90), (20, 30, 60)],
+                accent: (200, 40, 40),
+                is_monochrome: false,
+            },
+            playing: true,
+        }),
+    }
+}
+
+#[test]
+fn high_contrast_vertical_cells_use_only_the_system_pair() {
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let _colors = TestSystemColors::set(Some(TEST_CONTRAST_PAIR));
+    let progress = WidgetChipSpec::SystemStats {
+        columns: vec![opentaskbar_ui::chip_spec::SystemStatColumn {
+            label: "CPU",
+            value_text: "42%".into(),
+            ratio: 0.42,
+            bar_color: (92, 142, 255),
+            warm_text: false,
+        }],
+        appearance: opentaskbar_core::settings::SystemStatsAppearance::Original,
+        alert_colors: true,
+        temp_text: None,
+        temp_alert: 0,
+        histories: Vec::new(),
+    };
+    for (id, spec) in [
+        ("stockmarket", vertical_test_stock("2m")),
+        ("stats", progress),
+        ("social_youtube", styled_for_test(live_channel_for_test())),
+    ] {
+        let image = render_vertical_cell(&engine, id, &spec);
+        assert_image_only_system_pair(&image, &format!("vertical {id}"));
+    }
+}
+
+#[test]
+fn vertical_surface_key_follows_what_the_cell_paints() {
+    let key = |id: &str, spec: &WidgetChipSpec| {
+        let mut out = String::new();
+        write_vertical_surface_key(
+            &mut out,
+            id,
+            spec,
+            (56.0, 60.0),
+            true,
+            (None, 1.0),
+            WidgetInteraction::Idle,
+            ChipChrome::FrostedPill,
+        );
+        out
+    };
+    // The look hides the age of the quote, the vertical cell shows it.
+    let stock = |freshness: &str| styled_for_test(vertical_test_stock(freshness));
+    assert_ne!(
+        key("stockmarket", &stock("1m")),
+        key("stockmarket", &stock("2m"))
+    );
+    assert_eq!(
+        key("stockmarket", &stock("1m")),
+        key("stockmarket", &vertical_test_stock("1m"))
+    );
+
+    let ai = |used: f32, reset: &str| WidgetChipSpec::AiStyled {
+        base: Box::new(WidgetChipSpec::AiDual {
+            provider_id: "aiusage_claude",
+            brand_color: Some((217, 119, 87)),
+            rows: vec![("5h".into(), Some(used), (42, 181, 138), reset.into())],
+            session_row: 0,
+            percent: opentaskbar_widgets::telemetry::AiPercentMode::Off,
+        }),
+        appearance: opentaskbar_core::settings::AiWidgetFamily::for_widget("aiusage_claude")
+            .expect("styled provider")
+            .appearances()[1],
+        show_reset: false,
+    };
+    // The cell shows the reset time even while the look hides it.
+    assert_ne!(
+        key("aiusage_claude", &ai(0.4, "2h")),
+        key("aiusage_claude", &ai(0.4, "1h"))
+    );
+
+    let contrast = {
+        let _colors = TestSystemColors::set(Some(TEST_CONTRAST_PAIR));
+        key("stockmarket", &stock("1m"))
+    };
+    assert_ne!(contrast, key("stockmarket", &stock("1m")));
+}
+
+#[test]
+fn vertical_live_cells_keep_their_ambience_under_a_dock_look() {
+    let styled = styled_for_test(live_channel_for_test());
+    assert!(styled.dock_live_ambient(true).is_some());
+    assert!(styled.dock_live_ambient(false).is_none());
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let plain = render_vertical_cell(&engine, "social_youtube", &live_channel_for_test());
+    let look = render_vertical_cell(&engine, "social_youtube", &styled);
+    assert!(plain == look, "a dock look changed the vertical live cell");
+}
+
+#[test]
+fn vertical_lucide_icons_paint_inside_their_slot() {
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let spec = WidgetChipSpec::Timed {
+        is_focus: false,
+        running: false,
+        text: String::new(),
+    };
+    for id in [
+        "quicknotes",
+        "todo",
+        "filedrop",
+        "clipboardhistory",
+        "currency",
+        "crypto",
+        "stockmarket",
+        "githubactivity",
+        "gitstatus",
+        "email",
+    ] {
+        assert!(vertical_widget_icon(id).is_some(), "{id}");
+        let image = render_vertical_cell(&engine, id, &spec);
+        let scale = 2.0;
+        let (cx, cy) = (
+            (28.0 + VERTICAL_WIDGET_ICON_CENTER_X_OFFSET_DIPS) * scale,
+            VERTICAL_WIDGET_ICON_CENTER_Y_DIPS * scale,
+        );
+        // The slot is 18 DIP wide for a 15 DIP icon.
+        let lit: Vec<_> = image
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| (12..108).contains(x) && *y > 6 && pixel.0[1] > 150)
+            .map(|(x, y, _)| (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy))
+            .collect();
+        assert!(lit.len() > 30, "{id} painted {} icon pixels", lit.len());
+        assert!(
+            lit.iter()
+                .all(|(dx, dy)| dx.abs() <= 10.0 * scale && dy.abs() <= 10.0 * scale),
+            "{id} leaves its icon slot"
+        );
+    }
+}
+
+#[test]
+fn island_clock_ignores_the_dock_appearance() {
+    use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    for layout in [ClockDateLayout::Beside, ClockDateLayout::Below] {
+        let spec = |appearance| WidgetChipSpec::Clock {
+            layout,
+            appearance,
+            sky_time: crate::dock::dynamic_island::SkyTime::default(),
+            time: "14:32".into(),
+            date: "24 Dec".into(),
+            weekday: "Thu".into(),
+            hour: 14,
+            minute: 32,
+            day: 24,
+            month_short: "Dec".into(),
+            weekday_full: "Thursday".into(),
+            year: 2026,
+            tz_label: "UTC".into(),
+            numeric_date: false,
+        };
+        let page = |appearance| {
+            let spec = spec(appearance);
+            let width = engine
+                .compact_island_chip_width(&spec)
+                .expect("clock width");
+            let image = engine
+                .paint_widget_chip_surface(
+                    &spec,
+                    width,
+                    38.0,
+                    2.0,
+                    true,
+                    WidgetInteraction::Idle,
+                    None,
+                    1.0,
+                    ChipChrome::Bare,
+                    &ChipPaintData::Live,
+                    |engine, width, height, paint| {
+                        engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                    },
+                )
+                .expect("island clock render");
+            (width, image)
+        };
+        let original = page(ClockAppearance::Original);
+        for appearance in [
+            ClockAppearance::CalendarLeaf,
+            ClockAppearance::AnalogDial,
+            ClockAppearance::DayProgress,
+            ClockAppearance::TimezoneCapsule,
+        ] {
+            assert!(page(appearance) == original, "{appearance:?} {layout:?}");
         }
     }
 }
@@ -8253,6 +8824,32 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             "custom-plain",
             Family::Custom,
             custom("1.24", None, WidgetIcon::Glyph(0xE81E)),
+        ),
+        (
+            "custom-lucide",
+            Family::Custom,
+            custom(
+                "3",
+                None,
+                WidgetIcon::Lucide {
+                    name: "IconBell",
+                    scale: LucideScale::Native,
+                    style: LucideStyle::Outline,
+                },
+            ),
+        ),
+        (
+            "custom-unknown-icon",
+            Family::Custom,
+            custom(
+                "3",
+                None,
+                WidgetIcon::Lucide {
+                    name: "IconMissing",
+                    scale: LucideScale::Native,
+                    style: LucideStyle::Outline,
+                },
+            ),
         ),
         (
             "custom-empty",

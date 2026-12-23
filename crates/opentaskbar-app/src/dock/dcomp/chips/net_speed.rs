@@ -65,6 +65,7 @@ pub(crate) unsafe fn paint_net_speed_chip<FG, FV, FM, FT>(
     width_dips: f32,
     height_dips: f32,
     is_dark: bool,
+    tone: super::ChipTone,
     pal: &design::Palette,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
@@ -85,8 +86,8 @@ where
     FM: Fn(&str, &IDWriteTextFormat) -> f32,
     FT: Fn(&str, &IDWriteTextFormat, D2D_RECT_F, &ID2D1SolidColorBrush),
 {
-    let down_col = down_rgb(is_dark);
-    let up_col = up_rgb(is_dark);
+    let down_col = tone.rgb(down_rgb(is_dark));
+    let up_col = tone.rgb(up_rgb(is_dark));
     let cy = height_dips * 0.5;
     let pad_x = if compact { 7.0 } else { 8.0 };
 
@@ -269,7 +270,7 @@ where
                     let fill_h = (bar_h * ratio.clamp(0.0, 1.0)).clamp(0.0, bar_h);
                     if fill_h >= 1.5 {
                         let fill_b =
-                            dc.CreateSolidColorBrush(&color_rgba(col.0, col.1, col.2, 0.96), None)?;
+                            dc.CreateSolidColorBrush(&tone.rgba(col.0, col.1, col.2, 0.96), None)?;
                         let fill_rr = rrect(
                             px_left,
                             bar_y + bar_h - fill_h,
@@ -306,9 +307,9 @@ where
             let pill_r = 6.0_f32;
 
             let bg_c = if is_dark {
-                color_rgba(0xff, 0xff, 0xff, 0.05)
+                tone.rgba(0xff, 0xff, 0xff, 0.05)
             } else {
-                color_rgba(0x00, 0x00, 0x00, 0.04)
+                tone.rgba(0x00, 0x00, 0x00, 0.04)
             };
             let bg_b = unsafe { dc.CreateSolidColorBrush(&bg_c, None)? };
 
@@ -331,7 +332,7 @@ where
                     let fill_w = (pill_w * ratio.clamp(0.0, 1.0)).min(pill_w);
                     if fill_w >= 2.0 {
                         let fill_b = dc.CreateSolidColorBrush(
-                            &color_rgba(col.0, col.1, col.2, fill_alpha),
+                            &tone.rgba(col.0, col.1, col.2, fill_alpha),
                             None,
                         )?;
                         let fill_rr = rrect(
@@ -344,7 +345,7 @@ where
                         dc.FillRoundedRectangle(&fill_rr, &fill_b);
                     }
                     let border_b = dc.CreateSolidColorBrush(
-                        &color_rgba(col.0, col.1, col.2, border_alpha),
+                        &tone.rim(col.0, col.1, col.2, border_alpha),
                         None,
                     )?;
                     dc.DrawRoundedRectangle(&outer, &border_b, 1.0, None);
@@ -429,7 +430,7 @@ where
             );
             let primary_brush = unsafe {
                 dc.CreateSolidColorBrush(
-                    &color_rgba(primary_col.0, primary_col.1, primary_col.2, 0.98),
+                    &tone.rgba(primary_col.0, primary_col.1, primary_col.2, 0.98),
                     None,
                 )?
             };
@@ -465,7 +466,7 @@ where
             );
             unsafe {
                 let badge_bg = dc.CreateSolidColorBrush(
-                    &color_rgba(
+                    &tone.rgba(
                         sec_col.0,
                         sec_col.1,
                         sec_col.2,
@@ -474,7 +475,7 @@ where
                     None,
                 )?;
                 let badge_border = dc.CreateSolidColorBrush(
-                    &color_rgba(
+                    &tone.rim(
                         sec_col.0,
                         sec_col.1,
                         sec_col.2,
@@ -496,7 +497,7 @@ where
             };
             let badge_text_brush = unsafe {
                 dc.CreateSolidColorBrush(
-                    &color_rgba(badge_text_col.0, badge_text_col.1, badge_text_col.2, 0.98),
+                    &tone.rgba(badge_text_col.0, badge_text_col.1, badge_text_col.2, 0.98),
                     None,
                 )?
             };

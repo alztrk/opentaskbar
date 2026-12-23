@@ -42,13 +42,14 @@ unsafe fn draw_drop_icon(
     cy: f32,
     size: f32,
     is_dark: bool,
+    tone: super::ChipTone,
 ) -> Result<()> {
     let rgb = if is_dark {
         (0x4e, 0xa3, 0xff)
     } else {
         (0x1a, 0x73, 0xe8)
     };
-    let brush = unsafe { dc.CreateSolidColorBrush(&color_rgba(rgb.0, rgb.1, rgb.2, 0.95), None)? };
+    let brush = unsafe { dc.CreateSolidColorBrush(&tone.rgba(rgb.0, rgb.1, rgb.2, 0.95), None)? };
     let r = (size * 0.28).max(1.8);
     let top_y = cy - size * 0.38;
     let bot_y = cy + size * 0.14;
@@ -94,13 +95,14 @@ unsafe fn draw_wind_icon(
     cy: f32,
     size: f32,
     is_dark: bool,
+    tone: super::ChipTone,
 ) -> Result<()> {
     let rgb = if is_dark {
         (0x9a, 0xb4, 0xd0)
     } else {
         (0x4d, 0x6f, 0x94)
     };
-    let brush = unsafe { dc.CreateSolidColorBrush(&color_rgba(rgb.0, rgb.1, rgb.2, 0.95), None)? };
+    let brush = unsafe { dc.CreateSolidColorBrush(&tone.rgba(rgb.0, rgb.1, rgb.2, 0.95), None)? };
     let left = cx - size * 0.42;
     let y1 = cy - size * 0.24;
     let y2 = cy;
@@ -152,6 +154,7 @@ pub(crate) unsafe fn paint_weather_styled_chip(
     width_dips: f32,
     height_dips: f32,
     is_dark: bool,
+    tone: super::ChipTone,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
     tr_brush: &ID2D1SolidColorBrush,
@@ -174,7 +177,7 @@ pub(crate) unsafe fn paint_weather_styled_chip(
     let pad_x = if mini { 7.0 } else { 10.0 };
     let gap = if mini { 5.0 } else { 8.0 };
     let icon_sz = if mini { 14.0 } else { 18.0 };
-    let accent = weather_theme_rgb(kind, is_dark);
+    let accent = tone.rgb(weather_theme_rgb(kind, is_dark));
     let soft_alpha = if is_dark { 0.16 } else { 0.13 };
     let border_alpha = if is_dark { 0.36 } else { 0.32 };
 
@@ -314,7 +317,7 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                 if let Some(ratio) = style.range_ratio() {
                     let fill_w = (box_w * ratio).clamp(track_h, box_w);
                     let fill_b = dc.CreateSolidColorBrush(
-                        &color_rgba(accent.0, accent.1, accent.2, 0.94),
+                        &tone.rgba(accent.0, accent.1, accent.2, 0.94),
                         None,
                     )?;
                     dc.FillRoundedRectangle(
@@ -330,20 +333,18 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                     let dot_r = if mini { 2.5 } else { 3.5 };
                     let dot_fill = dc.CreateSolidColorBrush(
                         &if is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 1.0)
+                            tone.rgba(0xff, 0xff, 0xff, 1.0)
                         } else {
-                            color_rgba(0x18, 0x18, 0x1c, 1.0)
+                            tone.rgba(0x18, 0x18, 0x1c, 1.0)
                         },
                         None,
                     )?;
-                    let dot_stroke = dc.CreateSolidColorBrush(
-                        &if is_dark {
-                            color_rgba(0x14, 0x14, 0x17, 1.0)
-                        } else {
-                            color_rgba(0xff, 0xff, 0xff, 1.0)
-                        },
-                        None,
-                    )?;
+                    let (r, g, b) = tone.on_ink(if is_dark {
+                        (0x14, 0x14, 0x17)
+                    } else {
+                        (0xff, 0xff, 0xff)
+                    });
+                    let dot_stroke = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 1.0), None)?;
                     let ellipse = D2D1_ELLIPSE {
                         point: Vector2 { X: dot_x, Y: dot_y },
                         radiusX: dot_r,
@@ -376,11 +377,11 @@ pub(crate) unsafe fn paint_weather_styled_chip(
 
             unsafe {
                 let bg_b = dc.CreateSolidColorBrush(
-                    &color_rgba(accent.0, accent.1, accent.2, soft_alpha),
+                    &tone.rgba(accent.0, accent.1, accent.2, soft_alpha),
                     None,
                 )?;
                 let bd_b = dc.CreateSolidColorBrush(
-                    &color_rgba(accent.0, accent.1, accent.2, border_alpha),
+                    &tone.rim(accent.0, accent.1, accent.2, border_alpha),
                     None,
                 )?;
                 let rr = D2D1_ROUNDED_RECT {
@@ -455,9 +456,9 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                 unsafe {
                     let tag_bg = dc.CreateSolidColorBrush(
                         &if is_dark {
-                            color_rgba(0x00, 0x00, 0x00, 0.28)
+                            tone.rgba(0x00, 0x00, 0x00, 0.28)
                         } else {
-                            color_rgba(0x00, 0x00, 0x00, 0.08)
+                            tone.rgba(0x00, 0x00, 0x00, 0.08)
                         },
                         None,
                     )?;
@@ -539,8 +540,8 @@ pub(crate) unsafe fn paint_weather_styled_chip(
             let row1_cy = cy - if mini { 5.5 } else { 6.5 };
             let row2_cy = cy + if mini { 5.5 } else { 6.5 };
             unsafe {
-                draw_drop_icon(dc, m_l + m_icon_sz * 0.5, row1_cy, m_icon_sz, is_dark)?;
-                draw_wind_icon(dc, m_l + m_icon_sz * 0.5, row2_cy, m_icon_sz, is_dark)?;
+                draw_drop_icon(dc, m_l + m_icon_sz * 0.5, row1_cy, m_icon_sz, is_dark, tone)?;
+                draw_wind_icon(dc, m_l + m_icon_sz * 0.5, row2_cy, m_icon_sz, is_dark, tone)?;
             }
             let text_l = m_l + m_icon_sz + 3.5;
             let m_fmt = if mini { fmt_9_l } else { fmt_10_b_l };
@@ -629,17 +630,17 @@ pub(crate) unsafe fn paint_weather_styled_chip(
             unsafe {
                 let slot_bg = dc.CreateSolidColorBrush(
                     &if is_dark {
-                        color_rgba(0xff, 0xff, 0xff, 0.05)
+                        tone.rgba(0xff, 0xff, 0xff, 0.05)
                     } else {
-                        color_rgba(0x00, 0x00, 0x00, 0.04)
+                        tone.rgba(0x00, 0x00, 0x00, 0.04)
                     },
                     None,
                 )?;
                 let slot_bd = dc.CreateSolidColorBrush(
                     &if is_dark {
-                        color_rgba(0xff, 0xff, 0xff, 0.08)
+                        tone.rim(0xff, 0xff, 0xff, 0.08)
                     } else {
-                        color_rgba(0x00, 0x00, 0x00, 0.08)
+                        tone.rim(0x00, 0x00, 0x00, 0.08)
                     },
                     None,
                 )?;
@@ -688,11 +689,11 @@ pub(crate) unsafe fn paint_weather_styled_chip(
             };
             unsafe {
                 let bg_b = dc.CreateSolidColorBrush(
-                    &color_rgba(accent.0, accent.1, accent.2, soft_alpha),
+                    &tone.rgba(accent.0, accent.1, accent.2, soft_alpha),
                     None,
                 )?;
                 let bd_b = dc.CreateSolidColorBrush(
-                    &color_rgba(accent.0, accent.1, accent.2, border_alpha),
+                    &tone.rim(accent.0, accent.1, accent.2, border_alpha),
                     None,
                 )?;
                 dc.FillEllipse(&ellipse, &bg_b);

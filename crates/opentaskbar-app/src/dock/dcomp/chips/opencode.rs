@@ -77,6 +77,7 @@ impl DcompEngine {
         width_dips: f32,
         height_dips: f32,
         is_dark: bool,
+        tone: super::ChipTone,
         p_brush: &ID2D1SolidColorBrush,
         s_brush: &ID2D1SolidColorBrush,
         tr_brush: &ID2D1SolidColorBrush,
@@ -97,7 +98,10 @@ impl DcompEngine {
             let (l, r) = mspan(l, r);
             rect(l, t, r, b)
         };
-        let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark);
+        let brand_col = tone.rgb(crate::widgets::ai_provider_color_for_theme(
+            "aiusage_opencode",
+            is_dark,
+        ));
         // `unsafe_op_in_unsafe_fn` is denied workspace-wide: unsafe calls need a block.
         unsafe {
             design::brand_paths::draw_brand_logo(
@@ -222,7 +226,7 @@ impl DcompEngine {
                                 design::remaining_quota_ratio(*used),
                                 1.0,
                                 tr_brush,
-                                *bar_col,
+                                tone.rgb(*bar_col),
                                 0.98,
                             )?;
                         }
@@ -269,7 +273,7 @@ impl DcompEngine {
                 );
                 let tone_brush = unsafe {
                     dc.CreateSolidColorBrush(
-                        &color_rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
+                        &tone.rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
                         None,
                     )?
                 };
@@ -293,7 +297,7 @@ impl DcompEngine {
                             u.clamp(0.0, 1.0),
                             1.0,
                             tr_brush,
-                            *bar_col,
+                            tone.rgb(*bar_col),
                             0.98,
                         )?;
                     }
@@ -319,9 +323,9 @@ impl DcompEngine {
                     let pill_bg = unsafe {
                         dc.CreateSolidColorBrush(
                             &if is_dark {
-                                color_rgba(0xff, 0xff, 0xff, 0.09)
+                                tone.rgba(0xff, 0xff, 0xff, 0.09)
                             } else {
-                                color_rgba(0x18, 0x18, 0x1b, 0.08)
+                                tone.rgba(0x18, 0x18, 0x1b, 0.08)
                             },
                             None,
                         )?
@@ -372,7 +376,7 @@ impl DcompEngine {
                         if frac > 0.005 {
                             let arc_brush = unsafe {
                                 dc.CreateSolidColorBrush(
-                                    &color_rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
+                                    &tone.rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
                                     None,
                                 )?
                             };
@@ -509,7 +513,7 @@ impl DcompEngine {
                             let fill_h = (bar_h * frac).clamp(3.0, bar_h);
                             let fill_brush = unsafe {
                                 dc.CreateSolidColorBrush(
-                                    &color_rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
+                                    &tone.rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
                                     None,
                                 )?
                             };
@@ -528,7 +532,7 @@ impl DcompEngine {
                     let text_r = (width_dips - right_pad).max(text_l + 24.0);
                     let tone_brush = unsafe {
                         dc.CreateSolidColorBrush(
-                            &color_rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
+                            &tone.rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
                             None,
                         )?
                     };
@@ -565,9 +569,9 @@ impl DcompEngine {
                 let base_bg = unsafe {
                     dc.CreateSolidColorBrush(
                         &if is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 0.06)
+                            tone.rgba(0xff, 0xff, 0xff, 0.06)
                         } else {
-                            color_rgba(0x18, 0x18, 0x1b, 0.06)
+                            tone.rgba(0x18, 0x18, 0x1b, 0.06)
                         },
                         None,
                     )?
@@ -585,7 +589,7 @@ impl DcompEngine {
                             let fill_alpha = if is_dark { 0.28 } else { 0.22 };
                             let fill_brush = unsafe {
                                 dc.CreateSolidColorBrush(
-                                    &color_rgba(bar_col.0, bar_col.1, bar_col.2, fill_alpha),
+                                    &tone.rgba(bar_col.0, bar_col.1, bar_col.2, fill_alpha),
                                     None,
                                 )?
                             };
@@ -599,7 +603,7 @@ impl DcompEngine {
                     }
                     let stroke_brush = unsafe {
                         dc.CreateSolidColorBrush(
-                            &color_rgba(
+                            &tone.rim(
                                 bar_col.0,
                                 bar_col.1,
                                 bar_col.2,
@@ -646,7 +650,7 @@ impl DcompEngine {
                     .max(28.0);
                 let tone_brush = unsafe {
                     dc.CreateSolidColorBrush(
-                        &color_rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
+                        &tone.rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
                         None,
                     )?
                 };
@@ -689,9 +693,9 @@ impl DcompEngine {
                 let pill_bg = unsafe {
                     dc.CreateSolidColorBrush(
                         &if is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 0.07)
+                            tone.rgba(0xff, 0xff, 0xff, 0.07)
                         } else {
-                            color_rgba(0x18, 0x18, 0x1b, 0.07)
+                            tone.rgba(0x18, 0x18, 0x1b, 0.07)
                         },
                         None,
                     )?
@@ -699,9 +703,9 @@ impl DcompEngine {
                 let pill_border = unsafe {
                     dc.CreateSolidColorBrush(
                         &if is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 0.12)
+                            tone.rim(0xff, 0xff, 0xff, 0.12)
                         } else {
-                            color_rgba(0x18, 0x18, 0x1b, 0.14)
+                            tone.rim(0x18, 0x18, 0x1b, 0.14)
                         },
                         None,
                     )?
@@ -780,7 +784,7 @@ impl DcompEngine {
                         };
                         let dot_brush = unsafe {
                             dc.CreateSolidColorBrush(
-                                &color_rgba(o_col.0, o_col.1, o_col.2, 0.98),
+                                &tone.rgba(o_col.0, o_col.1, o_col.2, 0.98),
                                 None,
                             )?
                         };

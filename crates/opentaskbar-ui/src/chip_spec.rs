@@ -824,6 +824,13 @@ pub fn pill_chip_width(count_w: f32) -> f32 {
     PILL_CHIP_PAD + PILL_EYE_W + 4.0 + count_w + PILL_CHIP_PAD
 }
 
+/// Marks a surface key with the high contrast pair it was painted in.
+pub fn write_system_colors_key(out: &mut String, colors: Option<(Rgb, Rgb)>) {
+    if let Some(colors) = colors {
+        let _ = write!(out, "|hc={colors:?}");
+    }
+}
+
 impl WidgetChipSpec {
     pub fn atmosphere(&self) -> Option<crate::atmosphere::SurfaceAtmosphere> {
         use crate::atmosphere::{AnalyticsAtmosphereKind, SurfaceAtmosphere};
@@ -895,11 +902,18 @@ impl WidgetChipSpec {
         }
     }
 
+    /// Live ambience of a dock chip. A vertical cell ignores the chip look, so a styled
+    /// channel keeps the ambience of its original chip there.
+    #[must_use]
+    pub fn dock_live_ambient(&self, vertical: bool) -> Option<LiveAmbient> {
+        if vertical { self.unstyled() } else { self }.live_ambient()
+    }
+
     /// Data of the widget without its opt-in dock look.
     #[must_use]
     pub fn unstyled(&self) -> &Self {
         match self {
-            Self::Styled { base, .. } => base,
+            Self::Styled { base, .. } | Self::AiStyled { base, .. } => base,
             _ => self,
         }
     }
@@ -914,7 +928,23 @@ impl WidgetChipSpec {
         chrome: ChipChrome,
     ) {
         self.write_cache_key(out);
-        if matches!(
+        if self.can_follow_system_colors() {
+            write_system_colors_key(
+                out,
+                opentaskbar_platform::win32_helpers::forced_window_colors(),
+            );
+        }
+        let _ = write!(
+            out,
+            "|{width:.1}|{height:.1}|{is_dark}|{border_rgb:?}|{border_width}|{interaction:?}|{chrome:?}",
+        );
+    }
+
+    /// Whether some look of this chip paints the high contrast pair, so its surface key
+    /// has to carry it. Other chips skip the system query.
+    #[must_use]
+    pub const fn can_follow_system_colors(&self) -> bool {
+        matches!(
             self,
             Self::Clock { .. }
                 | Self::WorldClock { .. }
@@ -930,14 +960,12 @@ impl WidgetChipSpec {
                 | Self::PowerMode { .. }
                 | Self::Styled { .. }
                 | Self::AiStyled { .. }
-        ) && let Some(colors) = opentaskbar_platform::win32_helpers::forced_window_colors()
-        {
-            let _ = write!(out, "|hc={colors:?}");
-        }
-        let _ = write!(
-            out,
-            "|{width:.1}|{height:.1}|{is_dark}|{border_rgb:?}|{border_width}|{interaction:?}|{chrome:?}",
-        );
+                | Self::SystemStats { .. }
+                | Self::NetSpeed { .. }
+                | Self::Storage { .. }
+                | Self::Media { .. }
+                | Self::AiOpenCode { .. }
+        )
     }
 
     /// Writes the spec and any side-channel chip visual hints into a reusable buffer so per-widget

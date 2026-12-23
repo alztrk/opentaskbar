@@ -27,11 +27,12 @@ unsafe fn draw_ring_gauge(
     ratio: f32,
     color: Rgb,
     is_dark: bool,
+    ink: super::ChipTone,
 ) -> Result<()> {
     let track_col = if is_dark {
-        color_rgba(0xff, 0xff, 0xff, 0.14)
+        ink.rgba(0xff, 0xff, 0xff, 0.14)
     } else {
-        color_rgba(0x00, 0x00, 0x00, 0.12)
+        ink.rgba(0x00, 0x00, 0x00, 0.12)
     };
     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
     let track_b = unsafe { dc.CreateSolidColorBrush(&track_col, None)? };
@@ -55,7 +56,7 @@ unsafe fn draw_ring_gauge(
     }
     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
     let fill_b =
-        unsafe { dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.98), None)? };
+        unsafe { dc.CreateSolidColorBrush(&ink.rgba(color.0, color.1, color.2, 0.98), None)? };
     if clamped >= 0.995 {
         // SAFETY: `dc` and `fill_b` are live Direct2D COM objects on the active render target.
         unsafe {
@@ -122,6 +123,7 @@ unsafe fn draw_mini_sparkline(
     samples: &[f32],
     fallback_ratio: f32,
     color: Rgb,
+    ink: super::ChipTone,
 ) -> Result<()> {
     let pad = 1.5_f32;
     let inner_h = (h - pad * 2.0).max(2.0);
@@ -168,8 +170,7 @@ unsafe fn draw_mini_sparkline(
         });
         area_sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
         area_sink.Close()?;
-        let area_b =
-            dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.18), None)?;
+        let area_b = dc.CreateSolidColorBrush(&ink.rgba(color.0, color.1, color.2, 0.18), None)?;
         dc.FillGeometry(&area_path, &area_b, None);
 
         let line_path = factory.CreatePathGeometry()?;
@@ -180,8 +181,7 @@ unsafe fn draw_mini_sparkline(
         }
         line_sink.EndFigure(D2D1_FIGURE_END_OPEN);
         line_sink.Close()?;
-        let line_b =
-            dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.96), None)?;
+        let line_b = dc.CreateSolidColorBrush(&ink.rgba(color.0, color.1, color.2, 0.96), None)?;
         dc.DrawGeometry(&line_path, &line_b, 1.5, Some(round_stroke));
     }
     Ok(())
@@ -199,19 +199,20 @@ unsafe fn draw_temp_chip(
     alert_colors: bool,
     pal: &design::Palette,
     is_dark: bool,
+    ink: super::ChipTone,
     draw_text: &impl Fn(&str, &IDWriteTextFormat, D2D_RECT_F, &ID2D1SolidColorBrush),
 ) -> Result<()> {
     let chip_h = 17.0_f32;
     let top = cy - chip_h * 0.5;
     let bg_col = if is_dark {
-        color_rgba(0xff, 0xff, 0xff, 0.08)
+        ink.rgba(0xff, 0xff, 0xff, 0.08)
     } else {
-        color_rgba(0x00, 0x00, 0x00, 0.06)
+        ink.rgba(0x00, 0x00, 0x00, 0.06)
     };
     let border_col = if is_dark {
-        color_rgba(0xff, 0xff, 0xff, 0.11)
+        ink.rim(0xff, 0xff, 0xff, 0.11)
     } else {
-        color_rgba(0x00, 0x00, 0x00, 0.10)
+        ink.rim(0x00, 0x00, 0x00, 0.10)
     };
     let rr = rrect(x, top, x + w, top + chip_h, 4.5);
     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
@@ -232,7 +233,7 @@ unsafe fn draw_temp_chip(
     };
     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
     let fg_b =
-        unsafe { dc.CreateSolidColorBrush(&color_rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, 0.94), None)? };
+        unsafe { dc.CreateSolidColorBrush(&ink.rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, 0.94), None)? };
     draw_text(
         text,
         fmt,
@@ -243,11 +244,17 @@ unsafe fn draw_temp_chip(
 }
 
 /// Draws a small centered dot separator between inline items.
-unsafe fn draw_inline_dot(dc: &ID2D1RenderTarget, cx: f32, cy: f32, is_dark: bool) -> Result<()> {
+unsafe fn draw_inline_dot(
+    dc: &ID2D1RenderTarget,
+    cx: f32,
+    cy: f32,
+    is_dark: bool,
+    ink: super::ChipTone,
+) -> Result<()> {
     let dot_col = if is_dark {
-        color_rgba(0xff, 0xff, 0xff, 0.24)
+        ink.rim(0xff, 0xff, 0xff, 0.24)
     } else {
-        color_rgba(0x00, 0x00, 0x00, 0.22)
+        ink.rim(0x00, 0x00, 0x00, 0.22)
     };
     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
     unsafe {
@@ -273,6 +280,7 @@ unsafe fn draw_capsule_fill(
     ratio: f32,
     color: Rgb,
     is_dark: bool,
+    ink: super::ChipTone,
 ) -> Result<()> {
     let fill_w = (width_dips * ratio.clamp(0.0, 1.0)).max(0.0);
     if fill_w <= 1.0 {
@@ -282,7 +290,7 @@ unsafe fn draw_capsule_fill(
     let alpha = if is_dark { 0.26 } else { 0.18 };
     // SAFETY: `dc` is a valid Direct2D render target; `PushAxisAlignedClip` is paired with `PopAxisAlignedClip`.
     let fill_b =
-        unsafe { dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, alpha), None)? };
+        unsafe { dc.CreateSolidColorBrush(&ink.rgba(color.0, color.1, color.2, alpha), None)? };
     // SAFETY: `dc` and `fill_b` are live COM objects; clip push and pop are balanced.
     unsafe {
         dc.PushAxisAlignedClip(&clip_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -309,6 +317,7 @@ pub(super) unsafe fn paint_system_stats_style(
     height_dips: f32,
     card_radius: f32,
     is_dark: bool,
+    ink: super::ChipTone,
     pal: &design::Palette,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
@@ -385,7 +394,7 @@ pub(super) unsafe fn paint_system_stats_style(
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                     Some(unsafe {
                         dc.CreateSolidColorBrush(
-                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            &ink.rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
                             None,
                         )?
                     })
@@ -410,7 +419,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         col.ratio,
                         1.5,
                         tr_brush,
-                        col.bar_color,
+                        ink.rgb(col.bar_color),
                         0.96,
                     )?;
                 }
@@ -429,6 +438,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         alert_colors,
                         pal,
                         is_dark,
+                        ink,
                         draw_text,
                     )?;
                 }
@@ -460,6 +470,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         hist,
                         col.ratio,
                         col.bar_color,
+                        ink,
                     )?;
                 }
                 let tx = x + spark_w + 4.0;
@@ -469,7 +480,7 @@ pub(super) unsafe fn paint_system_stats_style(
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                     Some(unsafe {
                         dc.CreateSolidColorBrush(
-                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            &ink.rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
                             None,
                         )?
                     })
@@ -497,6 +508,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         alert_colors,
                         pal,
                         is_dark,
+                        ink,
                         draw_text,
                     )?;
                 }
@@ -524,6 +536,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         col.ratio,
                         col.bar_color,
                         is_dark,
+                        ink,
                     )?;
                 }
                 let tx = rcx + ring_r + 4.5;
@@ -533,7 +546,7 @@ pub(super) unsafe fn paint_system_stats_style(
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                     Some(unsafe {
                         dc.CreateSolidColorBrush(
-                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            &ink.rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
                             None,
                         )?
                     })
@@ -561,6 +574,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         alert_colors,
                         pal,
                         is_dark,
+                        ink,
                         draw_text,
                     )?;
                 }
@@ -583,7 +597,7 @@ pub(super) unsafe fn paint_system_stats_style(
                 }
                 if i > 0 {
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
+                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark, ink)? };
                     x += 8.0;
                 }
                 let lbl_w = measure_text_w(col.label, fmt_10_l) + 2.0;
@@ -599,7 +613,7 @@ pub(super) unsafe fn paint_system_stats_style(
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                     Some(unsafe {
                         dc.CreateSolidColorBrush(
-                            &color_rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
+                            &ink.rgba(col.bar_color.0, col.bar_color.1, col.bar_color.2, 0.98),
                             None,
                         )?
                     })
@@ -618,7 +632,7 @@ pub(super) unsafe fn paint_system_stats_style(
                 && x + 28.0 <= max_x
             {
                 // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-                unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
+                unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark, ink)? };
                 x += 8.0;
                 draw_text(temp, fmt_10_l, rect(x, 0.0, max_x, height_dips), s_brush);
             }
@@ -654,7 +668,7 @@ pub(super) unsafe fn paint_system_stats_style(
                         col.ratio,
                         1.5,
                         tr_brush,
-                        col.bar_color,
+                        ink.rgb(col.bar_color),
                         0.96,
                     )?;
                 }
@@ -682,6 +696,7 @@ pub(super) unsafe fn paint_system_stats_style(
                     dom.ratio,
                     dom.bar_color,
                     is_dark,
+                    ink,
                 )?;
             }
             let dom_lbl_w = measure_text_w(dom.label, &tag_fmt) + 3.0;
@@ -750,6 +765,7 @@ pub(super) unsafe fn paint_storage_style(
     height_dips: f32,
     card_radius: f32,
     is_dark: bool,
+    ink: super::ChipTone,
     pal: &design::Palette,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
@@ -799,9 +815,9 @@ pub(super) unsafe fn paint_storage_style(
             let badge_bg = unsafe {
                 dc.CreateSolidColorBrush(
                     &if is_dark {
-                        color_rgba(0xff, 0xff, 0xff, 0.10)
+                        ink.rgba(0xff, 0xff, 0xff, 0.10)
                     } else {
-                        color_rgba(0x00, 0x00, 0x00, 0.08)
+                        ink.rgba(0x00, 0x00, 0x00, 0.08)
                     },
                     None,
                 )?
@@ -846,7 +862,7 @@ pub(super) unsafe fn paint_storage_style(
                         entry.used_ratio,
                         1.5,
                         tr_brush,
-                        tone_for(entry.used_ratio),
+                        ink.rgb(tone_for(entry.used_ratio)),
                         0.96,
                     )?;
                 }
@@ -875,6 +891,7 @@ pub(super) unsafe fn paint_storage_style(
                         entry.used_ratio,
                         tone_for(entry.used_ratio),
                         is_dark,
+                        ink,
                     )?;
                 }
                 let tx = rcx + ring_r + 5.0;
@@ -913,7 +930,7 @@ pub(super) unsafe fn paint_storage_style(
                 }
                 if i > 0 {
                     // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark)? };
+                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark, ink)? };
                     x += 8.0;
                 }
                 let lbl_w = measure_text_w(&entry.letter, fmt_10_l) + 2.0;
@@ -952,7 +969,7 @@ pub(super) unsafe fn paint_storage_style(
                 let tone = tone_for(entry.used_ratio);
                 // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                 let tone_b = unsafe {
-                    dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, 0.98), None)?
+                    dc.CreateSolidColorBrush(&ink.rgba(tone.0, tone.1, tone.2, 0.98), None)?
                 };
                 // SAFETY: `dc` and `tone_b` are live Direct2D COM objects on the active render target.
                 unsafe {
@@ -1015,7 +1032,7 @@ pub(super) unsafe fn paint_storage_style(
                 // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
                 unsafe {
                     let fill_b =
-                        dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, alpha), None)?;
+                        dc.CreateSolidColorBrush(&ink.rgba(tone.0, tone.1, tone.2, alpha), None)?;
                     dc.FillRoundedRectangle(
                         &rrect(
                             x,
@@ -1061,6 +1078,7 @@ pub(super) unsafe fn paint_storage_style(
                     primary.used_ratio,
                     tone,
                     is_dark,
+                    ink,
                 )?;
             }
             let mut x = pad_x;
@@ -1101,9 +1119,8 @@ pub(super) unsafe fn paint_storage_style(
                 p_brush,
             );
             // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-            let tone_b = unsafe {
-                dc.CreateSolidColorBrush(&color_rgba(tone.0, tone.1, tone.2, 0.96), None)?
-            };
+            let tone_b =
+                unsafe { dc.CreateSolidColorBrush(&ink.rgba(tone.0, tone.1, tone.2, 0.96), None)? };
             draw_text(
                 &right_note,
                 &right_fmt,

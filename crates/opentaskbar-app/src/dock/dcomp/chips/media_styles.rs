@@ -25,6 +25,7 @@ pub(crate) struct MediaStylePaintParams<'a> {
     pub is_dark: bool,
     pub active_sub: Option<u8>,
     pub pal: &'a design::Palette,
+    pub tone: super::ChipTone,
     pub fmt_11_b_l: &'a IDWriteTextFormat,
     pub fmt_10_l: &'a IDWriteTextFormat,
     pub fmt_9_l: &'a IDWriteTextFormat,
@@ -50,11 +51,11 @@ impl DcompEngine {
         let progress = p.progress.clamp(0.0, 1.0);
         let layout = media_style_layout(style, p.width_dips, p.height_dips, has_media, playing);
 
-        let accent_rgb = if p.hint.adaptive_bg_enabled {
+        let accent_rgb = p.tone.rgb(if p.hint.adaptive_bg_enabled {
             p.hint.ambient_accent.unwrap_or(p.pal.widget_accent)
         } else {
             p.pal.widget_accent
-        };
+        });
 
         // Clipped surface washes / progress fills (static, zero animation).
         if has_media {
@@ -84,7 +85,8 @@ impl DcompEngine {
         if let Some((dot_x, dot_y)) = layout.paused_dot_center {
             unsafe {
                 let dot_b = dc.CreateSolidColorBrush(
-                    &color_rgba(p.pal.warning.0, p.pal.warning.1, p.pal.warning.2, 0.96),
+                    &p.tone
+                        .rgba(p.pal.warning.0, p.pal.warning.1, p.pal.warning.2, 0.96),
                     None,
                 )?;
                 dc.FillEllipse(
@@ -182,11 +184,13 @@ impl DcompEngine {
                     &[
                         (
                             0.0,
-                            color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, left_a),
+                            p.tone
+                                .rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, left_a),
                         ),
                         (
                             1.0,
-                            color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, right_a),
+                            p.tone
+                                .rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, right_a),
                         ),
                     ],
                 )?;
@@ -202,7 +206,8 @@ impl DcompEngine {
                         0.22
                     };
                     let fill_b = dc.CreateSolidColorBrush(
-                        &color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, fill_alpha),
+                        &p.tone
+                            .rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, fill_alpha),
                         None,
                     )?;
                     dc.FillRectangle(&rect(0.0, 0.0, fill_w, p.height_dips), &fill_b);
@@ -211,16 +216,16 @@ impl DcompEngine {
 
             if let Some(strip_top) = bottom_strip_top {
                 let track_col = if p.is_dark {
-                    color_rgba(0xff, 0xff, 0xff, 0.10)
+                    p.tone.rgba(0xff, 0xff, 0xff, 0.10)
                 } else {
-                    color_rgba(0x00, 0x00, 0x00, 0.10)
+                    p.tone.rgba(0x00, 0x00, 0x00, 0.10)
                 };
                 let track_b = dc.CreateSolidColorBrush(&track_col, None)?;
                 dc.FillRectangle(&rect(0.0, strip_top, p.width_dips, p.height_dips), &track_b);
                 let fill_w = (p.width_dips * progress).clamp(0.0, p.width_dips);
                 if fill_w > 0.5 {
                     let fill_b = dc.CreateSolidColorBrush(
-                        &color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.96),
+                        &p.tone.rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.96),
                         None,
                     )?;
                     dc.FillRectangle(&rect(0.0, strip_top, fill_w, p.height_dips), &fill_b);
@@ -311,9 +316,9 @@ impl DcompEngine {
                 drop(_layer);
                 let border_b = dc.CreateSolidColorBrush(
                     &if p.is_dark {
-                        color_rgba(0xff, 0xff, 0xff, 0.14)
+                        p.tone.rim(0xff, 0xff, 0xff, 0.14)
                     } else {
-                        color_rgba(0x00, 0x00, 0x00, 0.12)
+                        p.tone.rim(0x00, 0x00, 0x00, 0.12)
                     },
                     None,
                 )?;
@@ -323,8 +328,9 @@ impl DcompEngine {
 
             let (g0, g1) = if p.hint.has_media && p.hint.playing {
                 (
-                    color_rgba(p.pal.accent.0, p.pal.accent.1, p.pal.accent.2, 0.85),
-                    color_rgba(
+                    p.tone
+                        .rgba(p.pal.accent.0, p.pal.accent.1, p.pal.accent.2, 0.85),
+                    p.tone.rgba(
                         p.pal.widget_blue.0,
                         p.pal.widget_blue.1,
                         p.pal.widget_blue.2,
@@ -333,13 +339,13 @@ impl DcompEngine {
                 )
             } else if p.is_dark {
                 (
-                    color_rgba(0x47, 0x55, 0x69, 0.72),
-                    color_rgba(0x33, 0x41, 0x55, 0.85),
+                    p.tone.rgba(0x47, 0x55, 0x69, 0.72),
+                    p.tone.rgba(0x33, 0x41, 0x55, 0.85),
                 )
             } else {
                 (
-                    color_rgba(0x94, 0xa3, 0xb8, 0.55),
-                    color_rgba(0x64, 0x74, 0x8b, 0.70),
+                    p.tone.rgba(0x94, 0xa3, 0xb8, 0.55),
+                    p.tone.rgba(0x64, 0x74, 0x8b, 0.70),
                 )
             };
             let grad = linear_grad_brush(
@@ -356,11 +362,11 @@ impl DcompEngine {
                 "\u{E8D6}",
                 art_rect,
                 glyph_sz,
-                if p.is_dark {
+                p.tone.on_ink(if p.is_dark {
                     (0xf8, 0xfa, 0xfc)
                 } else {
                     (0xff, 0xff, 0xff)
-                },
+                }),
                 0.92,
             )
         }
@@ -382,9 +388,9 @@ impl DcompEngine {
         unsafe {
             let track_b = dc.CreateSolidColorBrush(
                 &if p.is_dark {
-                    color_rgba(0xff, 0xff, 0xff, 0.16)
+                    p.tone.rgba(0xff, 0xff, 0xff, 0.16)
                 } else {
-                    color_rgba(0x00, 0x00, 0x00, 0.14)
+                    p.tone.rgba(0x00, 0x00, 0x00, 0.14)
                 },
                 None,
             )?;
@@ -397,7 +403,7 @@ impl DcompEngine {
 
             if progress > 0.005 {
                 let accent_b = dc.CreateSolidColorBrush(
-                    &color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.96),
+                    &p.tone.rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.96),
                     None,
                 )?;
                 if progress >= 0.995 {
@@ -472,11 +478,11 @@ impl DcompEngine {
 
             let fill_b = dc.CreateSolidColorBrush(
                 &if p.hint.playing {
-                    color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.85)
+                    p.tone.rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.85)
                 } else if p.is_dark {
-                    color_rgba(0x47, 0x55, 0x69, 0.80)
+                    p.tone.rgba(0x47, 0x55, 0x69, 0.80)
                 } else {
-                    color_rgba(0x94, 0xa3, 0xb8, 0.70)
+                    p.tone.rgba(0x94, 0xa3, 0xb8, 0.70)
                 },
                 None,
             )?;
@@ -487,7 +493,7 @@ impl DcompEngine {
                 "\u{E8D6}",
                 inner_rect,
                 (inner_r * 1.05).clamp(8.5, 11.5),
-                (0xf8, 0xfa, 0xfc),
+                p.tone.on_ink((0xf8, 0xfa, 0xfc)),
                 0.94,
             )
         }
@@ -623,16 +629,16 @@ impl DcompEngine {
                 if slot.is_primary && p.hint.has_media && p.hint.playing {
                     let alpha = if hovered { 0.30 } else { 0.20 };
                     let fill = dc.CreateSolidColorBrush(
-                        &color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, alpha),
+                        &p.tone.rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, alpha),
                         None,
                     )?;
                     dc.FillRoundedRectangle(&rr, &fill);
                 } else if hovered {
                     let fill = dc.CreateSolidColorBrush(
                         &if p.is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 0.16)
+                            p.tone.rgba(0xff, 0xff, 0xff, 0.16)
                         } else {
-                            color_rgba(0x00, 0x00, 0x00, 0.11)
+                            p.tone.rgba(0x00, 0x00, 0x00, 0.11)
                         },
                         None,
                     )?;
@@ -640,9 +646,9 @@ impl DcompEngine {
                 } else if slot.is_primary {
                     let fill = dc.CreateSolidColorBrush(
                         &if p.is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 0.09)
+                            p.tone.rgba(0xff, 0xff, 0xff, 0.09)
                         } else {
-                            color_rgba(0x00, 0x00, 0x00, 0.07)
+                            p.tone.rgba(0x00, 0x00, 0x00, 0.07)
                         },
                         None,
                     )?;
@@ -668,7 +674,7 @@ impl DcompEngine {
                     p.pal.text_primary
                 };
                 let glyph_sz = if slot.is_primary { 11.0 } else { 10.0 };
-                draw_fluent_str_d2d(self, dc, glyph, brc, glyph_sz, glyph_col, 0.95)?;
+                draw_fluent_str_d2d(self, dc, glyph, brc, glyph_sz, p.tone.rgb(glyph_col), 0.95)?;
             }
         }
         Ok(())

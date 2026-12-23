@@ -1919,6 +1919,12 @@ impl DynamicIslandWindow {
                         // dispatch, but the chip surface always renders idle.
                         let interaction = WidgetInteraction::Idle;
                         spec.write_cache_key(&mut key);
+                        if spec.can_follow_system_colors() {
+                            opentaskbar_ui::chip_spec::write_system_colors_key(
+                                &mut key,
+                                win32::forced_window_colors(),
+                            );
+                        }
                         let _ =
                             write!(key, "|{w:.1}|{h:.1}|{dpi}|{}|{interaction:?}", self.is_dark);
                         if key != self.page_keys[idx] {
