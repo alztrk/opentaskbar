@@ -786,6 +786,25 @@ std::thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Clears the test colours on drop, so a failed assertion cannot leave them set.
+#[cfg(test)]
+struct TestSystemColors;
+
+#[cfg(test)]
+impl TestSystemColors {
+    fn set(pair: Option<(Rgb, Rgb)>) -> Self {
+        TEST_SYSTEM_COLORS.set(pair);
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestSystemColors {
+    fn drop(&mut self) {
+        TEST_SYSTEM_COLORS.set(None);
+    }
+}
+
 /// System text/background pair while high contrast is on.
 fn chip_system_colors() -> Option<(Rgb, Rgb)> {
     #[cfg(test)]
@@ -7302,14 +7321,7 @@ fn render_with_system_colors(
     dark: bool,
     pair: (Rgb, Rgb),
 ) -> image::RgbaImage {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            TEST_SYSTEM_COLORS.set(None);
-        }
-    }
-    TEST_SYSTEM_COLORS.set(Some(pair));
-    let _reset = Reset;
+    let _colors = TestSystemColors::set(Some(pair));
     engine
         .paint_widget_chip_surface(
             spec,
@@ -7719,7 +7731,7 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         ("light", false, None),
         ("contrast", true, Some(system)),
     ] {
-        TEST_SYSTEM_COLORS.set(pair);
+        let _colors = TestSystemColors::set(pair);
         for (name, family, data) in &samples {
             for &look in &family.looks()[1..] {
                 let spec = WidgetChipSpec::Styled {
@@ -7812,5 +7824,4 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             }
         }
     }
-    TEST_SYSTEM_COLORS.set(None);
 }
