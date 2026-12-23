@@ -10,6 +10,10 @@ gated against it by `cargo xtask gate version`.
 
 - `Win + D` can now minimize and restore only one monitor at a time: keep the native Windows Show Desktop (default), target the monitor under the cursor, or target the active window's monitor. Each monitor keeps its own restore session, already-minimized windows are never touched, and the native behavior stays the default.
 
+### Wireless battery devices
+
+- Read the battery of more wireless mice, keyboards and headsets. Receivers that push their state are only listened to, and every queried device is matched by its exact ID and collection.
+
 ### Windows taskbar recovery
 
 - Sequence the live-tray spy and taskbar reconciliation behind Explorer's taskbar content, and never broadcast `TaskbarCreated` without a real relay target.
