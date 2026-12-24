@@ -726,7 +726,7 @@ fn dacl_is_restrictive(dacl: *const ACL, scope: DaclScope) -> bool {
             ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {
                 // Conditional allow ACEs use the same mask/SID layout as a
                 // regular allow ACE. WindowsApps intentionally has a
-                // conditional BUILTIN\\Users read/execute ACE
+                // conditional BUILTIN\Users read/execute ACE
                 // (Exists WIN://SYSAPPID); it is harmless for this check and
                 // must not make every Store package fail trust verification.
             }
