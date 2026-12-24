@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
+use opentaskbar_shell::taskbar::ReplacementStart;
 
 /// Environment switch for automated and headless runs: the consent dialog is
 /// skipped, the Windows taskbar stays visible and nothing is persisted.
@@ -25,6 +26,52 @@ pub(crate) const HEADLESS_ENV: &str = "OPENTASKBAR_HEADLESS";
 /// Session-wide decision consumed by the dock (`begin_replacement`) and the
 /// keyboard hook gating (`Win+1..9` dock slot shortcuts).
 static REPLACE_WINDOWS_TASKBAR: AtomicBool = AtomicBool::new(false);
+
+/// Set while a wanted replacement waits for Explorer and its taskbar still shows.
+static REPLACEMENT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// What this session does with the Windows taskbar. It only ever leaves `Kept` at
+/// startup, so a dock rebuild can never begin a replacement the user did not start with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskbarPhase {
+    /// The native taskbar stays; the dock runs beside it.
+    Kept,
+    /// Replacement is wanted but Explorer is not ready; its taskbar still shows.
+    Pending,
+    /// The native taskbar is hidden for this session.
+    Replaced,
+}
+
+/// Publishes `phase` and reports whether it changed.
+pub(crate) fn set_phase(phase: TaskbarPhase) -> bool {
+    let replace = phase != TaskbarPhase::Kept;
+    let pending = phase == TaskbarPhase::Pending;
+    let replace_changed = REPLACE_WINDOWS_TASKBAR.swap(replace, Ordering::Relaxed) != replace;
+    let pending_changed = REPLACEMENT_PENDING.swap(pending, Ordering::Relaxed) != pending;
+    replace_changed || pending_changed
+}
+
+/// True while the dock has to stay clear of a native taskbar.
+pub(crate) fn native_taskbar_stays() -> bool {
+    !replacement_enabled() || REPLACEMENT_PENDING.load(Ordering::Relaxed)
+}
+
+/// Outcome of one `begin_replacement` call: the new phase and the retries left.
+/// `active` tells whether an earlier start of this session still hides the bar.
+/// A start that failed for good leaves the native taskbar in place.
+#[must_use]
+pub(crate) const fn after_start(
+    start: ReplacementStart,
+    active: bool,
+    retries: u8,
+) -> (TaskbarPhase, u8) {
+    match (start, active) {
+        (ReplacementStart::Started, _) => (TaskbarPhase::Replaced, 0),
+        (_, true) => (TaskbarPhase::Replaced, retries),
+        (ReplacementStart::ShellPending, false) if retries > 0 => (TaskbarPhase::Pending, retries),
+        _ => (TaskbarPhase::Kept, 0),
+    }
+}
 
 /// Answer to the first-run consent dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,14 +221,29 @@ pub(crate) fn resolve_at_startup(settings: &mut DockSettings) {
         }
         outcome.replace_taskbar
     } else {
-        settings.replace_windows_taskbar
+        settings.replace_windows_taskbar && !headless_requested()
     };
+    // Placed as if the taskbar were gone already: the dock appears first and the
+    // taskbar goes a moment later, so the dock does not jump on every start.
     REPLACE_WINDOWS_TASKBAR.store(replace, Ordering::Relaxed);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_start_keeps_the_native_taskbar() {
+        use ReplacementStart::{ShellPending, Started, Unavailable};
+        use TaskbarPhase::{Kept, Pending, Replaced};
+        assert_eq!(after_start(Started, true, 10), (Replaced, 0));
+        assert_eq!(after_start(ShellPending, false, 10), (Pending, 10));
+        assert_eq!(after_start(ShellPending, false, 0), (Kept, 0));
+        // No watchdog, no journal: nothing was hidden and nothing is retried.
+        assert_eq!(after_start(Unavailable, false, 10), (Kept, 0));
+        // A rebuild that meets a busy shell keeps the bar hidden and tries again.
+        assert_eq!(after_start(Unavailable, true, 10), (Replaced, 10));
+    }
 
     #[test]
     fn message_box_results_map_to_answers() {

@@ -18,6 +18,7 @@ gated against it by `cargo xtask gate version`.
 
 ### Multi-monitor behavior
 
+- Place the Dock beside a native taskbar that stays visible instead of drawing over it, and move it back once the replacement is active.
 - Keep the custom Alt+Tab selection available when foreground focus is declined, forward the final Alt release through its input owner, and verify the selected target before starting Genie.
 - Preview incoming widgets in the destination Dock and save the selected position in its combined item order.
 - Keep running-window indicators and previews on their owning monitor when the Dock is mirrored.
@@ -31,10 +32,11 @@ gated against it by `cargo xtask gate version`.
 - Themes > Dock offers three colourless looks for a glass Dock: Thin Clear, Lens Edge and Light Frost. Original stays the default, and existing settings keep their look.
 - With one of these looks selected, glass menus, their submenus and the glass Settings window use a readable frosted body. High contrast keeps the system colours, and the live backdrop is dropped when transparency effects are off or energy saver is on.
 
-### Icons
+### Icons and recovery
 
 - Keep a loaded icon while a better source is still resolving, publish each icon as soon as it is ready and stop reloading failed icons on every poll.
 - Pick sharper window and file icons before falling back to a scaled one.
+- Restoring the taskbar from Settings asks a running Dock to close first, so the taskbar is not hidden again at once.
 
 ### Performance
 

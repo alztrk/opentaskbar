@@ -211,6 +211,42 @@ pub(crate) fn prepare_shutdown(reason: ShutdownReason) {
     }
 }
 
+/// Publishes the outcome of a replacement start and returns the retries left.
+/// A changed outcome moves every dock beside the native taskbar or off it.
+pub(crate) fn taskbar_started(
+    start: opentaskbar_shell::taskbar::ReplacementStart,
+    retries: u8,
+) -> u8 {
+    let active = opentaskbar_shell::session::replacement_active();
+    let (phase, retries) = crate::taskbar_consent::after_start(start, active, retries);
+    if crate::taskbar_consent::set_phase(phase) {
+        opentaskbar_core::log::info(format!("Native taskbar: {phase:?} after {start:?}."));
+        notify_native_bar_changed();
+    }
+    retries
+}
+
+/// The native taskbar came back while the dock keeps running.
+pub(crate) fn taskbar_replacement_lost() {
+    if crate::taskbar_consent::set_phase(crate::taskbar_consent::TaskbarPhase::Kept) {
+        notify_native_bar_changed();
+    }
+}
+
+fn notify_native_bar_changed() {
+    let docks = ACTIVE_DOCK_HWNDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    for hwnd in collect_live_dock_hwnds(&docks) {
+        // SAFETY: a pointer-free post to our own dock window; it fails safely
+        // when that window has closed.
+        unsafe {
+            let _ = PostMessageW(hwnd as HWND, crate::dock::messages::WM_APP_NATIVE_BAR, 0, 0);
+        }
+    }
+}
+
 /// Marks a shutdown that has not yet restored the native taskbar.
 pub const SHUTDOWN_MARKER: &str = "shutdown-in-progress.txt";
 
@@ -2557,7 +2593,6 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             };
             // Scale dock-local DIPs while retaining the monitor's physical screen bounds.
             monitor.dpi_scale = monitors::display_dock_dpi_scale(&monitor, &settings);
-            let dpi_scale = monitor.dpi_scale;
             let mon_handle = monitor.handle;
             let monitor_is_primary = monitor.is_primary;
             let dock_layout = layout::secondary_dock_layout(&settings, is_main);
@@ -2585,10 +2620,10 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                 (initial_running.clone(), initial_slots.clone())
             };
             let initial_count = dock_slots.len();
-            let monitor_effective = EffectiveMetrics::for_monitor(
+            let monitor_effective = EffectiveMetrics::beside_native_bar(
                 &settings,
-                monitor.width() as f32 / dpi_scale,
-                dpi_scale,
+                &monitor,
+                measure_native_bar(monitor.handle, None),
             );
             let rect =
                 compute_window_rect_with(&settings, initial_count, &monitor, &monitor_effective);
@@ -2760,8 +2795,12 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                         if registered != 0 {
                             let edge_kind = layout::effective_edge(&settings);
                             let edge = layout::appbar_position_flags(edge_kind);
-                            let requested =
-                                monitor_appbar_rect(edge_kind, &state.monitor, rect.2, strip_px);
+                            let requested = state.effective.appbar_rect(
+                                &settings,
+                                &state.monitor,
+                                rect.2,
+                                strip_px,
+                            );
                             let committed = if edge_kind == DockEdge::Bottom {
                                 opentaskbar_shell::appbar::set_position_bottom_exact(
                                     hwnd_val, requested, reason,
@@ -2787,8 +2826,8 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                         if registered != 0 {
                             let edge_kind = layout::effective_edge(&settings);
                             let edge = layout::appbar_position_flags(edge_kind);
-                            let requested = monitor_appbar_rect(
-                                edge_kind,
+                            let requested = state.effective.appbar_rect(
+                                &settings,
                                 &state.monitor,
                                 rect.2,
                                 main_desired_total_px,
@@ -2971,6 +3010,18 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
         }
         if main_created && let Some((main_hwnd, _)) = created.first() {
             register_global_hotkeys(*main_hwnd as HWND, &settings);
+        }
+        // Every dock is known now, so all of them follow the outcome of the start above.
+        if main_created && let Some((_, _, _, ptr)) = main_replacement {
+            let retries = taskbar_started(
+                opentaskbar_shell::taskbar::last_start(),
+                TASKBAR_START_RETRY_ATTEMPTS,
+            );
+            // SAFETY: The newly created dock owns this allocation on the UI
+            // thread, and no state borrow remains after startup.
+            unsafe {
+                (*ptr).taskbar_start_retries = retries;
+            };
         }
         DOCK_UI_THREAD_ID.store(
             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
