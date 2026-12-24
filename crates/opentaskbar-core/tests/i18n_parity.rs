@@ -586,6 +586,8 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
     "CornerStyleLabel",
     "GlassRimLabel",
     "GlassNoiseLabel",
+    "GlassMaterialLabel",
+    "SettingDescGlassMaterial",
     "IconContainerLabel",
     "ActiveIndicatorLabel",
     "OledReduceGlow",
