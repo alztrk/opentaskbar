@@ -16,6 +16,7 @@ use crate::wireless_battery::vendors::*;
 pub const DAREU_VID: u16 = 0x260D;
 pub const DAREU_EK75_RX_PID: u16 = 0x0042;
 pub const DAREU_EK75_CABLE_PID: u16 = 0x0046;
+pub const DAREU_EK815_MAX_PID: u16 = 0x0170;
 pub const DAREU_A84_PID: u16 = 0x0022;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +59,15 @@ pub fn match_dareu_kb_collection(device: &HidDevice) -> Option<DareuKbProtocol> 
     }
 }
 
-pub fn build_togran_feature(slot: u8, len: u8, cls: u8, cmd: u8) -> [u8; 65] {
+pub fn build_togran_feature_with_id(
+    report_id: u8,
+    slot: u8,
+    len: u8,
+    cls: u8,
+    cmd: u8,
+) -> [u8; 65] {
     let mut req = [0u8; 65];
-    req[0] = 0x0A;
+    req[0] = report_id;
     req[1] = slot << 4;
     req[2] = len;
     req[3] = cls;
@@ -68,9 +75,13 @@ pub fn build_togran_feature(slot: u8, len: u8, cls: u8, cmd: u8) -> [u8; 65] {
     req
 }
 
+pub fn build_togran_feature(slot: u8, len: u8, cls: u8, cmd: u8) -> [u8; 65] {
+    build_togran_feature_with_id(0x0A, slot, len, cls, cmd)
+}
+
 pub fn parse_togran_slots_reply(raw: &[u8]) -> Option<Vec<(u8, u16)>> {
     if raw.len() < 11
-        || raw[0] != 0x0A
+        || (raw[0] != 0x0A && raw[0] != 0x00)
         || (raw[1] & 0x0F) != 0x02
         || raw[3] != 0x00
         || raw[4] != 0xA0
@@ -94,7 +105,7 @@ pub fn parse_togran_slots_reply(raw: &[u8]) -> Option<Vec<(u8, u16)>> {
 
 pub fn parse_togran_battery_reply(raw: &[u8]) -> Option<(u8, bool)> {
     if raw.len() < 10
-        || raw[0] != 0x0A
+        || (raw[0] != 0x0A && raw[0] != 0x00)
         || (raw[1] & 0x0F) != 0x02
         || raw[3] != 0x07
         || raw[4] != 0x80
@@ -131,24 +142,26 @@ fn togran_exchange(
     cancel: &AtomicBool,
     budget: &Budget,
 ) -> Option<[u8; 65]> {
-    let req = build_togran_feature(slot, len, cls, cmd);
-    if !session.set_feature(&req) {
-        return None;
-    }
-    let mut rep = [0u8; 65];
-    for _ in 0..15 {
-        if !sleep_capped(30, budget, cancel) {
-            break;
+    for report_id in [0x0A, 0x00] {
+        let req = build_togran_feature_with_id(report_id, slot, len, cls, cmd);
+        if !session.set_feature(&req) {
+            continue;
         }
-        rep.fill(0);
-        rep[0] = 0x0A;
-        if session.get_feature(&mut rep)
-            && rep[0] == 0x0A
-            && (rep[1] & 0x0F) == 0x02
-            && rep[3] == cls
-            && rep[4] == cmd
-        {
-            return Some(rep);
+        let mut rep = [0u8; 65];
+        for _ in 0..15 {
+            if !sleep_capped(30, budget, cancel) {
+                return None;
+            }
+            rep.fill(0);
+            rep[0] = report_id;
+            if session.get_feature(&mut rep)
+                && rep[0] == report_id
+                && (rep[1] & 0x0F) == 0x02
+                && rep[3] == cls
+                && rep[4] == cmd
+            {
+                return Some(rep);
+            }
         }
     }
     None
@@ -198,19 +211,18 @@ pub(crate) fn probe_dareu_keyboards(
                 let Some(session) = HidSession::open(&device.path, true) else {
                     continue;
                 };
-                let slot = if is_cable {
-                    Some(0u8)
+                let slot_and_pid = if is_cable {
+                    Some((0u8, DAREU_EK75_CABLE_PID))
                 } else {
                     togran_exchange(&session, 0, 6, 0x00, 0xA0, cancel, budget)
                         .and_then(|rep| parse_togran_slots_reply(&rep))
                         .and_then(|slots| {
-                            slots
-                                .into_iter()
-                                .find(|&(_, pid)| pid == DAREU_EK75_CABLE_PID)
-                                .map(|(s, _)| s)
+                            slots.into_iter().find(|&(_, pid)| {
+                                pid == DAREU_EK75_CABLE_PID || pid == DAREU_EK815_MAX_PID
+                            })
                         })
                 };
-                let Some(slot) = slot else {
+                let Some((slot, kb_pid)) = slot_and_pid else {
                     continue;
                 };
                 if let Some(rep) = togran_exchange(&session, slot, 4, 0x07, 0x80, cancel, budget)
@@ -218,9 +230,17 @@ pub(crate) fn probe_dareu_keyboards(
                 {
                     ek75_done = true;
                     seen.insert(device.id("hid"));
+                    let (dev_id, dev_name) = if kb_pid == DAREU_EK815_MAX_PID {
+                        (
+                            "dareu:260D:EK815MAX".to_owned(),
+                            "DAREU EK815 MAX".to_owned(),
+                        )
+                    } else {
+                        ("dareu:260D:EK75PRO".to_owned(), "DAREU EK75 Pro".to_owned())
+                    };
                     result.push(reading_with_meta(
-                        "dareu:260D:EK75PRO".to_owned(),
-                        "DAREU EK75 Pro".to_owned(),
+                        dev_id,
+                        dev_name,
                         percent_01(i32::from(pct)),
                         true,
                         chg || is_cable,
@@ -307,6 +327,19 @@ mod tests {
         assert_eq!(parse_togran_battery_reply(&rep), Some((75, true)));
         let slots = [0x0A, 0x02, 0x06, 0x00, 0xA0, 0, 0, 0x01, 0x01, 0x00, 0x46];
         assert_eq!(parse_togran_slots_reply(&slots), Some(vec![(1, 0x0046)]));
+
+        // EK815 MAX (`260D:0042` dongle, slot PID `0x0170`) using Report ID `0x00`
+        let ek815_slots = [0x00, 0x02, 0x06, 0x00, 0xA0, 0, 0, 0x01, 0x01, 0x01, 0x70];
+        assert_eq!(
+            parse_togran_slots_reply(&ek815_slots),
+            Some(vec![(1, DAREU_EK815_MAX_PID)])
+        );
+        let ek815_bat = [0x00, 0x12, 0x04, 0x07, 0x80, 0x00, 0x00, 0x00, 0x5A, 0x64];
+        assert_eq!(parse_togran_battery_reply(&ek815_bat), Some((90, false)));
+        assert_eq!(
+            build_togran_feature_with_id(0x00, 1, 4, 0x07, 0x80)[0],
+            0x00
+        );
 
         let mut a84 = [0u8; 65];
         a84[5] = 68;
