@@ -723,8 +723,14 @@ fn dacl_is_restrictive(dacl: *const ACL, scope: DaclScope) -> bool {
             continue;
         }
         match ace_type {
-            ACCESS_ALLOWED_ACE_TYPE => {}
-            ACCESS_ALLOWED_OBJECT_ACE_TYPE => {
+            ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {
+                // Conditional allow ACEs use the same mask/SID layout as a
+                // regular allow ACE. WindowsApps intentionally has a
+                // conditional BUILTIN\\Users read/execute ACE
+                // (Exists WIN://SYSAPPID); it is harmless for this check and
+                // must not make every Store package fail trust verification.
+            }
+            ACCESS_ALLOWED_OBJECT_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE => {
                 if ace.len() < ACE_SID_OFFSET {
                     return false;
                 }
@@ -741,10 +747,8 @@ fn dacl_is_restrictive(dacl: *const ACL, scope: DaclScope) -> bool {
                 }
                 continue;
             }
-            ACCESS_ALLOWED_CALLBACK_ACE_TYPE
-            | ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE
-            | ACCESS_ALLOWED_COMPOUND_ACE_TYPE => {
-                // Allow-like ACE types we cannot fully evaluate: fail closed.
+            ACCESS_ALLOWED_COMPOUND_ACE_TYPE => {
+                // Allow-like ACE type we cannot fully evaluate: fail closed.
                 return false;
             }
             // Deny/audit/alarm, label/resource-attribute/policy ACEs only:
