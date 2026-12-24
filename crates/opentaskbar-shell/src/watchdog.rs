@@ -391,7 +391,7 @@ const DEDICATED_DANGEROUS_RIGHTS: u32 = ANCESTRY_DANGEROUS_RIGHTS
 // The variant set is build-dependent (`Dedicated` is portable-only,
 // `Package` is Store-only), so one is always unused in a given build.
 #[allow(dead_code)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum DaclScope {
     /// Shared OS ancestry: users may be allowed to create siblings by design,
     /// but must never be able to delete, rename or re-permission this entry.
