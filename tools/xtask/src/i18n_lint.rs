@@ -1031,8 +1031,9 @@ pub(crate) fn run_with_policy_sources(
     let allowed_hits = check_language_mix(&catalogs, english, &markers, &mut errors);
 
     if errors.is_empty() {
+        let (unit, brand, technical, review) = debt_allowlist::category_counts(english);
         Ok(format!(
-            "i18n gate OK: {checked_keys} literal keys, {checked_calls} UI text arguments, {} locale catalogs; set-based identical allowlist hits: {allowed_hits}/{}",
+            "i18n gate OK: {checked_keys} literal keys, {checked_calls} UI text arguments, {} locale catalogs; set-based identical allowlist hits: {allowed_hits}/{} (unit/format={unit}, brand/proper={brand}, technical={technical}, review={review})",
             catalogs.len(),
             debt_allowlist::ALLOWED_IDENTICAL.len()
         ))

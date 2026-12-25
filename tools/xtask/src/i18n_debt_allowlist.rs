@@ -754,6 +754,116 @@ pub const ALLOWED_IDENTICAL: &[(&str, &str, u64)] = &[
     ("zh-TW", "widgets.DeveloperCountM", fnv1a("{0}M")),
 ];
 
+/// High-level reason an entry is identical to `en-US`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AllowlistCategory {
+    /// Numeric/unit format templates such as `{0}s`, `{0}h {1}m`, or `24 h`.
+    UnitOrFormat,
+    /// Proper nouns, brand names, prayer method names, or example handles.
+    BrandOrProper,
+    /// Established technical terms or loanwords (`Ping`, `Enter`, `Start`, `Wi-Fi`).
+    TechnicalTerm,
+    /// Remaining identical strings worth periodic translation review.
+    ReviewCandidate,
+}
+
+/// Classifies an allowlisted `(key, english_value)` entry for reporting.
+#[must_use]
+pub fn classify_allowlist_entry(key: &str, value: &str) -> AllowlistCategory {
+    if key.contains("Placeholder")
+        || key.contains("PrayerMethod")
+        || matches!(
+            key,
+            "widgets.PrayerDhuhr"
+                | "widgets.PrayerFajr"
+                | "widgets.PrayerIsha"
+                | "widgets.PrayerMaghrib"
+                | "telemetry.RadioBluetoothStatus"
+                | "telemetry.RadioWifiStatus"
+        )
+    {
+        return AllowlistCategory::BrandOrProper;
+    }
+    if value.chars().all(|c| {
+        c.is_ascii_digit()
+            || matches!(
+                c,
+                '{' | '}'
+                    | '%'
+                    | '·'
+                    | '/'
+                    | ':'
+                    | '+'
+                    | '-'
+                    | '('
+                    | ')'
+                    | ' '
+                    | 'd'
+                    | 'h'
+                    | 'm'
+                    | 's'
+                    | 'p'
+                    | 'x'
+                    | 'K'
+                    | 'M'
+                    | 'B'
+                    | 'n'
+                    | 'i'
+            )
+    }) {
+        return AllowlistCategory::UnitOrFormat;
+    }
+    if matches!(
+        value,
+        "Ping"
+            | "Enter"
+            | "Wi-Fi"
+            | "Bluetooth"
+            | "Start"
+            | "Link"
+            | "Text"
+            | "Desktop"
+            | "Squircle"
+            | "Sound"
+            | "Terminal (Admin)"
+            | "Downloads"
+            | "Layout"
+            | "Live"
+            | "Neon"
+            | "Pause"
+            | "Label"
+            | "Limit"
+            | "Minimal"
+            | "Streamer"
+    ) {
+        return AllowlistCategory::TechnicalTerm;
+    }
+    AllowlistCategory::ReviewCandidate
+}
+
+/// Summarizes `(unit_or_format, brand_or_proper, technical_term, review_candidate)`
+/// across `ALLOWED_IDENTICAL` using the `en-US` catalog values.
+#[must_use]
+pub fn category_counts(english: &[(String, String)]) -> (usize, usize, usize, usize) {
+    let mut unit = 0;
+    let mut brand = 0;
+    let mut technical = 0;
+    let mut review = 0;
+    for &(_locale, key, _) in ALLOWED_IDENTICAL {
+        let value = english
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or("", |(_, v)| v.as_str());
+        match classify_allowlist_entry(key, value) {
+            AllowlistCategory::UnitOrFormat => unit += 1,
+            AllowlistCategory::BrandOrProper => brand += 1,
+            AllowlistCategory::TechnicalTerm => technical += 1,
+            AllowlistCategory::ReviewCandidate => review += 1,
+        }
+    }
+    (unit, brand, technical, review)
+}
+
 /// Stable 64-bit FNV-1a fingerprint of a reviewed en-US-identical value.
 /// `const fn` so every allowlist entry is verified at compile time.
 pub const fn fnv1a(value: &str) -> u64 {
@@ -766,4 +876,29 @@ pub const fn fnv1a(value: &str) -> u64 {
         index += 1;
     }
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_allowlist_entries_into_distinct_categories() {
+        assert_eq!(
+            classify_allowlist_entry("other.SecondsValue", "{0}s"),
+            AllowlistCategory::UnitOrFormat
+        );
+        assert_eq!(
+            classify_allowlist_entry("widgets.PrayerFajr", "Fajr"),
+            AllowlistCategory::BrandOrProper
+        );
+        assert_eq!(
+            classify_allowlist_entry("telemetry.NetSpeedPing", "Ping"),
+            AllowlistCategory::TechnicalTerm
+        );
+        assert_eq!(
+            classify_allowlist_entry("shell.GitHubActivityIssues", "Issues"),
+            AllowlistCategory::ReviewCandidate
+        );
+    }
 }

@@ -3535,13 +3535,23 @@ impl DcompEngine {
                         &color_rgba(accent.0, accent.1, accent.2, 0.95),
                         None,
                     )?;
-                    dc.FillRoundedRectangle(
-                        &rounded(
-                            opentaskbar_design::d2d::d2d_rect(bar.left, bar.top, (bar.left + fill_w.max(bar_r * 2.0)).min(bar.right), bar.bottom),
-                            bar_r,
-                        ),
-                        &fill,
-                    );
+                    let clamped_w = fill_w.max(bar_r * 2.0).min(bar.right - bar.left);
+                    let fill_rect = if opentaskbar_ui::direction::direction().is_rtl() {
+                        opentaskbar_design::d2d::d2d_rect(
+                            bar.right - clamped_w,
+                            bar.top,
+                            bar.right,
+                            bar.bottom,
+                        )
+                    } else {
+                        opentaskbar_design::d2d::d2d_rect(
+                            bar.left,
+                            bar.top,
+                            bar.left + clamped_w,
+                            bar.bottom,
+                        )
+                    };
+                    dc.FillRoundedRectangle(&rounded(fill_rect, bar_r), &fill);
                 }
 
                 // 2. Subtle vertical separator between clock summary and mini calendar.

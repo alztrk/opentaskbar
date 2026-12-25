@@ -154,6 +154,8 @@ fn hide_observation_distinguishes_missing_hidden_and_visible_trays() {
     );
 }
 
+// Policy test: guards the stale-reservation healing invariant in `update_appbar_height`
+// because the live AppBar commit requires an interactive Explorer shell.
 #[test]
 fn appbar_height_update_heals_stale_reservations() {
     let src = include_str!("../../src/taskbar.rs");
@@ -184,13 +186,14 @@ fn appbar_height_update_heals_stale_reservations() {
         .find("pub fn register_bottom_appbar(")
         .expect("public registration wrapper");
     let commit = &src[commit_start..commit_end];
+    let compact: String = commit.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        !commit
-            .contains("REGISTERED_APPBAR.load(Ordering::SeqCst) == dock_hwnd {\n        return;"),
+        !compact.contains("REGISTERED_APPBAR.load(Ordering::SeqCst)==dock_hwnd{return;"),
         "an already-registered HWND must still get a fresh SETPOS"
     );
 }
 
+// Policy test: guards the teardown-before-restore ordering in `finish_replacement`.
 #[test]
 fn end_replacement_order_tears_down_session_before_restore() {
     let src = include_str!("../../src/taskbar.rs");
@@ -220,9 +223,10 @@ fn end_replacement_order_tears_down_session_before_restore() {
     assert!(abort < guard);
     assert!(guard < restore);
     assert!(restore < clean);
-    assert!(src.contains("pub fn end_replacement() {\n    finish_replacement(true, true);"));
+    let src_compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(src_compact.contains("pubfnend_replacement(){finish_replacement(true,true);}"));
     assert!(
-        src.contains("pub(crate) fn abort_replacement() {\n    finish_replacement(false, false);")
+        src_compact.contains("pub(crate)fnabort_replacement(){finish_replacement(false,false);}")
     );
 }
 
