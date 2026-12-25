@@ -451,6 +451,13 @@ const C3_NEW_KEYS: &[&str] = &[
     "SettingShowDesktopModeWindowsDefault",
     "SettingShowDesktopModeMonitorUnderCursor",
     "SettingShowDesktopModeActiveWindowMonitor",
+    // Wi-Fi join results shown on the network row.
+    "QuickWiFiWrongPassword",
+    "QuickWiFiPasswordRequired",
+    "QuickWiFiNameRequired",
+    "QuickWiFiNotInRange",
+    "QuickWiFiTimedOut",
+    "QuickWiFiSignInUnsupported",
 ];
 
 #[test]

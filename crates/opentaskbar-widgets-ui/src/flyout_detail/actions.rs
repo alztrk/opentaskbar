@@ -257,13 +257,81 @@ struct QuickNetworkSnapshot {
     wifi_password_target: Option<String>,
     /// Last committed password text for `wifi_password_target`; the inline
     /// Connect button connects with it (Enter/click-away only store it).
-    wifi_password_value: String,
+    wifi_password_value: quick_network::WifiPassword,
+    /// Progress or result of the last join, shown on the row it belongs to.
+    wifi_status: Option<QuickWifiStatus>,
     /// Committed SSID text for a hidden-network prompt (empty-SSID target).
     wifi_hidden_ssid_value: String,
     refreshed: Option<Instant>,
     bluetooth_refreshed: Option<Instant>,
     /// Radio state when the cached list was produced; a toggle invalidates it.
     radios: (bool, bool),
+}
+
+struct QuickWifiStatus {
+    /// Key of the row that was joined, like `expanded_wifi`.
+    row: String,
+    text: loc::Key,
+}
+
+impl QuickNetworkSnapshot {
+    /// Closes the open Wi-Fi row and wipes what was typed there. A running join
+    /// keeps its status.
+    fn collapse_wifi(&mut self) {
+        self.expanded_wifi = None;
+        self.wifi_password_target = None;
+        self.wifi_password_value.clear();
+        self.wifi_hidden_ssid_value.clear();
+        self.wifi_status
+            .take_if(|status| status.text != loc::Key::EmailConnecting);
+    }
+
+    fn toggle_wifi_row(&mut self, index: usize) {
+        let Some(network) = self.wifi.get(index).cloned() else {
+            return;
+        };
+        let was_expanded = self.expanded_wifi.as_deref() == Some(network.ssid.as_str());
+        self.collapse_wifi();
+        if was_expanded {
+            return;
+        }
+        let asks_password = !network.connected
+            && (network.hidden || network.sign_in == quick_network::WifiSignIn::Password);
+        self.wifi_password_target = asks_password.then(|| network.ssid.clone());
+        self.expanded_wifi = Some(network.ssid);
+    }
+
+    /// Reopens the prompt of a failed join with what the user typed, unless they
+    /// have moved on to another row or typed something new since.
+    fn reopen_wifi_prompt(
+        &mut self,
+        row: String,
+        password: quick_network::WifiPassword,
+        hidden_ssid: Option<String>,
+    ) {
+        if self.expanded_wifi.as_ref().is_some_and(|open| *open != row)
+            || !self.wifi_password_value.is_empty()
+        {
+            return;
+        }
+        self.wifi_password_target = Some(row.clone());
+        self.expanded_wifi = Some(row);
+        self.wifi_password_value = password;
+        self.wifi_hidden_ssid_value = hidden_ssid.unwrap_or_default();
+    }
+
+    fn store_wifi_scan(&mut self, scan: quick_network::WifiScan, radios: (bool, bool)) {
+        // The list can come back empty right after a join; keep the known one.
+        let denied = scan.access == quick_network::WifiAccess::Denied;
+        if !scan.networks.is_empty() || denied || !radios.0 {
+            self.wifi = scan.networks;
+        }
+        self.wifi_access_denied = denied;
+        self.loading = false;
+        self.scanned = true;
+        self.refreshed = Some(Instant::now());
+        self.radios = radios;
+    }
 }
 
 fn quick_network_snapshot() -> &'static Mutex<QuickNetworkSnapshot> {
@@ -389,6 +457,7 @@ fn start_quick_network_scan(
             .is_none_or(|at| at.elapsed() >= QUICK_NETWORK_CACHE_TTL);
         state.update = Some(update);
         state.message = None;
+        state.collapse_wifi();
         let start_wifi = radios_changed || wifi_stale;
         let start_bluetooth = radios_changed || bluetooth_stale;
         if start_wifi && state.refreshed.is_none() {
@@ -514,120 +583,265 @@ fn start_quick_network_scan(
     }
 }
 
-fn start_quick_wifi_connect(
-    ssid: String,
-    password: Option<String>,
-    hidden: bool,
-    update: flyout::LiveUpdateHandle,
-    wifi_on: bool,
-    bluetooth_on: bool,
-) {
-    {
-        let mut state = quick_network_snapshot()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.message = None;
-        state.update = Some(update);
-    }
-    std::thread::Builder::new()
-        .name("opentaskbar-quick-wifi".to_owned())
-        .spawn(move || {
-            let had_password = password.is_some();
-            let retry_ssid = ssid.clone();
-            let retry_password = password.clone();
-            let connected = if hidden {
-                quick_network::connect_wifi_hidden(&ssid, password.as_deref().unwrap_or(""))
-            } else {
-                quick_network::connect_wifi_with_password(&ssid, password.as_deref())
-            };
-            let update = if connected {
-                let scan = quick_network::scan_wifi();
-                let mut state = quick_network_snapshot()
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.wifi = scan.networks;
-                state.wifi_access_denied = scan.access == quick_network::WifiAccess::Denied;
-                state.loading = false;
-                state.scanned = true;
-                state.refreshed = Some(Instant::now());
-                state.radios = (wifi_on, bluetooth_on);
-                state.update.take()
-            } else {
-                // Keep the cached list: opening the Windows network flyout must not
-                // erase the row the user just clicked. A failed password attempt
-                // stays in our picker so the user can retry the network.
-                if !had_password {
-                    pins::launch("ms-availablenetworks:".to_owned());
-                }
-                let mut state = quick_network_snapshot()
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.loading = false;
-                if had_password {
-                    // Reopen the inline prompt under the same row for a retry.
-                    state.wifi_password_target = Some(if hidden {
-                        String::new()
-                    } else {
-                        retry_ssid.clone()
-                    });
-                    state.wifi_password_value = retry_password.clone().unwrap_or_default();
-                    if hidden {
-                        state.wifi_hidden_ssid_value = retry_ssid;
-                    }
-                }
-                state.message = Some(
-                    loc::t(if had_password {
-                        "QuickWiFiConnectFailed"
-                    } else {
-                        "QuickChangeFailed"
-                    })
-                    .to_owned(),
-                );
-                state.update.take()
-            };
-            if let Some(update) = update {
-                update.notify();
-            }
-        })
-        .ok();
+/// Bumped under the snapshot lock by every connect, disconnect and radio toggle,
+/// so only the newest request may finish and report.
+static QUICK_WIFI_REQUEST: AtomicU64 = AtomicU64::new(0);
+/// Held while the system is asked to join or leave, so requests cannot overlap.
+static QUICK_WIFI_TURN: Mutex<()> = Mutex::new(());
+
+fn next_quick_wifi_request() -> u64 {
+    QUICK_WIFI_REQUEST.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-fn start_quick_wifi_disconnect(
+/// What a click on Connect does with the open Wi-Fi row.
+#[derive(Debug, PartialEq, Eq)]
+enum QuickWifiClick<'a> {
+    Nothing,
+    /// A hidden network cannot be joined without its name.
+    NameRequired,
+    Connect {
+        ssid: &'a str,
+        hidden: bool,
+    },
+}
+
+/// An empty password is not a reason to do nothing: the network may be saved on
+/// this PC, and otherwise the join reports that a password is needed.
+fn quick_wifi_click<'a>(row: Option<&'a str>, hidden_ssid: &'a str) -> QuickWifiClick<'a> {
+    match row {
+        None => QuickWifiClick::Nothing,
+        Some(row) if !row.trim().is_empty() => QuickWifiClick::Connect {
+            ssid: row,
+            hidden: false,
+        },
+        Some(_) if hidden_ssid.trim().is_empty() => QuickWifiClick::NameRequired,
+        Some(_) => QuickWifiClick::Connect {
+            ssid: hidden_ssid,
+            hidden: true,
+        },
+    }
+}
+
+/// How the picker answers a finished join.
+#[derive(Debug, PartialEq, Eq)]
+struct QuickWifiFeedback {
+    text: Option<loc::Key>,
+    /// Reopen the prompt under the row.
+    prompt: bool,
+    /// Hand over to the system network list, which has every sign-in method.
+    system_picker: bool,
+}
+
+/// `typed` means the user entered a password or a hidden network name.
+const fn quick_wifi_feedback(
+    outcome: quick_network::WifiConnectOutcome,
+    typed: bool,
+) -> QuickWifiFeedback {
+    use quick_network::WifiConnectOutcome;
+    let (text, prompt, system_picker) = match outcome {
+        WifiConnectOutcome::Connected | WifiConnectOutcome::Superseded => (None, false, false),
+        WifiConnectOutcome::WrongPassword => (Some(loc::Key::QuickWiFiWrongPassword), true, false),
+        WifiConnectOutcome::PasswordRequired => {
+            (Some(loc::Key::QuickWiFiPasswordRequired), true, false)
+        }
+        WifiConnectOutcome::NotFound => (Some(loc::Key::QuickWiFiNotInRange), typed, false),
+        WifiConnectOutcome::TimedOut => (Some(loc::Key::QuickWiFiTimedOut), typed, false),
+        WifiConnectOutcome::LocationDenied => {
+            (Some(loc::Key::QuickWifiLocationRequired), false, false)
+        }
+        WifiConnectOutcome::Unsupported => {
+            (Some(loc::Key::QuickWiFiSignInUnsupported), false, true)
+        }
+        WifiConnectOutcome::Unavailable => (Some(loc::Key::QuickUnavailable), typed, !typed),
+        WifiConnectOutcome::Blocked | WifiConnectOutcome::Failed => {
+            (Some(loc::Key::QuickWiFiConnectFailed), typed, !typed)
+        }
+    };
+    QuickWifiFeedback {
+        text,
+        prompt,
+        system_picker,
+    }
+}
+
+/// Handles the inline Connect button of the open Wi-Fi row.
+fn quick_wifi_connect_clicked(update: &flyout::LiveUpdateHandle, radios: (bool, bool)) {
+    let mut state = quick_network_snapshot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let row = state
+        .wifi_password_target
+        .clone()
+        .or_else(|| state.expanded_wifi.clone());
+    let (ssid, hidden) = match quick_wifi_click(row.as_deref(), &state.wifi_hidden_ssid_value) {
+        QuickWifiClick::Nothing => return,
+        QuickWifiClick::NameRequired => {
+            state.wifi_status = row.map(|row| QuickWifiStatus {
+                row,
+                text: loc::Key::QuickWiFiNameRequired,
+            });
+            return;
+        }
+        QuickWifiClick::Connect { ssid, hidden } => (ssid.to_owned(), hidden),
+    };
+    let password = std::mem::take(&mut state.wifi_password_value);
+    state.collapse_wifi();
+    drop(state);
+    start_quick_wifi_connect(
+        row.unwrap_or_default(),
+        ssid,
+        password,
+        hidden,
+        update.clone(),
+        radios,
+    );
+}
+
+fn start_quick_wifi_connect(
+    row: String,
+    ssid: String,
+    password: quick_network::WifiPassword,
+    hidden: bool,
     update: flyout::LiveUpdateHandle,
-    wifi_on: bool,
-    bluetooth_on: bool,
+    radios: (bool, bool),
 ) {
-    {
+    let request = {
         let mut state = quick_network_snapshot()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Under the lock, so an older request cannot replace this status.
+        let request = next_quick_wifi_request();
         state.message = None;
-        state.expanded_wifi = None;
         state.update = Some(update);
-    }
-    std::thread::Builder::new()
-        .name("opentaskbar-quick-wifi-disc".to_owned())
+        state.wifi_status = Some(QuickWifiStatus {
+            row: row.clone(),
+            text: loc::Key::EmailConnecting,
+        });
+        drop(state);
+        request
+    };
+    let spawned = std::thread::Builder::new()
+        .name("opentaskbar-quick-wifi".to_owned())
         .spawn(move || {
-            let disconnected = quick_network::disconnect_wifi();
-            let scan = quick_network::scan_wifi();
+            let superseded = move || QUICK_WIFI_REQUEST.load(Ordering::Acquire) != request;
+            let outcome = {
+                let _turn = QUICK_WIFI_TURN
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if superseded() {
+                    return;
+                }
+                quick_network::connect_wifi(
+                    &quick_network::WifiConnectRequest {
+                        ssid: &ssid,
+                        password: &password,
+                        hidden,
+                    },
+                    &superseded,
+                )
+            };
+            let connected = outcome == quick_network::WifiConnectOutcome::Connected;
+            let feedback = quick_wifi_feedback(outcome, hidden || !password.is_empty());
             let update = {
                 let mut state = quick_network_snapshot()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.wifi = scan.networks;
-                state.wifi_access_denied = scan.access == quick_network::WifiAccess::Denied;
-                state.loading = false;
-                state.scanned = true;
-                state.refreshed = Some(Instant::now());
-                state.radios = (wifi_on, bluetooth_on);
-                if !disconnected {
-                    state.message = Some(loc::t(loc::Key::QuickChangeFailed).to_owned());
+                if superseded() {
+                    return;
                 }
-                state.update.take()
+                state.wifi_status = feedback.text.map(|text| QuickWifiStatus {
+                    row: row.clone(),
+                    text,
+                });
+                if connected {
+                    for network in &mut state.wifi {
+                        network.connected = network.ssid == ssid;
+                    }
+                }
+                let update = state.update.clone().filter(|update| !update.is_closed());
+                // A closed flyout must not keep the password around.
+                if feedback.prompt && update.is_some() {
+                    state.reopen_wifi_prompt(row, password, hidden.then_some(ssid));
+                } else {
+                    drop(password);
+                }
+                drop(state);
+                update
             };
             if let Some(update) = update {
                 update.notify();
+                if feedback.system_picker {
+                    pins::launch("ms-availablenetworks:".to_owned());
+                }
             }
+            if connected {
+                let scan = quick_network::scan_wifi();
+                refresh_quick_wifi(scan, radios, request);
+            }
+        });
+    if spawned.is_err() {
+        let mut state = quick_network_snapshot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(status) = &mut state.wifi_status {
+            status.text = loc::Key::QuickWiFiConnectFailed;
+        }
+    }
+}
+
+/// Stores a scan that followed `request` and repaints, unless a newer request
+/// has changed the connection since.
+fn refresh_quick_wifi(scan: quick_network::WifiScan, radios: (bool, bool), request: u64) {
+    let update = {
+        let mut state = quick_network_snapshot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if QUICK_WIFI_REQUEST.load(Ordering::Acquire) != request {
+            return;
+        }
+        state.store_wifi_scan(scan, radios);
+        state.update.clone()
+    };
+    if let Some(update) = update {
+        update.notify();
+    }
+}
+
+fn start_quick_wifi_disconnect(update: flyout::LiveUpdateHandle, radios: (bool, bool)) {
+    let request = {
+        let mut state = quick_network_snapshot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let request = next_quick_wifi_request();
+        state.message = None;
+        state.expanded_wifi = None;
+        state.wifi_status = None;
+        state.update = Some(update);
+        drop(state);
+        request
+    };
+    std::thread::Builder::new()
+        .name("opentaskbar-quick-wifi-disc".to_owned())
+        .spawn(move || {
+            let disconnected = {
+                let _turn = QUICK_WIFI_TURN
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if QUICK_WIFI_REQUEST.load(Ordering::Acquire) != request {
+                    return;
+                }
+                quick_network::disconnect_wifi()
+            };
+            let scan = quick_network::scan_wifi();
+            if !disconnected {
+                let mut state = quick_network_snapshot()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if QUICK_WIFI_REQUEST.load(Ordering::Acquire) == request {
+                    state.message = Some(loc::t(loc::Key::QuickChangeFailed).to_owned());
+                }
+            }
+            refresh_quick_wifi(scan, radios, request);
         })
         .ok();
 }
@@ -665,7 +879,20 @@ impl WidgetRuntime {
             },
             accent: tone_rgb,
         }];
-        let mut location_button = false;
+        // A join can also be refused for this reason while the list is still shown.
+        let mut location_button = wifi_focus
+            && state
+                .wifi_status
+                .as_ref()
+                .is_some_and(|status| status.text == loc::Key::QuickWifiLocationRequired);
+        // Taken by the row it belongs to; without that row it ends the list.
+        let mut status = state.wifi_status.as_ref().filter(|_| wifi_focus);
+        let mut wifi_row_detail = |network: &quick_network::WifiNetwork| match status
+            .take_if(|s| s.row == network.ssid)
+        {
+            Some(status) => loc::t(status.text).to_owned(),
+            None => wifi_network_detail_label(network),
+        };
         if wifi_focus {
             if !self.wifi_on {
                 blocks.push(FlyoutBlock::EmptyState {
@@ -713,7 +940,7 @@ impl WidgetRuntime {
                         signal_bars: network.signal_bars,
                         secured: network.secured,
                         connected: true,
-                        detail: Some(wifi_network_detail_label(network)),
+                        detail: Some(wifi_row_detail(network)),
                         expanded: is_expanded,
                     });
                     if is_expanded {
@@ -747,7 +974,7 @@ impl WidgetRuntime {
                             signal_bars: network.signal_bars,
                             secured: network.secured,
                             connected: false,
-                            detail: Some(wifi_network_detail_label(network)),
+                            detail: Some(wifi_row_detail(network)),
                             expanded: is_expanded,
                         });
                         if !prompt_shown && is_expanded {
@@ -763,11 +990,11 @@ impl WidgetRuntime {
                                     max: 0.0,
                                 });
                             }
-                            if network.hidden || network.secured {
+                            if password_target.as_deref() == Some(row_key) {
                                 blocks.push(FlyoutBlock::TextInput {
                                     id: 400,
                                     label: Cow::Borrowed(""),
-                                    value: state.wifi_password_value.clone(),
+                                    value: state.wifi_password_value.as_str().to_owned(),
                                     numeric: false,
                                     password: true,
                                     min: 0.0,
@@ -868,6 +1095,9 @@ impl WidgetRuntime {
                     }
                 }
             }
+        }
+        if let Some(status) = status {
+            blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(status.text))));
         }
         if let Some(message) = &state.message {
             blocks.push(FlyoutBlock::Note(Cow::Owned(message.clone())));
@@ -4253,10 +4483,9 @@ impl WidgetRuntime {
                             let mut state = quick_network_snapshot()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            state.expanded_wifi = None;
-                            state.wifi_password_target = None;
-                            state.wifi_password_value.clear();
-                            state.wifi_hidden_ssid_value.clear();
+                            next_quick_wifi_request();
+                            state.wifi_status = None;
+                            state.collapse_wifi();
                         }
                         if self.wifi_on {
                             let bt_live = self.bt_battery.lock().map_or_else(
@@ -4295,30 +4524,10 @@ impl WidgetRuntime {
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
                     LiveEvent::Click(id @ 100..=199) => {
-                        let network = quick_network_snapshot()
+                        quick_network_snapshot()
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .wifi
-                            .get((id - 100) as usize)
-                            .cloned();
-                        if let Some(network) = network {
-                            let mut state = quick_network_snapshot()
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if state.expanded_wifi.as_deref() == Some(network.ssid.as_str()) {
-                                state.expanded_wifi = None;
-                                state.wifi_password_target = None;
-                                state.wifi_password_value.clear();
-                                state.wifi_hidden_ssid_value.clear();
-                            } else {
-                                state.expanded_wifi = Some(network.ssid.clone());
-                                state.wifi_password_value.clear();
-                                state.wifi_hidden_ssid_value.clear();
-                                state.wifi_password_target = (!network.connected
-                                    && (network.hidden || network.secured))
-                                    .then_some(network.ssid);
-                            }
-                        }
+                            .toggle_wifi_row((id - 100) as usize);
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
                     LiveEvent::Click(id @ 200..=299) => {
@@ -4350,51 +4559,10 @@ impl WidgetRuntime {
                         LiveOutcome::Close
                     }
                     LiveEvent::Click(303) => {
-                        let (target, expanded, password, hidden_ssid) = {
-                            let mut state = quick_network_snapshot()
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            (
-                                state.wifi_password_target.take(),
-                                state.expanded_wifi.take(),
-                                std::mem::take(&mut state.wifi_password_value),
-                                std::mem::take(&mut state.wifi_hidden_ssid_value),
-                            )
-                        };
-                        if let Some(target) = target {
-                            if target.is_empty() {
-                                if !hidden_ssid.is_empty() && !password.is_empty() {
-                                    start_quick_wifi_connect(
-                                        hidden_ssid,
-                                        Some(password),
-                                        true,
-                                        connect_update.clone(),
-                                        self.wifi_on,
-                                        self.bluetooth_on,
-                                    );
-                                }
-                            } else if !password.is_empty() {
-                                start_quick_wifi_connect(
-                                    target,
-                                    Some(password),
-                                    false,
-                                    connect_update.clone(),
-                                    self.wifi_on,
-                                    self.bluetooth_on,
-                                );
-                            }
-                        } else if let Some(ssid) = expanded
-                            && !ssid.is_empty()
-                        {
-                            start_quick_wifi_connect(
-                                ssid,
-                                None,
-                                false,
-                                connect_update.clone(),
-                                self.wifi_on,
-                                self.bluetooth_on,
-                            );
-                        }
+                        quick_wifi_connect_clicked(
+                            &connect_update,
+                            (self.wifi_on, self.bluetooth_on),
+                        );
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
                     LiveEvent::Click(304) => {
@@ -4402,19 +4570,15 @@ impl WidgetRuntime {
                             let mut state = quick_network_snapshot()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            state.expanded_wifi = None;
                             state.expanded_bluetooth = None;
-                            state.wifi_password_target = None;
-                            state.wifi_password_value.clear();
-                            state.wifi_hidden_ssid_value.clear();
+                            state.collapse_wifi();
                         }
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
                     LiveEvent::Click(305) => {
                         start_quick_wifi_disconnect(
                             connect_update.clone(),
-                            self.wifi_on,
-                            self.bluetooth_on,
+                            (self.wifi_on, self.bluetooth_on),
                         );
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
@@ -4422,7 +4586,7 @@ impl WidgetRuntime {
                         quick_network_snapshot()
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .wifi_password_value = text;
+                            .wifi_password_value = text.into();
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
                     LiveEvent::TextCommit { id: 401, text } => {
@@ -4434,6 +4598,13 @@ impl WidgetRuntime {
                     }
                     LiveEvent::Update => {
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
+                    }
+                    LiveEvent::Closing => {
+                        quick_network_snapshot()
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .collapse_wifi();
+                        LiveOutcome::Close
                     }
                     _ => LiveOutcome::Close,
                 });
@@ -4625,6 +4796,13 @@ impl WidgetRuntime {
                         (_, LiveEvent::Update) => {
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
+                        (_, LiveEvent::Closing) => {
+                            quick_network_snapshot()
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .collapse_wifi();
+                            LiveOutcome::Close
+                        }
                         // Home view actions
                         (QsView::Home, LiveEvent::Click(100)) => {
                             self.toggle_radio("wifi");
@@ -4761,10 +4939,9 @@ impl WidgetRuntime {
                         (QsView::Wifi, LiveEvent::Click(1)) => {
                             self.toggle_radio("wifi");
                             if let Ok(mut state) = quick_network_snapshot().lock() {
-                                state.expanded_wifi = None;
-                                state.wifi_password_target = None;
-                                state.wifi_password_value.clear();
-                                state.wifi_hidden_ssid_value.clear();
+                                next_quick_wifi_request();
+                                state.wifi_status = None;
+                                state.collapse_wifi();
                             }
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
@@ -4776,28 +4953,10 @@ impl WidgetRuntime {
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Wifi, LiveEvent::Click(id @ 100..=199)) => {
-                            let network = quick_network_snapshot()
+                            quick_network_snapshot()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .wifi
-                                .get((id - 100) as usize)
-                                .cloned();
-                            if let Some(network) = network {
-                                let mut state = quick_network_snapshot()
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                if state.expanded_wifi.as_deref() == Some(network.ssid.as_str()) {
-                                    state.expanded_wifi = None;
-                                    state.wifi_password_target = None;
-                                } else {
-                                    state.expanded_wifi = Some(network.ssid.clone());
-                                    state.wifi_password_value.clear();
-                                    state.wifi_hidden_ssid_value.clear();
-                                    state.wifi_password_target = (!network.connected
-                                        && (network.hidden || network.secured))
-                                        .then_some(network.ssid);
-                                }
-                            }
+                                .toggle_wifi_row((id - 100) as usize);
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Bluetooth, LiveEvent::Click(id @ 200..=299)) => {
@@ -4829,68 +4988,23 @@ impl WidgetRuntime {
                             LiveOutcome::Close
                         }
                         (QsView::Wifi, LiveEvent::Click(303)) => {
-                            let (target, expanded, password, hidden_ssid) = {
-                                let mut state = quick_network_snapshot()
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                (
-                                    state.wifi_password_target.take(),
-                                    state.expanded_wifi.take(),
-                                    std::mem::take(&mut state.wifi_password_value),
-                                    std::mem::take(&mut state.wifi_hidden_ssid_value),
-                                )
-                            };
-                            if let Some(target) = target {
-                                if target.is_empty() {
-                                    if !hidden_ssid.is_empty() && !password.is_empty() {
-                                        start_quick_wifi_connect(
-                                            hidden_ssid,
-                                            Some(password),
-                                            true,
-                                            connect_update.clone(),
-                                            self.wifi_on,
-                                            self.bluetooth_on,
-                                        );
-                                    }
-                                } else if !password.is_empty() {
-                                    start_quick_wifi_connect(
-                                        target,
-                                        Some(password),
-                                        false,
-                                        connect_update.clone(),
-                                        self.wifi_on,
-                                        self.bluetooth_on,
-                                    );
-                                }
-                            } else if let Some(ssid) = expanded
-                                && !ssid.is_empty()
-                            {
-                                start_quick_wifi_connect(
-                                    ssid,
-                                    None,
-                                    false,
-                                    connect_update.clone(),
-                                    self.wifi_on,
-                                    self.bluetooth_on,
-                                );
-                            }
+                            quick_wifi_connect_clicked(
+                                &connect_update,
+                                (self.wifi_on, self.bluetooth_on),
+                            );
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Wifi | QsView::Bluetooth, LiveEvent::Click(304)) => {
                             if let Ok(mut state) = quick_network_snapshot().lock() {
-                                state.expanded_wifi = None;
                                 state.expanded_bluetooth = None;
-                                state.wifi_password_target = None;
-                                state.wifi_password_value.clear();
-                                state.wifi_hidden_ssid_value.clear();
+                                state.collapse_wifi();
                             }
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Wifi, LiveEvent::Click(305)) => {
                             start_quick_wifi_disconnect(
                                 connect_update.clone(),
-                                self.wifi_on,
-                                self.bluetooth_on,
+                                (self.wifi_on, self.bluetooth_on),
                             );
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
@@ -4898,7 +5012,7 @@ impl WidgetRuntime {
                             quick_network_snapshot()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .wifi_password_value = text;
+                                .wifi_password_value = text.into();
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Wifi, LiveEvent::TextCommit { id: 401, text }) => {
@@ -4993,6 +5107,168 @@ impl WidgetRuntime {
             _ => {}
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod quick_wifi_tests {
+    use super::*;
+    use quick_network::{WifiConnectOutcome, WifiNetwork, WifiPassword, WifiSecurity, WifiSignIn};
+
+    fn network(ssid: &str, sign_in: WifiSignIn) -> WifiNetwork {
+        WifiNetwork {
+            ssid: ssid.to_owned(),
+            signal_bars: 3,
+            secured: sign_in != WifiSignIn::Open,
+            connected: false,
+            hidden: ssid.is_empty(),
+            band: None,
+            security: WifiSecurity::Wpa2,
+            sign_in,
+        }
+    }
+
+    fn snapshot(networks: Vec<WifiNetwork>) -> QuickNetworkSnapshot {
+        QuickNetworkSnapshot {
+            wifi: networks,
+            ..QuickNetworkSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn connect_is_never_a_silent_no_op_on_an_open_row() {
+        // Regression: a secured row without a typed password did nothing at all,
+        // which also blocked networks saved on this PC.
+        assert_eq!(
+            quick_wifi_click(Some("Home"), ""),
+            QuickWifiClick::Connect {
+                ssid: "Home",
+                hidden: false
+            }
+        );
+        assert_eq!(
+            quick_wifi_click(Some(""), "Attic"),
+            QuickWifiClick::Connect {
+                ssid: "Attic",
+                hidden: true
+            }
+        );
+        assert_eq!(
+            quick_wifi_click(Some(""), " "),
+            QuickWifiClick::NameRequired
+        );
+        assert_eq!(quick_wifi_click(None, "Attic"), QuickWifiClick::Nothing);
+    }
+
+    #[test]
+    fn prompt_opens_only_where_something_must_be_typed() {
+        let mut state = snapshot(vec![
+            network("Home", WifiSignIn::Saved),
+            network("Cafe", WifiSignIn::Open),
+            network("Office", WifiSignIn::Enterprise),
+            network("Guest", WifiSignIn::Password),
+            network("", WifiSignIn::Open),
+        ]);
+        for (index, target) in [None, None, None, Some("Guest"), Some("")]
+            .into_iter()
+            .enumerate()
+        {
+            state.toggle_wifi_row(index);
+            assert_eq!(state.wifi_password_target.as_deref(), target);
+            assert_eq!(
+                state.expanded_wifi.as_deref(),
+                Some(state.wifi[index].ssid.as_str())
+            );
+        }
+        // The second click closes the row; an outdated index changes nothing.
+        state.toggle_wifi_row(4);
+        assert_eq!(state.expanded_wifi, None);
+        state.toggle_wifi_row(9);
+        assert_eq!(state.expanded_wifi, None);
+    }
+
+    #[test]
+    fn closing_wipes_typed_text_but_keeps_a_running_join_visible() {
+        let mut state = snapshot(vec![network("Guest", WifiSignIn::Password)]);
+        state.toggle_wifi_row(0);
+        state.wifi_password_value = WifiPassword::from("example-key".to_owned());
+        state.wifi_status = Some(QuickWifiStatus {
+            row: "Guest".to_owned(),
+            text: loc::Key::EmailConnecting,
+        });
+        state.collapse_wifi();
+        assert!(state.wifi_password_value.is_empty());
+        assert_eq!(state.wifi_password_target, None);
+        assert!(state.wifi_status.is_some());
+
+        state.wifi_status = Some(QuickWifiStatus {
+            row: "Guest".to_owned(),
+            text: loc::Key::QuickWiFiWrongPassword,
+        });
+        state.collapse_wifi();
+        assert!(state.wifi_status.is_none());
+    }
+
+    #[test]
+    fn failed_join_reopens_its_prompt_without_stealing_another_row() {
+        let mut state = snapshot(vec![
+            network("Guest", WifiSignIn::Password),
+            network("Home", WifiSignIn::Password),
+        ]);
+        let typed = || WifiPassword::from("example-key".to_owned());
+        state.reopen_wifi_prompt("Guest".to_owned(), typed(), None);
+        assert_eq!(state.wifi_password_target.as_deref(), Some("Guest"));
+        assert_eq!(state.wifi_password_value.as_str(), "example-key");
+
+        state.collapse_wifi();
+        state.toggle_wifi_row(1);
+        state.reopen_wifi_prompt("Guest".to_owned(), typed(), None);
+        assert_eq!(state.wifi_password_target.as_deref(), Some("Home"));
+        assert!(state.wifi_password_value.is_empty());
+    }
+
+    #[test]
+    fn every_failure_is_explained_and_only_dead_ends_leave_the_picker() {
+        for typed in [false, true] {
+            for outcome in [
+                WifiConnectOutcome::WrongPassword,
+                WifiConnectOutcome::PasswordRequired,
+                WifiConnectOutcome::NotFound,
+                WifiConnectOutcome::TimedOut,
+                WifiConnectOutcome::LocationDenied,
+                WifiConnectOutcome::Blocked,
+                WifiConnectOutcome::Unsupported,
+                WifiConnectOutcome::Unavailable,
+                WifiConnectOutcome::Failed,
+            ] {
+                let feedback = quick_wifi_feedback(outcome, typed);
+                assert!(feedback.text.is_some(), "{outcome:?}");
+                assert!(!(feedback.prompt && feedback.system_picker), "{outcome:?}");
+            }
+            assert!(quick_wifi_feedback(WifiConnectOutcome::PasswordRequired, typed).prompt);
+            for outcome in [
+                WifiConnectOutcome::Connected,
+                WifiConnectOutcome::Superseded,
+            ] {
+                assert_eq!(quick_wifi_feedback(outcome, typed).text, None);
+            }
+        }
+        assert!(quick_wifi_feedback(WifiConnectOutcome::Failed, true).prompt);
+        assert!(quick_wifi_feedback(WifiConnectOutcome::Failed, false).system_picker);
+        assert!(!quick_wifi_feedback(WifiConnectOutcome::NotFound, false).system_picker);
+    }
+
+    #[test]
+    fn empty_scan_does_not_erase_the_list_unless_it_explains_itself() {
+        let scan = |access| quick_network::WifiScan {
+            access,
+            networks: Vec::new(),
+        };
+        let mut state = snapshot(vec![network("Home", WifiSignIn::Saved)]);
+        state.store_wifi_scan(scan(quick_network::WifiAccess::Allowed), (true, false));
+        assert_eq!(state.wifi.len(), 1);
+        state.store_wifi_scan(scan(quick_network::WifiAccess::Denied), (true, false));
+        assert!(state.wifi.is_empty() && state.wifi_access_denied);
     }
 }
 
