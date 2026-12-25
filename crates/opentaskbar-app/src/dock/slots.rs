@@ -307,16 +307,23 @@ pub fn effective_pins(base: &[PinnedApp], settings: &DockSettings) -> Vec<Pinned
     // live placement: resolve the saved item order through the same
     // pinned-group policy the settings UI previews. `End` / `InWidgets` move the
     // Start token into the trailing group instead of leaving the setting inert.
-    let mut tokens: Vec<String> = settings.dock_item_order.clone();
+    let mut tokens: Vec<String> = Vec::with_capacity(settings.dock_item_order.len() + items.len());
+    tokens.extend(settings.dock_item_order.iter().cloned());
     tokens.extend(items.iter().map(|pin| pin.launch_path.clone()));
     let grouped = layout::apply_pinned_groups(&tokens, settings);
-    items.sort_by_key(|pin| {
-        grouped
-            .iter()
-            .position(|token| layout::content_token_matches(token, &pin.launch_path))
-            .unwrap_or(usize::MAX)
-    });
-    items
+    // Compute each rank once instead of re-scanning `grouped` during every sort comparison.
+    let mut ranked: Vec<(usize, PinnedApp)> = items
+        .into_iter()
+        .map(|pin| {
+            let rank = grouped
+                .iter()
+                .position(|token| layout::content_token_matches(token, &pin.launch_path))
+                .unwrap_or(usize::MAX);
+            (rank, pin)
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, pin)| pin).collect()
 }
 
 /// Loads the pin set and derives the effective pins for one dock. Change

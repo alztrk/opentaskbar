@@ -2965,6 +2965,13 @@ pub fn run(
         .name("otb-monitors".to_owned())
         .spawn(win32::enumerate_display_monitors)
         .ok();
+    // Start pin directory + shortcut resolution in parallel with monitor
+    // enumeration and Direct3D/Direct2D warmup: `load_base_pins` initializes its
+    // own STA apartment and reads no window or monitor state.
+    let mut initial_pins_worker = std::thread::Builder::new()
+        .name("otb-pins".to_owned())
+        .spawn(load_base_pins)
+        .ok();
     // Warm the process-wide Direct3D/Direct2D device in parallel with monitor
     // enumeration and the rest of startup: its first creation is the single
     // most expensive step of the first frame. Both paths meet at the same
@@ -3107,7 +3114,10 @@ pub fn run(
 
         // One pin-directory load per startup: every monitor derives its own
         // effective pins from this base instead of re-resolving all shortcuts.
-        let base_pins = load_base_pins();
+        let base_pins = initial_pins_worker
+            .take()
+            .and_then(|worker| worker.join().ok())
+            .unwrap_or_else(load_base_pins);
         let initial_pins = effective_pins(&base_pins, &settings);
         // Awaited here: everything before this point ran while the worker was
         // enumerating. A dead worker (sender dropped) falls back to the

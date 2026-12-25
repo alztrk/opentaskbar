@@ -873,8 +873,18 @@ pub fn run() {
     // zero-byte release/updater leftovers beside the exe (issue #405) and
     // report an in-flight update transaction once here; the shutdown sweep
     // below covers what the background watcher leaves behind.
-    platform::update::cleanup_stray_empty_release_artifacts();
-    platform::update::inspect_update_transaction();
+    // Run the stray-artifact sweep and transaction check off the startup
+    // critical path so directory I/O cannot delay the first dock frame.
+    // Safe Mode skips background release-artifact writes altogether.
+    let _startup_sweep = (!launch.safe_mode).then(|| {
+        std::thread::Builder::new()
+            .name("otb-startup-sweep".to_owned())
+            .spawn(|| {
+                platform::update::cleanup_stray_empty_release_artifacts();
+                platform::update::inspect_update_transaction();
+            })
+            .ok()
+    });
 
     // Never restore Explorer from the hook: it can run on worker threads (no COM apartment) while the
     // dock is still alive, which unregisters a live AppBar and clears the recovery journal. The main
@@ -1005,15 +1015,22 @@ pub fn run() {
         // and covers elevated fullscreen apps whose UIPI block stops the LL hook.
         platform::start_menu_state::on_state_changed(dock::notify_start_menu_state_changed);
         platform::start_menu_state::on_foreground(dock::notify_external_foreground);
-        platform::start_menu_state::install_hook();
-        platform::taskbar_pin_monitor::start_watch();
-        // Only start the WinRT radio poll loop when the Quick Settings widget can
-        // read it; `radio::set_monitor_enabled` toggles it on settings reload.
-        if settings.is_widget_enabled("quicksettings") {
+        // Safe Mode skips taskbar replacement, shell hooks, and read-only pin
+        // watching so troubleshooting launches fewer threads, hooks and handles.
+        if !launch.safe_mode {
+            platform::start_menu_state::install_hook();
+            platform::taskbar_pin_monitor::start_watch();
+        }
+        // Only start the WinRT radio poll loop when widgets are active and the
+        // Quick Settings widget can read it; `radio::set_monitor_enabled` toggles
+        // it on settings reload.
+        if runtime_mode::widgets_enabled() && settings.is_widget_enabled("quicksettings") {
             platform::radio::install_state_monitor();
         }
         let _ = shell_identity_changed();
-        opentaskbar_shell::session::install_shell_hooks(on_shell_change);
+        if !launch.safe_mode {
+            opentaskbar_shell::session::install_shell_hooks(on_shell_change);
+        }
         // Non-blocking background update watcher: checks on startup and periodically,
         // applying silently via the native updater when AutoUpdate is enabled or
         // showing an Action Center toast otherwise. Safe Mode starts no updater
