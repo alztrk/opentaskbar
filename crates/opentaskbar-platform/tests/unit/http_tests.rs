@@ -172,6 +172,30 @@ fn request_headers_ask_for_gzip_exactly_once() {
     assert_eq!(conditional.matches("Accept-Encoding").count(), 1);
 }
 
+#[test]
+fn request_headers_reject_line_injection_and_bad_names() {
+    let mut cfg = HttpCfg::new("OpenTaskbar/1.0");
+    cfg.headers
+        .push(("X-Key".to_owned(), "abc\r\nX-Evil: 1".to_owned()));
+    cfg.headers.push(("Bad Name".to_owned(), "ok".to_owned()));
+    cfg.headers
+        .push(("X-Space".to_owned(), "  padded  ".to_owned()));
+    cfg.headers.push(("X-Good".to_owned(), "1".to_owned()));
+    let text = request_header_text(&cfg, &[]);
+    // A newline inside a value folds into the value; it never becomes a
+    // separate header line.
+    assert!(text.contains("X-Key: abc X-Evil: 1\n"));
+    // Field names stay RFC tokens; spaces never start a header.
+    assert!(text.contains("X-Good: 1"));
+    assert!(text.contains("X-Space: padded"));
+    assert!(!text.contains("Bad Name"));
+    // The gzip default still applies when every caller header was dropped.
+    let mut cfg = HttpCfg::new("OpenTaskbar/1.0");
+    cfg.headers.push(("Bad Name".to_owned(), "x".to_owned()));
+    let text = request_header_text(&cfg, &[]);
+    assert_eq!(text.matches("Accept-Encoding").count(), 1);
+}
+
 // --- Conditional request tests against a loopback HTTP server ---------------
 
 use std::io::{Read, Write};
