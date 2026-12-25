@@ -1103,6 +1103,7 @@
         "VisibilityRuleLimit": "Batas",
         "VisibilityRuleFrom": "Dari",
         "VisibilityRuleUntil": "Hingga",
+        "GlassStoppedNotice": "Kaca dihentikan demi keamanan setelah masalah tampilan. Pengaturan kaca Anda tetap tersimpan.",
         "GlassMaterialLabel": "Kaca dock",
         "GlassMaterialOriginal": "Asli",
         "GlassMaterialThinClear": "Tipis bening",

@@ -850,6 +850,7 @@ pub fn run() {
             let settings = startup.settings;
             opentaskbar_core::i18n::init(Some(&settings.language));
             design::fonts::apply_settings(&settings);
+            design::glass_guard::init(&settings, false, ui::settings::on_glass_stopped);
             // The theme gallery lists every bundled pack, so the Settings
             // process keeps the full install; the dock installs only its
             // selected pack on demand.
@@ -948,6 +949,7 @@ pub fn run() {
         runtime_mode::install(&launch);
         opentaskbar_core::i18n::init(Some(&settings.language));
         design::fonts::apply_settings(&settings);
+        design::glass_guard::init(&settings, launch.safe_mode, dock::notify_glass_stopped);
         apply_startup_context(&settings);
         // Ask before the Windows taskbar is ever hidden (fresh installs only),
         // and before the watchdog is armed so a slow answer cannot look like a

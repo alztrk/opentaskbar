@@ -781,6 +781,7 @@
     "GlassRimSoftHalo": "Miękkie halo",
     "GlassRimNone": "Brak",
     "GlassNoiseLabel": "Ziarno szkła",
+    "GlassStoppedNotice": "Szkło zatrzymano dla bezpieczeństwa po problemie z obrazem. Twoje ustawienia szkła zostały zachowane.",
     "GlassMaterialLabel": "Szkło docka",
     "GlassMaterialOriginal": "Oryginalne",
     "GlassMaterialThinClear": "Cienkie i przejrzyste",

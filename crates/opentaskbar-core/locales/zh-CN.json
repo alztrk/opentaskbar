@@ -781,6 +781,7 @@
     "GlassRimSoftHalo": "柔和光晕",
     "GlassRimNone": "无",
     "GlassNoiseLabel": "玻璃噪点",
+    "GlassStoppedNotice": "显示出现问题后，为安全起见已停用玻璃效果。您的玻璃设置已保留。",
     "GlassMaterialLabel": "程序坞玻璃",
     "GlassMaterialOriginal": "原始",
     "GlassMaterialThinClear": "轻薄通透",

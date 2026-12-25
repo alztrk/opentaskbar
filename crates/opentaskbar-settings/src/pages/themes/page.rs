@@ -511,12 +511,7 @@ impl SettingsView {
                 );
             }
 
-            let any_glass = self.settings.dock_background == SurfaceBackground::Glass
-                || self.settings.dynamic_island_background == SurfaceBackground::Glass
-                || self.settings.menu_background == SurfaceBackground::Glass
-                || self.settings.widget_background == SurfaceBackground::Glass
-                || self.settings.settings_background == SurfaceBackground::Glass;
-            if any_glass {
+            if self.uses_glass() {
                 let blur_px = self.settings.glass_blur_sigma.clamp(0.0, 36.0).round() as i32;
                 let sat_pct =
                     (self.settings.glass_saturation.clamp(0.8, 2.0) * 100.0).round() as i32;

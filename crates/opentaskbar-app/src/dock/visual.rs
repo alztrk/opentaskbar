@@ -3093,6 +3093,11 @@ impl DockState {
             // SAFETY: the dock HWND belongs to this thread; the handler re-checks.
             unsafe { PostMessageW(self.hwnd as HWND, WM_APP_SYSTEM_THEME_CHANGED, 0, 0) };
         }
+        // A stop before this window was published had nobody to notify.
+        if self.glass_stopped != design::glass_guard::held() {
+            // SAFETY: the dock HWND belongs to this thread.
+            unsafe { PostMessageW(self.hwnd as HWND, WM_APP_GLASS_STOPPED, 0, 0) };
+        }
         let burn = burn_in_shift_px(&self.settings, self.burn_in_epoch.elapsed().as_secs() / 60);
         if burn != self.burn_in_applied {
             self.burn_in_applied = burn;

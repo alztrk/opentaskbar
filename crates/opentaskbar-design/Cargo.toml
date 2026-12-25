@@ -27,6 +27,7 @@ store = []
 [dependencies]
 image.workspace = true
 opentaskbar-core = { path = "../opentaskbar-core" }
+serde.workspace = true
 serde_json.workspace = true
 zip.workspace = true
 gpui = { workspace = true, optional = true }
@@ -66,6 +67,8 @@ windows-sys = { workspace = true, features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Power",
   "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
   "Win32_UI_Controls",
   "Win32_UI_WindowsAndMessaging",
 ] }

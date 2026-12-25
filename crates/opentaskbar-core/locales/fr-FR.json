@@ -781,6 +781,7 @@
     "GlassRimSoftHalo": "Halo doux",
     "GlassRimNone": "Aucun",
     "GlassNoiseLabel": "Grain de verre",
+    "GlassStoppedNotice": "Le verre a été arrêté par sécurité après un problème d'affichage. Vos réglages de verre sont conservés.",
     "GlassMaterialLabel": "Verre du dock",
     "GlassMaterialOriginal": "D'origine",
     "GlassMaterialThinClear": "Fin et clair",

@@ -781,6 +781,7 @@
     "GlassRimSoftHalo": "柔らかいハロー",
     "GlassRimNone": "なし",
     "GlassNoiseLabel": "ガラスノイズ",
+    "GlassStoppedNotice": "画面の問題が発生したため、安全のためガラスを停止しました。ガラスの設定は保持されています。",
     "GlassMaterialLabel": "ドックのガラス",
     "GlassMaterialOriginal": "オリジナル",
     "GlassMaterialThinClear": "薄型クリア",

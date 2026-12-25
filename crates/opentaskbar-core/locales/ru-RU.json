@@ -781,6 +781,7 @@
     "GlassRimSoftHalo": "Мягкий ореол",
     "GlassRimNone": "Нет",
     "GlassNoiseLabel": "Зерно стекла",
+    "GlassStoppedNotice": "Стекло отключено в целях безопасности после сбоя изображения. Ваши настройки стекла сохранены.",
     "GlassMaterialLabel": "Стекло дока",
     "GlassMaterialOriginal": "Исходное",
     "GlassMaterialThinClear": "Тонкое прозрачное",

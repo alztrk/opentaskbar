@@ -1605,6 +1605,8 @@ pub struct DockState {
     pub(crate) system_colors: Option<(design::Rgb, design::Rgb)>,
     /// Transparency effects switch the current surfaces were painted for.
     pub(crate) system_transparency: bool,
+    /// Whether the glass guard kept the current surfaces plain.
+    pub(crate) glass_stopped: bool,
     pub(crate) reload_msg: u32,
     pub(crate) settings: DockSettings,
     /// The on-disk snapshot `settings` was loaded from or last written as. Dock writes
@@ -2142,6 +2144,8 @@ impl DockState {
             snapshot.dot_act_rgba,
         );
 
+        // Read before the attach: a stop from here on repaints the dock.
+        let glass_stopped = design::glass_guard::held();
         let glass_cfg = super::visual::glass_config(&settings, dock_background, appearance);
         let spatial_glass = if glass_cfg.enabled
             && settings.dock_shell_style != DockShellStyle::Bare
@@ -2558,6 +2562,7 @@ impl DockState {
             is_dark,
             system_colors,
             system_transparency,
+            glass_stopped,
             reload_msg,
             settings,
             settings_baseline,

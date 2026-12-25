@@ -69,6 +69,8 @@ pub const NC_SUBCLASS_ID: usize = 0x4F54_4E43; // "OTNC"
 /// Private message (WM_APP range; GPUI only uses WM_USER-based ids) that re-runs
 /// WM_NCCALCSIZE from the message loop after the subclass is installed.
 pub const WM_APP_REFRAME: u32 = WM_APP + 0x0A11;
+/// The glass guard stopped live glass in this or another process.
+const WM_APP_GLASS_STOPPED: u32 = WM_APP + 0x0A12;
 /// Application icon resource id embedded in `OpenTaskBar.exe` (`1 ICON "OpenTaskBar.ico"`).
 pub const APP_ICON_RESOURCE_ID: usize = 1;
 /// Preferred `ICON_BIG` raster edge (px) for the Settings window so the dock,
@@ -314,6 +316,21 @@ pub(crate) fn next_window_change() -> impl Future<Output = Option<WindowChanges>
     NextWindowChange
 }
 
+/// Reads the glass guard again and repaints this Settings window. Safe on any
+/// thread.
+fn repaint_glass() {
+    notify_window_change(WindowChanges {
+        theme: true,
+        ..WindowChanges::default()
+    });
+}
+
+/// The glass guard of the Settings process itself stopped live glass.
+pub fn on_glass_stopped() {
+    repaint_glass();
+    crate::notify_docks_reload();
+}
+
 pub(crate) fn notify_window_change(change: WindowChanges) {
     let waker = WINDOW_CHANGE_STATE.lock().ok().and_then(|mut state| {
         if state.closed {
@@ -497,6 +514,10 @@ unsafe extern "system" fn nc_subclass_proc(
             });
             // SAFETY: forwarding to GPUI's window proc so its own display metrics update.
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        }
+        WM_APP_GLASS_STOPPED => {
+            repaint_glass();
+            0
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
             // GPUI tracks app appearance, which can differ from the taskbar mode.
@@ -717,6 +738,15 @@ pub fn find_settings_window() -> Option<HWND> {
         EnumWindows(Some(visit), &mut search as *mut Search as LPARAM);
     }
     (!search.found.is_null()).then_some(search.found)
+}
+
+/// Tells the Settings process that the dock's glass guard stopped live glass.
+pub fn notify_glass_stopped() {
+    if let Some(hwnd) = find_settings_window() {
+        // SAFETY: posting a pointer-free message; a window that closed in
+        // between makes the call fail harmlessly.
+        unsafe { PostMessageW(hwnd, WM_APP_GLASS_STOPPED, 0, 0) };
+    }
 }
 
 /// Restores (if minimized or hidden) and brings a live Settings HWND to the foreground.
