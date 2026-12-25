@@ -447,10 +447,12 @@ fn win_tap_buffered_key_decision_table() {
             is_win,
             is_key_down,
             injected,
+            time: 40,
             context: WinTapContext {
                 swallow_eligible,
                 debounce_allowed,
                 monitor: 7,
+                system_down: false,
             },
         };
 
@@ -466,6 +468,7 @@ fn win_tap_buffered_key_decision_table() {
             vk_code: LWIN,
             monitor: 7,
             combo_seen: false,
+            last_seen: 40,
         })
     );
     assert_eq!(
@@ -573,6 +576,82 @@ fn win_tap_buffered_key_decision_table() {
         WinTapAction::Pass
     );
     assert_eq!(state.map(|b| b.vk_code), Some(LWIN));
+}
+
+#[test]
+fn a_win_keyup_is_never_swallowed_once_the_system_saw_the_keydown() {
+    // A hook call past its time limit does not swallow: the system took the
+    // down. Swallowing the up as well would leave Win held for every app.
+    let event = |is_key_down, time, system_down| WinTapEvent {
+        vk_code: 0x5B,
+        is_win: true,
+        is_key_down,
+        injected: false,
+        time,
+        context: WinTapContext {
+            swallow_eligible: is_key_down,
+            debounce_allowed: true,
+            monitor: 7,
+            system_down,
+        },
+    };
+    for (system_down, answer) in [
+        (true, WinTapAction::Pass),
+        (false, WinTapAction::SwallowUpToggle),
+    ] {
+        let mut state = None;
+        assert_eq!(
+            win_tap_decide(&mut state, event(true, 0, false)),
+            WinTapAction::SwallowDown
+        );
+        assert_eq!(
+            win_tap_decide(&mut state, event(false, 90, system_down)),
+            answer
+        );
+        assert_eq!(state, None);
+    }
+}
+
+#[test]
+fn a_silent_buffered_win_press_counts_as_lost() {
+    let press = |combo_seen, last_seen| BufferedWinKey {
+        vk_code: 0x5B,
+        monitor: 7,
+        combo_seen,
+        last_seen,
+    };
+    // Repeats prove that the key is held, also with slow accessibility rates.
+    assert!(!win_press_lost(press(false, 1_000), false, 3_000));
+    assert!(win_press_lost(press(false, 1_000), false, 4_001));
+    // A held chord stops repeating: only the system state can end it, and the
+    // replayed down needs a moment to arrive there.
+    assert!(!win_press_lost(press(true, 1_000), true, 600_000));
+    assert!(!win_press_lost(press(true, 1_000), false, 1_500));
+    assert!(win_press_lost(press(true, 1_000), false, 2_001));
+    // The tick wraps, and an event may carry an older time than the last one.
+    assert!(!win_press_lost(press(false, u32::MAX - 100), false, 100));
+    assert!(!win_press_lost(press(false, 1_000), false, 990));
+
+    // Auto-repeat renews the press.
+    let mut state = Some(press(false, 1_000));
+    let repeat = WinTapEvent {
+        vk_code: 0x5B,
+        is_win: true,
+        is_key_down: true,
+        injected: false,
+        time: 5_000,
+        context: WinTapContext {
+            swallow_eligible: false,
+            debounce_allowed: false,
+            monitor: 0,
+            system_down: false,
+        },
+    };
+    assert_eq!(
+        win_tap_decide(&mut state, repeat),
+        WinTapAction::SwallowDown
+    );
+    assert_eq!(state, Some(press(false, 5_000)));
 }
 
 #[test]

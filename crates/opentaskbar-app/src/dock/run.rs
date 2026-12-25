@@ -1745,6 +1745,31 @@ fn drain_replayed_win_down() {
     release_replayed_win_down(VK_RWIN);
 }
 
+/// The system's own view of one Win key. Inside the hook this is the state
+/// before the current event.
+fn win_side_down(vk_code: u32) -> bool {
+    // SAFETY: `GetAsyncKeyState` only reads the state of a virtual key.
+    unsafe { GetAsyncKeyState(vk_code as i32) < 0 }
+}
+
+/// Reads the buffered Win press for a physical keydown and forgets it first when
+/// its keyup was lost ([`layout::win_press_lost`]). The system released the
+/// replayed down with the keyup it saw, so the replay is not owed any more;
+/// keeping it recorded would block the replay of the next chord.
+fn buffered_win_press(time: u32, system_down: impl Fn(u32) -> bool) -> Option<BufferedWinKey> {
+    let buffered = BUFFERED_WIN_KEY.with(std::cell::Cell::get)?;
+    if !layout::win_press_lost(buffered, system_down(buffered.vk_code), time) {
+        return Some(buffered);
+    }
+    BUFFERED_WIN_KEY.with(|slot| slot.set(None));
+    if buffered.combo_seen {
+        let bit = replayed_win_bit(buffered.vk_code as u16);
+        REPLAYED_WIN_DOWN.with(|held| held.set(held.get() & !bit));
+        WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
+    }
+    None
+}
+
 /// Clears the per-key state owned by `win_key_hook`. Only an actual hook
 /// install or removal may do this: resetting on every settings sync would drop
 /// a swallowed Win press mid-chord, lose the Win+D/digit latch while the key is
@@ -1846,7 +1871,11 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         // registered as Win chords. A buffered press is replayed as a
         // synthetic Win down when a chord follows, and its keyup passes to
         // pair with that replay.
-        let mut buffered_state = BUFFERED_WIN_KEY.with(std::cell::Cell::get);
+        let mut buffered_state = if is_key_down && !injected {
+            buffered_win_press(info.time, win_side_down)
+        } else {
+            BUFFERED_WIN_KEY.with(std::cell::Cell::get)
+        };
         let buffered_at_entry = buffered_state;
         let is_win = info.vk_code == VK_LWIN as u32 || info.vk_code == VK_RWIN as u32;
         if is_win && is_key_down && !injected {
@@ -1860,10 +1889,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                         is_win: true,
                         is_key_down: true,
                         injected,
+                        time: info.time,
                         context: WinTapContext {
                             swallow_eligible: false,
                             debounce_allowed: false,
                             monitor: 0,
+                            system_down: false,
                         },
                     },
                 );
@@ -1922,10 +1953,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     is_win: true,
                     is_key_down: true,
                     injected,
+                    time: info.time,
                     context: WinTapContext {
                         swallow_eligible,
                         debounce_allowed: false,
                         monitor,
+                        system_down: false,
                     },
                 },
             );
@@ -1962,10 +1995,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     is_win: true,
                     is_key_down: false,
                     injected,
+                    time: info.time,
                     context: WinTapContext {
                         swallow_eligible: false,
                         debounce_allowed,
                         monitor: 0,
+                        system_down: win_side_down(info.vk_code),
                     },
                 },
             );
@@ -2051,10 +2086,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     is_win: false,
                     is_key_down: true,
                     injected,
+                    time: info.time,
                     context: WinTapContext {
                         swallow_eligible: false,
                         debounce_allowed: false,
                         monitor: 0,
+                        system_down: false,
                     },
                 },
             );
@@ -3681,12 +3718,47 @@ pub fn run(
 #[cfg(test)]
 mod run_fix_tests {
     use super::{
-        HOOK_CALLBACK_WARN, group_editor_dock_reserve, hotkey_signature,
-        replace_volume_osd_enabled, slow_hook_warning, win_key_reveal_debounce_allowed,
+        BUFFERED_WIN_KEY, BufferedWinKey, HOOK_CALLBACK_WARN, REPLAYED_WIN_DOWN, VK_LWIN, VK_RWIN,
+        buffered_win_press, group_editor_dock_reserve, hotkey_signature,
+        replace_volume_osd_enabled, replayed_win_bit, slow_hook_warning,
+        win_key_reveal_debounce_allowed,
     };
     use opentaskbar_core::hotkey::HotkeyChoice;
     use opentaskbar_core::settings::DockSettings;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_lost_win_keyup_releases_the_keyboard_and_the_next_replay() {
+        let press = |combo_seen| BufferedWinKey {
+            vk_code: u32::from(VK_LWIN),
+            monitor: 7,
+            combo_seen,
+            last_seen: 10_000,
+        };
+        let (left, right) = (replayed_win_bit(VK_LWIN), replayed_win_bit(VK_RWIN));
+
+        // A chord whose keyup went to an elevated window: the system released
+        // Win, so the hook must neither keep reading chords nor keep the
+        // replay marked as held, which would block the replay of the next one.
+        BUFFERED_WIN_KEY.set(Some(press(true)));
+        REPLAYED_WIN_DOWN.set(left | right);
+        assert_eq!(buffered_win_press(12_000, |_| false), None);
+        assert_eq!(BUFFERED_WIN_KEY.get(), None);
+        assert_eq!(REPLAYED_WIN_DOWN.get(), right);
+
+        // A chord that is still held survives any pause.
+        BUFFERED_WIN_KEY.set(Some(press(true)));
+        REPLAYED_WIN_DOWN.set(left);
+        assert_eq!(buffered_win_press(90_000, |_| true), Some(press(true)));
+        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
+
+        // A plain press without repeats for that long is not held any more.
+        BUFFERED_WIN_KEY.set(Some(press(false)));
+        assert_eq!(buffered_win_press(12_000, |_| false), Some(press(false)));
+        assert_eq!(buffered_win_press(14_000, |_| false), None);
+        assert_eq!(BUFFERED_WIN_KEY.get(), None);
+        REPLAYED_WIN_DOWN.set(0);
+    }
 
     #[test]
     fn hotkey_signature_tracks_changes_only_when_bindings_or_hwnd_change() {

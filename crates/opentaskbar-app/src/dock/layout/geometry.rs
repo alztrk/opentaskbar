@@ -748,6 +748,28 @@ pub struct BufferedWinKey {
     /// Set once another key was pressed while buffered (a chord, not a tap):
     /// the synthetic Win down has been replayed and the keyup must pass.
     pub combo_seen: bool,
+    /// System tick of the last event that proved the key is held.
+    pub last_seen: u32,
+}
+
+/// Longest pause between two events of a Win key that is still held: it repeats
+/// until another key is pressed, at most 2 s apart with accessibility filters.
+const WIN_REPEAT_GAP_MS: i32 = 3_000;
+/// Time a replayed Win down gets to show up in the system key state.
+const WIN_REPLAY_SETTLE_MS: i32 = 1_000;
+
+/// Whether the keyup of a buffered press never reached the hook: an elevated
+/// window or the secure desktop had the input by then, or the hook timed out.
+/// Nobody holds Win any more, so later keys must not be read as Win chords.
+/// `system_down` is the system's own state of the buffered side.
+#[must_use]
+pub fn win_press_lost(buffered: BufferedWinKey, system_down: bool, now: u32) -> bool {
+    let silent = now.wrapping_sub(buffered.last_seen).cast_signed();
+    if buffered.combo_seen {
+        !system_down && silent > WIN_REPLAY_SETTLE_MS
+    } else {
+        silent > WIN_REPEAT_GAP_MS
+    }
 }
 
 /// Decision of [`win_tap_decide`] for one keyboard-hook event.
@@ -777,6 +799,9 @@ pub struct WinTapContext {
     pub swallow_eligible: bool,
     pub debounce_allowed: bool,
     pub monitor: usize,
+    /// At a buffered keyup: the system already has this side down. Windows
+    /// ignores the swallow of a hook call that ran past its time limit.
+    pub system_down: bool,
 }
 
 /// One hook event handed to [`win_tap_decide`].
@@ -786,6 +811,8 @@ pub struct WinTapEvent {
     pub is_win: bool,
     pub is_key_down: bool,
     pub injected: bool,
+    /// System tick of the event.
+    pub time: u32,
     pub context: WinTapContext,
 }
 
@@ -801,11 +828,18 @@ pub fn win_tap_decide(state: &mut Option<BufferedWinKey>, event: WinTapEvent) ->
         // The buffered side itself: repeats swallow, a keyup ends the press.
         if event.is_win && event.vk_code == buffered.vk_code {
             if event.is_key_down {
+                buffered.last_seen = event.time;
+                *state = Some(buffered);
                 return WinTapAction::SwallowDown;
             }
             *state = None;
             if buffered.combo_seen {
                 return WinTapAction::PassUpAfterInject;
+            }
+            if event.context.system_down {
+                // The swallowed down reached the system after all. Its keyup
+                // must follow, or Win stays down for every later key.
+                return WinTapAction::Pass;
             }
             if event.context.debounce_allowed {
                 return WinTapAction::SwallowUpToggle;
@@ -819,6 +853,7 @@ pub fn win_tap_decide(state: &mut Option<BufferedWinKey>, event: WinTapEvent) ->
                 return WinTapAction::Pass;
             }
             buffered.combo_seen = true;
+            buffered.last_seen = event.time;
             *state = Some(buffered);
             return WinTapAction::InjectWinDown;
         }
@@ -829,6 +864,7 @@ pub fn win_tap_decide(state: &mut Option<BufferedWinKey>, event: WinTapEvent) ->
             vk_code: event.vk_code,
             monitor: event.context.monitor,
             combo_seen: false,
+            last_seen: event.time,
         });
         return WinTapAction::SwallowDown;
     }
