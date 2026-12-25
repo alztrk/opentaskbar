@@ -30,7 +30,7 @@ pub(crate) const GLASS_LIGHT_FADE: ScalarSpringParams =
 /// cursor edge light). The position channels are stepped once per frame
 /// (pointer-driven, so the compositor cannot predict them); the intensity
 /// channel is the `Gentle` hover-exit fade. A settled light reports no
-/// motion, which parks the frame producer — strict 0 FPS idle. Applying the
+/// motion, which parks the frame producer, strict 0 FPS idle. Applying the
 /// state only moves the light's `Offset`/`Intensity` composition properties:
 /// the sheen itself is never re-rasterized per frame.
 #[derive(Clone, Copy, Debug)]

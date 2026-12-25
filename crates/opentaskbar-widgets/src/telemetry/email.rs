@@ -348,7 +348,7 @@ fn refresh_email_activity_with<F, S>(
     let google_client_id =
         opentaskbar_core::settings::normalized_google_client_id(request.google_client_id)
             .unwrap_or_default();
-    // With neither provider id configured there is nothing to poll — unless a
+    // With neither provider id configured there is nothing to poll, unless a
     // Gmail vault exists, in which case its per-account client ids still apply
     // (an Outlook-only user keeps the exact previous ClientIdMissing state).
     if client_id.is_empty() && google_client_id.is_empty() && !gmail_credentials_present() {

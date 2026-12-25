@@ -252,7 +252,7 @@ fn windows_key_start_picks_the_dock_on_the_start_windows_monitor() {
 #[test]
 fn win_key_preposition_picks_the_dock_on_the_snapshotted_monitor() {
     // The Win-key hook snapshots the foreground monitor at keydown and must
-    // anchor to that monitor's dock — never the first-inserted (primary) one.
+    // anchor to that monitor's dock, never the first-inserted (primary) one.
     let anchors = [
         (11, FlyoutKind::Start, (100, 900, 160, 940)),
         (22, FlyoutKind::Start, (-1860, 900, -1800, 940)),
@@ -5783,7 +5783,7 @@ fn chip_width_steps_discard_the_measured_frame() {
 #[test]
 fn recycle_bin_uses_shell_button_lift() {
     // The bin is a trailing shell button: hover lifts it to the same 1.07 as
-    // Start/Search/Task View, rest sits at 1.0 — no fisheye magnification, so
+    // Start/Search/Task View, rest sits at 1.0, no fisheye magnification, so
     // pointer proximity to the bin center is irrelevant.
     assert_eq!(bin_hover_target(true), 1.07);
     assert_eq!(bin_hover_target(false), 1.0);

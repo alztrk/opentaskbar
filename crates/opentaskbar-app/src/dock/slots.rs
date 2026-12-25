@@ -180,7 +180,7 @@ pub fn drag_merge_zone_target(
 /// Whether two stored pin specs name the same app across the forms pin
 /// toggling can produce: a native taskbar `.lnk` launch path, its resolved
 /// executable, and a packaged `shell:AppsFolder\<AUMID>` target. Plain string
-/// equality is not enough — pinning a running app stores the exe while a
+/// equality is not enough, pinning a running app stores the exe while a
 /// stale unpinned entry keeps the `.lnk`, and the two must still cancel.
 pub fn pin_specs_match(a: &str, b: &str) -> bool {
     if a.trim().is_empty() || b.trim().is_empty() {

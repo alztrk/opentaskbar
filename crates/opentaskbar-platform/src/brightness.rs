@@ -176,12 +176,12 @@ pub trait BrightnessBackend: Send + Sync {
     fn set_brightness(&self, id: &str, level: u8) -> Result<(), BrightnessError>;
 }
 
-/// One-shot synchronous monitor enumeration (blocking I2C/WMI — call off the UI thread only).
+/// One-shot synchronous monitor enumeration (blocking I2C/WMI, call off the UI thread only).
 pub fn enumerate_monitors() -> Vec<MonitorBrightness> {
     global_backend().enumerate_monitors()
 }
 
-/// One-shot synchronous brightness write (blocking I2C/WMI — call off the UI thread only).
+/// One-shot synchronous brightness write (blocking I2C/WMI, call off the UI thread only).
 pub fn set_brightness(id: &str, level: u8) -> Result<(), BrightnessError> {
     global_backend().set_brightness(id, level)
 }

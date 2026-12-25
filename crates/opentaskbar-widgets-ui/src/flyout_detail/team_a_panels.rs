@@ -1316,7 +1316,7 @@ mod tests {
     /// using Turkish comparable fixtures matching the gallery HTML at equal width (380 DIP).
     /// Performs zero real filesystem deletions.
     #[test]
-    #[ignore = "offscreen review PNG dump; mutates global locale — run explicitly with --ignored and OPENTASKBAR_TEAM_A_PNG_DIR"]
+    #[ignore = "offscreen review PNG dump; mutates global locale: run explicitly with --ignored and OPENTASKBAR_TEAM_A_PNG_DIR"]
     fn dump_team_a_flyout_review_pngs() {
         let Some(out_dir) = std::env::var_os("OPENTASKBAR_TEAM_A_PNG_DIR") else {
             return;
@@ -1445,7 +1445,7 @@ mod tests {
             &out_dir.join("netspeed.png"),
         );
 
-        // Storage fixtures (collapsed, checklist, confirm, done) — zero disk writes/deletes.
+        // Storage fixtures (collapsed, checklist, confirm, done), zero disk writes/deletes.
         let mut storage = StorageFlyoutState::new(vec![
             telemetry::DriveSpace {
                 letter: 'C',

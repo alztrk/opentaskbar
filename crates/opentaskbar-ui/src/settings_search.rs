@@ -232,7 +232,7 @@ pub fn catalog(
         }
     };
 
-    // Animations — master card. The FPS slider is the single frame-rate
+    // Animations, master card. The FPS slider is the single frame-rate
     // authority (`animation_fps`); the old DisplayCare cap dropdown is gone.
     add(
         SettingsPage::Themes,
@@ -265,7 +265,7 @@ pub fn catalog(
             ),
         ],
     );
-    // Animations — the Alt+Tab rows close the master card.
+    // Animations, the Alt+Tab rows close the master card.
     add(
         SettingsPage::Themes,
         "Animations",
@@ -283,7 +283,7 @@ pub fn catalog(
             ),
         ],
     );
-    // Animations — magnification card (switch, dock growth, fisheye preset,
+    // Animations, magnification card (switch, dock growth, fisheye preset,
     // then the tuning sliders the card actually renders).
     add(
         SettingsPage::Themes,
@@ -413,7 +413,7 @@ pub fn catalog(
         ));
     }
     add(SettingsPage::Themes, "AnimVanishSection", &vanish_items);
-    // Dock — position & alignment, size & scale, and spacing. Conditional
+    // Dock, position & alignment, size & scale, and spacing. Conditional
     // rows mirror `pages/dock.rs`: width/height value steppers exist only
     // for explicit sizes, and the top gap only on side docks without fill
     // height. The start-widget index exists only for an in-widgets start
@@ -505,7 +505,7 @@ pub fn catalog(
             &[("StartWidgetIndex", "", "start widget index position order")],
         );
     }
-    // Dock — behavior
+    // Dock, behavior
     add(
         SettingsPage::Dock,
         "SectionBehavior",
@@ -601,7 +601,7 @@ pub fn catalog(
             ),
         ],
     );
-    // Dock — interactions (row_ids must stay identical to `setting_row` ids in `ui/settings.rs`)
+    // Dock, interactions (row_ids must stay identical to `setting_row` ids in `ui/settings.rs`)
     add(
         SettingsPage::Dock,
         "SectionInteractions",
@@ -816,7 +816,7 @@ pub fn catalog(
             ),
         ],
     );
-    // Widgets — inline card settings
+    // Widgets, inline card settings
     const WIDGET_SETTINGS: &[(&str, &str, &str, &str, &str)] = &[
         (
             "dayprogress",
@@ -1654,7 +1654,7 @@ pub fn catalog(
             ),
         ],
     );
-    // Themes — each block's section is the rendered card's title key.
+    // Themes, each block's section is the rendered card's title key.
     add(
         SettingsPage::Themes,
         "ThemePack",

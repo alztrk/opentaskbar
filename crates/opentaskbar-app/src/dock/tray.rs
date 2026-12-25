@@ -624,7 +624,7 @@ fn file_lower(path: &str) -> String {
 }
 
 /// Pure: pick a window owned by `pid` from a snapshot. Hidden windows are
-/// accepted here — tray-only apps frequently expose their menu-bearing HWND
+/// accepted here, tray-only apps frequently expose their menu-bearing HWND
 /// without a visible top-level window.
 fn hwnd_for_pid(windows: &[RunningWindow], pid: u32) -> usize {
     if pid == 0 {
@@ -2532,7 +2532,7 @@ const WALK_SINK_TRAY_MESSAGE: u32 = WM_USER + 3;
 /// Posts `WM_CONTEXTMENU` to a walk (Go) app's tray owner so the app shows its
 /// own tray menu. Covers both the dedicated `WalkNotifyIconSink` window and the
 /// older form that stores its `*NotifyIcon` in `GWLP_USERDATA` (ordinary walk
-/// windows leave it zero, so only the real owner is messaged — sending the
+/// windows leave it zero, so only the real owner is messaged, sending the
 /// message elsewhere would dereference a null NotifyIcon).
 fn post_walk_tray_context_menu(pid: u32) -> Option<Vec<usize>> {
     if pid == 0 {

@@ -323,8 +323,8 @@ pub const TYPED_AUTHORITY_KEYS: [&str; 10] = [
 
 /// `extra` string-list keys behind the multi-instance chips (one dock chip
 /// per configured pair/symbol/city/repo/user). Unlike the typed-authority
-/// keys these have no typed field — the canonical PascalCase key itself is
-/// the authority — but older files may carry them under case/snake variant
+/// keys these have no typed field, the canonical PascalCase key itself is
+/// the authority, but older files may carry them under case/snake variant
 /// spellings (or as one comma-separated string), which the exact-key readers
 /// miss. Load adopts the first plausible variant value onto the canonical
 /// key and drops the copies, so a pre-multi-instance configuration keeps its

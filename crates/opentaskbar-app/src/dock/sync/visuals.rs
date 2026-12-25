@@ -518,7 +518,7 @@ impl DockState {
             },
         );
         // The Recycle Bin is a trailing shell button: it gets the same gentle
-        // in-place lift as Start/Search/Task View (1.07, stock shell motion —
+        // in-place lift as Start/Search/Task View (1.07, stock shell motion:
         // no magnify-speed scaling), not app-icon fisheye magnification.
         let bin_ht = bin_hover_target(self.hovered_bin);
         let (bin_scale, bin_velocity, bin_settled) = layout::step_spring_with(
@@ -1078,7 +1078,7 @@ impl DockState {
             // No 450 ms bring-to-front gesture here: this path only runs for
             // internal icon drags (the dock has no OLE drop target for real
             // external file drags), and clipboard CF_HDROP presence is sticky
-            // state from earlier copies — it must never activate an app
+            // state from earlier copies, it must never activate an app
             // mid-reorder. (H2)
         }
         self.drag = Some(drag);

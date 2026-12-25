@@ -84,9 +84,9 @@ pub fn ai_provider_meta(id: &str) -> Option<&'static AiProviderMeta> {
     AI_PROVIDERS.iter().find(|p| p.id.eq_ignore_ascii_case(id))
 }
 
-/// Providers that read an existing local CLI/OAuth sign-in — local credential
+/// Providers that read an existing local CLI/OAuth sign-in, local credential
 /// files, the GitHub CLI (`gh auth token` / hosts file), Cursor session
-/// storage, or the related environment variables — instead of only a key
+/// storage, or the related environment variables, instead of only a key
 /// saved inside OpenTaskbar. Reading those local credentials requires the
 /// user's explicit consent (see [`ai_local_consent_granted`]); a manually
 /// pasted DPAPI key never does. API-key-only providers (DeepSeek, Kimi,
@@ -833,7 +833,7 @@ pub struct AiUsageCache {
     pub providers: HashMap<String, AiUsageSnapshot>,
 }
 
-/// `AiSecretStore.EntropyBytes` — must never change or old blobs become unreadable.
+/// `AiSecretStore.EntropyBytes`, must never change or old blobs become unreadable.
 pub const AI_SECRET_ENTROPY: &[u8; 28] = b"OpenTaskbar.AiSecretStore.v1";
 
 /// Reads an encrypted per-user DPAPI secret stored by `AiSecretStore.cs` (never logged).

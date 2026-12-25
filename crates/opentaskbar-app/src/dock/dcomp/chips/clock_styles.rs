@@ -282,7 +282,7 @@ pub(super) unsafe fn paint_clock_style(
         match resolved {
             ClockAppearance::Original | ClockAppearance::Unknown => {}
 
-            // 1. Stacked Classic — centered 2-line time over compact date
+            // 1. Stacked Classic: centered 2-line time over compact date
             ClockAppearance::StackedClassic => {
                 if args.date.is_empty() {
                     draw_text(args.time, &fmt_time_c, rect(6.0, 0.0, w - 6.0, h), p_brush);
@@ -303,7 +303,7 @@ pub(super) unsafe fn paint_clock_style(
                 }
             }
 
-            // 2. Beside Split — time | 1px divider | date + subline
+            // 2. Beside Split: time | 1px divider | date + subline
             ClockAppearance::BesideSplit => {
                 if args.date.is_empty() {
                     draw_text(args.time, &fmt_time_c, rect(6.0, 0.0, w - 6.0, h), p_brush);
@@ -366,7 +366,7 @@ pub(super) unsafe fn paint_clock_style(
                 }
             }
 
-            // 3. Calendar Leaf — month/day badge + time + weekday/date
+            // 3. Calendar Leaf: month/day badge + time + weekday/date
             ClockAppearance::CalendarLeaf => {
                 let sub_text = if args.date.is_empty() {
                     ""
@@ -477,7 +477,7 @@ pub(super) unsafe fn paint_clock_style(
                 draw_time_date_col(text_l, (w - 6.0).max(text_l + 8.0), sub_text);
             }
 
-            // 4. Analog Dial — vector clock face with hour & minute hands + digital time/date
+            // 4. Analog Dial: vector clock face with hour & minute hands + digital time/date
             ClockAppearance::AnalogDial => {
                 let text_w = time_w.max(if args.date.is_empty() {
                     0.0
@@ -607,7 +607,7 @@ pub(super) unsafe fn paint_clock_style(
                 draw_time_date_col(text_l, (w - 6.0).max(text_l + 8.0), args.date);
             }
 
-            // 5. Day Progress — time/date + percentage badge + 2.5px bottom progress track
+            // 5. Day Progress: time/date + percentage badge + 2.5px bottom progress track
             ClockAppearance::DayProgress => {
                 let mins = u32::from(args.hour) * 60 + u32::from(args.minute);
                 let ratio = (mins as f32 / 1440.0).clamp(0.0, 1.0);
@@ -685,7 +685,7 @@ pub(super) unsafe fn paint_clock_style(
                 }
             }
 
-            // 6. Timezone Capsule — time/date + sun/moon glyph & UTC offset badge
+            // 6. Timezone Capsule: time/date + sun/moon glyph & UTC offset badge
             ClockAppearance::TimezoneCapsule => {
                 let tz_text_w = measure_w(args.tz_label, &fmt_badge_c);
                 let badge_w = (10.0 + 4.0 + tz_text_w + 12.0).max(46.0);

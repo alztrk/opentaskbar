@@ -62,7 +62,7 @@ pub fn default_audio_device_name(capture: bool) -> Option<String> {
 /// How long a cached render endpoint may be reused for *reads*. The 1 Hz
 /// poll previously paid enumerator + endpoint activation on every call;
 /// the endpoint object itself reports live volume/mute, so only a default
-/// device *switch* can go stale — bounded by this TTL, and every write
+/// device *switch* can go stale, bounded by this TTL, and every write
 /// path below invalidates immediately.
 const ENDPOINT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 

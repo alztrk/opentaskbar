@@ -829,7 +829,7 @@ fn merge_timers(
 /// the generation counter live under one mutex so claiming a slot and
 /// capturing its generation are atomic. Disabling the AI widget bumps the
 /// generation (`invalidate`), and a worker started before that can neither
-/// write its (now other-account) result back nor release a newer claim —
+/// write its (now other-account) result back nor release a newer claim,
 /// the resurrection the bare `HashSet` allowed.
 #[derive(Default)]
 pub struct AiFullFlightState {

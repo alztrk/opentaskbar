@@ -275,19 +275,19 @@ pub struct PlaceSuggestion {
 }
 
 impl PlaceSuggestion {
-    /// Picker label: `Moda, Kadıköy, İstanbul`, or just the name.
+    /// Picker label: `Moda: Kadıköy, İstanbul`, or just the name.
     #[must_use]
     pub fn label(&self) -> String {
         if self.area.is_empty() {
             self.name.clone()
         } else {
-            format!("{}, {}", self.name, self.area)
+            format!("{}: {}", self.name, self.area)
         }
     }
 
     /// Picker label when `city` is already picked above the picker: the
-    /// city segment of the area is dropped (`Kadıköy`, `Moda, Kadıköy`
-    /// instead of `Kadıköy, İstanbul`, `Moda, Kadıköy, İstanbul`), since
+    /// city segment of the area is dropped (`Kadıköy`, `Moda: Kadıköy`
+    /// instead of `Kadıköy: İstanbul`, `Moda: Kadıköy, İstanbul`), since
     /// the province next to every row adds nothing.
     #[must_use]
     pub fn label_for_city(&self, city: &str) -> String {
@@ -306,7 +306,7 @@ impl PlaceSuggestion {
         if areas.is_empty() {
             self.name.clone()
         } else {
-            format!("{}, {}", self.name, areas.join(", "))
+            format!("{}: {}", self.name, areas.join(", "))
         }
     }
 
@@ -555,8 +555,8 @@ type PlaceRank = (bool, bool, std::cmp::Reverse<u64>);
 /// areas it belongs to (`Moda` → `Kadıköy, İstanbul`) so equal names stay
 /// apart. When the payload has places inside `city`, places outside it are
 /// dropped (a district of another province is never a useful pick here);
-/// when nothing matches the city — its name may not equal any admin area,
-/// e.g. Los Angeles vs. California — every place is kept. Within the kept
+/// when nothing matches the city, its name may not equal any admin area,
+/// e.g. Los Angeles vs. California, every place is kept. Within the kept
 /// set, district seats (a place named like its district) come before
 /// villages, then by population; the best [`PLACE_SEARCH_LIMIT`] are kept.
 #[must_use]
@@ -985,7 +985,7 @@ pub fn refresh_weather(
 }
 
 /// Clears the weather `loading` flag when the worker exits without reaching
-/// its completion bookkeeping — including panic unwind — but only while this
+/// its completion bookkeeping, including panic unwind, but only while this
 /// request is still the current one: a newer city's in-flight request owns
 /// the flag and must not be cleared by the stale worker's exit.
 pub(crate) struct WeatherLoadingGuard {
@@ -1428,7 +1428,7 @@ fn refresh_weather_extra_batch_with_spawner<S>(
 
 // --- AI Provider Usage & Balance (exact `AiSecretStore.cs` DPAPI + `AiUsageService.cs`) ---
 
-/// One forecast day: `(day label, condition, high/low)` — matches `WeatherCache::forecast_days`.
+/// One forecast day: `(day label, condition, high/low)`, matches `WeatherCache::forecast_days`.
 pub type WeatherDay = (String, String, String);
 
 /// Parses Open-Meteo `daily` arrays into `(weekday, condition, "Hi° / Lo°")` rows.

@@ -361,7 +361,7 @@ impl SettingsView {
     }
 
     /// Continuous-value control (ratios, percentages, fine-grained sizes): pages
-    /// use this gate — never a raw slider directly — and handlers mark edits
+    /// use this gate, never a raw slider directly, and handlers mark edits
     /// dirty through `auto_save`/`live_save` instead of writing to disk.
     ///
     /// Stepped PlainUI slider that forwards each step index directly to a

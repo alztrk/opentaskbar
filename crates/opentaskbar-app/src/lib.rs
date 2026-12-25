@@ -99,7 +99,7 @@ pub mod testing {
                 .any(|(a, b)| crate::dock::slot_identity_changed(a, b))
     }
 
-    /// (icon_source, rep_hwnd, icon_candidates) of one group member — the
+    /// (icon_source, rep_hwnd, icon_candidates) of one group member, the
     /// fields the dock's change detection compares across ticks.
     pub type GroupMemberIdentity = (String, Option<isize>, Vec<String>);
 
@@ -356,8 +356,8 @@ pub(crate) fn native_flyout_reposition_enabled(
 ///
 /// Taskbar replacement is the consent boundary: flyouts are only moved
 /// while replacement itself is on (`replace_windows_taskbar`, which the
-/// first-run consent dialog writes). A user who declined replacement —
-/// or turns it off — keeps fully native flyout positions even if a stale
+/// first-run consent dialog writes). A user who declined replacement or
+/// turns it off keeps fully native flyout positions even if a stale
 /// stored flyout preference says otherwise.
 #[cfg(windows)]
 pub(crate) fn native_flyout_reposition_enabled_for(
@@ -657,8 +657,8 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let launch = startup_options::LaunchOptions::parse(&args);
 
-    // Initialize the shared log before every exit path — worker modes,
-    // `--restore`, Settings and the dock — so a spawned helper or test
+    // Initialize the shared log before every exit path (worker modes,
+    // `--restore`, Settings and the dock), so a spawned helper or test
     // binary always leaves a SessionStart record (pid/parent/args) in the
     // shared file instead of acting invisibly. Later init calls with the
     // same path are silent no-ops.

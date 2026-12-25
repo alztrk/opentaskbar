@@ -4,7 +4,7 @@
 //! falling back to DWM `AccentColor` (ABGR) and `ColorizationColor` (ARGB), and derives ~30 design
 //! tokens.
 //! **`SystemUsesLightTheme` is authoritative** (OpenTaskbar replaces the taskbar); `AppsUseLightTheme`
-//! is only a fallback. `platform::win32::read_system_is_dark()` still reads `AppsUseLightTheme` only —
+//! is only a fallback. `platform::win32::read_system_is_dark()` still reads `AppsUseLightTheme` only;
 //! callers that need reference parity must use `system_is_dark()` from this module.
 #![allow(clippy::ref_as_ptr)]
 #![allow(clippy::borrow_as_ptr)]

@@ -397,8 +397,8 @@ pub(crate) const fn start_menu_matches_monitor(
 /// Win-key hold: the short grace window or an open Start menu on this dock's
 /// monitor keeps the dock revealed for the whole menu session, but only while
 /// the setting is on. Holding through the open Start session also covers the
-/// UIPI fallback — an elevated fullscreen app can block the low-level keyboard
-/// hook entirely, while the WinEvent Start hook still fires — and the Windows 11
+/// UIPI fallback (an elevated fullscreen app can block the low-level keyboard
+/// hook entirely, while the WinEvent Start hook still fires) and the Windows 11
 /// bottom-center Start that never anchors above the dock.
 #[must_use]
 pub(crate) const fn effective_win_key_hold(
@@ -745,7 +745,7 @@ impl DockState {
     /// One-shot settle of a native auto-hide flight (`TIMER_MOTION_SETTLE`):
     /// finalizes the slide at its target, re-applies the native window state
     /// (the HWND leaves the screen once a tuck completes) and leaves not one
-    /// timer or wake-up behind — strict 0 FPS idle.
+    /// timer or wake-up behind, strict 0 FPS idle.
     pub(crate) fn on_motion_settle(&mut self) {
         let now = Instant::now();
         self.hide_motion.sample(now);
@@ -864,7 +864,7 @@ impl DockState {
         let start_menu_open_on_own_monitor =
             start_menu_matches_monitor(start_menu_open, start_monitor, self.monitor.handle);
         // Start staying open on this monitor holds the reveal for the whole menu
-        // session — covering the unanchorable Windows 11 Start, and the UIPI
+        // session, covering the unanchorable Windows 11 Start, and the UIPI
         // fallback where an elevated fullscreen app blocks the keyboard hook and
         // `win_key_grace_active` never arms.
         let win_key_hold = effective_win_key_hold(
@@ -1223,7 +1223,7 @@ impl DockState {
         }
         // Screen capture (Win+Shift+S): the overlay owns the top of the
         // topmost band. Demote the dock out of the band instead of fighting
-        // for HWND_TOP — otherwise the dock stays visibly and hit-testably
+        // for HWND_TOP, otherwise the dock stays visibly and hit-testably
         // above the snip surface even with input passthrough applied.
         if crate::platform::win32::capture_overlay_present(&self.monitor) {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
@@ -2670,7 +2670,7 @@ mod tests {
 
             // If the test desktop has no interactive window station (e.g. locked session)
             // or a system modal covers the test rect, WindowFromPoint won't see the
-            // child window at all — skip assertions rather than false-failing.
+            // child window at all, skip assertions rather than false-failing.
             let baseline_dock_pt = WindowFromPoint(dock_pt);
             let baseline_corner_pt = WindowFromPoint(corner_pt);
             if baseline_dock_pt == target_hwnd && baseline_corner_pt == target_hwnd {
@@ -2997,7 +2997,7 @@ mod tests {
         assert!(vel < 0.0, "the reveal is still sliding out");
 
         // An edge hit reverses the slide mid-show: the tuck must continue
-        // from the exact sampled state — no jump in position or velocity.
+        // from the exact sampled state, no jump in position or velocity.
         let HideSlidePlan::Native { progress, .. } =
             plan_hide_slide(&mut motion, true, true, mid, true)
         else {

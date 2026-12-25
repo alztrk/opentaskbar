@@ -276,7 +276,7 @@ fn quick_network_snapshot() -> &'static Mutex<QuickNetworkSnapshot> {
 /// the same canonical `bt:<MAC12>` (surviving different friendly names), falling back
 /// to an exact name match and then the cleaned-name substring heuristic. Only
 /// verified-live rows show a battery; a stale or disconnected row (or an unknown
-/// level) leaves `battery: None` — never a made-up `0`.
+/// level) leaves `battery: None`, never a made-up `0`.
 fn quick_bluetooth_rows(
     peers: Vec<quick_network::BluetoothPeer>,
     battery: &[telemetry::BluetoothBatteryDevice],
@@ -3077,7 +3077,7 @@ impl WidgetRuntime {
                                 sessions = media_ext::list_app_sessions();
                                 LiveOutcome::KeepOpen
                             }
-                            // C4 `platform::core_audio::set_default_device` — output (200..=299) & input (300..=399).
+                            // C4 `platform::core_audio::set_default_device`, output (200..=299) & input (300..=399).
                             LiveEvent::Click(id @ 200..=399) => {
                                 let (devices, base) = if id < 300 {
                                     (audio_output_devices(), 200)
@@ -3725,7 +3725,7 @@ impl WidgetRuntime {
                     Self::build_period_progress_spec(id, is_dark)
                 ));
             }
-            // `FocusWidget.BuildFocusFlyout` — Break phase + session number + pulse.
+            // `FocusWidget.BuildFocusFlyout`, Break phase + session number + pulse.
             "awake" => {
                 self.tick_timers(settings);
                 let mut settings_changed = false;

@@ -103,7 +103,7 @@ pub(crate) const fn answer_from_message_box(result: i32) -> ConsentAnswer {
 ///
 /// Accepting also records the flyout-anchoring opt-in (the dialog text
 /// describes it), but only when the user has not stored an explicit flyout
-/// preference already — an existing explicit choice always wins.
+/// preference already, an existing explicit choice always wins.
 /// `DockSettings::extra` is a JSON map, so this runs in the non-const path
 /// below via a small helper in `resolve_at_startup`.
 pub(crate) const fn apply_consent_answer(

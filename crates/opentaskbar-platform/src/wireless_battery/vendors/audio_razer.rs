@@ -912,7 +912,7 @@ pub fn parse_razer_avnera_reply(raw: &[u8]) -> RazerAvneraReply {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Kraken V3 Pro (052C) — USB CDC Serial COM port (9600 8N1, iface 4)
+// 7. Kraken V3 Pro (052C): USB CDC Serial COM port (9600 8N1, iface 4)
 // ---------------------------------------------------------------------------
 
 pub fn build_kraken_v3_pro_request() -> [u8; 28] {

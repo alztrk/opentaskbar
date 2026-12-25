@@ -115,7 +115,7 @@ pub struct FlyoutState<'a> {
     pub(crate) wireless_battery_frame: Instant,
     /// A pressed row of a drag group, until the button is released.
     pub(crate) row_drag: Option<RowDrag>,
-    /// `(id, track rect, is_seek)` — the third field selects `Seek` vs `Slider` events.
+    /// `(id, track rect, is_seek)`, the third field selects `Seek` vs `Slider` events.
     pub(crate) dragging_slider: Option<(u32, RECT, bool)>,
     /// Last dispatched slider drag sample `(id, rounded_step, timestamp)` to
     /// coalesce high-polling-rate mouse moves without losing endpoint accuracy.

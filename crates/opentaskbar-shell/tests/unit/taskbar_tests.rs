@@ -356,7 +356,7 @@ fn intermediate_teardown_keeps_shell_hooks_for_next_begin() {
 fn failed_appbar_remove_keeps_tracking_so_recommit_skips_abm_new() {
     // Regression (live incident): one stray TaskbarCreated reconcile zeroed
     // the reserved strip, its ABM_REMOVE did not land, and every later
-    // ABM_NEW then failed against Explorer's stale registration — the
+    // ABM_NEW then failed against Explorer's stale registration, the
     // degraded loop exhausted its budget with the work area stranded at
     // zero thickness until the dock restarted. The commit path must fall
     // through ABM_NEW failure to QUERYPOS/SETPOS and re-track on success,

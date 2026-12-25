@@ -820,7 +820,7 @@ unsafe extern "system" fn spy_wnd_proc(
         }
         WM_SYSCOMMAND => {
             // `DefWindowProcW` handles `SC_TASKLIST` by posting `WM_SYSCOMMAND(SC_TASKLIST)`
-            // to `FindWindowW("Shell_TrayWnd", NULL)` — which resolves to this spy window
+            // to `FindWindowW("Shell_TrayWnd", NULL)`, which resolves to this spy window
             // when it sits above Explorer in Z-order, creating a 100% 1-core infinite spin
             // loop whenever Start is triggered. Forward asynchronously to Explorer's real
             // `Shell_TrayWnd` (never back to `hwnd`) and consume the message.
