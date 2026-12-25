@@ -295,20 +295,49 @@ pub fn speaker_glyph(volume: u32, muted: bool) -> &'static str {
     }
 }
 
-/// Formats two byte rates in the unit of the larger one: `(down, up, unit)`.
-pub fn speed_pair(down_bps: u64, up_bps: u64) -> (String, String, &'static str) {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1_048_576.0;
-    let peak = down_bps.max(up_bps) as f64;
-    let (scale, unit, decimals) = if peak >= MB {
-        (MB, "MB/s", 1)
-    } else if peak >= KB {
-        (KB, "KB/s", 0)
+/// Formats two rates sharing one unit label: `(down, up, unit)`. The island
+/// shows a single unit next to both readings, so both are scaled by the larger
+/// one. `unit` and `decimals` come from the user's net-speed settings and mirror
+/// the dock chip's tiers in `telemetry::format_speed_with`, so the island card
+/// and pill no longer disagree with the chip about bytes vs bits or decimals.
+pub fn speed_pair(
+    down_bps: u64,
+    up_bps: u64,
+    unit: opentaskbar_core::settings::NetSpeedUnit,
+    decimals: bool,
+) -> (String, String, &'static str) {
+    let bits = unit.resolved() == opentaskbar_core::settings::NetSpeedUnit::Bits;
+    let scaled = |bps: u64| if bits { bps.saturating_mul(8) } else { bps };
+    let peak = scaled(down_bps).max(scaled(up_bps));
+    // Pick the shared unit from the larger reading, matching the dock tiers.
+    let (divisor, unit_label, top) = if bits {
+        if peak >= 1_000_000 {
+            (1_000_000.0, "Mbps", true)
+        } else if peak >= 1_000 {
+            (1_000.0, "Kbps", false)
+        } else {
+            (1.0, "bps", false)
+        }
+    } else if peak >= 1_048_576 {
+        (1_048_576.0, "MB/s", true)
+    } else if peak >= 1024 {
+        (1024.0, "KB/s", false)
     } else {
-        (1.0, "B/s", 0)
+        (1.0, "B/s", false)
     };
-    let text = |bps: u64| format!("{:.decimals$}", bps as f64 / scale);
-    (text(down_bps), text(up_bps), unit)
+    let text = |bps: u64| {
+        let value = scaled(bps) as f64 / divisor;
+        if top {
+            if decimals {
+                format!("{value:.1}")
+            } else {
+                format!("{}", value.round() as u64)
+            }
+        } else {
+            format!("{}", value as u64)
+        }
+    };
+    (text(down_bps), text(up_bps), unit_label)
 }
 
 /// Maps a percentage onto the island opacity range and back.
@@ -586,7 +615,12 @@ impl WidgetRuntime {
             "netspeed" => {
                 let (down, up, unit) = match (self.net.rx_bps, self.net.tx_bps) {
                     (Some(rx), Some(tx)) => {
-                        let (down, up, unit) = speed_pair(rx, tx);
+                        let (down, up, unit) = speed_pair(
+                            rx,
+                            tx,
+                            settings.net_speed_unit,
+                            settings.net_speed_show_decimals,
+                        );
                         (down, up, unit.to_owned())
                     }
                     _ => ("–".to_owned(), "–".to_owned(), String::new()),
@@ -796,7 +830,12 @@ impl WidgetRuntime {
             }
             "netspeed" => {
                 let (down, up, unit) = match (self.net.rx_bps, self.net.tx_bps) {
-                    (Some(rx), Some(tx)) => speed_pair(rx, tx),
+                    (Some(rx), Some(tx)) => speed_pair(
+                        rx,
+                        tx,
+                        settings.net_speed_unit,
+                        settings.net_speed_show_decimals,
+                    ),
                     _ => ("–".to_owned(), "–".to_owned(), ""),
                 };
                 let (history, _) = net_histories(&self.net_down_history, &self.net_up_history);
@@ -893,13 +932,33 @@ mod tests {
 
     #[test]
     fn speed_pair_uses_the_unit_of_the_faster_direction() {
-        let (down, up, unit) = speed_pair(3 * 1_048_576, 512 * 1024);
+        use opentaskbar_core::settings::NetSpeedUnit;
+        let (down, up, unit) = speed_pair(3 * 1_048_576, 512 * 1024, NetSpeedUnit::Bytes, true);
         assert_eq!(unit, "MB/s");
         assert!(down.starts_with('3'));
         assert!(up.starts_with('0'));
-        let (down, up, unit) = speed_pair(2048, 0);
+        let (down, up, unit) = speed_pair(2048, 0, NetSpeedUnit::Bytes, true);
         assert_eq!((down.as_str(), up.as_str(), unit), ("2", "0", "KB/s"));
-        assert_eq!(speed_pair(0, 0).2, "B/s");
+        assert_eq!(speed_pair(0, 0, NetSpeedUnit::Bytes, true).2, "B/s");
+    }
+
+    #[test]
+    fn speed_pair_follows_the_unit_and_decimals_settings() {
+        use opentaskbar_core::settings::NetSpeedUnit;
+        // Bits unit: 1_500_000 B/s * 8 = 12 Mbit/s, shown as Mbps like the dock.
+        let (down, _, unit) = speed_pair(1_500_000, 0, NetSpeedUnit::Bits, true);
+        assert_eq!(unit, "Mbps");
+        assert_eq!(down, "12.0");
+        // Decimals off rounds the top tier to a whole number.
+        let (down, _, _) = speed_pair(1_500_000, 0, NetSpeedUnit::Bits, false);
+        assert_eq!(down, "12");
+        // Bytes keep the binary tiers regardless of the decimals flag.
+        let (_, _, unit) = speed_pair(2_000_000, 0, NetSpeedUnit::Bytes, false);
+        assert_eq!(unit, "MB/s");
+        // A sub-Mbps bits reading stays in whole Kbps.
+        let (down, _, unit) = speed_pair(100_000, 0, NetSpeedUnit::Bits, true);
+        assert_eq!(unit, "Kbps");
+        assert_eq!(down, "800");
     }
 
     #[test]
