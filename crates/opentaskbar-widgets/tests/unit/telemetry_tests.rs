@@ -1345,3 +1345,8 @@ fn a_duplicate_gpu_reading_within_a_second_is_recorded_once() {
     sampler.push_gpu_history(0.75);
     assert_eq!(sampler.gpu_history.as_vec(), [0.5, 0.75]);
 }
+
+#[test]
+fn emptying_the_bin_from_the_menu_keeps_the_shell_confirmation() {
+    assert_eq!(EMPTY_BIN_MENU_FLAGS & SHERB_NOCONFIRMATION, 0);
+}

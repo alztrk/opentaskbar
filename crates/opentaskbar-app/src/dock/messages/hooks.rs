@@ -755,9 +755,12 @@ impl DockState {
 
         // Dropping files onto the Recycle Bin deletes them (move to bin, not permanent).
         let (_, bin_rc, _) = self.right_widget_rects_dips();
-        if drop_targets_recycle_bin(self.hit_rect_in_dock_viewport(&sm, bin_rc, mx, my), &files)
-            && delete_files_to_recycle_bin(self.hwnd, &files)
-        {
+        // A declined or failed delete also ends here, so the files are not then opened or
+        // pinned by the branches below.
+        if drop_targets_recycle_bin(self.hit_rect_in_dock_viewport(&sm, bin_rc, mx, my), &files) {
+            if !delete_files_to_recycle_bin(self.hwnd, &files) {
+                opentaskbar_core::log::info("Recycle Bin drop was cancelled or failed.");
+            }
             self.sync_recycle_bin_state();
             self.refresh_widgets_throttled();
             self.update_visuals();
