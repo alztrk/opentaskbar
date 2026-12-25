@@ -21,6 +21,13 @@ gated against it by `cargo xtask gate version`.
 - Icons, badges and tray images are scaled several times faster with an identical result, and scaling no longer needs a temporary copy of the whole image.
 - The new effects and controls are off by default, and existing settings files keep their look.
 
+### Wi-Fi connections
+
+- Connecting to a Wi-Fi network from the dock now works for networks with a password, networks already saved on this PC, encrypted networks without a password and hidden networks.
+- The network row shows that a connection is being made and, if it fails, why: wrong password, out of range, no response, missing location permission or a sign-in only the system can complete.
+- A network joined while a wired connection is active is shown as connected.
+- An attempt ends after about a minute and stops at once when you pick another network or disconnect. A failed attempt leaves your saved networks as they were.
+
 ### App icon looks
 
 - Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.

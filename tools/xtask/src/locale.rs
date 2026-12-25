@@ -528,6 +528,13 @@ const REQUIRED: &[&str] = &[
     "AppGroupUngroup",
     "AppGroupRemoveMember",
     "DockEditUngroupItem",
+    // Wi-Fi join results shown on the network row.
+    "QuickWiFiWrongPassword",
+    "QuickWiFiPasswordRequired",
+    "QuickWiFiNameRequired",
+    "QuickWiFiNotInRange",
+    "QuickWiFiTimedOut",
+    "QuickWiFiSignInUnsupported",
 ];
 
 /// High-visibility labels that are already translated everywhere and must

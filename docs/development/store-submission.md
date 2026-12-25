@@ -67,6 +67,14 @@ Used by the Quick Settings widget to read/toggle Wi-Fi and Bluetooth radio
 state through the supported `Windows.Devices.Radios` APIs, only on user
 action from the widget.
 
+### wiFiControl (device capability)
+
+Used by the network picker to list nearby Wi-Fi networks and to join or
+leave one through the supported `Windows.Devices.WiFi` APIs. The list is
+read when the user opens the picker, and a connection changes only when the
+user presses Connect or Disconnect. A typed password goes to the system only;
+the app never stores or logs it, and network names are not logged.
+
 ## 3. Policy 10.2.8: consent and supported methods
 
 Replacing the Windows taskbar modifies the user's Windows experience, so

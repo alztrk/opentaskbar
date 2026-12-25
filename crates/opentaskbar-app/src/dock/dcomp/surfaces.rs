@@ -139,6 +139,13 @@ fn create_shared_text(key: &TextKey) -> Result<SharedText> {
     }
 }
 
+/// The app builds engines and draws on its UI thread only, but parallel tests do
+/// both on many threads over one D2D device. Creating a composition device while
+/// another is created, or while a preview is drawn, makes that device drop
+/// rounded fills. Creation holds this exclusively and drawing holds it shared.
+#[cfg(test)]
+static DEVICE_CREATION: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 /// One DirectComposition device per thread and graphics generation. A device
 /// can serve many HWND targets, so a second monitor no longer creates another
 /// one; a recreated D3D/D2D device bumps the generation and invalidates it.
@@ -151,16 +158,10 @@ fn shared_dcomp_device(d2d_device: &ID2D1Device) -> Result<IDCompositionDevice> 
         {
             return Ok(device.clone());
         }
-        // The app builds engines on its UI thread only, but parallel tests build
-        // them on many threads over one D2D device. Overlapping creation left that
-        // device dropping rounded fills for the rest of the process.
         #[cfg(test)]
-        let _creation = {
-            static CREATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            CREATION
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        };
+        let _creation = DEVICE_CREATION
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: the D2D device outlives the DirectComposition device's use on
         // this thread, and the caller holds the same graphics generation.
         let device: IDCompositionDevice = unsafe { DCompositionCreateDevice2(d2d_device)? };
@@ -185,6 +186,10 @@ impl DcompEngine {
         if !(1..=4096).contains(&width) || !(1..=1024).contains(&height) {
             return Err(windows::Win32::Foundation::E_INVALIDARG.into());
         }
+        #[cfg(test)]
+        let _drawing = DEVICE_CREATION
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let size = D2D_SIZE_U { width, height };
         let mut props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {

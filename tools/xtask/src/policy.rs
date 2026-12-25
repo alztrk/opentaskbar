@@ -562,6 +562,7 @@ fn check_store_compliance(root: &Path, sources: &[(PathBuf, String)], errors: &m
                     "radios",
                     "runFullTrust",
                     "userNotificationListener",
+                    "wiFiControl",
                 ];
                 if capabilities != expected {
                     errors.push(format!(

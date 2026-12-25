@@ -88,5 +88,6 @@
     <uap6:Capability Name="graphicsCapture" />
     <DeviceCapability Name="radios" />
     <DeviceCapability Name="location" />
+    <DeviceCapability Name="wiFiControl" />
   </Capabilities>
 </Package>
