@@ -3120,7 +3120,7 @@ fn twitch_flyout_builds_clickable_live_and_offline_rows_with_followers() {
     assert_eq!(rows[1].0, 101);
     assert_eq!(rows[1].1, "Beta");
     assert_eq!(rows[1].2, None);
-    assert_eq!(rows[1].3.as_deref(), Some("950.0K"));
+    assert_eq!(rows[1].3.as_deref(), Some("950K"));
 }
 
 #[test]
@@ -3292,7 +3292,7 @@ fn twitch_island_detail_shows_live_and_follower_stats_and_actions() {
     assert!(spec.rows[0].value.contains("● 14.2K"));
     assert!(spec.rows[0].value.contains("4.8M"));
     assert_eq!(spec.rows[1].label, "shroud");
-    assert!(spec.rows[1].value.contains("11.0M"));
+    assert!(spec.rows[1].value.contains("11M"));
     // The live card's only control is the live-first primary channel link.
     let actions: Vec<(&str, &str)> = spec
         .actions
