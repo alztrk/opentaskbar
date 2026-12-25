@@ -3121,7 +3121,8 @@ impl WidgetRuntime {
                 let city = settings
                     .weather_city_for_widget(widget_id)
                     .unwrap_or_default();
-                let place = if city.eq_ignore_ascii_case(settings.weather_city.trim()) {
+                let primary = city.eq_ignore_ascii_case(settings.weather_city.trim());
+                let place = if primary {
                     settings.weather_place.as_ref()
                 } else {
                     None
@@ -3132,7 +3133,16 @@ impl WidgetRuntime {
                     place,
                     true,
                 );
-                self.weather_retry_at = Some(Instant::now() + Duration::from_secs(30 * 60));
+                let retry_at = Instant::now() + Duration::from_secs(30 * 60);
+                // A click on an extra city must not push the primary city's
+                // background retry window out by 30 minutes; each city keeps
+                // its own retry slot.
+                if primary {
+                    self.weather_retry_at = Some(retry_at);
+                } else {
+                    self.weather_extra_retry
+                        .insert(city.to_lowercase(), retry_at);
+                }
                 true
             }
             ("githubactivity", "refresh") => {

@@ -2923,7 +2923,8 @@ impl WidgetRuntime {
                 let city = settings
                     .weather_city_for_widget(widget_id)
                     .unwrap_or_default();
-                let place = if city.eq_ignore_ascii_case(settings.weather_city.trim()) {
+                let primary = city.eq_ignore_ascii_case(settings.weather_city.trim());
+                let place = if primary {
                     settings.weather_place.as_ref()
                 } else {
                     None
@@ -2934,8 +2935,16 @@ impl WidgetRuntime {
                     place,
                     true,
                 );
-                self.weather_retry_at =
-                    Some(Instant::now() + std::time::Duration::from_secs(30 * 60));
+                let retry_at = Instant::now() + std::time::Duration::from_secs(30 * 60);
+                // A click on an extra city must not push the primary city's
+                // background retry window out by 30 minutes; each city keeps
+                // its own retry slot.
+                if primary {
+                    self.weather_retry_at = Some(retry_at);
+                } else {
+                    self.weather_extra_retry
+                        .insert(city.to_lowercase(), retry_at);
+                }
                 true
             }
             "currency" => {
@@ -3773,6 +3782,45 @@ mod chip_behavior_tests {
             runtime.handle_direct_click("dayprogress", 20.0, 102.0, &mut settings),
             DirectClickOutcome::OpenFlyout
         );
+    }
+
+    #[test]
+    fn an_extra_city_click_keeps_the_primary_retry_window() {
+        // Regression: clicking an extra city's chip used to reserve the single
+        // global retry window, pushing the primary city's background retry out
+        // by 30 minutes. Each city now keeps its own retry slot.
+        let mut runtime = WidgetRuntime::default();
+        let mut settings = DockSettings {
+            weather_city: "Ankara".to_owned(),
+            ..Default::default()
+        };
+        settings.extra.insert(
+            "WeatherExtraCities".to_owned(),
+            serde_json::json!(["Istanbul"]),
+        );
+        let extra_id = format!(
+            "weather@{}",
+            opentaskbar_core::settings::location_slug("Istanbul")
+        );
+        assert_eq!(
+            settings.weather_city_for_widget(&extra_id).as_deref(),
+            Some("Istanbul")
+        );
+
+        // A primary click reserves the global window.
+        assert!(runtime.handle_middle_click("weather", &settings));
+        assert!(runtime.weather_retry_at.is_some());
+
+        // An extra click must leave the primary window untouched and record
+        // the extra city's own retry slot instead.
+        runtime.weather_retry_at = None;
+        runtime.weather_extra_retry.clear();
+        assert!(runtime.handle_middle_click(&extra_id, &settings));
+        assert!(
+            runtime.weather_retry_at.is_none(),
+            "an extra-city click must not reserve the primary retry window"
+        );
+        assert!(runtime.weather_extra_retry.contains_key("istanbul"));
     }
 
     #[test]
