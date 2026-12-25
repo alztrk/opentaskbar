@@ -1103,6 +1103,7 @@
         "VisibilityRuleLimit": "Граница",
         "VisibilityRuleFrom": "Од",
         "VisibilityRuleUntil": "До",
+        "GlassStoppedNotice": "Стакло је заустављено ради безбедности након проблема са приказом. Ваша подешавања стакла су сачувана.",
         "GlassMaterialLabel": "Стакло дока",
         "GlassMaterialOriginal": "Оригинално",
         "GlassMaterialThinClear": "Танко провидно",

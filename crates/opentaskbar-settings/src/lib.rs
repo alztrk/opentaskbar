@@ -168,6 +168,7 @@ struct SettingsTeardownGuard;
 
 impl Drop for SettingsTeardownGuard {
     fn drop(&mut self) {
+        opentaskbar_design::glass_guard::shutdown();
         release_chip_preview_renderer();
         opentaskbar_design::d2d::release_thread_resources();
         opentaskbar_design::spatial_glass::release_thread_resources();
@@ -248,7 +249,7 @@ pub use self::theme_editor::*;
 pub use self::widget_cards::*;
 pub use self::window_chrome::{
     DeepLink, encode_deep_link_payload, find_settings_window, forward_settings_deep_link,
-    parse_deep_link_payload,
+    notify_glass_stopped, on_glass_stopped, parse_deep_link_payload,
 };
 
 /// Window options for the Settings dialog, kept as a function so the fixed-size/resize contract
@@ -311,7 +312,7 @@ fn needs_transparent_surface(
         || (matches!(
             effective_bg,
             SurfaceBackground::Solid | SurfaceBackground::TrueBlack
-        ) && opentaskbar_design::theme::clamp_opacity(opacity) < 1.0)
+        ) && opentaskbar_design::theme::surface_opacity(background, opacity) < 1.0)
 }
 
 pub(crate) fn settings_window_background(transparent: bool) -> WindowBackgroundAppearance {

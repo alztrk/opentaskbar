@@ -781,6 +781,7 @@
     "GlassRimSoftHalo": "Halo suave",
     "GlassRimNone": "Nenhum",
     "GlassNoiseLabel": "Ruído do vidro",
+    "GlassStoppedNotice": "O vidro foi interrompido por segurança após um problema de exibição. Suas configurações de vidro foram mantidas.",
     "GlassMaterialLabel": "Vidro do dock",
     "GlassMaterialOriginal": "Vidro original",
     "GlassMaterialThinClear": "Fino e claro",

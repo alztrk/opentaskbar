@@ -1328,6 +1328,8 @@ pub struct SettingsView {
     /// Clear Crystal optical glass host (`topmost = false`) underneath GPUI's DComp swapchain.
     pub spatial_glass: Option<SpatialGlassHost>,
     pub last_glass_hwnd_state: Option<(bool, bool, bool)>,
+    /// The glass guard paints every glass surface plain.
+    pub(crate) glass_stopped: bool,
     pub ai_status: String,
     /// Authoritative monitor snapshot shared by the Displays page and widget placement drawers.
     pub display_monitors: Vec<win32::MonitorInfo>,

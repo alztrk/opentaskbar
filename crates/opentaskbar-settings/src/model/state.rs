@@ -562,6 +562,7 @@ impl SettingsView {
             brush_hex_selection: 0..0,
             spatial_glass,
             last_glass_hwnd_state: initial_glass_hwnd_state,
+            glass_stopped: opentaskbar_design::glass_guard::held(),
             ai_status: loc::t(if cursor_auth::has_session() {
                 "AiCursorSignedIn"
             } else {
@@ -619,10 +620,13 @@ impl SettingsView {
                                 );
                             // Transparency effects and high contrast change the glass
                             // without touching the palette.
+                            let glass_was_stopped = view.glass_stopped;
+                            view.glass_stopped = opentaskbar_design::glass_guard::refresh();
                             let glass = crate::settings_glass_config(&view.settings, dark);
-                            let glass_changed = view
-                                .last_glass_sync
-                                .is_some_and(|(config, ..)| config != glass)
+                            let glass_changed = view.glass_stopped != glass_was_stopped
+                                || view
+                                    .last_glass_sync
+                                    .is_some_and(|(config, ..)| config != glass)
                                 || view
                                     .last_glass_hwnd_state
                                     .is_some_and(|(_, enabled, _)| enabled != glass.enabled);
@@ -737,6 +741,26 @@ impl SettingsView {
             cx.notify();
         }
         changed
+    }
+
+    /// Whether any surface asks for glass.
+    pub(crate) fn uses_glass(&self) -> bool {
+        [
+            self.settings.dock_background,
+            self.settings.dynamic_island_background,
+            self.settings.menu_background,
+            self.settings.widget_background,
+            self.settings.settings_background,
+        ]
+        .contains(&SurfaceBackground::Glass)
+    }
+
+    /// The user wants the stopped glass back, here and in the dock.
+    pub(crate) fn retry_glass(&mut self, cx: &mut Context<Self>) {
+        self.glass_stopped = !opentaskbar_design::glass_guard::retry();
+        sync_from_settings(&self.settings);
+        notify_docks_reload();
+        cx.notify();
     }
 
     fn reload_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
