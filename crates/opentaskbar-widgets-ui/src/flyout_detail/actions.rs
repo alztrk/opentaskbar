@@ -741,6 +741,7 @@ fn start_quick_wifi_connect(
                 )
             };
             let connected = outcome == quick_network::WifiConnectOutcome::Connected;
+            let joined = connected.then(|| ssid.clone());
             let feedback = quick_wifi_feedback(outcome, hidden || !password.is_empty());
             let update = {
                 let mut state = quick_network_snapshot()
@@ -753,10 +754,8 @@ fn start_quick_wifi_connect(
                     row: row.clone(),
                     text,
                 });
-                if connected {
-                    for network in &mut state.wifi {
-                        network.connected = network.ssid == ssid;
-                    }
+                if let Some(joined) = &joined {
+                    mark_joined(&mut state.wifi, joined);
                 }
                 let update = state.update.clone().filter(|update| !update.is_closed());
                 // A closed flyout must not keep the password around.
@@ -774,8 +773,10 @@ fn start_quick_wifi_connect(
                     pins::launch("ms-availablenetworks:".to_owned());
                 }
             }
-            if connected {
-                let scan = quick_network::scan_wifi();
+            if let Some(joined) = joined {
+                let mut scan = quick_network::scan_wifi();
+                // The connection profile can lag behind a join that just ended.
+                mark_joined(&mut scan.networks, &joined);
                 refresh_quick_wifi(scan, radios, request);
             }
         });
@@ -786,6 +787,19 @@ fn start_quick_wifi_connect(
         if let Some(status) = &mut state.wifi_status {
             status.text = loc::Key::QuickWiFiConnectFailed;
         }
+    }
+}
+
+/// Shows `ssid` as the connected network, if it is listed.
+fn mark_joined(networks: &mut [quick_network::WifiNetwork], ssid: &str) {
+    if !networks
+        .iter()
+        .any(|network| !network.hidden && network.ssid == ssid)
+    {
+        return;
+    }
+    for network in networks {
+        network.connected = !network.hidden && network.ssid == ssid;
     }
 }
 
@@ -5133,6 +5147,23 @@ mod quick_wifi_tests {
             wifi: networks,
             ..QuickNetworkSnapshot::default()
         }
+    }
+
+    #[test]
+    fn joined_network_is_shown_connected_when_the_scan_lags() {
+        let mut networks = vec![
+            network("Old", WifiSignIn::Saved),
+            network("Home", WifiSignIn::Saved),
+            network("", WifiSignIn::Password),
+        ];
+        networks[0].connected = true;
+        // A network that is not listed changes nothing.
+        mark_joined(&mut networks, "Attic");
+        mark_joined(&mut networks, "");
+        assert!(networks[0].connected);
+        mark_joined(&mut networks, "Home");
+        let connected: Vec<bool> = networks.iter().map(|network| network.connected).collect();
+        assert_eq!(connected, [false, true, false]);
     }
 
     #[test]

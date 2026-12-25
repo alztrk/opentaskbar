@@ -130,8 +130,12 @@ impl WifiConnectOutcome {
     }
 
     /// Whether WinRT never got as far as a join, so the WLAN service may do better.
+    /// It also answers in some sessions where WinRT access is denied.
     const fn falls_back_to_native(self) -> bool {
-        matches!(self, Self::NotFound | Self::Unsupported | Self::Unavailable)
+        matches!(
+            self,
+            Self::NotFound | Self::Unsupported | Self::Unavailable | Self::LocationDenied
+        )
     }
 }
 
@@ -857,13 +861,14 @@ mod tests {
     #[test]
     fn definite_answers_end_the_search() {
         for outcome in ALL {
-            let continues = outcome.tries_next();
-            // Falling back is only useful where another try is.
+            // Falling back is only useful where another try is. Denied WinRT access
+            // rules out every adapter, but not the WLAN service.
+            let continues = outcome.tries_next() || outcome == WifiConnectOutcome::LocationDenied;
             assert!(continues || !outcome.falls_back_to_native());
         }
         assert!(!WifiConnectOutcome::WrongPassword.tries_next());
         assert!(!WifiConnectOutcome::Superseded.tries_next());
-        assert!(!WifiConnectOutcome::LocationDenied.falls_back_to_native());
+        assert!(WifiConnectOutcome::LocationDenied.falls_back_to_native());
         assert!(WifiConnectOutcome::Unavailable.falls_back_to_native());
         // The adapter did try; the service would only repeat the wait.
         assert!(!WifiConnectOutcome::TimedOut.falls_back_to_native());
@@ -874,13 +879,16 @@ mod tests {
         let attempt = Attempt::new;
         let merged = |a, b| more_informative(attempt(a), attempt(b)).outcome;
         use WifiConnectOutcome::{
-            Connected, NotFound, TimedOut, Unavailable, Unsupported, WrongPassword,
+            Connected, LocationDenied, NotFound, TimedOut, Unavailable, Unsupported, WrongPassword,
         };
         assert_eq!(merged(Unsupported, NotFound), Unsupported);
         assert_eq!(merged(TimedOut, Unavailable), TimedOut);
         assert_eq!(merged(Unavailable, NotFound), NotFound);
         assert_eq!(merged(NotFound, WrongPassword), WrongPassword);
         assert_eq!(merged(NotFound, Connected), Connected);
+        // A service that finds nothing either does not hide the denied access.
+        assert_eq!(merged(LocationDenied, NotFound), LocationDenied);
+        assert_eq!(merged(LocationDenied, Connected), Connected);
     }
 
     #[test]

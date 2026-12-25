@@ -207,6 +207,17 @@ impl WlanClient {
         }
     }
 
+    /// Disconnects every interface; `true` when at least one accepted.
+    pub(super) fn disconnect_all(&self) -> bool {
+        let mut disconnected = false;
+        for interface in self.interfaces().unwrap_or_default() {
+            // SAFETY: the handle and GUID are valid.
+            let status = unsafe { WlanDisconnect(self.0, &raw const interface, std::ptr::null()) };
+            disconnected |= status == ERROR_SUCCESS;
+        }
+        disconnected
+    }
+
     /// Whether `interface` is connected to exactly this SSID right now.
     fn is_connected_to(&self, interface: &GUID, ssid: &[u8]) -> bool {
         let mut size = 0;

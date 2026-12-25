@@ -533,7 +533,8 @@ pub fn disconnect_wifi() -> bool {
         return false;
     };
     let Ok(adapters) = wifi_adapters() else {
-        return false;
+        // The WLAN service still answers in sessions where WinRT access is denied.
+        return wlan::WlanClient::open().is_ok_and(|client| client.disconnect_all());
     };
     let mut disconnected = false;
     for adapter in &adapters {
