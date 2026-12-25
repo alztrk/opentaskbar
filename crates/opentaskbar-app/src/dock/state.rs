@@ -2139,12 +2139,14 @@ impl DockState {
         );
 
         let glass_cfg = super::visual::glass_config(&settings, dock_background, appearance);
-        let spatial_glass =
-            if glass_cfg.enabled && settings.dock_shell_style != DockShellStyle::Bare {
-                design::spatial_glass::SpatialGlassHost::attach(hwnd, false, glass_cfg)
-            } else {
-                None
-            };
+        let spatial_glass = if glass_cfg.enabled
+            && settings.dock_shell_style != DockShellStyle::Bare
+            && !crate::dock::dcomp::recovery::plain_surface()
+        {
+            design::spatial_glass::SpatialGlassHost::attach(hwnd, false, glass_cfg)
+        } else {
+            None
+        };
         let glass_host_active = spatial_glass
             .as_ref()
             .is_some_and(design::spatial_glass::SpatialGlassHost::is_enabled);

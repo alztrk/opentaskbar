@@ -276,6 +276,27 @@ fn restore_keeps_the_journal_until_the_reveal_free_settle_check() {
 }
 
 #[test]
+fn restore_repeats_a_removal_the_shell_did_not_take() {
+    // Regression: one failed probe before the first round left the dock's strip
+    // reserved, because the bounded restore rounds never asked again.
+    let src = include_str!("../../src/taskbar.rs");
+    let start = src
+        .find("pub(crate) fn restore_from_journal_owned(")
+        .expect("restore entry point");
+    let body = &src[start..];
+    let rounds = body
+        .find("session::verify_restored_content_with(")
+        .expect("bounded restore rounds");
+    let retry = body
+        .find("appbar_removed = appbar_removed || unregister_appbar();")
+        .expect("removal retry");
+    let gate = body
+        .find("let ok = appbar_removed")
+        .expect("removal gates the verified restore");
+    assert!(rounds < retry && retry < gate);
+}
+
+#[test]
 fn intermediate_teardown_keeps_shell_hooks_for_next_begin() {
     // Regression: an intermediate end (height-0 transition or a failed
     // begin/apply rollback) uninstalled the WinEvent watcher and

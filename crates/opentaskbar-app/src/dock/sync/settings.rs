@@ -800,9 +800,23 @@ impl DockState {
                 },
             );
         } else if self.appbar_registered && auto_hide {
-            opentaskbar_shell::appbar::unregister(self.hwnd, self.appbar_reason);
-            self.appbar_registered = false;
-            self.last_monitor_appbar = None;
+            self.release_appbar();
+        }
+    }
+
+    /// Gives this dock's own work-area reservation back.
+    fn release_appbar(&mut self) {
+        let removed = opentaskbar_shell::appbar::unregister(self.hwnd, self.appbar_reason) != 0;
+        // An active replacement adopts a leftover registration of this window,
+        // so a late second removal would take the replacement's strip away.
+        let adopted = self.appbar_reason == STANDALONE_APPBAR_REASON
+            && crate::taskbar_consent::replacement_enabled();
+        // Any other removal that did not land stays registered, so the poll timer
+        // (`recover_shell_reservation`) and the teardown both retry it.
+        self.appbar_registered = !removed && !adopted;
+        self.last_monitor_appbar = None;
+        if removed {
+            self.appbar_recovery_attempts = 0;
         }
     }
 
@@ -821,9 +835,7 @@ impl DockState {
             && self.settings.auto_hide == AutoHideMode::Disabled;
         if !keep {
             if self.appbar_registered && self.appbar_reason == STANDALONE_APPBAR_REASON {
-                opentaskbar_shell::appbar::unregister(self.hwnd, self.appbar_reason);
-                self.appbar_registered = false;
-                self.last_monitor_appbar = None;
+                self.release_appbar();
             }
             return;
         }
