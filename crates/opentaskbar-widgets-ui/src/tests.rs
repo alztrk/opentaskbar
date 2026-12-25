@@ -1348,6 +1348,25 @@ fn middle_click_records_lap_when_running_and_resets_when_stopped() {
 }
 
 #[test]
+fn middle_click_laps_stay_bounded_for_a_long_running_stopwatch() {
+    let cap = crate::model::MAX_STOPWATCH_LAPS;
+    let mut runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    runtime.stopwatch_running = true;
+    for secs in 1..=cap as u64 + 3 {
+        runtime.stopwatch_secs = secs;
+        assert!(runtime.handle_middle_click("stopwatch", &settings));
+    }
+    assert_eq!(runtime.stopwatch_laps.len(), cap);
+    assert_eq!(
+        runtime.stopwatch_laps.first(),
+        Some(&(4, 0)),
+        "the oldest laps are dropped once the cap is reached"
+    );
+    assert_eq!(runtime.stopwatch_laps.last(), Some(&(cap as u64 + 3, 0)));
+}
+
+#[test]
 fn clock_weekday_redundancy_and_percent_helpers() {
     assert!(clock_weekday_is_redundant("Fri, Nov 27", "Fri"));
     assert!(clock_weekday_is_redundant("Cum, 27 Kas", "cum"));

@@ -3292,8 +3292,11 @@ impl WidgetRuntime {
             }
             ("stopwatch", "lap") => {
                 self.tick_timers(settings);
-                self.stopwatch_laps
-                    .push((self.stopwatch_secs, self.stopwatch_cs));
+                crate::model::push_stopwatch_lap(
+                    &mut self.stopwatch_laps,
+                    self.stopwatch_secs,
+                    self.stopwatch_cs,
+                );
                 true
             }
             ("stopwatch", "reset") => {

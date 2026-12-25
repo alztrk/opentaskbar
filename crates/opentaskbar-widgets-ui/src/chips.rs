@@ -2879,8 +2879,11 @@ impl WidgetRuntime {
             }
             "stopwatch" => {
                 if self.stopwatch_running {
-                    self.stopwatch_laps
-                        .push((self.stopwatch_secs, self.stopwatch_cs));
+                    crate::model::push_stopwatch_lap(
+                        &mut self.stopwatch_laps,
+                        self.stopwatch_secs,
+                        self.stopwatch_cs,
+                    );
                 } else {
                     self.stopwatch_secs = 0;
                     self.stopwatch_cs = 0;
