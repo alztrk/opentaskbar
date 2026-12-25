@@ -426,15 +426,11 @@ pub fn show_flyout_impl<'a>(
 
     if options.retain_for_external_context_menu {
         HOOK_TARGET.store(hwnd as usize, Ordering::Release);
-        let hook = unsafe {
-            SetWindowsHookExW(
-                WH_MOUSE_LL,
-                Some(external_menu_hook),
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        state.hook = if hook.is_null() { None } else { Some(hook) };
+        state.hook = MouseHook::start("flyout-mouse-hook", external_menu_hook)
+            .inspect_err(|error| {
+                opentaskbar_core::log::warn(format!("Flyout mouse hook: {error}"));
+            })
+            .ok();
     }
 
     let mut quit_code = None;
@@ -482,11 +478,7 @@ pub fn show_flyout_impl<'a>(
         state.dispatch_live(LiveEvent::Closing);
     }
     let selected = state.selected;
-    if let Some(hook) = state.hook.take() {
-        unsafe {
-            UnhookWindowsHookEx(hook);
-        }
-    }
+    drop(state.hook.take());
     // Only the session that armed the #32768 retention hook owns these globals.
     // A nested flyout (e.g. a hover-opened stack running inside this session's
     // modal loop) must not orphan an outer tray flyout's hook by zeroing
