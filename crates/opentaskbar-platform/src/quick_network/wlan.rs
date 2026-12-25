@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::mem::offset_of;
+use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -41,14 +42,23 @@ impl Drop for WlanClient {
 }
 
 /// Buffer allocated by the WLAN service and freed once.
-struct WlanMemory<T>(*mut T);
+struct WlanMemory<T>(NonNull<T>);
+
+impl<T> WlanMemory<T> {
+    /// Takes ownership of what a `Wlan*` call returned; `None` when it is null.
+    fn new(raw: *mut T) -> Option<Self> {
+        NonNull::new(raw).map(Self)
+    }
+
+    const fn as_ptr(&self) -> *mut T {
+        self.0.as_ptr()
+    }
+}
 
 impl<T> Drop for WlanMemory<T> {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was allocated by a `Wlan*` API and is freed once.
-            unsafe { WlanFreeMemory(self.0.cast()) };
-        }
+        // SAFETY: `self.0` was allocated by a `Wlan*` API and is freed once.
+        unsafe { WlanFreeMemory(self.as_ptr().cast()) };
     }
 }
 
@@ -108,21 +118,21 @@ impl WlanClient {
         let mut raw: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
         // SAFETY: the handle is live; the returned buffer is freed by `WlanMemory`.
         let status = unsafe { WlanEnumInterfaces(self.0, std::ptr::null(), &raw mut raw) };
-        let list = WlanMemory(raw);
+        let list = WlanMemory::new(raw);
         if status != ERROR_SUCCESS {
             return Err(status);
         }
-        if list.0.is_null() {
+        let Some(list) = list else {
             return Ok(Vec::new());
-        }
+        };
         // SAFETY: the list is non-null and initialized; `InterfaceInfo` is a
         // flexible array of `dwNumberOfItems` elements.
         let interfaces = unsafe {
-            let count = (*list.0).dwNumberOfItems as usize;
+            let count = (*list.as_ptr()).dwNumberOfItems as usize;
             if count == 0 || count > isize::MAX as usize / size_of::<WLAN_INTERFACE_INFO>() {
                 return Ok(Vec::new());
             }
-            let first = (&raw const (*list.0).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
+            let first = (&raw const (*list.as_ptr()).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
             std::slice::from_raw_parts(first, count)
         };
         Ok(interfaces.iter().map(|info| info.InterfaceGuid).collect())
@@ -140,21 +150,21 @@ impl WlanClient {
                 &raw mut raw,
             )
         };
-        let list = WlanMemory(raw);
+        let list = WlanMemory::new(raw);
         if status != ERROR_SUCCESS {
             return Err(status);
         }
-        if list.0.is_null() {
+        let Some(list) = list else {
             return Ok(Vec::new());
-        }
+        };
         // SAFETY: the list is non-null and initialized; `Network` is a flexible
         // array of `dwNumberOfItems` elements.
         let networks = unsafe {
-            let count = (*list.0).dwNumberOfItems as usize;
+            let count = (*list.as_ptr()).dwNumberOfItems as usize;
             if count == 0 || count > isize::MAX as usize / size_of::<WLAN_AVAILABLE_NETWORK>() {
                 return Ok(Vec::new());
             }
-            let first = (&raw const (*list.0).Network).cast::<WLAN_AVAILABLE_NETWORK>();
+            let first = (&raw const (*list.as_ptr()).Network).cast::<WLAN_AVAILABLE_NETWORK>();
             std::slice::from_raw_parts(first, count)
         };
         Ok(networks.to_vec())
@@ -213,15 +223,15 @@ impl WlanClient {
                 std::ptr::null_mut(),
             )
         };
-        let data = WlanMemory(raw.cast::<WLAN_CONNECTION_ATTRIBUTES>());
-        if status != ERROR_SUCCESS
-            || data.0.is_null()
-            || (size as usize) < size_of::<WLAN_CONNECTION_ATTRIBUTES>()
-        {
+        let data = WlanMemory::new(raw.cast::<WLAN_CONNECTION_ATTRIBUTES>());
+        let Some(data) = data else {
+            return false;
+        };
+        if status != ERROR_SUCCESS || (size as usize) < size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
             return false;
         }
         // SAFETY: the buffer is non-null and holds a full attributes struct.
-        let attributes = unsafe { &*data.0 };
+        let attributes = unsafe { &*data.as_ptr() };
         attributes.isState == wlan_interface_state_connected
             && ssid_bytes(&attributes.wlanAssociationAttributes.dot11Ssid) == ssid
     }
@@ -333,10 +343,10 @@ impl WlanClient {
                 std::ptr::null_mut(),
             )
         };
-        let text = WlanMemory(raw);
-        match status {
-            ERROR_SUCCESS if !text.0.is_null() => {
-                let text = PCWSTR(text.0);
+        let text = WlanMemory::new(raw);
+        match (status, &text) {
+            (ERROR_SUCCESS, Some(text)) => {
+                let text = PCWSTR(text.as_ptr());
                 // SAFETY: a successful call returns NUL-terminated text.
                 let units = unsafe { text.as_wide() };
                 Stored::Profile {
@@ -344,7 +354,7 @@ impl WlanClient {
                     flags,
                 }
             }
-            ERROR_NOT_FOUND => Stored::Nothing,
+            (ERROR_NOT_FOUND, _) => Stored::Nothing,
             _ => Stored::Unknown,
         }
     }
