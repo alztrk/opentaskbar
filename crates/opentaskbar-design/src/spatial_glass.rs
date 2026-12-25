@@ -642,6 +642,17 @@ mod imp {
     /// Bumped whenever the shared device pair is replaced, so engines and
     /// caches built from an older device can be identified as stale.
     static GRAPHICS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// When true, `create_d3d11_device` picks Microsoft's AVX2 WARP rasterizer
+    /// instead of opening a full GPU driver context (avoids ~50 MiB private
+    /// memory, dozens of driver threads, and ~160 ms of startup latency when
+    /// live glass/3D shaders are not active).
+    static PREFER_WARP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Chooses whether the process-wide D3D11 device prefers WARP (software)
+    /// over the hardware driver. Effective before the device is first created.
+    pub fn set_prefer_warp(prefer: bool) {
+        PREFER_WARP.store(prefer, std::sync::atomic::Ordering::Release);
+    }
 
     fn create_d3d11_device() -> WinResult<ID3D11Device> {
         let levels = [
@@ -650,10 +661,15 @@ mod imp {
             D3D_FEATURE_LEVEL_10_1,
         ];
         let mut device = None;
+        let driver = if PREFER_WARP.load(std::sync::atomic::Ordering::Acquire) {
+            windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP
+        } else {
+            D3D_DRIVER_TYPE_HARDWARE
+        };
         unsafe {
-            D3D11CreateDevice(
+            let hr = D3D11CreateDevice(
                 None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                driver,
                 windows::Win32::Foundation::HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 Some(&levels),
@@ -661,7 +677,23 @@ mod imp {
                 Some(&mut device),
                 None,
                 None,
-            )?;
+            );
+            if hr.is_err() && driver == D3D_DRIVER_TYPE_HARDWARE {
+                device = None;
+                D3D11CreateDevice(
+                    None,
+                    windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP,
+                    windows::Win32::Foundation::HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Some(&levels),
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    None,
+                )?;
+            } else {
+                hr?;
+            }
         }
         device.ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
     }
@@ -3616,8 +3648,8 @@ mod imp {
 pub use imp::{DCompForeground, SpatialGlassHost, configure_host_backdrop_window};
 #[cfg(windows)]
 pub use imp::{
-    graphics_generation, release_shared_resources, release_thread_resources, shared_d2d_resources,
-    shared_d3d11_device,
+    graphics_generation, release_shared_resources, release_thread_resources, set_prefer_warp,
+    shared_d2d_resources, shared_d3d11_device,
 };
 
 #[cfg(test)]
