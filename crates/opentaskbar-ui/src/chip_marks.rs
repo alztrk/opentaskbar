@@ -5,9 +5,35 @@
 //! it draws, and the painter only mirrors it for RTL. Vertical positions are offsets from
 //! the chip centre.
 
+use std::cell::RefCell;
+
+use opentaskbar_core::i18n as loc;
 use opentaskbar_design::Rgb;
 
 use crate::chip_spec::{IslandDevIcon, WidgetIcon, format_percent};
+
+thread_local! {
+    /// Localized `format_percent(100)` for the column width `Pen::percent_width`
+    /// reserves, cached per locale generation so a layout pass does not format an
+    /// invariant string for every percentage chip.
+    static PERCENT_FULL_TEXT: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
+}
+
+/// Returns the cached full-percent label for `generation`, formatting it only
+/// when that generation changed.
+fn cached_full_percent(
+    cache: &mut Option<(u32, String)>,
+    generation: u32,
+    format: impl FnOnce() -> String,
+) -> Option<&str> {
+    if cache
+        .as_ref()
+        .is_none_or(|(cached, _)| *cached != generation)
+    {
+        *cache = Some((generation, format()));
+    }
+    cache.as_ref().map(|(_, text)| text.as_str())
+}
 
 const TRAILING_PAD: f32 = 10.0;
 /// Side padding left on a chip that is narrower than its design.
@@ -513,8 +539,14 @@ impl Pen<'_> {
     /// Percent column width that also fits `100%`, so the chip keeps its width while the
     /// reading changes.
     pub(crate) fn percent_width(&self, text: &str, size: f32) -> f32 {
-        self.text_width(text, size, true)
-            .max(self.text_width(&format_percent(100), size, true))
+        let width = self.text_width(text, size, true);
+        PERCENT_FULL_TEXT.with_borrow_mut(|cache| {
+            let full = cached_full_percent(cache, loc::locale_generation(), || format_percent(100));
+            match full {
+                Some(full) => width.max(self.text_width(full, size, true)),
+                None => width,
+            }
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -614,5 +646,59 @@ impl Pen<'_> {
             let fill = ratio.map(|ratio| (ratio * steps as f32 - index as f32).clamp(0.0, 1.0));
             self.bar(left, left + step, 8.0, 5.0, fill, ink);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn pen_with(measure: &dyn Fn(&str, f32, bool) -> f32) -> Pen<'_> {
+        Pen {
+            marks: Vec::new(),
+            x: 0.0,
+            trailing: 0.0,
+            reserve: 0.0,
+            font: 1.0,
+            scale: 1.0,
+            graphic: 20.0,
+            available: None,
+            measure,
+        }
+    }
+
+    #[test]
+    fn percent_full_label_is_formatted_once_per_locale_generation() {
+        let formats = Cell::new(0);
+        let format = || {
+            formats.set(formats.get() + 1);
+            "100%".to_owned()
+        };
+        let mut cache = None;
+
+        assert_eq!(cached_full_percent(&mut cache, 7, format), Some("100%"));
+        assert_eq!(cached_full_percent(&mut cache, 7, format), Some("100%"));
+        assert_eq!(
+            formats.get(),
+            1,
+            "the same locale generation must reuse the cached label"
+        );
+
+        assert_eq!(cached_full_percent(&mut cache, 8, format), Some("100%"));
+        assert_eq!(
+            formats.get(),
+            2,
+            "a locale change must refresh the cached label"
+        );
+    }
+
+    #[test]
+    fn percent_width_reserves_room_for_the_full_reading() {
+        let measure = |text: &str, size: f32, _bold: bool| text.chars().count() as f32 * size;
+        // "7%" is narrower than "100%", so the column keeps the width of the
+        // full reading and the chip does not jump as the value changes.
+        let width = pen_with(&measure).percent_width("7%", 12.0);
+        assert_eq!(width, 4.0 * 12.0 + 1.0);
     }
 }
