@@ -546,6 +546,12 @@ fn start_quick_wifi_connect(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.wifi = scan.networks;
+                // The internet connection profile can lag a just-completed join,
+                // so the rescan may still report the network as disconnected.
+                // Mark it connected so the list reflects the join immediately.
+                if let Some(row) = state.wifi.iter_mut().find(|n| !n.hidden && n.ssid == ssid) {
+                    row.connected = true;
+                }
                 state.wifi_access_denied = scan.access == quick_network::WifiAccess::Denied;
                 state.loading = false;
                 state.scanned = true;

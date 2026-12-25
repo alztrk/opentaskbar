@@ -20,6 +20,10 @@ use crate::com::ComApartment;
 const WIFI_TIMEOUT: Duration = Duration::from_secs(6);
 const BLUETOOTH_TIMEOUT: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(8);
+/// Bounded window used to confirm a join through the live connection profile
+/// after the WinRT operation reports a non-Success status or times out.
+const WIFI_VERIFY_TIMEOUT: Duration = Duration::from_millis(2_000);
+const WIFI_VERIFY_POLL: Duration = Duration::from_millis(100);
 
 /// Radio band a Wi-Fi network advertises, derived from its center frequency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,6 +254,35 @@ fn connected_ssid() -> Option<String> {
     let details = profile.WlanConnectionProfileDetails().ok()?;
     let ssid = details.GetConnectedSsid().ok()?.to_string();
     (!ssid.trim().is_empty()).then_some(ssid)
+}
+
+/// Polls `query` until it reports `ssid` or `timeout` elapses, sleeping `poll`
+/// between attempts. Used to confirm a join through the live connection profile,
+/// which can become current slightly after the WinRT operation completes.
+fn wait_for_ssid(
+    ssid: &str,
+    timeout: Duration,
+    poll: Duration,
+    mut query: impl FnMut() -> Option<String>,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if query().as_deref() == Some(ssid) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(poll);
+    }
+}
+
+/// Confirms `ssid` through the live internet connection profile, polling for a
+/// short bounded window. A join can complete (or its profile can become the
+/// current one) slightly after the WinRT operation reports a non-Success status
+/// or times out, so a single immediate check can miss it.
+fn wait_connected_ssid(ssid: &str) -> bool {
+    wait_for_ssid(ssid, WIFI_VERIFY_TIMEOUT, WIFI_VERIFY_POLL, connected_ssid)
 }
 
 fn collect_available_networks(adapter: &WiFiAdapter) -> Vec<WiFiAvailableNetwork> {
@@ -599,12 +632,15 @@ pub fn connect_wifi_with_password(ssid: &str, password: Option<&str>) -> bool {
                     let Ok(operation) = operation else {
                         return false;
                     };
-                    let Some(result) = wait_operation(operation, WIFI_TIMEOUT) else {
-                        return false;
-                    };
-                    return result
-                        .ConnectionStatus()
-                        .is_ok_and(|status| status == WiFiConnectionStatus::Success);
+                    let status_success =
+                        wait_operation(operation, WIFI_TIMEOUT).is_some_and(|result| {
+                            result
+                                .ConnectionStatus()
+                                .is_ok_and(|status| status == WiFiConnectionStatus::Success)
+                        });
+                    // A join can complete after the operation reports a non-Success
+                    // status or times out, so treat the live profile as the truth.
+                    return status_success || wait_connected_ssid(ssid);
                 }
             }
         }
@@ -651,12 +687,15 @@ pub fn connect_wifi_hidden(ssid: &str, password: &str) -> bool {
                     ) else {
                         return false;
                     };
-                    let Some(result) = wait_operation(operation, WIFI_TIMEOUT) else {
-                        return false;
-                    };
-                    return result
-                        .ConnectionStatus()
-                        .is_ok_and(|status| status == WiFiConnectionStatus::Success);
+                    let status_success =
+                        wait_operation(operation, WIFI_TIMEOUT).is_some_and(|result| {
+                            result
+                                .ConnectionStatus()
+                                .is_ok_and(|status| status == WiFiConnectionStatus::Success)
+                        });
+                    // A join can complete after the operation reports a non-Success
+                    // status or times out, so treat the live profile as the truth.
+                    return status_success || wait_connected_ssid(ssid);
                 }
             }
         }
@@ -979,5 +1018,52 @@ mod tests {
             wifi_security_from_dot11_auth(DOT11_AUTH_ALGO_80211_SHARED_KEY),
             WifiSecurity::Secured
         );
+    }
+
+    #[test]
+    fn wait_for_ssid_matches_immediately_without_polling() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let matched = wait_for_ssid(
+            "Home",
+            Duration::from_secs(2),
+            Duration::from_millis(5),
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some("Home".to_owned())
+            },
+        );
+        assert!(matched);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn wait_for_ssid_keeps_polling_until_the_profile_appears() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let matched = wait_for_ssid(
+            "Home",
+            Duration::from_secs(2),
+            Duration::from_millis(5),
+            || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                // The live profile lags a just-completed join: only report it
+                // after a few attempts, mirroring the WinRT timing quirk.
+                (n >= 3).then(|| "Home".to_owned())
+            },
+        );
+        assert!(matched);
+        assert!(calls.load(Ordering::SeqCst) >= 4);
+    }
+
+    #[test]
+    fn wait_for_ssid_gives_up_after_the_deadline() {
+        let matched = wait_for_ssid(
+            "Home",
+            Duration::from_millis(120),
+            Duration::from_millis(10),
+            || None,
+        );
+        assert!(!matched);
     }
 }
