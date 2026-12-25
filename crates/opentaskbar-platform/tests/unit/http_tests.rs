@@ -227,6 +227,14 @@ impl ScriptedResponse {
         }
     }
 
+    fn ok_plain(body: &'static str) -> Self {
+        Self {
+            status: "200 OK",
+            headers: Vec::new(),
+            body,
+        }
+    }
+
     fn not_modified() -> Self {
         Self {
             status: "304 Not Modified",
@@ -374,6 +382,33 @@ fn last_modified_is_revalidated_and_replayed_on_not_modified() {
     assert_eq!(get_body(&cfg, &url), Some((200, b"kept".to_vec())));
     let requests = server.finish();
     assert!(requests[1].contains(&format!("If-Modified-Since: {stamp}")));
+}
+
+#[test]
+fn an_oversized_body_fails_instead_of_returning_partial_data() {
+    // A body larger than the cap must not surface as a `200` with truncated
+    // bytes; it becomes a transport failure and leaves no cached body behind.
+    let big: &'static str = "0123456789".repeat(100).leak();
+    let server = LoopbackServer::spawn(vec![ScriptedResponse::ok_plain(big)]);
+    let mut cfg = loopback_cfg();
+    cfg.max_response_bytes = Some(64);
+    let url = server.url("/big");
+    assert_eq!(get_body(&cfg, &url), None);
+    // A retry sees the same outcome; nothing partial was stored.
+    let server = LoopbackServer::spawn(vec![ScriptedResponse::ok_plain(big)]);
+    let url = server.url("/big");
+    assert_eq!(get_body(&cfg, &url), None);
+    server.finish();
+}
+
+#[test]
+fn a_body_that_fits_the_cap_comes_through_untouched() {
+    let server = LoopbackServer::spawn(vec![ScriptedResponse::ok_plain("small body")]);
+    let mut cfg = loopback_cfg();
+    cfg.max_response_bytes = Some(1024);
+    let url = server.url("/small");
+    assert_eq!(get_body(&cfg, &url), Some((200, b"small body".to_vec())));
+    server.finish();
 }
 
 #[test]

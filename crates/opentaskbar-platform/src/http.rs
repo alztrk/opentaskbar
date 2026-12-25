@@ -425,6 +425,7 @@ fn request_inner<F: FnMut(&[u8]) -> bool>(
                 (None, None)
             };
             let mut total = 0usize;
+            let mut truncated = false;
             let mut buffer = Vec::new();
             let mut captured = cache_key.as_ref().map(|_| Vec::new());
             'read: loop {
@@ -436,6 +437,10 @@ fn request_inner<F: FnMut(&[u8]) -> bool>(
                 if let Some(limit) = cfg.max_response_bytes
                     && total.saturating_add(to_read) > limit
                 {
+                    // The cap exists so callers never parse a partial body: a
+                    // response that does not fit is a transport failure, not
+                    // data that happens to miss its tail.
+                    truncated = true;
                     captured = None;
                     break 'read;
                 }
@@ -466,6 +471,12 @@ fn request_inner<F: FnMut(&[u8]) -> bool>(
                     captured = None;
                     break 'read;
                 }
+            }
+            if truncated {
+                // Report the truncation instead of a status the body cannot
+                // satisfy: callers turn `None` into their failure state rather
+                // than parsing bytes that stopped mid-document.
+                return None;
             }
             if received_status == 304
                 && let Some(key) = cache_key.as_deref()
