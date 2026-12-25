@@ -2155,7 +2155,10 @@ impl WidgetRuntime {
                 if let Some(c) = self.gpu_temp_c {
                     rows.push(row(
                         loc::t(loc::Key::GpuTemperature),
-                        telemetry::format_temperature(f64::from(c), weather_unit(settings)),
+                        telemetry::format_temperature(
+                            f64::from(c),
+                            settings.effective_stats_temperature_unit(),
+                        ),
                         Some(c as f32 / 100.0),
                     ));
                 }

@@ -2263,7 +2263,7 @@
         "RadioBluetoothStatus": "Bluetooth: {0}",
         "RadioWifiStatus": "Wi-Fi: {0}",
         "StatsGpuTooltip": "GPU {0}%",
-        "StatsGpuTooltipWithTemp": "GPU {0}% · {1}°C",
+        "StatsGpuTooltipWithTemp": "GPU {0}% · {1}",
         "StatsTooltip": "CPU {0}% · சராசரி {1}% · RAM {2}% · {3} · {4} {5}",
         "StorageNoFixedDrives": "நிலையான இயக்ககங்கள் எதுவும் கிடைக்கவில்லை",
         "StorageDiskCleanup": "வட்டு தூய்மைப்படுத்தல்",
