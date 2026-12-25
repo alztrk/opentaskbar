@@ -1145,6 +1145,8 @@ impl TooltipFit {
 #[derive(Clone, Debug)]
 pub enum LiveEvent {
     Click(u32),
+    /// The clock's six-week window moved without changing the selected day.
+    CalendarScroll(CalendarWeeks),
     /// A native mouse double-click on the primary area of a tray row.
     DoubleClick(u32),
     /// A dock update delivered through the tray's modal message loop.
@@ -1321,10 +1323,18 @@ pub struct SparkCard {
     pub accent: Rgb,
 }
 
+/// Compact annotations indexed by day of the displayed month.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CalendarLabel {
+    pub text: &'static str,
+    pub highlighted: bool,
+    pub badge: &'static str,
+}
+
 /// Zoom level of [`FlyoutBlock::CalendarGrid`] (standard date-picker drill-up).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalendarView {
-    /// Standard 7×6 day grid for one month.
+    /// Six consecutive weeks, including neighbouring months.
     #[default]
     Days,
     /// 4×3 month picker for one year.
@@ -1689,6 +1699,7 @@ pub enum FlyoutBlock {
     CalendarGrid {
         year: i32,
         month: u32,
+        weeks: CalendarWeeks,
         today: (i32, u32, u32),
         selected: Option<(i32, u32, u32)>,
         view: CalendarView,
@@ -1697,7 +1708,7 @@ pub enum FlyoutBlock {
         title_id: u32,
         next_month_id: u32,
         next_year_id: u32,
-        /// Clickable cell IDs are `day_id_base + cell_index` (`0..42` in `Days`, `0..12` in `Months`/`Years`).
+        /// IDs use the cell index, including a partially visible incoming week in day view.
         day_id_base: u32,
         /// Bit `cell_index` is set for a day cell that carries a timed reminder dot (amber).
         marked_cells: u64,
@@ -1705,6 +1716,7 @@ pub enum FlyoutBlock {
         note_cells: u64,
         /// Days with one or more cached calendar occurrences (green).
         ics_cells: u64,
+        labels: Vec<CalendarLabel>,
     },
     /// Adaptive grid of real app icons with names underneath (group flyout).
     /// Column count derives from the content width; tiles carry no mandatory

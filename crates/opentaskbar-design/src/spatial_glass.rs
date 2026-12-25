@@ -170,6 +170,54 @@ fn body_tint_rgb(config: SpatialGlassConfig) -> crate::Rgb {
     } else {
         (246, 248, 252)
     })
+/// Whether a new configuration needs new drawing surfaces. The rim colour is
+/// left out on purpose: a theme fade changes it on every frame, and it can be
+/// redrawn in the surface that is already on screen.
+#[cfg(any(windows, test))]
+fn surfaces_changed(previous: &SpatialGlassConfig, next: &SpatialGlassConfig) -> bool {
+    previous.top_flush != next.top_flush
+        || previous.is_dark != next.is_dark
+        || previous.rim_style != next.rim_style
+        || previous.edge_glow != next.edge_glow
+        || previous.noise != next.noise
+        || previous.pointer_light != next.pointer_light
+        || previous.optics != next.optics
+        || previous.frosted != next.frosted
+}
+
+/// Drawing work one sync owes a glass segment.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceWork {
+    Keep,
+    /// Redraw the rim inside its existing surface.
+    Rim,
+    /// Replace the mask, rim and glint surfaces.
+    Rebuild,
+}
+
+/// `drawn` is the geometry of the surfaces on screen, `None` when they are
+/// missing or outdated.
+#[cfg(any(windows, test))]
+fn surface_work<K: PartialEq>(
+    drawn: Option<&K>,
+    wanted: &K,
+    animating: bool,
+    rim_dirty: bool,
+) -> SurfaceWork {
+    match drawn {
+        None => SurfaceWork::Rebuild,
+        Some(drawn) if drawn == wanted => {
+            if rim_dirty {
+                SurfaceWork::Rim
+            } else {
+                SurfaceWork::Keep
+            }
+        }
+        // A moving size stretches its surfaces until it settles.
+        Some(_) if animating => SurfaceWork::Keep,
+        Some(_) => SurfaceWork::Rebuild,
+    }
 }
 
 /// Arithmetic-composite weights `(c1, c2, c3, c4)` that reshape the blurred backdrop,
