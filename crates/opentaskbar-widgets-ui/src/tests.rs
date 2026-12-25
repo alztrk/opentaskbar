@@ -5939,3 +5939,47 @@ fn ai_styles_wrap_the_original_spec_and_leave_defaults_untouched() {
         }
     }
 }
+
+#[test]
+fn stats_island_honours_the_cpu_meter_flag() {
+    use opentaskbar_core::settings::stats_meters;
+    let mut runtime = WidgetRuntime::default();
+    let cpu_label = loc::t(loc::Key::StatsCpuShort).to_owned();
+    let ram_label = loc::t(loc::Key::StatsRamShort).to_owned();
+
+    // CPU meter on: the card carries exactly one CPU metric.
+    let cpu_settings = DockSettings {
+        stats_meters: stats_meters::CPU as u32,
+        ..DockSettings::default()
+    };
+    let (_, card) = runtime
+        .island_system_detail("stats", &cpu_settings)
+        .expect("stats card");
+    let island_system::SystemCard::Stats(stats) = card else {
+        panic!("expected a stats card");
+    };
+    assert_eq!(stats.metrics.len(), 1);
+    assert_eq!(stats.metrics[0].label, cpu_label);
+
+    // CPU meter off but RAM kept: the CPU tile disappears and RAM leads the
+    // card and the pill instead of a hidden CPU reading.
+    let mem_settings = DockSettings {
+        stats_meters: stats_meters::MEMORY as u32,
+        ..DockSettings::default()
+    };
+    let (_, card) = runtime
+        .island_system_detail("stats", &mem_settings)
+        .expect("stats card");
+    let island_system::SystemCard::Stats(stats) = card else {
+        panic!("expected a stats card");
+    };
+    assert_eq!(stats.metrics.len(), 1);
+    assert_eq!(stats.metrics[0].label, ram_label);
+
+    let Some(island_system::SystemPill::Stats { cpu_label, .. }) =
+        runtime.island_system_pill("stats", &mem_settings)
+    else {
+        panic!("expected a stats pill");
+    };
+    assert_eq!(cpu_label, ram_label);
+}

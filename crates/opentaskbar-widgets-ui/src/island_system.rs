@@ -377,12 +377,18 @@ impl WidgetRuntime {
     }
 
     fn stats_metrics(&self, settings: &DockSettings) -> Vec<StatsMetric> {
-        let mut metrics = vec![StatsMetric {
-            label: loc::t(loc::Key::StatsCpuShort).to_owned(),
-            value: format_percent(self.cpu_pct),
-            temperature: None,
-            history: self.stats.cpu_history.with_samples(history),
-        }];
+        // Mirror the dock chip: a meter appears only when its bit in
+        // `stats_meters` is set, so a disabled CPU meter no longer forces a
+        // CPU tile into the island card and pill.
+        let mut metrics = Vec::new();
+        if settings.stats_meters & 1 != 0 {
+            metrics.push(StatsMetric {
+                label: loc::t(loc::Key::StatsCpuShort).to_owned(),
+                value: format_percent(self.cpu_pct),
+                temperature: None,
+                history: self.stats.cpu_history.with_samples(history),
+            });
+        }
         if settings.stats_meters & 2 != 0 {
             metrics.push(StatsMetric {
                 label: loc::t(loc::Key::StatsRamShort).to_owned(),
@@ -773,19 +779,19 @@ impl WidgetRuntime {
                 }
             }
             "stats" => {
-                let mut metrics = self.stats_metrics(settings).into_iter();
-                let cpu = metrics.next()?;
-                let memory = (settings.stats_meters & 2 != 0)
-                    .then(|| metrics.next())
-                    .flatten();
-                let gpu = metrics.next();
+                // Respect the dock chip's meter flags. The first enabled
+                // metric leads with the sparkline; any further enabled
+                // metrics follow as label/value pairs. Only the GPU metric
+                // carries a temperature.
+                let metrics = self.stats_metrics(settings);
+                let primary = metrics.first()?;
                 SystemPill::Stats {
-                    cpu_label: cpu.label,
-                    cpu: cpu.value,
-                    history: cpu.history,
-                    memory: memory.map(|m| (m.label, m.value)),
-                    temperature: gpu.as_ref().and_then(|g| g.temperature.clone()),
-                    gpu: gpu.map(|g| (g.label, g.value)),
+                    cpu_label: primary.label.clone(),
+                    cpu: primary.value.clone(),
+                    history: primary.history.clone(),
+                    memory: metrics.get(1).map(|m| (m.label.clone(), m.value.clone())),
+                    gpu: metrics.get(2).map(|m| (m.label.clone(), m.value.clone())),
+                    temperature: metrics.iter().find_map(|m| m.temperature.clone()),
                 }
             }
             "netspeed" => {
