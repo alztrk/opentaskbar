@@ -2809,7 +2809,21 @@ mod tests {
                         assert!(price.is_some() && change.is_some() && !stale, "{id}");
                         assert!(trend.len() > 1, "{id}");
                     }
-                    ChipLookData::Waiting { status, .. } => panic!("{id} preview shows {status}"),
+                    ChipLookData::Waiting {
+                        placeholder,
+                        status,
+                        ..
+                    } => {
+                        // Developer previews keep an error or unconfigured reason instead of samples.
+                        assert_eq!(
+                            placeholder, "–",
+                            "{id} {choice:?} preview is still loading: {status}"
+                        );
+                        assert!(
+                            id.starts_with("dev_") || id == "githubactivity",
+                            "{id} {choice:?} preview shows {status}"
+                        );
+                    }
                     ChipLookData::Pulls {
                         total,
                         share,
