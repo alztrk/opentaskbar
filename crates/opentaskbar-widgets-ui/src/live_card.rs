@@ -555,7 +555,7 @@ pub fn youtube_live_detail(
         );
     };
     let subscribers = if stats.hidden_subscriber_count {
-        "—".to_owned()
+        "–".to_owned()
     } else {
         telemetry::format_social_compact_count(stats.subscriber_count)
     };
@@ -744,7 +744,7 @@ mod tests {
         assert_eq!(live_viewer_text(125_400), "125.4K");
         assert_eq!(channel_monogram("  denizplays"), "D");
         assert_eq!(channel_monogram("_42x"), "4");
-        assert_eq!(channel_monogram("—"), "");
+        assert_eq!(channel_monogram("–"), "");
     }
 
     #[test]

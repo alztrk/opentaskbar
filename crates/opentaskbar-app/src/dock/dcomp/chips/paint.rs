@@ -19,8 +19,24 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, ID2D1SolidColorBrush,
 };
+
+/// Opacity of the line between the pull request and issue counts.
+const PR_ISSUES_DIVIDER_ALPHA: f32 = 0.6;
+
+/// The line between the two counts, a step quieter than the shared chip divider.
+/// High contrast keeps the shared divider unchanged.
+fn pr_issues_divider_color(shared: D2D1_COLOR_F, high_contrast: bool) -> D2D1_COLOR_F {
+    if high_contrast {
+        shared
+    } else {
+        D2D1_COLOR_F {
+            a: PR_ISSUES_DIVIDER_ALPHA,
+            ..shared
+        }
+    }
+}
 
 /// Brand color for Developer & Analytics marks on Dock chrome (`dock-chips-v4.html`).
 pub(super) fn island_dev_brand_color(
@@ -470,7 +486,7 @@ fn vertical_widget_summary(
                         WirelessChipState::Normal => pal.accent,
                     };
                     let pct = match dev.state {
-                        WirelessChipState::Disconnected => "—".to_owned(),
+                        WirelessChipState::Disconnected => "–".to_owned(),
                         WirelessChipState::Sleeping => {
                             format!("~{}", crate::widgets::format_percent(dev.percent))
                         }
@@ -1936,11 +1952,12 @@ impl DcompEngine {
                 let (ml, mr) = mspan(l, r);
                 rect(ml, t, mr, b)
             };
-            let draw_vdiv = |x: f32, h: f32| {
+            let draw_vdiv_with = |x: f32, h: f32, brush: &ID2D1SolidColorBrush| {
                 let top = cy - h * 0.5;
                 let (mx, _) = mspan(x, x + 1.0);
-                dc.FillRectangle(&rect(mx, top, mx + 1.0, top + h), &div_brush);
+                dc.FillRectangle(&rect(mx, top, mx + 1.0, top + h), brush);
             };
+            let draw_vdiv = |x: f32, h: f32| draw_vdiv_with(x, h, &div_brush);
             // The same divider on a chip whose content is laid out at another size.
             let draw_vdiv_at = |x: f32, h: f32, fit: Squeeze| {
                 let top = (fit.height - h) * 0.5;
@@ -2074,7 +2091,7 @@ impl DcompEngine {
                             if let Some(used) = used {
                                 draw_bar(dc, mbl, (y1 + y2) * 0.5 - 2.0, mbr - mbl, 4.0, 2.0, percent.bar_ratio(*used), 1.0, &muted_tr, *bar_col, 0.98)?;
                             } else {
-                                draw_text("—", &fmt_10_l, rect(mbl, y1, mbr, y2), &s_brush);
+                                draw_text("–", &fmt_10_l, rect(mbl, y1, mbr, y2), &s_brush);
                             }
                         }
                         let mut reset_l_min = 0.0_f32;
@@ -2625,7 +2642,7 @@ impl DcompEngine {
                         mark_col,
                         0.95,
                     );
-                    let pri_brush = if matches!(primary, "–" | "—" | "…") {
+                    let pri_brush = if matches!(primary, "–" | "…") {
                         &s_brush
                     } else {
                         &p_brush
@@ -2660,7 +2677,7 @@ impl DcompEngine {
                         sec_mark_col,
                         0.95,
                     );
-                    let sec_brush = if matches!(sec, "–" | "—" | "…") {
+                    let sec_brush = if matches!(sec, "–" | "…") {
                         &s_brush
                     } else {
                         &p_brush
@@ -3790,7 +3807,7 @@ impl DcompEngine {
                             &draw_text,
                         ))?;
                     } else if columns.is_empty() {
-                        draw_text("—", &fmt_11_b_c, rect(8.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
+                        draw_text("–", &fmt_11_b_c, rect(8.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
                     } else {
                         let shown = columns.len().min(4);
                         let layout = stats_column_layout(width_dips, shown);
@@ -4451,7 +4468,7 @@ impl DcompEngine {
                             &draw_text,
                         ))?;
                     } else if drives.is_empty() {
-                        draw_text("—", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
+                        draw_text("–", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
                     } else {
                         let count = drives.len().min(3);
                         let (pad_x, gap) = (8.0_f32, 8.0_f32);
@@ -4470,7 +4487,7 @@ impl DcompEngine {
                                 crate::widgets::storage_used_tone(&pal, ratio)
                             });
                             let percent_label = used_ratio.map_or_else(
-                                || "—".to_owned(),
+                                || "–".to_owned(),
                                 |r| crate::widgets::format_percent((r * 100.0).round() as u32),
                             );
                     let letter_w = (measure_text_w(letter, &fmt_11_b_l) + 2.0).min(seg_w);
@@ -4974,7 +4991,7 @@ impl DcompEngine {
                             0.96,
                         )?;
                         let txt = percent.map_or_else(
-                            || "—".to_owned(),
+                            || "–".to_owned(),
                             |p| crate::widgets::format_percent(u32::from(p)),
                         );
                         let pct_fmt = if width_dips < 80.0 {
@@ -5663,7 +5680,7 @@ impl DcompEngine {
                         delta_opt,
                         positive,
                         false,
-                        status.as_deref().unwrap_or("—"),
+                        status.as_deref().unwrap_or("–"),
                     )?;
                 }
                 WidgetChipSpec::Twitch { live: Some(pill), .. } => {
@@ -6320,7 +6337,9 @@ impl DcompEngine {
                         rect(layout.pr_text_x.0, 0.0, layout.pr_text_x.1, height_dips),
                         pr_brush,
                     );
-                    draw_vdiv(layout.div_x, (height_dips - 16.0).max(12.0));
+                    let divider = pr_issues_divider_color(div_c, chip_system_colors().is_some());
+                    let divider = dc.CreateSolidColorBrush(&divider, None)?;
+                    draw_vdiv_with(layout.div_x, (height_dips - 16.0).max(12.0), &divider);
                     let _ = design::brand_paths::draw_path_data_logo(
                         &self.d2d_factory,
                         dc,
@@ -6670,8 +6689,17 @@ fn todo_badge_never_duplicates_or_overlaps_the_title() {
 }
 
 #[test]
+fn pr_issues_divider_is_quieter_except_in_high_contrast() {
+    let shared = color_rgba(0x80, 0x90, 0xa0, 0.85);
+    let quiet = pr_issues_divider_color(shared, false);
+    assert_eq!((quiet.r, quiet.g, quiet.b), (shared.r, shared.g, shared.b));
+    assert!(quiet.a < shared.a && quiet.a >= 0.5);
+    assert_eq!(pr_issues_divider_color(shared, true), shared);
+}
+
+#[test]
 fn email_badge_distinguishes_unknown_from_zero() {
-    assert_eq!(email_count_label(None), "—");
+    assert_eq!(email_count_label(None), "–");
     assert_eq!(email_count_label(Some(0)), "0");
     assert_eq!(email_count_label(Some(14)), "14");
 }
@@ -7472,9 +7500,9 @@ mod vertical_icon_tests {
         for (handle, value, dual, min_w, max_w) in [
             ("@x", "12  |  48", true, 104.0, 136.0),
             ("@opentaskbar_dev", "1,2Mn  |  48,2B", true, 104.0, 136.0),
-            ("", "—  |  —", true, 104.0, 136.0),
+            ("", "–  |  –", true, 104.0, 136.0),
             ("@denizplays", "48,2B", false, 96.0, 128.0),
-            ("", "—", false, 96.0, 128.0),
+            ("", "–", false, 96.0, 128.0),
         ] {
             let width = crate::widgets::social_chip_width_dips(handle, value, dual);
             assert!(
@@ -7634,7 +7662,7 @@ fn styled_ai_chips_render_for_every_provider_in_both_themes() {
     for dark in [true, false] {
         let copilot = |used: Option<f32>| WidgetChipSpec::AiCopilot {
             value_text: used.map_or_else(
-                || "—".to_owned(),
+                || "–".to_owned(),
                 |used| crate::widgets::format_percent(((1.0 - used) * 100.0).round() as u32),
             ),
             meta_text: if used.is_some() { "01-04" } else { "Sign in" }.to_owned(),
@@ -7663,7 +7691,7 @@ fn styled_ai_chips_render_for_every_provider_in_both_themes() {
                 dual(
                     "aiusage_codex",
                     dark,
-                    &[("5h", None, "—"), ("7d", None, "—")],
+                    &[("5h", None, "–"), ("7d", None, "–")],
                 ),
             ),
             (
@@ -7700,7 +7728,7 @@ fn styled_ai_chips_render_for_every_provider_in_both_themes() {
             ),
             (
                 "kimi-missing",
-                balance("aiusage_kimi", "Kimi", "—", None, dark),
+                balance("aiusage_kimi", "Kimi", "–", None, dark),
             ),
         ];
         for (name, base) in samples {
@@ -8133,7 +8161,7 @@ fn arranged_chips_ease_between_their_resting_states() {
             power(saver, "Saver", true),
             power(best, "Performance", true),
         ),
-        (power(saver, "—", false), power(best, "Performance", true)),
+        (power(saver, "–", false), power(best, "Performance", true)),
         (
             awake(CaffeineMood::Off, None),
             awake(CaffeineMood::ActiveTimed, Some("2h")),
@@ -9128,7 +9156,7 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         count: count.into(),
         label: "Followers".into(),
         following: following.map(|count| (count.into(), "Following".into())),
-        goal: (count != "—").then(|| ("200K".into(), 672)),
+        goal: (count != "–").then(|| ("200K".into(), 672)),
         stale: false,
     };
     let items =
@@ -9410,7 +9438,7 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             Family::Repo,
             ChipLookData::Waiting {
                 icon: IslandDevIcon::GitBranch,
-                placeholder: "—".into(),
+                placeholder: "–".into(),
                 status: "Choose a repository".into(),
             },
         ),
@@ -9504,7 +9532,7 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             Family::Stream,
             ChipLookData::Waiting {
                 icon: IslandDevIcon::Kick,
-                placeholder: "—".into(),
+                placeholder: "–".into(),
                 status: "Add channels in Settings".into(),
             },
         ),
@@ -9526,7 +9554,7 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         (
             "audience-pair-zero",
             Family::AudiencePair,
-            audience(IslandDevIcon::X, "0", Some("—")),
+            audience(IslandDevIcon::X, "0", Some("–")),
         ),
         (
             "notes",

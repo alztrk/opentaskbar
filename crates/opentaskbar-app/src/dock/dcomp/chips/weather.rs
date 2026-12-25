@@ -277,8 +277,8 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                 (cy - 12.0).max(2.0)
             };
             let labels_h = if mini { 10.0 } else { 12.0 };
-            let lo_txt = style.lo_label.as_deref().unwrap_or("—");
-            let hi_txt = style.hi_label.as_deref().unwrap_or("—");
+            let lo_txt = style.lo_label.as_deref().unwrap_or("–");
+            let hi_txt = style.hi_label.as_deref().unwrap_or("–");
             let lo_fmt = if mini { fmt_9_l } else { fmt_10_l };
             let hi_w = measure_text_w(hi_txt, fmt_10_b_l).min(box_w * 0.5);
             draw_text(
@@ -542,8 +542,8 @@ pub(crate) unsafe fn paint_weather_styled_chip(
             }
             let text_l = m_l + m_icon_sz + 3.5;
             let m_fmt = if mini { fmt_9_l } else { fmt_10_b_l };
-            let hum_txt = style.humidity.as_deref().unwrap_or("—");
-            let wind_txt = style.wind.as_deref().unwrap_or("—");
+            let hum_txt = style.humidity.as_deref().unwrap_or("–");
+            let wind_txt = style.wind.as_deref().unwrap_or("–");
             draw_text(
                 hum_txt,
                 m_fmt,
@@ -649,7 +649,7 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                     };
                     dc.FillRoundedRectangle(&rr, &slot_bg);
                     dc.DrawRoundedRectangle(&rr, &slot_bd, 1.0, None);
-                    draw_text("—", fmt_10_c, rr.rect, s_brush);
+                    draw_text("–", fmt_10_c, rr.rect, s_brush);
                 } else {
                     for (idx, pt) in style.hourly.iter().take(max_slots).enumerate() {
                         let sl = strip_l + idx as f32 * (slot_w + slot_gap);

@@ -4658,7 +4658,7 @@ impl WidgetRuntime {
                             value_text: if br_enabled {
                                 format_percent(u32::from(br_level))
                             } else {
-                                "—".to_owned()
+                                "–".to_owned()
                             },
                             ratio: f32::from(br_level) / 100.0,
                             enabled: br_enabled,

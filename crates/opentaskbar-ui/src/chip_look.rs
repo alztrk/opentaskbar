@@ -2182,7 +2182,7 @@ mod tests {
             (Family::Audio, level("Muted by the system", "", Some(0))),
             (Family::Brightness, level("100%", "2 · Linked", Some(1000))),
             (Family::Brightness, level("", "3 displays", Some(500))),
-            (Family::Brightness, level("—", "", None)),
+            (Family::Brightness, level("–", "", None)),
             (Family::QuickSettings, controls([true, false, true])),
             (Family::QuickSettings, controls([false; 3])),
             (

@@ -310,9 +310,9 @@ pub fn format_percent(n: u32) -> String {
     loc::t(loc::Key::Percent.arg(&n.to_string()))
 }
 
-/// Compact unread-count label for email chips (`—` when unknown).
+/// Compact unread-count label for email chips (`–` when unknown).
 pub fn email_count_label(count: Option<u32>) -> String {
-    count.map_or_else(|| "—".to_owned(), |n| n.to_string())
+    count.map_or_else(|| "–".to_owned(), |n| n.to_string())
 }
 
 /// One AI quota row: `(label, ratio, accent, value_text)`.
@@ -1580,7 +1580,7 @@ impl WidgetChipSpec {
             } => {
                 let mut out = vec![line(
                     "QuickBrightness",
-                    percent.map_or_else(|| "—".to_owned(), |p| format_percent(u32::from(p))),
+                    percent.map_or_else(|| "–".to_owned(), |p| format_percent(u32::from(p))),
                 )];
                 if *monitor_count > 1 {
                     let count_str = loc::t(
@@ -1714,7 +1714,7 @@ impl WidgetChipSpec {
                 } else {
                     loc::t(loc::Key::TwitchAllOffline).to_owned()
                 };
-                if *configured && !label.is_empty() && label != "0" && label != "—" {
+                if *configured && !label.is_empty() && label != "0" && label != "–" {
                     vec![(
                         loc::t(loc::Key::WidgetTwitch).to_owned(),
                         format!("{status} · {label}"),
@@ -2152,7 +2152,7 @@ pub fn stream_offline_count_label(
     primary_followers: Option<u64>,
 ) -> String {
     if !configured {
-        "—".to_owned()
+        "–".to_owned()
     } else if channel_count == 1 {
         if live_count > 0 {
             format!(

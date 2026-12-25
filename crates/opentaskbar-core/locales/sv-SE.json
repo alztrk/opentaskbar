@@ -73,7 +73,7 @@
         "PreviewsEnabled": "Förhandsgranskning vid hovring",
         "SectionIslandHuds": "System-HUD:ar och aviseringar",
         "SettingsSearchResultLocation": "{0} · {1}",
-        "SettingsSaveErrorWithReason": "{0} — {1}",
+        "SettingsSaveErrorWithReason": "{0} ({1})",
         "SettingsUnsavedChanges": "Osparade ändringar",
         "SettingsSaved": "Sparat",
         "SettingsStartClean": "Börja från början",

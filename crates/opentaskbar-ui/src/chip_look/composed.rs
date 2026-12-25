@@ -21,7 +21,7 @@ const DETAIL_GAP: f32 = 10.0;
 /// Click width of a button after the details.
 const TAIL_BUTTON: f32 = 28.0;
 const TAIL_BUTTON_PAD: f32 = 5.0;
-const FALLBACK_DASH: &str = "—";
+const FALLBACK_DASH: &str = "–";
 const CAPTURE_GROUP_GAP: f32 = 5.0;
 const TRANSPORT_BUTTON: f32 = 22.0;
 const TRANSPORT_GAP: f32 = 2.0;

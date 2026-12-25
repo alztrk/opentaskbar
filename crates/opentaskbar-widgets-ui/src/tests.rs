@@ -3142,15 +3142,15 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
     let runtime = WidgetRuntime::default();
     let mut settings = DockSettings::default();
 
-    // Unconfigured: `—`
-    assert_eq!(twitch_chip(&runtime, &settings), (0, false, "—".to_owned()));
+    // Unconfigured: `–`
+    assert_eq!(twitch_chip(&runtime, &settings), (0, false, "–".to_owned()));
 
-    // Single configured channel, before first poll completes: `—` (never fabricates 0 followers)
+    // Single configured channel, before first poll completes: `–` (never fabricates 0 followers)
     settings.extra.insert(
         TWITCH_CHANNELS_SETTING.to_owned(),
         serde_json::json!(["elraenn"]),
     );
-    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "—".to_owned()));
+    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "–".to_owned()));
 
     // Single configured channel, offline with known followers: `<followers>`
     {
@@ -3180,9 +3180,9 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
     assert!(offline_tooltip.contains("Elraenn"));
     assert!(offline_tooltip.contains("4.8M"));
 
-    // Single configured channel, offline with unknown followers: `—`
+    // Single configured channel, offline with unknown followers: `–`
     runtime.twitch.lock().unwrap().channels[0].followers = None;
-    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "—".to_owned()));
+    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "–".to_owned()));
 
     // Single configured channel, live: `● <viewers>` on chip, `<viewers>` on hero
     {
@@ -4141,7 +4141,7 @@ fn kick_flyout_renders_live_and_clickable_offline_rows_with_followers() {
 fn kick_chip_and_single_channel_hero_show_viewers_or_followers() {
     use opentaskbar_ui::flyout::FlyoutBlock;
 
-    assert_eq!(kick_chip_label(false, 0, 0, 0, None), "—");
+    assert_eq!(kick_chip_label(false, 0, 0, 0, None), "–");
     assert_eq!(
         kick_chip_label(true, 1, 1, 7_669, Some(1_942_619)),
         "● 7.7K"
@@ -4745,7 +4745,7 @@ fn currency_converter_formats_forward_and_swapped_rates_and_builds_controls() {
     );
     assert_eq!(
         currency::format_converted_currency("x", display.rate_value, "EUR"),
-        "—"
+        "–"
     );
 
     let spec = WidgetRuntime::currency_spec_with_converter(&display, true, "100");

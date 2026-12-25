@@ -5,7 +5,7 @@ use crate::chip_marks::percent_text;
 
 const MUTED: MarkInk = MarkInk::Tone(MarkTone::Muted);
 /// Shown in place of a count or value that is not known.
-const UNKNOWN: &str = "—";
+const UNKNOWN: &str = "–";
 /// Size of a widget icon and of one inside a progress ring.
 const ICON_SIZE: f32 = 14.0;
 const RING_ICON_SIZE: f32 = 11.0;
@@ -552,10 +552,10 @@ pub(super) mod tests {
             let wanted = if look == Look::Minimal {
                 "Queue"
             } else {
-                "—"
+                "–"
             };
             assert!(texts(&chip).contains(&wanted), "{look:?}");
-            assert!(texts(&drawn(&custom("", "", None), look, None)).contains(&"—"));
+            assert!(texts(&drawn(&custom("", "", None), look, None)).contains(&"–"));
         }
     }
 

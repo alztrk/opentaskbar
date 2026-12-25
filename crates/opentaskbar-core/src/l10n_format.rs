@@ -409,7 +409,7 @@ pub fn format_integer(locale: &str, value: i64) -> String {
 /// locale-appropriate decimal/grouping separators.
 pub fn format_number(locale: &str, value: f64, decimals: usize) -> String {
     if !value.is_finite() {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let symbols = number_symbols(locale);
     let sign = if value.is_sign_negative() && value != 0.0 {
@@ -447,7 +447,7 @@ pub fn format_percent(locale: &str, value: f64, decimals: usize) -> String {
 /// Locale-aware compact number formatting (unifies widget telemetry formatters).
 pub fn format_compact_number(locale: &str, value: f64) -> String {
     if !value.is_finite() {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let abs = value.abs();
     let sign = if value < 0.0 { "-" } else { "" };

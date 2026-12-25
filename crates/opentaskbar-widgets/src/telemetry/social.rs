@@ -751,7 +751,7 @@ pub fn test_social_connection(widget_id: &str, target_id: &str) -> (bool, String
             match fetch_youtube_stats(target_id, &key) {
                 Ok(stats) => {
                     let count = if stats.hidden_subscriber_count {
-                        "—".to_owned()
+                        "–".to_owned()
                     } else {
                         format_social_compact_count(stats.subscriber_count)
                     };

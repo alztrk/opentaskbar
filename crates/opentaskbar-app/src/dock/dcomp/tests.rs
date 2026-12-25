@@ -80,7 +80,7 @@ fn details_lines_scale_ai_dual_percentages_and_localize_quicksettings() {
     let missing = WidgetChipSpec::AiDual {
         provider_id: "aiusage_claude",
         brand_color: None,
-        rows: vec![("5h".to_owned(), None, (0, 0, 0), "—".to_owned())],
+        rows: vec![("5h".to_owned(), None, (0, 0, 0), "–".to_owned())],
         session_row: 0,
         percent: crate::widgets::telemetry::AiPercentMode::Off,
     };

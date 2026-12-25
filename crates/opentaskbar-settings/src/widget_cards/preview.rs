@@ -1497,7 +1497,7 @@ fn with_preview_fixtures(
         let no_balance = matches!(
             &*base,
             WidgetChipSpec::AiBalance { value_text, credit_ratio: None, .. }
-                if matches!(value_text.as_str(), "" | "-" | "—" | "…")
+                if matches!(value_text.as_str(), "" | "-" | "–" | "…")
         );
         let (mut base, data) = with_preview_fixtures(runtime, id, settings, is_dark, *base);
         // Sample allowance beside the sample balance; a real balance is left as reported.
@@ -1535,8 +1535,8 @@ fn with_preview_fixtures(
             heatmap_strip,
             ..
         } => {
-            let needs_sample = matches!(primary.as_str(), "—" | "…")
-                || secondary.as_deref().is_some_and(|s| matches!(s, "—" | "…"));
+            let needs_sample = matches!(primary.as_str(), "–" | "…")
+                || secondary.as_deref().is_some_and(|s| matches!(s, "–" | "…"));
             if needs_sample {
                 match id {
                     "dev_github_activity" => {
@@ -1576,7 +1576,7 @@ fn with_preview_fixtures(
         }
         WidgetChipSpec::Custom { value, .. }
             if opentaskbar_widgets::telemetry::DeveloperWidget::from_id(id).is_some()
-                && matches!(value.as_str(), "—" | "…") =>
+                && matches!(value.as_str(), "–" | "…") =>
         {
             *value = opentaskbar_widgets_ui::developer::sample_value(id);
         }
@@ -1807,7 +1807,7 @@ fn with_preview_fixtures(
             *used = Some(0.42);
         }
         WidgetChipSpec::AiBalance { value_text, .. }
-            if matches!(value_text.as_str(), "" | "-" | "—" | "…") =>
+            if matches!(value_text.as_str(), "" | "-" | "–" | "…") =>
         {
             "$12.50".clone_into(value_text);
         }
@@ -1817,7 +1817,7 @@ fn with_preview_fixtures(
             trend_text,
             trend_positive,
             ..
-        } if value_text == "-" || value_text == "—" || value_text == "…" => {
+        } if value_text == "-" || value_text == "–" || value_text == "…" => {
             let (val, trend) = match *provider_id {
                 "dev_plausible" => ("8.2K", "+16%"),
                 "dev_datafast" => ("4.0K", "+32%"),
@@ -1872,7 +1872,7 @@ fn with_preview_fixtures(
             secondary_count,
             configured,
             ..
-        } if !*configured || primary_count == "—" => {
+        } if !*configured || primary_count == "–" => {
             *configured = true;
             let lang = loc::language();
             match platform {
@@ -1926,7 +1926,7 @@ fn with_preview_fixtures(
             }
         }
         WidgetChipSpec::Custom { value, .. }
-            if value.is_empty() || value == "-" || value == "—" =>
+            if value.is_empty() || value == "-" || value == "–" =>
         {
             "42".clone_into(value);
         }
@@ -2603,7 +2603,7 @@ mod tests {
                         assert!(windows.iter().all(|window| window.ratio.is_some()), "{id}");
                     }
                     AiStyleData::Balance { value, ratio, .. } => {
-                        assert_ne!(value, "—", "{id}");
+                        assert_ne!(value, "–", "{id}");
                         assert_eq!(ratio.is_some(), family == AiWidgetFamily::CreditBalance);
                     }
                     AiStyleData::Status(status) => panic!("{id} preview shows {status}"),
@@ -2739,7 +2739,7 @@ mod tests {
                         goal,
                         ..
                     } => {
-                        assert!(count != "—" && goal.is_some(), "{id}");
+                        assert!(count != "–" && goal.is_some(), "{id}");
                         let pair = matches!(id, "social_instagram" | "social_x");
                         assert_eq!(following.is_some(), pair, "{id}");
                     }

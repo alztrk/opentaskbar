@@ -1403,30 +1403,30 @@ pub(crate) fn widget_placement_choices(
                 mon.settings_id()
             )),
             format!(
-                "{dock} — {}",
+                "{dock}: {}",
                 monitor_option_label(index, mon, friendly_names)
             ),
         ));
     }
     choices.extend([(
         Some(settings::DYNAMIC_ISLAND_ALL_DISPLAYS.to_owned()),
-        format!("{island} — {all_displays}"),
+        format!("{island}: {all_displays}"),
     )]);
     for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(mon.settings_id().to_owned()),
             format!(
-                "{island} — {}",
+                "{island}: {}",
                 monitor_option_label(index, mon, friendly_names)
             ),
         ));
     }
-    choices.push((Some("both".to_owned()), format!("{both} — {all_displays}")));
+    choices.push((Some("both".to_owned()), format!("{both}: {all_displays}")));
     for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(format!("both:{}", mon.settings_id())),
             format!(
-                "{both} — {}",
+                "{both}: {}",
                 monitor_option_label(index, mon, friendly_names)
             ),
         ));
@@ -1645,12 +1645,12 @@ pub(crate) fn unavailable_widget_placement_label(current: &str) -> String {
     };
     if device.starts_with("monitor-") {
         format!(
-            "{scope} — {}",
+            "{scope}: {}",
             loc::t(loc::Key::DynamicIslandDisplayDisconnected)
         )
     } else {
         format!(
-            "{scope} — {device} ({})",
+            "{scope}: {device} ({})",
             loc::t(loc::Key::DynamicIslandDisplayDisconnected)
         )
     }

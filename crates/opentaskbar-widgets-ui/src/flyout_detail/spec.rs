@@ -110,7 +110,7 @@ fn quote_line(
 ) -> GalleryItem {
     GalleryItem::Spread {
         left: GalleryText::new(
-            value.cloned().unwrap_or_else(|| "—".to_owned()),
+            value.cloned().unwrap_or_else(|| "–".to_owned()),
             29.68,
             true,
             GalleryInk::Text,
@@ -290,7 +290,7 @@ impl WidgetRuntime {
                 title_size: 14.0,
                 subtitle: display.exchange.clone(),
                 right: GalleryText::new(
-                    display.price.clone().unwrap_or_else(|| "—".to_owned()),
+                    display.price.clone().unwrap_or_else(|| "–".to_owned()),
                     21.0,
                     true,
                     GalleryInk::Text,
@@ -472,7 +472,7 @@ impl WidgetRuntime {
                 GalleryQuote {
                     name: crypto_asset_name(&asset.symbol),
                     symbol: asset.symbol.clone(),
-                    price: asset.price.clone().unwrap_or_else(|| "—".to_owned()),
+                    price: asset.price.clone().unwrap_or_else(|| "–".to_owned()),
                     change_ink: trend_ink(
                         tones,
                         !change.is_empty(),
@@ -571,9 +571,9 @@ impl WidgetRuntime {
             spec.blocks.push(gallery(
                 GalleryItem::Range {
                     low_label: loc::t(loc::Key::FinanceLow).to_owned(),
-                    low: display.low_30d.clone().unwrap_or_else(|| "—".to_owned()),
+                    low: display.low_30d.clone().unwrap_or_else(|| "–".to_owned()),
                     high_label: loc::t(loc::Key::FinanceHigh).to_owned(),
-                    high: display.high_30d.clone().unwrap_or_else(|| "—".to_owned()),
+                    high: display.high_30d.clone().unwrap_or_else(|| "–".to_owned()),
                 },
                 16.0,
             ));
@@ -625,7 +625,7 @@ impl WidgetRuntime {
     ) -> FlyoutSpec {
         let dash_or = |s: &str| {
             if s.is_empty() {
-                "—".to_owned()
+                "–".to_owned()
             } else {
                 s.to_owned()
             }
@@ -684,7 +684,7 @@ impl WidgetRuntime {
                     atmosphere.is_some_and(SurfaceAtmosphere::is_clear_night),
                 ),
                 temp: if snap.temp_c.is_empty() {
-                    "—".to_owned()
+                    "–".to_owned()
                 } else {
                     temp
                 },
@@ -896,12 +896,12 @@ impl WidgetRuntime {
         let mut blocks = Vec::new();
         let (title, subtitle) = if let Some(stats) = snap.data {
             let subs_compact = if stats.hidden_subscriber_count {
-                "—".to_owned()
+                "–".to_owned()
             } else {
                 telemetry::format_social_compact_count(stats.subscriber_count)
             };
             let subs_full = if stats.hidden_subscriber_count {
-                "—".to_owned()
+                "–".to_owned()
             } else {
                 telemetry::format_grouped_count(stats.subscriber_count)
             };
@@ -1025,7 +1025,7 @@ impl WidgetRuntime {
             });
             if platform.has_following() {
                 let following_text = stats.following.map_or_else(
-                    || "—".to_owned(),
+                    || "–".to_owned(),
                     |c| telemetry::format_grouped_count_for_locale(c, lang),
                 );
                 blocks.push(FlyoutBlock::StatRow {
@@ -1399,7 +1399,7 @@ impl WidgetRuntime {
             label: loc::t(loc::Key::AudioInput).to_owned(),
             device_name: in_name.clone(),
             value_text: if mic.is_none() {
-                "—".to_owned()
+                "–".to_owned()
             } else if in_muted {
                 loc::t(loc::Key::AudioMuted).to_owned()
             } else {
@@ -2124,7 +2124,7 @@ impl WidgetRuntime {
             },
             right_value: Some(
                 Self::brightness_primary_percent(&snap)
-                    .map_or_else(|| "—".to_owned(), |level| format_percent(u32::from(level))),
+                    .map_or_else(|| "–".to_owned(), |level| format_percent(u32::from(level))),
             ),
         }];
 
@@ -2155,7 +2155,7 @@ impl WidgetRuntime {
                     value_text: if supported {
                         format_percent(u32::from(mon.level))
                     } else {
-                        "—".to_owned()
+                        "–".to_owned()
                     },
                     ratio: if supported {
                         f32::from(mon.level) / 100.0

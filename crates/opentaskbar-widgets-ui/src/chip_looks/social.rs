@@ -541,7 +541,7 @@ mod tests {
             let runtime = WidgetRuntime::with_settings(&settings);
             assert_eq!(
                 waiting(&runtime, id, &watching(&[])),
-                expected("—", unconfigured)
+                expected("–", unconfigured)
             );
             assert_eq!(
                 waiting(&runtime, id, &settings),
@@ -551,11 +551,11 @@ mod tests {
             runtime.kick.lock().expect("kick").error = true;
             assert_eq!(
                 waiting(&runtime, id, &settings),
-                expected("—", loc::Key::SystemDataUnavailable)
+                expected("–", loc::Key::SystemDataUnavailable)
             );
             // Channels of an older list are not the watched ones.
             air(&runtime, &[("someone_else", On(Some(9)))]);
-            assert_eq!(waiting(&runtime, id, &settings).0, "—", "{id}");
+            assert_eq!(waiting(&runtime, id, &settings).0, "–", "{id}");
             air(&runtime, &[("deniz", On(Some(9)))]);
             assert!(matches!(
                 look(&runtime, id, &settings),
@@ -646,7 +646,7 @@ mod tests {
             fetched: Some(now),
             ..Reading::default()
         };
-        for (hidden, count, expected) in [(true, 134_500, "—"), (false, 0, "0")] {
+        for (hidden, count, expected) in [(true, 134_500, "–"), (false, 0, "0")] {
             runtime.social.lock().expect("social").youtube.data = Some(YouTubeStats {
                 title: "Kent".into(),
                 subscriber_count: count,
@@ -665,7 +665,7 @@ mod tests {
                 Some(ChipLookData::Audience { stale: true, .. })
             ));
         }
-        for (following, expected) in [(None, "—"), (Some(0), "0"), (Some(312), "312")] {
+        for (following, expected) in [(None, "–"), (Some(0), "0"), (Some(312), "312")] {
             runtime.social.lock().expect("social").instagram = followers(following, 18_940);
             let mut base = runtime.chip_spec("social_instagram", &settings, true);
             if let WidgetChipSpec::SocialFollowers { configured, .. } = &mut base {

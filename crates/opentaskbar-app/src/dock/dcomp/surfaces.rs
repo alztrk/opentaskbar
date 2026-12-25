@@ -2224,7 +2224,7 @@ impl DcompEngine {
                             let count = email.unread_count.unwrap_or(0);
                             let txt = email
                                 .unread_count
-                                .map_or_else(|| "—".to_owned(), |count| count.to_string());
+                                .map_or_else(|| "–".to_owned(), |count| count.to_string());
                             let bw = (txt.chars().count() as f32 * 6.5 + 12.0).clamp(20.0, 36.0);
                             let bl = (badge_r - bw).max(title_l + name_w + 4.0);
                             let br = opentaskbar_design::d2d::d2d_rect(bl, hd_cy - 9.0, badge_r, hd_cy + 9.0);
@@ -2734,7 +2734,7 @@ impl DcompEngine {
                                 let filename = shot
                                     .last_filename
                                     .as_deref()
-                                    .unwrap_or("—");
+                                    .unwrap_or("–");
                                 draw_text(
                                     filename,
                                     &fmt_small,

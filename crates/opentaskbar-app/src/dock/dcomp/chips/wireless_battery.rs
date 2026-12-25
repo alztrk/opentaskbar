@@ -174,7 +174,7 @@ pub(crate) fn state_tones(
 
 fn format_chip_pct(dev: &BluetoothChipDevice) -> String {
     if dev.state == WirelessChipState::Disconnected {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let pct = crate::widgets::format_percent(dev.percent);
     if dev.state == WirelessChipState::Sleeping || dev.coarse {
@@ -719,7 +719,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                 0.72 * switch_alpha,
             )?;
             draw_text(
-                "—",
+                "–",
                 fmt_11_b_l,
                 rect(sx + 16.0, 0.0, width_dips - 6.0, height_dips),
                 s_brush,
@@ -828,7 +828,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
         let label = if show_no_dev {
             opentaskbar_core::i18n::t("WirelessBatteryEmptyState")
         } else {
-            "—"
+            "–"
         };
         let label_fmt = if show_no_dev { fmt_10_l } else { fmt_11_b_l };
         let text_w = measure_text_w(label, label_fmt).min((width_dips - 28.0).max(10.0));

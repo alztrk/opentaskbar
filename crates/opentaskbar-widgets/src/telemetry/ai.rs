@@ -2071,17 +2071,17 @@ pub fn format_reset_iso(iso: &str) -> String {
         }
         return hm;
     }
-    "—".to_owned()
+    "–".to_owned()
 }
 
 pub fn format_reset_from_ms_or_dash(ms: Option<i64>) -> String {
     let Some(ms) = ms.filter(|&v| v > 0) else {
-        return "—".to_owned();
+        return "–".to_owned();
     };
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "—".to_owned())
+    countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "–".to_owned())
 }
 
 /// Formats Copilot's real quota reset timestamp (`quota_reset_date_utc` / `quota_reset_date`).
@@ -2091,7 +2091,7 @@ pub fn copilot_reset_text(root: &serde_json::Value) -> String {
         .or_else(|| root.get("quota_reset_date"))
         .and_then(|v| v.as_str())
         .map(format_reset_iso)
-        .unwrap_or_else(|| "—".to_owned())
+        .unwrap_or_else(|| "–".to_owned())
 }
 
 /// A usage share from an API that always reports whole percent (0–100), such as
@@ -2291,7 +2291,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                         let resets_at = obj.get("resets_at").and_then(|v| v.as_str());
                         let reset = resets_at
                             .map(format_reset_iso)
-                            .unwrap_or_else(|| "—".to_owned());
+                            .unwrap_or_else(|| "–".to_owned());
                         snap.windows.push(AiWindowData {
                             label: lbl.to_owned(),
                             used,
@@ -2339,7 +2339,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                                 .or_else(|| w.get("resets_at"))
                                 .and_then(|v| v.as_str())
                                 .map(format_reset_iso)
-                                .unwrap_or_else(|| "—".to_owned())
+                                .unwrap_or_else(|| "–".to_owned())
                         };
                         snap.windows.push(AiWindowData {
                             label: lbl.to_owned(),
@@ -2634,7 +2634,7 @@ fn fetch_ai_detail_inner(id: &str, include_usage: bool) -> AiFullDetail {
     let mut out = AiFullDetail {
         provider_id: id.to_owned(),
         label: "5h".to_owned(),
-        reset_text: "—".to_owned(),
+        reset_text: "–".to_owned(),
         ..Default::default()
     };
 

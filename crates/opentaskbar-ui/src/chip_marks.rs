@@ -469,6 +469,17 @@ fn squeeze(chip: &mut ChipLayout, end: f32, smallest: f32) -> bool {
     true
 }
 
+/// A dash in place of a value is a single thin stroke, so it is never set at the small
+/// sizes that keep digits readable.
+fn value_size(text: &str, size: f32, bold: bool) -> f32 {
+    const LONE_DASH: f32 = 15.0;
+    if bold && text == "–" {
+        size.max(LONE_DASH)
+    } else {
+        size
+    }
+}
+
 pub(crate) struct Pen<'a> {
     pub(crate) marks: Vec<ChipMark>,
     pub(crate) x: f32,
@@ -495,6 +506,7 @@ impl Pen<'_> {
     }
 
     pub(crate) fn text_width(&self, text: &str, size: f32, bold: bool) -> f32 {
+        let size = value_size(text, size, bold);
         ((self.measure)(text, size, bold) * self.scale).ceil() + 1.0
     }
 
@@ -520,7 +532,7 @@ impl Pen<'_> {
         if !text.is_empty() {
             self.marks.push(ChipMark::Text {
                 text: text.to_owned(),
-                size,
+                size: value_size(text, size, bold),
                 bold,
                 align,
                 left,

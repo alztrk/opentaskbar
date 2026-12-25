@@ -1097,7 +1097,7 @@ fn brightness_slider_layout_keyboard_and_wheel_dispatch() {
         slider_id: 101,
         name: "External HDMI".to_owned(),
         badge: None,
-        value_text: "—".to_owned(),
+        value_text: "–".to_owned(),
         ratio: 0.0,
         is_internal: false,
         supported: false,

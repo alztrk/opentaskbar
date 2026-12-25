@@ -293,7 +293,7 @@ pub(super) mod tests {
     pub(in crate::chip_look) fn samples() -> Vec<(Family, ChipLookData)> {
         let waiting = ChipLookData::Waiting {
             icon: IslandDevIcon::Dub,
-            placeholder: "—".into(),
+            placeholder: "–".into(),
             status: "API key required".into(),
         };
         let mut samples = Vec::new();

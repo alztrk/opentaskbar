@@ -6,7 +6,7 @@ const GOOD: MarkInk = MarkInk::Tone(MarkTone::Good);
 const MUTED: MarkInk = MarkInk::Tone(MarkTone::Muted);
 const GLYPH_VIEWERS: char = '\u{E7B3}';
 /// Shown in place of a count the source did not report.
-const UNKNOWN_COUNT: &str = "—";
+const UNKNOWN_COUNT: &str = "–";
 
 impl Pen<'_> {
     fn viewer_count(&mut self, viewers: Option<&str>, size: f32) {
@@ -224,7 +224,7 @@ pub(super) mod tests {
             count: count.into(),
             label: "Followers".into(),
             following: following.map(|count| (count.into(), "Following".into())),
-            goal: (count != "—").then(|| ("20K".into(), 945)),
+            goal: (count != "–").then(|| ("20K".into(), 945)),
             stale,
         }
     }
@@ -232,7 +232,7 @@ pub(super) mod tests {
     pub(in crate::chip_look) fn samples() -> Vec<(Family, ChipLookData)> {
         let waiting = ChipLookData::Waiting {
             icon: IslandDevIcon::Kick,
-            placeholder: "—".into(),
+            placeholder: "–".into(),
             status: "Add channels in Settings".into(),
         };
         let long = "a_channel_name_of_the_greatest_length";
@@ -248,7 +248,7 @@ pub(super) mod tests {
         ] {
             samples.extend([
                 (family, audience("@arda.dev", "18.9K", following, false)),
-                (family, audience(long, "—", following.map(|_| "—"), true)),
+                (family, audience(long, "–", following.map(|_| "–"), true)),
                 (family, audience("@new", "0", following.map(|_| "0"), false)),
                 (family, waiting.clone()),
             ]);
@@ -265,7 +265,7 @@ pub(super) mod tests {
     fn live_offline_and_missing_channels_never_look_the_same() {
         let missing = ChipLookData::Waiting {
             icon: IslandDevIcon::Twitch,
-            placeholder: "—".into(),
+            placeholder: "–".into(),
             status: "Add channels in Settings".into(),
         };
         // Same number on air as viewers: the texts still have to tell the states apart.
@@ -301,12 +301,12 @@ pub(super) mod tests {
                     .iter()
                     .any(|text| text.ends_with(wanted))
             };
-            assert!(has(None, "—") && !has(None, "0"), "{look:?}");
-            assert!(has(Some("0"), "0") && !has(Some("0"), "—"), "{look:?}");
+            assert!(has(None, "–") && !has(None, "0"), "{look:?}");
+            assert!(has(Some("0"), "0") && !has(Some("0"), "–"), "{look:?}");
         }
-        for (family, following) in [(Family::Audience, None), (Family::AudiencePair, Some("—"))] {
+        for (family, following) in [(Family::Audience, None), (Family::AudiencePair, Some("–"))] {
             for &look in &family.looks()[1..] {
-                for count in ["0", "—"] {
+                for count in ["0", "–"] {
                     let texts = shown(&audience("@a", count, following, false), look, None);
                     assert!(texts.iter().any(|text| text == count), "{look:?} {count}");
                 }
@@ -344,7 +344,7 @@ pub(super) mod tests {
             (level, texts(&chip).iter().any(|text| text.contains("20K")))
         };
         assert_eq!(bar("18.9K"), (Some(Some(0.945)), true));
-        assert_eq!(bar("—"), (Some(None), false));
+        assert_eq!(bar("–"), (Some(None), false));
     }
 
     #[test]
