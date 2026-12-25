@@ -293,6 +293,133 @@ fn awake_action_identity(
     ))
 }
 
+/// Identity of the fallback footer buttons: up to three actions, then the
+/// optional full-flyout button.
+fn footer_button_identity(
+    spec: &widgets::IslandDetailSpec,
+    buttons: usize,
+    index: usize,
+) -> Option<(&str, &str, Option<bool>)> {
+    let action_cap = spec.actions.len().min(3);
+    if let Some(action) = spec.actions.get(index).filter(|_| index < action_cap) {
+        return Some((&action.id, &action.label, None));
+    }
+    (buttons > action_cap && index == action_cap).then_some((
+        "open_flyout",
+        loc::t(loc::Key::WidgetOpenDetails),
+        None,
+    ))
+}
+
+/// Action identity of a painted Developer card button, in `layout.buttons`
+/// order: GitHub links first, then the footer actions and flyout button.
+fn dev_button_identity(
+    spec: &widgets::IslandDetailSpec,
+    buttons: usize,
+    index: usize,
+) -> Option<(&str, &str, Option<bool>)> {
+    use widgets::IslandDevBody;
+    if index >= buttons {
+        return None;
+    }
+    let dev = spec.dev.as_ref()?;
+    match &dev.body {
+        IslandDevBody::GitHubList { items, .. } => {
+            let link_count = dev.body.github_links().count();
+            if index < link_count {
+                let (slot, url) = dev.body.github_links().nth(index)?;
+                let title = if slot == 0 {
+                    dev.title.as_str()
+                } else {
+                    items.get(slot - 1).map_or("", |row| row.title.as_str())
+                };
+                let label = if title.is_empty() { url } else { title };
+                return Some((url, label, None));
+            }
+            footer_button_identity(spec, buttons - link_count, index - link_count)
+        }
+        IslandDevBody::GitHubColumns { columns } => {
+            let item_count: usize = columns
+                .iter()
+                .take(3)
+                .map(|column| {
+                    column
+                        .items
+                        .len()
+                        .min(crate::widgets::telemetry::GITHUB_MAX_ITEMS_PER_COLUMN)
+                })
+                .sum();
+            if index == 0 {
+                let action = spec.actions.first()?;
+                return Some((&action.id, &action.label, None));
+            }
+            let item_index = index - 1;
+            if item_index < item_count {
+                let item = columns
+                    .iter()
+                    .take(3)
+                    .flat_map(|column| {
+                        column
+                            .items
+                            .iter()
+                            .take(crate::widgets::telemetry::GITHUB_MAX_ITEMS_PER_COLUMN)
+                    })
+                    .nth(item_index)?;
+                let action = if item.html_url.is_empty() {
+                    item.title.as_str()
+                } else {
+                    item.html_url.as_str()
+                };
+                let label = if item.title.is_empty() {
+                    action
+                } else {
+                    item.title.as_str()
+                };
+                return Some((action, label, None));
+            }
+            (buttons > 1 + item_count && index == 1 + item_count).then_some((
+                "open_flyout",
+                loc::t(loc::Key::WidgetOpenDetails),
+                None,
+            ))
+        }
+        _ => footer_button_identity(spec, buttons, index),
+    }
+}
+
+/// Action identity of a painted Live card button: the channel link when the
+/// card has one, otherwise up to three footer actions.
+fn live_button_identity(
+    spec: &widgets::IslandDetailSpec,
+    buttons: usize,
+    index: usize,
+) -> Option<(&str, &str, Option<bool>)> {
+    let live = spec.live.as_ref()?;
+    if index >= buttons {
+        return None;
+    }
+    if live.link.is_some() {
+        let action = spec.actions.first()?;
+        return Some((&action.id, &action.label, None));
+    }
+    let action = spec.actions.get(index).filter(|_| index < 3)?;
+    Some((&action.id, &action.label, None))
+}
+
+fn expanded_detail_button_identity(
+    spec: &widgets::IslandDetailSpec,
+    buttons: usize,
+    index: usize,
+) -> Option<(&str, &str, Option<bool>)> {
+    if spec.dev.is_some() {
+        dev_button_identity(spec, buttons, index)
+    } else if spec.live.is_some() {
+        live_button_identity(spec, buttons, index)
+    } else {
+        None
+    }
+}
+
 impl AccessibleElement<'_> {
     fn text(&self) -> std::borrow::Cow<'static, str> {
         match self.detail {
@@ -1164,6 +1291,37 @@ impl DynamicIslandWindow {
                 self.detail_spec.as_ref(),
                 self.detail_layout.as_ref(),
             )
+            && (spec.dev.is_some() || spec.live.is_some())
+        {
+            for (index, &rect) in layout.buttons.iter().enumerate() {
+                let Some((action, label, checked)) =
+                    expanded_detail_button_identity(spec, layout.buttons.len(), index)
+                else {
+                    continue;
+                };
+                elements.push(AccessibleElement {
+                    token: 0,
+                    target: AccessibleTarget::Detail(index),
+                    name: AccessibleName::Detail,
+                    checked,
+                    value: None,
+                    rect: self.client_rect_px(rect),
+                    label_rect: None,
+                    detail: Some(DetailIdentity {
+                        page,
+                        action,
+                        label,
+                    }),
+                });
+            }
+        }
+        if self.current_presentation() == Presentation::Full
+            && self.island.expanded
+            && let (Some(page), Some(spec), Some(layout)) = (
+                self.detail_page_id.as_deref(),
+                self.detail_spec.as_ref(),
+                self.detail_layout.as_ref(),
+            )
             && let Some(detail) = spec.productivity.as_ref()
         {
             for (index, &rect) in layout.buttons.iter().enumerate() {
@@ -1355,6 +1513,9 @@ impl DynamicIslandWindow {
                             pack7_action_identity(detail, &spec.actions, index)
                                 .map(|(action, _, _)| action)
                         })
+                    } else if spec.dev.is_some() || spec.live.is_some() {
+                        expanded_detail_button_identity(spec, layout.buttons.len(), index)
+                            .map(|(action, _, _)| action)
                     } else if spec.dev.is_none()
                         && spec.live.is_none()
                         && layout.clock.is_none()
@@ -2618,5 +2779,178 @@ mod tests {
             }),
             ..element
         }));
+    }
+    fn detail_spec(actions: Vec<widgets::IslandDetailAction>) -> widgets::IslandDetailSpec {
+        widgets::IslandDetailSpec {
+            widget_id: String::new(),
+            title: "Card".into(),
+            headline: String::new(),
+            subtitle: String::new(),
+            rows: Vec::new(),
+            actions,
+            has_full_flyout: true,
+            stats: None,
+            live: None,
+            productivity: None,
+            dev: None,
+            empty: None,
+        }
+    }
+
+    fn detail_action(id: &str, label: &str) -> widgets::IslandDetailAction {
+        widgets::IslandDetailAction {
+            id: id.to_owned(),
+            label: label.to_owned().into(),
+            primary: false,
+        }
+    }
+
+    fn list_item(url: Option<&str>, title: &str) -> widgets::IslandDevListItem {
+        widgets::IslandDevListItem {
+            url: url.map(str::to_owned),
+            is_pr: true,
+            title: title.to_owned(),
+            number: "1".into(),
+            badge: String::new(),
+            tone: widgets::IslandDevBadgeTone::Open,
+        }
+    }
+
+    #[test]
+    fn dev_github_list_exposes_links_and_footer_actions() {
+        let mut spec = detail_spec(vec![
+            detail_action("refresh", "Refresh"),
+            detail_action("workflow", "Workflow"),
+        ]);
+        spec.dev = Some(widgets::IslandDevDetail {
+            icon: widgets::IslandDevIcon::GitHub,
+            title: "owner/repo".into(),
+            meta: String::new(),
+            meta_positive: false,
+            body: widgets::IslandDevBody::GitHubList {
+                repo_url: Some("https://github.com/o/r".into()),
+                items: vec![
+                    list_item(Some("https://github.com/o/r/pull/1"), "Fix it"),
+                    list_item(None, "No link"),
+                ],
+                empty_message: None,
+            },
+        });
+        // Two painted links precede the footer actions and the flyout button.
+        assert_eq!(
+            dev_button_identity(&spec, 5, 0),
+            Some(("https://github.com/o/r", "owner/repo", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 5, 1),
+            Some(("https://github.com/o/r/pull/1", "Fix it", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 5, 2),
+            Some(("refresh", "Refresh", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 5, 3),
+            Some(("workflow", "Workflow", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 5, 4),
+            Some(("open_flyout", loc::t(loc::Key::WidgetOpenDetails), None))
+        );
+        // Without a laid-out flyout button the last index is not a control.
+        assert_eq!(dev_button_identity(&spec, 4, 4), None);
+    }
+
+    #[test]
+    fn dev_github_columns_expose_item_links_and_flyout() {
+        let item = |number, title: &str, url: &str| widgets::telemetry::GitHubItemSummary {
+            number,
+            title: title.into(),
+            html_url: url.into(),
+        };
+        let mut spec = detail_spec(vec![
+            detail_action("refresh", "Refresh"),
+            detail_action("open_item:0:0", "Open item"),
+        ]);
+        spec.dev = Some(widgets::IslandDevDetail {
+            icon: widgets::IslandDevIcon::GitHub,
+            title: "Activity".into(),
+            meta: String::new(),
+            meta_positive: false,
+            body: widgets::IslandDevBody::GitHubColumns {
+                columns: vec![widgets::IslandGitHubColumn {
+                    label: "PRs".into(),
+                    count: 2,
+                    items: vec![
+                        item(1, "Fix it", "https://github.com/o/r/pull/1"),
+                        item(2, "Draft", ""),
+                    ],
+                }],
+            },
+        });
+        // The refresh action, one button per column item, then the flyout.
+        assert_eq!(
+            expanded_detail_button_identity(&spec, 4, 0),
+            Some(("refresh", "Refresh", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 4, 1),
+            Some(("https://github.com/o/r/pull/1", "Fix it", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 4, 2),
+            Some(("Draft", "Draft", None))
+        );
+        assert_eq!(
+            dev_button_identity(&spec, 4, 3),
+            Some(("open_flyout", loc::t(loc::Key::WidgetOpenDetails), None))
+        );
+        assert_eq!(dev_button_identity(&spec, 3, 3), None);
+        assert_eq!(dev_button_identity(&spec, 4, 4), None);
+    }
+
+    #[test]
+    fn live_buttons_expose_the_channel_link_or_footer_actions() {
+        let live = |link: Option<widgets::LiveLink>| widgets::IslandLiveDetail {
+            platform: widgets::LivePlatform::Twitch,
+            active: true,
+            channel: "chan".into(),
+            monogram: "c".into(),
+            meta: String::new(),
+            title: String::new(),
+            eyebrow: String::new(),
+            viewers: None,
+            timeline: None,
+            link,
+            thumbnail: None,
+            thumbnail_revision: 0,
+        };
+        let mut spec = detail_spec(vec![detail_action("open", "twitch.tv/chan")]);
+        spec.live = Some(live(Some(widgets::LiveLink {
+            label: "twitch.tv/chan".into(),
+            url: "https://twitch.tv/chan".into(),
+        })));
+        // A card with a channel link paints that link as its only control.
+        assert_eq!(
+            expanded_detail_button_identity(&spec, 1, 0),
+            Some(("open", "twitch.tv/chan", None))
+        );
+        assert_eq!(live_button_identity(&spec, 1, 1), None);
+
+        // Setup/offline cards without a link expose their footer actions.
+        spec.live = Some(live(None));
+        spec.actions = vec![
+            detail_action("refresh", "Refresh"),
+            detail_action("settings", "Settings"),
+        ];
+        assert_eq!(
+            live_button_identity(&spec, 2, 0),
+            Some(("refresh", "Refresh", None))
+        );
+        assert_eq!(
+            live_button_identity(&spec, 2, 1),
+            Some(("settings", "Settings", None))
+        );
+        assert_eq!(live_button_identity(&spec, 2, 2), None);
     }
 }
