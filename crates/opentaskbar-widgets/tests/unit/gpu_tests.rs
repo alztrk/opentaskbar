@@ -55,7 +55,9 @@ fn pdh_gpu_init_retries_after_a_transient_failure() {
     assert!(!gpu_pdh_init_due(Some(failed_at), failed_at));
     assert!(!gpu_pdh_init_due(
         Some(failed_at),
-        failed_at + GPU_PDH_RETRY_BACKOFF - Duration::from_millis(1)
+        (failed_at + GPU_PDH_RETRY_BACKOFF)
+            .checked_sub(Duration::from_millis(1))
+            .expect("backoff exceeds 1 ms")
     ));
     assert!(gpu_pdh_init_due(
         Some(failed_at),

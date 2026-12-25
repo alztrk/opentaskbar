@@ -3204,15 +3204,16 @@ impl WidgetRuntime {
                 flyout::set_next_live_update_handle(Some(update.clone()));
                 load_mixer_icons(update.clone());
                 let notify_update = update.clone();
-                let audio_notify: telemetry::AudioNotify =
-                    Arc::new(move || notify_update.notify());
+                let audio_notify: telemetry::AudioNotify = Arc::new(move || notify_update.notify());
                 // Serve the last background snapshot immediately and claim a
                 // worker refresh so opening or refreshing the mixer never walks
                 // WASAPI endpoints and sessions on the UI thread.
-                let mut sessions =
-                    telemetry::audio_snapshot(telemetry::AudioFetch::Full, Some(audio_notify.clone()))
-                        .sessions
-                        .clone();
+                let mut sessions = telemetry::audio_snapshot(
+                    telemetry::AudioFetch::Full,
+                    Some(audio_notify.clone()),
+                )
+                .sessions
+                .clone();
                 let init = self.build_audio_mixer_spec_with_sessions(is_dark, None, &sessions);
                 let audio_options = options.with_wheel_any_slider(0.05).with_background_events();
                 flyout::show_flyout_live_with_options(
@@ -3234,12 +3235,13 @@ impl WidgetRuntime {
                         }
                         macro_rules! refresh_mixer {
                             () => {{
-                                sessions = telemetry::audio_snapshot(
-                                    telemetry::AudioFetch::Full,
-                                    Some(audio_notify.clone()),
-                                )
-                                .sessions
-                                .clone();
+                                sessions.clone_from(
+                                    &telemetry::audio_snapshot(
+                                        telemetry::AudioFetch::Full,
+                                        Some(audio_notify.clone()),
+                                    )
+                                    .sessions,
+                                );
                                 LiveOutcome::Update(mixer!())
                             }};
                         }
@@ -3353,12 +3355,13 @@ impl WidgetRuntime {
                                 // Schedule a background refresh once the drag ends
                                 // so the rows settle on the exact written values.
                                 telemetry::invalidate_audio_cache();
-                                sessions = telemetry::audio_snapshot(
-                                    telemetry::AudioFetch::Full,
-                                    Some(audio_notify.clone()),
-                                )
-                                .sessions
-                                .clone();
+                                sessions.clone_from(
+                                    &telemetry::audio_snapshot(
+                                        telemetry::AudioFetch::Full,
+                                        Some(audio_notify.clone()),
+                                    )
+                                    .sessions,
+                                );
                                 LiveOutcome::KeepOpen
                             }
                             // C4 `platform::core_audio::set_default_device`, output (200..=299) & input (300..=399).

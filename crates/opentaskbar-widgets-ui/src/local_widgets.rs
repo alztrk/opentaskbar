@@ -341,6 +341,10 @@ pub struct FileDropView {
     pub message: Option<String>,
 }
 
+type DecodedThumbInbox = std::sync::Arc<
+    std::sync::Mutex<Vec<(u64, Option<crate::clipboard_cache::ClipboardThumbnail>)>>,
+>;
+
 #[derive(Default)]
 pub struct ClipboardHistoryView {
     pub search: String,
@@ -358,9 +362,7 @@ pub struct ClipboardHistoryView {
     async_notify: Option<opentaskbar_ui::flyout::LiveUpdateHandle>,
     pending_decodes: std::cell::RefCell<std::collections::HashSet<u64>>,
     failed_decodes: std::cell::RefCell<std::collections::HashSet<u64>>,
-    decoded_inbox: std::sync::Arc<
-        std::sync::Mutex<Vec<(u64, Option<crate::clipboard_cache::ClipboardThumbnail>)>>,
-    >,
+    decoded_inbox: DecodedThumbInbox,
 }
 
 impl ClipboardHistoryView {

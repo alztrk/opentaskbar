@@ -687,17 +687,17 @@ impl DcompEngine {
         }
         let max_w = (bounds.right - bounds.left).max(1.0);
         let max_h = (bounds.bottom - bounds.top).max(1.0);
-        let layout = match self.cached_chip_layout(text, fmt) {
-            Some(cached) => cached,
-            None => {
-                let wtxt: Vec<u16> = text.encode_utf16().collect();
-                let Ok(created) =
-                    (unsafe { self.dwrite_factory.CreateTextLayout(&wtxt, fmt, max_w, max_h) })
-                else {
-                    return;
-                };
-                created
-            }
+        let layout = if let Some(cached) = self.cached_chip_layout(text, fmt) {
+            cached
+        } else {
+            let wtxt: Vec<u16> = text.encode_utf16().collect();
+            let Ok(created) = (unsafe {
+                self.dwrite_factory
+                    .CreateTextLayout(&wtxt, fmt, max_w, max_h)
+            }) else {
+                return;
+            };
+            created
         };
         unsafe {
             let _ = layout.SetMaxWidth(max_w);

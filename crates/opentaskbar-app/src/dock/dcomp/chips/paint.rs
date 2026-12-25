@@ -4258,6 +4258,10 @@ impl DcompEngine {
                             )?;
                             dc.FillGeometry(&liquid_geom, &gloss_b, None);
 
+                            // Reuse one white solid brush across particles and the
+                            // meniscus highlight instead of creating a brush per draw.
+                            let white_b = dc.CreateSolidColorBrush(&color_rgba(0xff, 0xff, 0xff, 1.0), None)?;
+
                             // 5. Charging micro-particles + -22deg skewed sheen clipped to liquid fill.
                             if *charging {
                                 if edge_x - bx > 18.0 {
@@ -4270,10 +4274,10 @@ impl DcompEngine {
                                             + (p * std::f32::consts::TAU + i as f32).sin() * 2.0;
                                         let alpha = (p * std::f32::consts::PI).sin() * 0.36;
                                         if alpha > 0.02 {
-                                            let pb = dc.CreateSolidColorBrush(&color_rgba(0xff, 0xff, 0xff, alpha), None)?;
+                                            white_b.SetOpacity(alpha);
                                             dc.FillEllipse(
                                                 &D2D1_ELLIPSE { point: Vector2 { X: px, Y: py }, radiusX: 1.35, radiusY: 1.35 },
-                                                &pb,
+                                                &white_b,
                                             );
                                         }
                                     }
@@ -4300,16 +4304,16 @@ impl DcompEngine {
 
                             // 6. Crisp meniscus highlight line along the liquid edge.
                             if *percent > 4 && *percent < 99 {
-                                let edge_b = dc.CreateSolidColorBrush(&color_rgba(0xff, 0xff, 0xff, 0.44), None)?;
+                                white_b.SetOpacity(0.44);
                                 if *charging {
                                     let edge_geom: windows::Win32::Graphics::Direct2D::ID2D1Geometry =
                                         build_wave(edge_x, amp, *wave_phase, false)?.into();
-                                    dc.DrawGeometry(&edge_geom, &edge_b, 1.1, Some(&stroke));
+                                    dc.DrawGeometry(&edge_geom, &white_b, 1.1, Some(&stroke));
                                 } else {
                                     dc.DrawLine(
                                         Vector2 { X: edge_x - 0.5, Y: by },
                                         Vector2 { X: edge_x - 0.5, Y: by + bh },
-                                        &edge_b,
+                                        &white_b,
                                         1.1,
                                         None,
                                     );

@@ -6112,5 +6112,5 @@ fn bluetooth_chip_devices_reuse_the_cached_rows_until_inputs_change() {
     ignoring
         .ignored_wireless_devices
         .push("hid:046D:C547:1".to_owned());
-    assert!(runtime.bluetooth_chip_devices(&ignoring).is_empty());
+    assert_eq!(runtime.bluetooth_chip_devices(&ignoring), []);
 }

@@ -181,18 +181,17 @@ impl<'a> Ink<'a> {
             return Ok(());
         }
         let fmt = self.format(size, bold, align)?;
-        let layout = match self.engine.cached_chip_layout(text, &fmt) {
-            Some(cached) => cached,
-            None => {
-                let wide: Vec<u16> = text.encode_utf16().collect();
-                unsafe {
-                    self.engine.dwrite_factory.CreateTextLayout(
-                        &wide,
-                        &fmt,
-                        r.2 - r.0,
-                        (r.3 - r.1).max(1.0),
-                    )?
-                }
+        let layout = if let Some(cached) = self.engine.cached_chip_layout(text, &fmt) {
+            cached
+        } else {
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            unsafe {
+                self.engine.dwrite_factory.CreateTextLayout(
+                    &wide,
+                    &fmt,
+                    r.2 - r.0,
+                    (r.3 - r.1).max(1.0),
+                )?
             }
         };
         unsafe {

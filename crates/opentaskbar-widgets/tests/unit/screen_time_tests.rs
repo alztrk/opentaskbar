@@ -268,14 +268,12 @@ fn writes_are_batched_until_flush_interval_and_external_clear_syncs() {
     assert!(tracker.is_dirty());
     assert!(!path.is_file());
 
-    // Past FLUSH_INTERVAL from dirty_since (t0 + 10s): batched write commits to disk.
-    tracker.observe_activity(
-        t0 + Duration::from_secs(10) + FLUSH_INTERVAL,
-        day,
-        36_130,
-        0,
-    );
+    // Past FLUSH_INTERVAL from dirty_since (t0 + 10s): batched flush is taken off-lock and written.
+    let flush_at = t0 + Duration::from_secs(10) + FLUSH_INTERVAL;
+    tracker.observe_activity(flush_at, day, 36_130, 0);
+    let pending = tracker.take_due_flush(flush_at).expect("due flush");
     assert!(!tracker.is_dirty());
+    assert!(write_pending_flush(&pending).unwrap());
     assert_eq!(load_from(&path).unwrap().day_total_secs(day), 130);
 
     // Simulate Settings process clearing history on disk.
@@ -381,7 +379,11 @@ fn batched_flush_runs_only_via_take_due_flush_outside_tracker_lock() {
         "observe_activity must not perform synchronous disk I/O"
     );
     // Not due yet at dirty_since; due once FLUSH_INTERVAL elapses.
-    assert!(tracker.take_due_flush(start + Duration::from_secs(120)).is_none());
+    assert!(
+        tracker
+            .take_due_flush(start + Duration::from_secs(120))
+            .is_none()
+    );
     let due_at = start + Duration::from_secs(120) + FLUSH_INTERVAL;
     let pending = tracker.take_due_flush(due_at).expect("due flush snapshot");
     assert!(tracker.take_due_flush(due_at).is_none());

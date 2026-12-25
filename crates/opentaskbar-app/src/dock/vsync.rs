@@ -769,7 +769,7 @@ mod tests {
         assert_eq!(backoff.sleep_duration(0, Duration::from_millis(8)), None);
         assert_eq!(backoff.sleep_duration(0, Duration::from_micros(500)), None);
         assert_eq!(
-            backoff.sleep_duration(-2147024891, Duration::from_millis(8)),
+            backoff.sleep_duration(-2_147_024_891, Duration::from_millis(8)),
             Some(VBLANK_FALLBACK_SLEEP)
         );
         assert_eq!(backoff.sleep_duration(0, Duration::from_micros(500)), None);

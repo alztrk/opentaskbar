@@ -142,15 +142,12 @@ impl AudioCacheCore {
             }
             self.listeners.push(notify);
         }
-        match self.in_flight {
-            None => {
-                self.in_flight = Some(kind);
-                AudioClaim::Start(kind)
-            }
-            Some(_) => {
-                self.pending = std::cmp::max(self.pending, Some(kind));
-                AudioClaim::Queued
-            }
+        if self.in_flight.is_none() {
+            self.in_flight = Some(kind);
+            AudioClaim::Start(kind)
+        } else {
+            self.pending = std::cmp::max(self.pending, Some(kind));
+            AudioClaim::Queued
         }
     }
 
@@ -296,7 +293,8 @@ pub(crate) fn note_mic_state(mic: Option<(u32, bool)>) {
 fn spawn_fetch(kind: AudioFetch) {
     let submitted = super::worker_pool::submit(Box::new(move || run_fetch(kind)));
     if submitted.is_err() {
-        for notify in lock().fetch_abandoned().listeners {
+        let abandoned = lock().fetch_abandoned();
+        for notify in abandoned.listeners {
             notify();
         }
         opentaskbar_core::log::warn(
@@ -471,7 +469,10 @@ mod tests {
         let snapshot = core.snapshot.clone();
         assert_eq!(snapshot.audio, (55, true));
         assert!(
-            matches!(core.request(AudioFetch::State, None, now), AudioClaim::Fresh),
+            matches!(
+                core.request(AudioFetch::State, None, now),
+                AudioClaim::Fresh
+            ),
             "the written value is served without a fetch"
         );
     }
@@ -518,7 +519,7 @@ mod tests {
         let now = Instant::now();
         core.publish(AudioFetch::Full, data((40, false)), now);
         core.clear();
-        assert!(core.snapshot.audio == (0, false));
+        assert_eq!(core.snapshot.audio, (0, false));
         assert!(matches!(
             core.request(AudioFetch::State, None, now),
             AudioClaim::Start(_)

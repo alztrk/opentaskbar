@@ -22,12 +22,12 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
-use windows_sys::Win32::System::Threading::WaitForSingleObject;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
+use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 /// One Jump List icon worker at a time across menus. Rapid open/close cannot keep
 /// spawning threads when a shell icon lookup is temporarily blocked.
@@ -435,7 +435,7 @@ fn wait_for_child_exit(child: &mut Child, timeout: Duration) -> bool {
     if let Ok(Some(_)) = child.try_wait() {
         return true;
     }
-    let timeout_ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+    let timeout_ms = timeout.as_millis().min(u128::from(u32::MAX)) as u32;
     // SAFETY: `child` owns the live process handle for the duration of the wait.
     let status = unsafe { WaitForSingleObject(child.as_raw_handle().cast(), timeout_ms) };
     status == WAIT_OBJECT_0 || matches!(child.try_wait(), Ok(Some(_)))
