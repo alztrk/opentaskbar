@@ -4902,7 +4902,8 @@ fn email_disclosure_rows_toggle_expanded_state() {
             unread_count: Some(3),
             state: telemetry::EmailAccountState::Available,
             stale: false,
-        }],
+        }]
+        .into(),
         state_key: "EmailAvailable",
         stale: false,
     };
@@ -5400,7 +5401,8 @@ fn dump_lead_d_flyout_pngs_when_requested() {
                 state: telemetry::EmailAccountState::Available,
                 stale: false,
             },
-        ],
+        ]
+        .into(),
         state_key: "EmailAvailable",
         stale: false,
     };
@@ -5638,7 +5640,8 @@ fn email_flyout_lists_one_row_per_connected_account() {
                 state: telemetry::EmailAccountState::Available,
                 stale: false,
             },
-        ],
+        ]
+        .into(),
         state_key: "EmailAvailable",
         stale: false,
     };

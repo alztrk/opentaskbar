@@ -548,7 +548,8 @@ fn dump_service_panels(dir: &std::path::Path) {
             unread_count: Some(3),
             state: telemetry::EmailAccountState::default(),
             stale: false,
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     save_spec_png(

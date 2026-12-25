@@ -600,7 +600,7 @@ fn external_foreground() -> usize {
 
 impl DockState {
     /// Connected accounts in the order of the `email:<n>` chips.
-    pub(super) fn email_accounts(&self) -> Vec<EmailAccountSnapshot> {
+    pub(super) fn email_accounts(&self) -> std::sync::Arc<[EmailAccountSnapshot]> {
         crate::widgets::email_activity_display_from_shared(&self.widget_runtime.email_activity)
             .accounts
     }
