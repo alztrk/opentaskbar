@@ -24,6 +24,10 @@ const POLL: Duration = Duration::from_millis(8);
 /// after the WinRT operation reports a non-Success status or times out.
 const WIFI_VERIFY_TIMEOUT: Duration = Duration::from_millis(2_000);
 const WIFI_VERIFY_POLL: Duration = Duration::from_millis(100);
+/// wlanapi joins are negotiated after `WlanConnect` returns, so the connected
+/// flag is polled within this bounded window before a fallback gives up.
+const WLANAPI_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const WLANAPI_CONNECT_POLL: Duration = Duration::from_millis(250);
 
 /// Radio band a Wi-Fi network advertises, derived from its center frequency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,41 +350,17 @@ impl<T> Drop for WlanMemory<T> {
 /// sessions where WinRT `WiFiAdapter` reports `Unavailable` or an empty list.
 fn scan_wifi_wlanapi() -> Vec<WifiNetwork> {
     use std::collections::HashMap;
-    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::NetworkManagement::WiFi::{
         WLAN_AVAILABLE_NETWORK, WLAN_AVAILABLE_NETWORK_CONNECTED,
         WLAN_AVAILABLE_NETWORK_INCLUDE_ALL_MANUAL_HIDDEN_PROFILES, WLAN_AVAILABLE_NETWORK_LIST,
         WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST, WlanEnumInterfaces,
-        WlanGetAvailableNetworkList, WlanOpenHandle,
+        WlanGetAvailableNetworkList,
     };
 
-    let mut negotiated_version: u32 = 0;
-    let mut raw_handle: HANDLE = std::ptr::null_mut();
-    // SAFETY: out pointers are valid and properly aligned; handle is owned by `WlanHandle`.
-    let status = unsafe {
-        WlanOpenHandle(
-            2,
-            std::ptr::null(),
-            &raw mut negotiated_version,
-            &raw mut raw_handle,
-        )
-    };
-    if status != ERROR_SUCCESS || raw_handle.is_null() {
-        // WlanOpenHandle documents a null handle on failure, but close a
-        // non-null handle anyway so a contract-violating callee cannot leak it.
-        if !raw_handle.is_null() {
-            // SAFETY: `raw_handle` was returned by `WlanOpenHandle` and is not
-            // owned anywhere else yet.
-            unsafe {
-                windows_sys::Win32::NetworkManagement::WiFi::WlanCloseHandle(
-                    raw_handle,
-                    std::ptr::null(),
-                );
-            }
-        }
+    let Some(handle) = wlan_open_session() else {
         return Vec::new();
-    }
-    let handle = WlanHandle(raw_handle);
+    };
 
     let mut raw_ifaces: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
     // SAFETY: `handle.0` is live; returned buffer is freed by `WlanMemory`.
@@ -433,9 +413,7 @@ fn scan_wifi_wlanapi() -> Vec<WifiNetwork> {
         };
 
         for network in networks {
-            let ssid_len =
-                (network.dot11Ssid.uSSIDLength as usize).min(network.dot11Ssid.ucSSID.len());
-            let ssid = String::from_utf8_lossy(&network.dot11Ssid.ucSSID[..ssid_len]).into_owned();
+            let ssid = wlan_ssid_string(&network.dot11Ssid);
             let hidden = ssid.trim().is_empty();
             let signal_bars = wifi_signal_bars_from_quality(network.wlanSignalQuality);
             let security = wifi_security_from_dot11_auth(network.dot11DefaultAuthAlgorithm);
@@ -609,8 +587,11 @@ pub fn connect_wifi_with_password(ssid: &str, password: Option<&str>) -> bool {
         }
         _ => None,
     };
-    let Ok(adapters) = wifi_adapters() else {
-        return false;
+    let adapters = match wifi_adapters() {
+        Ok(adapters) => adapters,
+        // WinRT access can be denied in sessions where wlanapi still works
+        // (the scan already falls back), so joins fall back here as well.
+        Err(_) => return connect_wifi_wlanapi(ssid, password, false),
     };
     for adapter in &adapters {
         // Cold scans can miss the target SSID; one retry covers the warm-up.
@@ -665,8 +646,11 @@ pub fn connect_wifi_hidden(ssid: &str, password: &str) -> bool {
     else {
         return false;
     };
-    let Ok(adapters) = wifi_adapters() else {
-        return false;
+    let adapters = match wifi_adapters() {
+        Ok(adapters) => adapters,
+        // WinRT access can be denied in sessions where wlanapi still works
+        // (the scan already falls back), so joins fall back here as well.
+        Err(_) => return connect_wifi_wlanapi(ssid, Some(password), true),
     };
     for adapter in &adapters {
         for _cycle in 0..2 {
@@ -711,12 +695,321 @@ pub fn disconnect_wifi() -> bool {
     let Some(_com) = com_apartment() else {
         return false;
     };
-    let Ok(adapters) = wifi_adapters() else {
-        return false;
+    let adapters = match wifi_adapters() {
+        Ok(adapters) => adapters,
+        // Sessions with denied WinRT access fall back to the same wlanapi
+        // disconnect the join fallback uses.
+        Err(_) => return disconnect_wifi_wlanapi(),
     };
     let mut disconnected = false;
     for adapter in &adapters {
         if adapter.Disconnect().is_ok() {
+            disconnected = true;
+        }
+    }
+    disconnected
+}
+
+/// SSID bytes of a wlanapi network entry decoded to a lossy UTF-8 string.
+#[must_use]
+fn wlan_ssid_string(ssid: &windows_sys::Win32::NetworkManagement::WiFi::DOT11_SSID) -> String {
+    let len = (ssid.uSSIDLength as usize).min(ssid.ucSSID.len());
+    String::from_utf8_lossy(&ssid.ucSSID[..len]).into_owned()
+}
+
+/// Opens a live wlanapi client session handle (version 2).
+fn wlan_open_session() -> Option<WlanHandle> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::NetworkManagement::WiFi::{WlanCloseHandle, WlanOpenHandle};
+
+    let mut negotiated_version: u32 = 0;
+    let mut raw_handle: HANDLE = std::ptr::null_mut();
+    // SAFETY: out pointers are valid and properly aligned; handle is owned by `WlanHandle`.
+    let status = unsafe {
+        WlanOpenHandle(
+            2,
+            std::ptr::null(),
+            &raw mut negotiated_version,
+            &raw mut raw_handle,
+        )
+    };
+    if status != ERROR_SUCCESS || raw_handle.is_null() {
+        // WlanOpenHandle documents a null handle on failure, but close a
+        // non-null handle anyway so a contract-violating callee cannot leak it.
+        if !raw_handle.is_null() {
+            // SAFETY: `raw_handle` was returned by `WlanOpenHandle` and is not
+            // owned anywhere else yet.
+            unsafe {
+                WlanCloseHandle(raw_handle, std::ptr::null());
+            }
+        }
+        return None;
+    }
+    Some(WlanHandle(raw_handle))
+}
+
+/// GUIDs of the WLAN interfaces enumerated under `handle`. Enumeration order is
+/// not guaranteed: physical and Wi-Fi Direct virtual adapters both appear, and
+/// only the physical ones report non-empty lists.
+fn wlan_interface_guids(handle: &WlanHandle) -> Vec<windows_sys::core::GUID> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST, WlanEnumInterfaces,
+    };
+
+    let mut raw_ifaces: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+    // SAFETY: `handle.0` is live; the returned buffer is freed by `WlanMemory`.
+    let status = unsafe { WlanEnumInterfaces(handle.0, std::ptr::null(), &raw mut raw_ifaces) };
+    if status != ERROR_SUCCESS || raw_ifaces.is_null() {
+        return Vec::new();
+    }
+    let ifaces = WlanMemory(raw_ifaces);
+    // SAFETY: `ifaces.0` is non-null and initialized by `WlanEnumInterfaces`;
+    // `InterfaceInfo` is a flexible array of `dwNumberOfItems` elements.
+    unsafe {
+        let count = (*ifaces.0).dwNumberOfItems as usize;
+        if count == 0 || count > isize::MAX as usize / size_of::<WLAN_INTERFACE_INFO>() {
+            return Vec::new();
+        }
+        let first = (&raw const (*ifaces.0).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
+        std::slice::from_raw_parts(first, count)
+            .iter()
+            .map(|iface| iface.InterfaceGuid)
+            .collect()
+    }
+}
+
+/// Available networks across every interface under `handle`, copied out of the
+/// wlanapi-owned lists.
+fn wlan_interface_networks(
+    handle: &WlanHandle,
+) -> Vec<windows_sys::Win32::NetworkManagement::WiFi::WLAN_AVAILABLE_NETWORK> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        WLAN_AVAILABLE_NETWORK, WLAN_AVAILABLE_NETWORK_INCLUDE_ALL_MANUAL_HIDDEN_PROFILES,
+        WLAN_AVAILABLE_NETWORK_LIST, WlanGetAvailableNetworkList,
+    };
+
+    let mut networks = Vec::new();
+    for guid in wlan_interface_guids(handle) {
+        let mut raw_list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
+        // SAFETY: `handle.0` and `guid` are valid; the returned buffer is
+        // freed by `WlanMemory`.
+        let status = unsafe {
+            WlanGetAvailableNetworkList(
+                handle.0,
+                &raw const guid,
+                WLAN_AVAILABLE_NETWORK_INCLUDE_ALL_MANUAL_HIDDEN_PROFILES,
+                std::ptr::null(),
+                &raw mut raw_list,
+            )
+        };
+        if status != ERROR_SUCCESS || raw_list.is_null() {
+            continue;
+        }
+        let list = WlanMemory(raw_list);
+        // SAFETY: `list.0` is non-null and initialized by
+        // `WlanGetAvailableNetworkList`; `Network` is a flexible array of
+        // `dwNumberOfItems` elements.
+        unsafe {
+            let count = (*list.0).dwNumberOfItems as usize;
+            if count == 0 || count > isize::MAX as usize / size_of::<WLAN_AVAILABLE_NETWORK>() {
+                continue;
+            }
+            let first = (&raw const (*list.0).Network).cast::<WLAN_AVAILABLE_NETWORK>();
+            networks.extend(std::slice::from_raw_parts(first, count).iter().copied());
+        }
+    }
+    networks
+}
+
+/// Authentication the wlanapi scan list reports for `ssid`. A reported
+/// non-`Open` security is trusted; everything else leaves the choice to the
+/// caller's default.
+fn wlan_ssid_security(handle: &WlanHandle, ssid: &str) -> Option<WifiSecurity> {
+    wlan_interface_networks(handle)
+        .into_iter()
+        .find_map(|network| {
+            (wlan_ssid_string(&network.dot11Ssid) == ssid)
+                .then(|| wifi_security_from_dot11_auth(network.dot11DefaultAuthAlgorithm))
+                .filter(|security| *security != WifiSecurity::Open)
+        })
+}
+
+/// `true` while any interface reports `ssid` as its connected network.
+fn wlanapi_ssid_connected(ssid: &str) -> bool {
+    use windows_sys::Win32::NetworkManagement::WiFi::WLAN_AVAILABLE_NETWORK_CONNECTED;
+
+    let Some(handle) = wlan_open_session() else {
+        return false;
+    };
+    wlan_interface_networks(&handle).into_iter().any(|network| {
+        (network.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0
+            && wlan_ssid_string(&network.dot11Ssid) == ssid
+    })
+}
+
+/// Waits for the wlanapi connected flag on `ssid`: a `WlanConnect` result is
+/// accepted immediately and the join itself is negotiated asynchronously.
+fn wait_wlanapi_connected(ssid: &str) -> bool {
+    let deadline = Instant::now() + WLANAPI_CONNECT_TIMEOUT;
+    loop {
+        if wlanapi_ssid_connected(ssid) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(WLANAPI_CONNECT_POLL);
+    }
+}
+
+/// WLAN profile schema v1 XML for a manual join. A `None`/empty password
+/// produces an open profile, a password a personal (PSK/SAE) profile chosen by
+/// the authentication the adapter reported for this SSID, defaulting to WPA2
+/// when the SSID is hidden and therefore absent from the scan list.
+#[must_use]
+fn wlan_profile_xml(
+    ssid: &str,
+    password: Option<&str>,
+    security: WifiSecurity,
+    hidden: bool,
+) -> String {
+    use std::fmt::Write as _;
+
+    let (authentication, encryption) = match security {
+        WifiSecurity::Wpa3 => ("SAE", "AES"),
+        WifiSecurity::Open => ("open", "none"),
+        WifiSecurity::Wpa | WifiSecurity::Wpa2 | WifiSecurity::Secured => ("WPA2PSK", "AES"),
+    };
+    let secured = password.is_some_and(|password| !password.is_empty());
+    let ssid = xml_text(ssid);
+    let mut xml = String::with_capacity(768);
+    let _ = write!(
+        xml,
+        "<?xml version=\"1.0\"?>\n\
+<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">\n\
+<name>{ssid}</name>\n\
+<SSIDConfig>\n<SSID><name>{ssid}</name></SSID>\n"
+    );
+    if hidden {
+        let _ = writeln!(xml, "<nonBroadcast>true</nonBroadcast>");
+    }
+    let _ = write!(
+        xml,
+        "</SSIDConfig>\n<connectionType>ESS</connectionType>\n\
+<connectionMode>manual</connectionMode>\n<MSM>\n<security>\n\
+<authEncryption>\n<authentication>{authentication}</authentication>\n\
+<encryption>{encryption}</encryption>\n<useOneX>false</useOneX>\n</authEncryption>\n"
+    );
+    if secured {
+        let password = xml_text(password.unwrap_or_default());
+        let _ = write!(
+            xml,
+            "<sharedKey>\n<keyType>passPhrase</keyType>\n<protected>false</protected>\n\
+<keyMaterial>{password}</keyMaterial>\n</sharedKey>\n"
+        );
+    }
+    xml.push_str("</security>\n</MSM>\n</WLANProfile>\n");
+    xml
+}
+
+/// XML entity escaping for profile text (`&`, quotes and angle brackets).
+#[must_use]
+fn xml_text(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Builds the `DOT11_SSID` of a real SSID; anything empty or over the
+/// 32-byte 802.11 limit cannot be joined under its name.
+fn dot11_ssid(ssid: &str) -> Option<windows_sys::Win32::NetworkManagement::WiFi::DOT11_SSID> {
+    let bytes = ssid.as_bytes();
+    let len = bytes.len();
+    (len > 0 && len <= 32).then(|| {
+        let mut raw = windows_sys::Win32::NetworkManagement::WiFi::DOT11_SSID {
+            uSSIDLength: len as u32,
+            ucSSID: [0; 32],
+        };
+        raw.ucSSID[..len].copy_from_slice(&bytes[..len]);
+        raw
+    })
+}
+
+/// wlanapi fallback join for sessions where WinRT Wi-Fi access is denied or its
+/// adapter list is empty (the scan already serves those sessions). Creates a
+/// temporary, never-persisted profile per interface and starts the connection;
+/// the join is confirmed by polling the connected flag the scan itself uses.
+///
+/// Failing edges return `false` without touching persistent state, so a failed
+/// fallback always degrades to the same outcome the WinRT path had.
+fn connect_wifi_wlanapi(ssid: &str, password: Option<&str>, hidden: bool) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        WLAN_CONNECTION_PARAMETERS, WlanConnect, dot11_BSS_type_infrastructure,
+        wlan_connection_mode_temporary_profile,
+    };
+
+    let Some(handle) = wlan_open_session() else {
+        return false;
+    };
+    // A personal key selects the authentication the adapter saw for this SSID;
+    // without a key an open profile is used either way.
+    let security = if password.is_some_and(|password| !password.is_empty()) {
+        wlan_ssid_security(&handle, ssid).unwrap_or(WifiSecurity::Wpa2)
+    } else {
+        WifiSecurity::Open
+    };
+    let profile = windows::core::HSTRING::from(&wlan_profile_xml(ssid, password, security, hidden));
+    let Some(mut ssid_raw) = dot11_ssid(ssid) else {
+        return false;
+    };
+
+    for guid in wlan_interface_guids(&handle) {
+        let parameters = WLAN_CONNECTION_PARAMETERS {
+            wlanConnectionMode: wlan_connection_mode_temporary_profile,
+            strProfile: profile.as_ptr(),
+            pDot11Ssid: &raw mut ssid_raw,
+            pDesiredBssidList: std::ptr::null_mut(),
+            dot11BssType: dot11_BSS_type_infrastructure,
+            dwFlags: 0,
+        };
+        // SAFETY: `handle.0` is live, `guid` references a live owned `GUID` and
+        // `parameters` points at locals that outlive the call.
+        let status = unsafe {
+            WlanConnect(
+                handle.0,
+                &raw const guid,
+                &raw const parameters,
+                std::ptr::null(),
+            )
+        };
+        if status == ERROR_SUCCESS {
+            return wait_wlanapi_connected(ssid);
+        }
+    }
+    false
+}
+
+/// Disconnects every Wi-Fi adapter from its current network via wlanapi.
+///
+/// Returns `true` when at least one interface accepted the disconnect request.
+fn disconnect_wifi_wlanapi() -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::NetworkManagement::WiFi::WlanDisconnect;
+
+    let Some(handle) = wlan_open_session() else {
+        return false;
+    };
+    let mut disconnected = false;
+    for guid in wlan_interface_guids(&handle) {
+        // SAFETY: `handle.0` is live and `guid` is an owned live `GUID`.
+        if unsafe { WlanDisconnect(handle.0, &raw const guid, std::ptr::null()) } == ERROR_SUCCESS {
             disconnected = true;
         }
     }
@@ -1065,5 +1358,34 @@ mod tests {
             || None,
         );
         assert!(!matched);
+    }
+
+    #[test]
+    fn wlan_profile_xml_covers_open_secured_and_hidden() {
+        // Open networks carry no shared key material.
+        let open = wlan_profile_xml("Cafe", Some(""), WifiSecurity::Open, false);
+        assert!(open.contains("<authentication>open</authentication>"));
+        assert!(!open.contains("<sharedKey>"));
+
+        // Personal networks pick the authentication the adapter reported and
+        // escape the key material like any profile text.
+        let secured = wlan_profile_xml("Home", Some("<p&W>"), WifiSecurity::Secured, false);
+        assert!(secured.contains("<authentication>WPA2PSK</authentication>"));
+        assert!(secured.contains("<keyMaterial>&lt;p&amp;W&gt;</keyMaterial>"));
+
+        let wpa3 = wlan_profile_xml("Home", Some("secret"), WifiSecurity::Wpa3, true);
+        assert!(wpa3.contains("<authentication>SAE</authentication>"));
+        assert!(wpa3.contains("<nonBroadcast>true</nonBroadcast>"));
+        assert!(wpa3.contains("<keyMaterial>secret</keyMaterial>"));
+    }
+
+    #[test]
+    fn dot11_ssid_rejects_empty_and_overlong_names() {
+        assert!(dot11_ssid("").is_none());
+        assert!(dot11_ssid(&"a".repeat(33)).is_none());
+        let raw = dot11_ssid("Home").expect("32 bytes must fit the 802.11 SSID field");
+        assert_eq!(raw.uSSIDLength, 4);
+        assert_eq!(&raw.ucSSID[..4], b"Home");
+        assert!(raw.ucSSID[4..].iter().all(|byte| *byte == 0));
     }
 }
