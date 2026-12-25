@@ -2791,7 +2791,12 @@ pub const FO_DELETE: u32 = 3;
 pub const FOF_SILENT: u16 = 0x0004;
 pub const FOF_NOCONFIRMATION: u16 = 0x0010;
 pub const FOF_ALLOWUNDO: u16 = 0x0040;
-pub const FOF_NOERRORUI: u16 = 0x0400;
+pub const FOF_WANTNUKEWARNING: u16 = 0x4000;
+/// Files that cannot be recycled (network or removable drives, or larger than the
+/// bin's quota) are destroyed for good, so the shell must ask first. Error UI stays
+/// enabled so nothing suppresses that question.
+pub const RECYCLE_DROP_FLAGS: u16 =
+    FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING;
 
 #[repr(C)]
 pub struct ShFileOpStructW {
@@ -2817,7 +2822,7 @@ pub fn delete_files_to_recycle_bin(owner_hwnd: usize, paths: &[String]) -> bool 
         w_func: FO_DELETE,
         p_from: from.as_ptr(),
         p_to: std::ptr::null(),
-        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+        f_flags: RECYCLE_DROP_FLAGS,
         f_any_operations_aborted: 0,
         h_name_mappings: std::ptr::null_mut(),
         lpsz_progress_title: std::ptr::null(),

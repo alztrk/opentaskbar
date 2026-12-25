@@ -1194,15 +1194,16 @@ where
     full_flag.load(Ordering::Acquire)
 }
 
+/// One menu click permanently clears the bins of every drive, so the shell's own
+/// confirmation stays enabled here. Only callers that already asked may suppress it.
+pub(crate) const EMPTY_BIN_MENU_FLAGS: u32 = SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+
 pub fn empty_recycle_bin(owner_hwnd: usize, refresh_message: u32) {
     let _ = std::thread::Builder::new()
         .name("opentaskbar-empty-bin".into())
         .spawn(move || unsafe {
-            let result = SHEmptyRecycleBinW(
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
-            );
+            let result =
+                SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), EMPTY_BIN_MENU_FLAGS);
             if result == 0 {
                 RECYCLE_BIN_FULL.store(false, Ordering::Release);
             }
