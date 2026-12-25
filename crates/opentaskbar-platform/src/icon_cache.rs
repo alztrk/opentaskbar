@@ -121,7 +121,12 @@ const DISK_CACHE_PRUNE_INTERVAL: Duration = Duration::from_hours(1);
 const WORKER_REQUEST_DEADLINE: Duration = Duration::from_millis(1500);
 /// A fresh worker first loads the program image and COM. On a cold disk at sign-in that alone
 /// can outlast [`WORKER_REQUEST_DEADLINE`], so the start is awaited apart from the first icon.
+#[cfg(not(test))]
 const WORKER_START_DEADLINE: Duration = Duration::from_secs(8);
+/// The tests start a script host as a stand-in worker, which can take longer than the real
+/// worker on a busy build machine.
+#[cfg(test)]
+const WORKER_START_DEADLINE: Duration = Duration::from_secs(60);
 const HWND_ICON_TIMEOUT_MS: u32 = 150;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

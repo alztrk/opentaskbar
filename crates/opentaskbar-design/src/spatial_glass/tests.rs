@@ -737,3 +737,94 @@ fn compositor_accepts_the_adaptive_body() {
     .join()
     .expect("adaptive effect must build and close cleanly");
 }
+
+#[test]
+fn losing_the_live_backdrop_changes_the_original_graph() {
+    for dark in [true, false] {
+        // The same settings: only the system took the backdrop away.
+        let config = SpatialGlassConfig::default_glass(dark, 0.14);
+        assert_ne!(
+            effect_graph_key(config, true),
+            effect_graph_key(config, false)
+        );
+    }
+}
+
+#[test]
+fn glass_without_a_live_backdrop_keeps_its_text_readable() {
+    use crate::tokens::Rgba;
+
+    for dark in [true, false] {
+        for opacity in [0.0, 0.14, 0.5, 0.9, 0.98] {
+            let config = SpatialGlassConfig::default_glass(dark, opacity);
+            let (_, tint) = glass_body_weights(config, false);
+            // The backdrop is solid black, so only the tint adds light.
+            let (r, g, b) = body_tint_rgb(config);
+            let body = [r, g, b].map(|channel| (f32::from(channel) * tint).round() as u8);
+            let (r, g, b) = if dark {
+                crate::DARK.text_primary
+            } else {
+                crate::LIGHT.text_primary
+            };
+            let contrast =
+                Rgba::from_rgb(body[0], body[1], body[2]).contrast_ratio(Rgba::from_rgb(r, g, b));
+            assert!(
+                contrast >= 7.0,
+                "dark {dark}, opacity {opacity}: {contrast}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dragged_glass_slider_builds_graphs_at_a_bounded_rate() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    assert_eq!(graph_wait(None, start), None, "the first graph never waits");
+    let mut built = None;
+    let mut graphs = 0;
+    // One second of slider input, one new look every 33 ms.
+    for step in 0..30 {
+        let now = start + Duration::from_millis(33 * step);
+        if graph_wait(built, now).is_none() {
+            built = Some(now);
+            graphs += 1;
+        }
+    }
+    assert!((2..=7).contains(&graphs), "{graphs} graphs in one second");
+    // The last look is always drawn once the wait is over.
+    let last = built.expect("a graph was built");
+    let wait = graph_wait(built, last + Duration::from_millis(1)).expect("still waiting");
+    assert_eq!(
+        graph_wait(built, last + Duration::from_millis(1) + wait),
+        None
+    );
+}
+
+/// The compositor checks the whole effect graph here, without showing a window.
+#[cfg(windows)]
+#[test]
+fn compositor_accepts_the_original_body() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    std::thread::spawn(|| {
+        // SAFETY: a dedicated STA thread owns every composition object of the test.
+        assert!(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
+        keep_com_loaded();
+        for dark in [true, false] {
+            for readability in [0.0, 0.5, 1.0] {
+                for live in [true, false] {
+                    let mut config = SpatialGlassConfig::default_glass(dark, 0.9);
+                    config.readability = readability;
+                    imp::build_original_for_test(config, live).expect("original effect");
+                }
+            }
+        }
+        release_thread_resources();
+        // SAFETY: paired with the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    })
+    .join()
+    .expect("original effect must build and close cleanly");
+}

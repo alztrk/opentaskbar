@@ -3087,9 +3087,7 @@ impl DockState {
             self.update_visuals();
         }
         // Energy saver suspends the live backdrop without a settings notification.
-        if self.settings.uses_clear_glass()
-            && live_backdrop_available() != self.applied_appearance().transparency
-        {
+        if live_backdrop_available() != self.applied_appearance().transparency {
             // SAFETY: the dock HWND belongs to this thread; the handler re-checks.
             unsafe { PostMessageW(self.hwnd as HWND, WM_APP_SYSTEM_THEME_CHANGED, 0, 0) };
         }

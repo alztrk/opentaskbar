@@ -1119,6 +1119,12 @@ fn dock_timer_ids_are_unique() {
         TIMER_SIZE_SETTLE,
         TIMER_WINDOW_CREATION,
         TIMER_FULLSCREEN_RECHECK,
+        TIMER_EDIT_HOLD,
+        TIMER_MOTION_SETTLE,
+        TIMER_GRAPHICS_RECOVERY,
+        TIMER_DRAG_HOVER,
+        TIMER_APP_VOLUME_TIP,
+        TIMER_GLASS_LOOK,
     ];
     assert_eq!(
         ids.len(),
