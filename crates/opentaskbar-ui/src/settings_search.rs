@@ -1617,6 +1617,15 @@ pub fn catalog(
     );
     add(
         SettingsPage::Themes,
+        "AppearanceShareSection",
+        &[(
+            "AppearanceShare",
+            "",
+            "share look theme export import file undo preview",
+        )],
+    );
+    add(
+        SettingsPage::Themes,
         "ThemeStudioTitle",
         &[
             (

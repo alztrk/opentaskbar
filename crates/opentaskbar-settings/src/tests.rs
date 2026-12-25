@@ -651,6 +651,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         include_str!("pages/themes/cards.rs"),
         include_str!("pages/themes/icon_appearance.rs"),
         include_str!("pages/themes/page.rs"),
+        include_str!("pages/themes/share.rs"),
         include_str!("pages/themes/studio.rs"),
         include_str!("pages/troubleshooting.rs"),
         include_str!("pages/weather.rs"),

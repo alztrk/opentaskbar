@@ -500,6 +500,7 @@ impl SettingsView {
             recording_generation: 0,
             hotkey_error: None,
             theme_status: String::new(),
+            appearance_share: crate::pages::themes::AppearanceShare::default(),
             close_confirm_pending: false,
             stepper_repeat_generation: 0,
             stepper_repeat_task: None,

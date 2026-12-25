@@ -425,6 +425,7 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
+            out.push(self.render_appearance_share(t, cx));
         }
 
         // ---------------------------------------------------------------------

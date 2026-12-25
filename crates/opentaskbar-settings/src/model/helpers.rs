@@ -494,6 +494,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "GlassEdgeGlowLabel" => "SettingDescGlassEdgeGlow",
         "GlassReadabilityLabel" => "SettingDescGlassReadability",
         "SmartGlass" => "SettingDescSmartGlass",
+        "AppearanceShare" => "SettingDescAppearanceShare",
         "GlassPointerLightLabel" => "SettingDescGlassPointerLight",
         "GlassMaterialLabel" => "SettingDescGlassMaterial",
         "SurfaceDock" => "SettingDescSurfaceDock",
@@ -1230,6 +1231,7 @@ pub struct SettingsView {
     pub recording_generation: u64,
     pub hotkey_error: Option<(HotkeySlot, String)>,
     pub theme_status: String,
+    pub(crate) appearance_share: crate::pages::themes::AppearanceShare,
     /// True while the native "discard unsaved changes?" dialog for a close
     /// request is open, so repeated X / Alt+F4 requests cannot stack dialogs.
     pub(crate) close_confirm_pending: bool,

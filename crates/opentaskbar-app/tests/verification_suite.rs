@@ -1380,6 +1380,7 @@ fn every_search_entry_maps_to_real_target_row() {
         include_str!("../../opentaskbar-settings/src/pages/themes/cards.rs"),
         include_str!("../../opentaskbar-settings/src/pages/themes/icon_appearance.rs"),
         include_str!("../../opentaskbar-settings/src/pages/themes/page.rs"),
+        include_str!("../../opentaskbar-settings/src/pages/themes/share.rs"),
         include_str!("../../opentaskbar-settings/src/pages/themes/studio.rs"),
         include_str!("../../opentaskbar-settings/src/pages/troubleshooting.rs"),
         include_str!("../../opentaskbar-settings/src/pages/weather.rs"),
