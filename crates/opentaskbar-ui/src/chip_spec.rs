@@ -2916,14 +2916,19 @@ pub fn bluetooth_visible_selection(
     use opentaskbar_core::settings::WirelessBatteryAppearance;
     match appearance.resolved() {
         WirelessBatteryAppearance::Classic | WirelessBatteryAppearance::Unknown => {
-            let shown: Vec<usize> = devices
+            let connected: Vec<usize> = devices
                 .iter()
                 .enumerate()
                 .filter(|(_, d)| d.state != WirelessChipState::Disconnected)
-                .take(3)
                 .map(|(i, _)| i)
                 .collect();
-            (shown, 0, None)
+            let shown: Vec<usize> = connected.iter().copied().take(3).collect();
+            // Report the devices beyond the third tile so a user with four or
+            // more paired devices sees an overflow indicator instead of a silent
+            // cap at three.
+            let rest = &connected[shown.len()..];
+            let alert = overflow_alert_for(devices, rest);
+            (shown, rest.len(), alert)
         }
         WirelessBatteryAppearance::SingleFocus => {
             let order = bluetooth_priority_order(devices);
@@ -3206,11 +3211,23 @@ pub fn bluetooth_chip_tile_at(
             return Some(dev_idx);
         }
     }
-    if x < spans[0].1 {
-        Some(spans[0].0)
-    } else {
-        spans.last().map(|&(dev_idx, _, _)| dev_idx)
-    }
+    // x fell in a gap between tiles or past the last one: target the nearest
+    // tile instead of always the last, so hovering a gap names the closer
+    // device rather than the final one.
+    let distance = |left: f32, tile_w: f32| -> f32 {
+        if x < left {
+            left - x
+        } else if x > left + tile_w {
+            x - (left + tile_w)
+        } else {
+            0.0
+        }
+    };
+    spans
+        .iter()
+        .map(|&(dev_idx, left, tile_w)| (distance(left, tile_w), dev_idx))
+        .min_by(|(da, _), (db, _)| da.partial_cmp(db).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, dev_idx)| dev_idx)
 }
 
 /// Additional chip data normally supplied by the dock's live caches.
@@ -3716,6 +3733,127 @@ mod count_chip_layout_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn classic_reports_overflow_beyond_three_tiles() {
+        use opentaskbar_core::settings::WirelessBatteryAppearance;
+        use opentaskbar_widgets::telemetry::BluetoothDeviceKind;
+
+        let devs = vec![
+            BluetoothChipDevice::simple(
+                "a",
+                "Mouse",
+                BluetoothDeviceKind::Mouse,
+                80,
+                WirelessChipState::Normal,
+            ),
+            BluetoothChipDevice::simple(
+                "b",
+                "Headset",
+                BluetoothDeviceKind::Headphones,
+                70,
+                WirelessChipState::Normal,
+            ),
+            BluetoothChipDevice::simple(
+                "c",
+                "Keyboard",
+                BluetoothDeviceKind::Keyboard,
+                60,
+                WirelessChipState::Normal,
+            ),
+            BluetoothChipDevice::simple(
+                "d",
+                "Pad",
+                BluetoothDeviceKind::Gamepad,
+                8,
+                WirelessChipState::Critical,
+            ),
+        ];
+
+        // Regression: Classic used to hardcode `(shown, 0, None)`, silently
+        // capping at three tiles. The fourth device now surfaces as overflow
+        // and its critical state as the alert.
+        let (shown, overflow, alert) = bluetooth_visible_selection(
+            WirelessBatteryAppearance::Classic,
+            WirelessBatterySizeTier::Compact,
+            &devs,
+        );
+        assert_eq!(shown, vec![0, 1, 2]);
+        assert_eq!(overflow, 1);
+        assert_eq!(alert, Some(WirelessChipState::Critical));
+
+        // Three or fewer connected devices keep the legacy silent cap.
+        let (shown, overflow, alert) = bluetooth_visible_selection(
+            WirelessBatteryAppearance::Classic,
+            WirelessBatterySizeTier::Compact,
+            &devs[..3],
+        );
+        assert_eq!(shown, vec![0, 1, 2]);
+        assert_eq!(overflow, 0);
+        assert_eq!(alert, None);
+    }
+
+    #[test]
+    fn tile_hit_test_targets_the_nearest_tile_in_a_gap() {
+        use opentaskbar_core::settings::WirelessBatteryAppearance;
+        use opentaskbar_widgets::telemetry::BluetoothDeviceKind;
+
+        let devs = vec![
+            BluetoothChipDevice::simple(
+                "a",
+                "Mouse",
+                BluetoothDeviceKind::Mouse,
+                80,
+                WirelessChipState::Normal,
+            ),
+            BluetoothChipDevice::simple(
+                "b",
+                "Headset",
+                BluetoothDeviceKind::Headphones,
+                70,
+                WirelessChipState::Normal,
+            ),
+            BluetoothChipDevice::simple(
+                "c",
+                "Keyboard",
+                BluetoothDeviceKind::Keyboard,
+                60,
+                WirelessChipState::Normal,
+            ),
+        ];
+        let (w, spans, _) = bluetooth_chip_layout_dips(
+            WirelessBatteryAppearance::Ring,
+            WirelessBatterySizeTier::Compact,
+            &devs,
+        );
+        assert_eq!(spans.len(), 3);
+        // Regression: a click in the gap between tiles used to resolve to the
+        // last tile; it now names the closer device.
+        let (_, first_left, first_w) = spans[0];
+        let (_, second_left, _) = spans[1];
+        let gap_x = (first_left + first_w + second_left) / 2.0 + 1.0;
+        assert_eq!(
+            bluetooth_chip_tile_at(
+                WirelessBatteryAppearance::Ring,
+                WirelessBatterySizeTier::Compact,
+                &devs,
+                gap_x,
+                w
+            ),
+            Some(1)
+        );
+        // Past the last tile still resolves to the last device.
+        assert_eq!(
+            bluetooth_chip_tile_at(
+                WirelessBatteryAppearance::Ring,
+                WirelessBatterySizeTier::Compact,
+                &devs,
+                w + 50.0,
+                w
+            ),
+            Some(2)
+        );
     }
 
     #[test]
