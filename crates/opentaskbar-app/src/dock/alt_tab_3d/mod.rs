@@ -924,7 +924,10 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     trace::event(owner, "gesture-begin", &fields);
                 }
                 if !active {
-                    if !claim_keyboard(owner)
+                    // A hung dock UI cannot show the switcher. The native one
+                    // must get the chord before the input window takes focus.
+                    if super::run::window_hangs(TARGET_HWND.load(Ordering::Acquire))
+                        || !claim_keyboard(owner)
                         || NEXT_GESTURE.load(Ordering::Acquire) != owner.wrapping_add(1)
                     {
                         clear_keyboard(INPUT_WINDOW.get(), owner);

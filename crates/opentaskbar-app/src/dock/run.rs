@@ -73,6 +73,32 @@ pub(crate) fn collect_live_dock_hwnds(hwnds: &[usize]) -> Vec<usize> {
     hwnds.iter().copied().filter(|&h| h != 0).collect()
 }
 
+/// Whether the thread of `hwnd` stopped reading its messages. Never blocks:
+/// the window manager keeps this state itself.
+pub(crate) fn window_hangs(hwnd: usize) -> bool {
+    // SAFETY: accepts any window value and only reads its input state.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsHungAppWindow(hwnd as HWND) != 0 }
+}
+
+/// Docks that can act on a key which the hook then swallows. A post to a hung
+/// window succeeds although nobody reads it: the key would be lost for the
+/// whole system until the watchdog ends the dock, so it must reach Windows.
+fn answering_docks(hwnds: &[usize], hangs: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut docks = collect_live_dock_hwnds(hwnds);
+    docks.retain(|&hwnd| !hangs(hwnd));
+    docks
+}
+
+/// [`answering_docks`] for the hook thread. A busy registry counts as no dock,
+/// because the hook must never wait.
+fn answering_dock_hwnds() -> Vec<usize> {
+    let hwnds = match ACTIVE_DOCK_HWNDS.try_lock() {
+        Ok(list) => list.clone(),
+        Err(_) => return Vec::new(),
+    };
+    answering_docks(&hwnds, window_hangs)
+}
+
 pub(crate) fn attention_relay_targets(
     docks: &[usize],
     source: usize,
@@ -717,14 +743,10 @@ pub(crate) fn post_show_desktop_to_monitor(monitor: usize) -> bool {
 /// `Win+D` variant of the Show Desktop routing used by the low-level hook: the
 /// target monitor comes from the hook (cursor or active window). Unlike
 /// [`post_show_desktop_to_monitor`] it runs on the hook thread, so it must never
-/// block: a busy dock registry fails the post and the caller lets the key pass
-/// through to Windows instead of swallowing it.
+/// block: a busy dock registry or a hung dock fails the post and the caller lets
+/// the key pass through to Windows instead of swallowing it.
 pub(crate) fn post_show_desktop_shortcut(target_monitor: usize) -> bool {
-    let Ok(active) = ACTIVE_DOCK_HWNDS.try_lock() else {
-        return false;
-    };
-    let docks = collect_live_dock_hwnds(&active);
-    drop(active);
+    let docks = answering_dock_hwnds();
     let owner = docks.iter().copied().find(|hwnd| {
         // SAFETY: the registry contains borrowed dock HWNDs.
         target_monitor != 0
@@ -1646,17 +1668,13 @@ pub struct KbdLlHookStruct {
     pub(crate) extra_info: usize,
 }
 
-/// Whether any live dock window sits on `target_monitor` (`0` matches every
+/// Whether an answering dock window sits on `target_monitor` (`0` matches every
 /// dock, mirroring the snapshotted-monitor fallback in the wndproc handlers).
 fn dock_owns_monitor(target_monitor: usize) -> bool {
-    let Ok(list) = ACTIVE_DOCK_HWNDS.try_lock() else {
-        return false;
-    };
-    list.iter().any(|hwnd| {
-        *hwnd != 0
-            && (target_monitor == 0
-                || unsafe { MonitorFromWindow(*hwnd as HWND, MONITOR_DEFAULTTONEAREST) as usize }
-                    == target_monitor)
+    answering_dock_hwnds().into_iter().any(|hwnd| {
+        target_monitor == 0
+            || unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST) as usize }
+                == target_monitor
     })
 }
 
@@ -2011,31 +2029,27 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     // owning dock cannot accept the toggle, replay a complete
                     // native tap rather than silently swallowing the gesture.
                     let mut posted = false;
-                    if let Ok(list) = ACTIVE_DOCK_HWNDS.try_lock() {
-                        for hwnd in list.iter() {
-                            if *hwnd != 0
-                                && (buffered.monitor == 0
-                                    || unsafe {
-                                        MonitorFromWindow(*hwnd as HWND, MONITOR_DEFAULTTONEAREST)
-                                            as usize
-                                    } == buffered.monitor)
-                            {
-                                unsafe {
-                                    let _ = PostMessageW(
-                                        *hwnd as HWND,
-                                        WM_APP_WINKEY_REVEAL,
-                                        buffered.monitor,
-                                        0,
-                                    );
-                                    if PostMessageW(
-                                        *hwnd as HWND,
-                                        WM_APP_WINKEY_START_TOGGLE,
-                                        buffered.monitor,
-                                        0,
-                                    ) != 0
-                                    {
-                                        posted = true;
-                                    }
+                    for hwnd in answering_dock_hwnds() {
+                        if buffered.monitor == 0
+                            || unsafe {
+                                MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST) as usize
+                            } == buffered.monitor
+                        {
+                            unsafe {
+                                let _ = PostMessageW(
+                                    hwnd as HWND,
+                                    WM_APP_WINKEY_REVEAL,
+                                    buffered.monitor,
+                                    0,
+                                );
+                                if PostMessageW(
+                                    hwnd as HWND,
+                                    WM_APP_WINKEY_START_TOGGLE,
+                                    buffered.monitor,
+                                    0,
+                                ) != 0
+                                {
+                                    posted = true;
                                 }
                             }
                         }
@@ -2168,11 +2182,7 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                 _ => None,
             };
             if let Some(action) = volume_action {
-                let primary = ACTIVE_DOCK_HWNDS
-                    .try_lock()
-                    .ok()
-                    .and_then(|list| list.first().copied())
-                    .unwrap_or(0);
+                let primary = answering_dock_hwnds().first().copied().unwrap_or(0);
                 if primary != 0 {
                     // SAFETY: `primary` is our live primary dock HWND; `PostMessageW` is thread-safe.
                     unsafe {
@@ -2214,11 +2224,7 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                 return 1;
             }
             let shift_held = isize::from(shift_down < 0);
-            let primary = ACTIVE_DOCK_HWNDS
-                .try_lock()
-                .ok()
-                .and_then(|list| list.first().copied())
-                .unwrap_or(0);
+            let primary = answering_dock_hwnds().first().copied().unwrap_or(0);
             if primary != 0
                 && unsafe {
                     PostMessageW(primary as HWND, WM_APP_WIN_SLOT, slot_idx, shift_held) != 0
@@ -3719,13 +3725,21 @@ pub fn run(
 mod run_fix_tests {
     use super::{
         BUFFERED_WIN_KEY, BufferedWinKey, HOOK_CALLBACK_WARN, REPLAYED_WIN_DOWN, VK_LWIN, VK_RWIN,
-        buffered_win_press, group_editor_dock_reserve, hotkey_signature,
+        answering_docks, buffered_win_press, group_editor_dock_reserve, hotkey_signature,
         replace_volume_osd_enabled, replayed_win_bit, slow_hook_warning,
         win_key_reveal_debounce_allowed,
     };
     use opentaskbar_core::hotkey::HotkeyChoice;
     use opentaskbar_core::settings::DockSettings;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_hung_dock_never_owns_a_key() {
+        // Windows would accept a post to 0x202, but nobody reads it.
+        assert_eq!(answering_docks(&[0, 0x101, 0x202], |h| h == 0x202), [0x101]);
+        assert_eq!(answering_docks(&[0x101, 0x202], |_| true), [0_usize; 0]);
+        assert_eq!(answering_docks(&[0x202, 0x101], |_| false), [0x202, 0x101]);
+    }
 
     #[test]
     fn a_lost_win_keyup_releases_the_keyboard_and_the_next_replay() {
