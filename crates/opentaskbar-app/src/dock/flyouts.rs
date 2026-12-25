@@ -291,7 +291,7 @@ impl DockState {
         if let Some(glass) = &mut self.spatial_glass {
             #[cfg(nui_counters)]
             let material_started = std::time::Instant::now();
-            if let Err(error) = glass.sync_rects(
+            if let Err(error) = glass.sync_rects_paced(
                 apps_rect,
                 tray_rect,
                 dpi,
@@ -308,6 +308,12 @@ impl DockState {
             }
             #[cfg(nui_counters)]
             crate::dock::dcomp::counters::record_material_update(material_started.elapsed());
+            if let Some(wait) = glass.pending_look() {
+                let wait = wait.as_millis() as u32 + 1;
+                // SAFETY: a one-shot timer on this dock's own window; arming it
+                // again only moves it.
+                unsafe { SetTimer(self.hwnd as HWND, TIMER_GLASS_LOOK, wait, None) };
+            }
             // The hover light only moves composition properties (offset +
             // intensity); the sheen surface itself is never re-rasterized.
             self.glass_light.apply(glass);

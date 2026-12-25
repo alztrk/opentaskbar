@@ -6,6 +6,12 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Glass stability
+
+- With energy saver on or transparency effects off, glass keeps a solid enough body for its text. The dock, island and Settings follow the change while they run.
+- The original glass blurs the backdrop once instead of twice, which halves its blur work on the GPU.
+- Dragging a glass slider no longer makes the dock rebuild its glass effect up to 30 times a second.
+
 ### Glass crash guard
 
 - If the desktop compositor restarts unexpectedly while glass is on screen, the dock, island, flyouts, previews and Settings switch to plain surfaces instead of showing the same glass again. A new glass look that never ran safely also stays off at the next start.

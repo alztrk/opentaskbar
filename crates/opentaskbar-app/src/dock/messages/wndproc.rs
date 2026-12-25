@@ -1586,6 +1586,12 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             0
         }
+        WM_TIMER if wparam == TIMER_GLASS_LOOK => {
+            // SAFETY: the timer belongs to this dock window.
+            unsafe { KillTimer(hwnd, TIMER_GLASS_LOOK) };
+            state.update_visuals();
+            0
+        }
         WM_TIMER if wparam == TIMER_SIZE_SETTLE => {
             state.settle_live_resize();
             0
