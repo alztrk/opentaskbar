@@ -670,7 +670,7 @@ pub(crate) fn restore_from_journal_owned() {
     // or Restore/Unstable).
     let started = Instant::now();
     let can_commit = session::replacement_workers_stopped();
-    let appbar_removed = unregister_appbar();
+    let mut appbar_removed = unregister_appbar();
     // Flyouts are hosted by long-lived shell processes, so put them back first.
     let flyouts_restored = flyout_writer::restore_from_journal();
     // Default state 0, stale journal ignored when the tray is already visible
@@ -722,6 +722,9 @@ pub(crate) fn restore_from_journal_owned() {
                         state_verified = false;
                         return false;
                     }
+                    // A shell too busy to take the first removal still reserves
+                    // the dock's strip, so ask again in every round.
+                    appbar_removed = appbar_removed || unregister_appbar();
                     state_verified = set_taskbar_state(prev);
                     if !lease.is_valid_primary() {
                         state_verified = false;
