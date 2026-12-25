@@ -2519,6 +2519,7 @@
     "DockAlignment": "Ausrichtung",
     "DockAlignmentDescription": "Links, mittig und rechts passt sich die Dockbreite dem Inhalt an; volle Breite erstreckt sich über den gesamten Bildschirm.",
     "TrayApps": "Hintergrund-Apps",
+    "TrayMenuHint": "Ctrl + Rechtsklick auf ein Symbol, um es anzuheften oder zu schließen",
     "TrayEmpty": "Keine laufende App hat ein Symbol im Infobereich.",
     "LauncherHotkey": "Launcher-Tastenkürzel",
     "LauncherHotkeyDescription": "Tastenkürzel zum Öffnen von Suche und Launcher.",

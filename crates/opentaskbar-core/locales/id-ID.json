@@ -2519,6 +2519,7 @@
         "DockAlignment": "Perataan dock",
         "DockAlignmentDescription": "Kiri, Tengah, dan Kanan membuat lebar dock mengikuti isinya; Lebar penuh membentangkannya dari tepi ke tepi.",
         "TrayApps": "Aplikasi latar belakang",
+        "TrayMenuHint": "Ctrl + klik kanan ikon untuk menyematkan atau menutupnya",
         "TrayEmpty": "Tidak ada aplikasi berjalan dengan ikon area notifikasi.",
         "LauncherHotkey": "Pintasan peluncur",
         "LauncherHotkeyDescription": "Pintasan keyboard untuk membuka pencarian dan peluncur.",

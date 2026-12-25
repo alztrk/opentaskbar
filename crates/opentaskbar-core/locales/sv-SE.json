@@ -2519,6 +2519,7 @@
         "DockAlignment": "Dockans justering",
         "DockAlignmentDescription": "Vänster, Mitten och Höger håller dockan så bred som innehållet kräver; Full bredd sträcker den från kant till kant.",
         "TrayApps": "Bakgrundsappar",
+        "TrayMenuHint": "Ctrl + högerklicka på en ikon för att fästa eller stänga den",
         "TrayEmpty": "Inga körande appar med ikon i meddelandefältet.",
         "LauncherHotkey": "Genväg för startaren",
         "LauncherHotkeyDescription": "Tangentbordsgenväg för att öppna sök och startaren.",

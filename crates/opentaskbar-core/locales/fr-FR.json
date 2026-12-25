@@ -2519,6 +2519,7 @@
     "DockAlignment": "Alignement",
     "DockAlignmentDescription": "À gauche, au centre ou à droite, le dock conserve la largeur de son contenu ; en pleine largeur, il s’étend d’un bord à l’autre.",
     "TrayApps": "Applications en arrière-plan",
+    "TrayMenuHint": "Ctrl + clic droit sur une icône pour l’épingler ou la fermer",
     "TrayEmpty": "Aucune application en cours d’exécution n’a d’icône dans la zone de notification.",
     "LauncherHotkey": "Raccourci Spotlight",
     "LauncherHotkeyDescription": "Raccourci clavier pour ouvrir la recherche et le lanceur.",

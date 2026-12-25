@@ -2519,6 +2519,7 @@
     "DockAlignment": "Dock hizalaması",
     "DockAlignmentDescription": "Sol, Orta ve Sağ dock’u içeriği kadar tutar; Tam genişlik ekranın bir ucundan diğerine yayar.",
     "TrayApps": "Arka plan uygulamaları",
+    "TrayMenuHint": "Sabitlemek veya kapatmak için simgeye Ctrl + sağ tıklayın",
     "TrayEmpty": "Bildirim alanı simgesi olan çalışan uygulama yok.",
     "LauncherHotkey": "Başlatıcı kısayolu",
     "LauncherHotkeyDescription": "Arama ve hızlı başlatıcı çubuğunu açan tuş kombinasyonu.",

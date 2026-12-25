@@ -2519,6 +2519,7 @@
     "DockAlignment": "Allineamento",
     "DockAlignmentDescription": "Con l’allineamento a sinistra, al centro o a destra, il dock mantiene la larghezza del contenuto; a larghezza intera si estende da un bordo all’altro.",
     "TrayApps": "App in background",
+    "TrayMenuHint": "Ctrl + clic destro su un’icona per fissarla o chiuderla",
     "TrayEmpty": "Nessuna app in esecuzione ha un’icona nell’area di notifica.",
     "LauncherHotkey": "Scorciatoia del launcher",
     "LauncherHotkeyDescription": "Scorciatoia per aprire ricerca e launcher.",

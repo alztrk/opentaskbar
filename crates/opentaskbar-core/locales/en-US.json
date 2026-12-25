@@ -2519,6 +2519,7 @@
     "DockAlignment": "Dock alignment",
     "DockAlignmentDescription": "Left, Center and Right keep the dock as wide as its content; Full width stretches it edge to edge.",
     "TrayApps": "Background apps",
+    "TrayMenuHint": "Ctrl + right-click an icon to pin or close it",
     "TrayEmpty": "No running apps with a notification area icon.",
     "LauncherHotkey": "Launcher shortcut",
     "LauncherHotkeyDescription": "Keyboard shortcut to open search and launcher.",

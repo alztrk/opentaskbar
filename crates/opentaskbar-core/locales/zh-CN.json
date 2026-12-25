@@ -2519,6 +2519,7 @@
     "DockAlignment": "对齐方式",
     "DockAlignmentDescription": "左、中、右对齐时，程序坞宽度与内容相适应；全宽模式会从屏幕一侧延伸到另一侧。",
     "TrayApps": "后台应用",
+    "TrayMenuHint": "在图标上按 Ctrl + 右键单击，可固定或关闭",
     "TrayEmpty": "没有正在运行且带有通知区域图标的应用。",
     "LauncherHotkey": "Spotlight 快捷键",
     "LauncherHotkeyDescription": "用于打开搜索和启动器的键盘快捷方式。",

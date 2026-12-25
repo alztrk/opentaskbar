@@ -2519,6 +2519,7 @@
     "DockAlignment": "ドックの配置",
     "DockAlignmentDescription": "左、中央、右はドックをコンテンツ幅に保ち、全幅は端から端まで広げます。",
     "TrayApps": "バックグラウンド アプリ",
+    "TrayMenuHint": "アイコンを Ctrl + 右クリックで、ピン留めまたは終了",
     "TrayEmpty": "通知領域アイコンを持つ実行中のアプリはありません。",
     "LauncherHotkey": "ランチャーのショートカット",
     "LauncherHotkeyDescription": "検索とランチャーを開くキーボード ショートカット。",

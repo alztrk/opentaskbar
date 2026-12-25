@@ -1947,11 +1947,7 @@ impl DockState {
                 let (l, r) = axis.main_span(rc);
                 (l + r) * 0.5
             });
-            Some((
-                Cow::Borrowed(loc::t(loc::Key::TrayApps)),
-                cx,
-                pill_top - 8.0,
-            ))
+            Some((Cow::Owned(tray::button_tooltip()), cx, pill_top - 8.0))
         } else if let Some(index) = self.hovered_tray_pin
             && self.active_tray_pins.get(index).is_some()
             && let Some(tray) = self.tray_button_rect_in(content, pill_rect)

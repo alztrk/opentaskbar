@@ -2519,6 +2519,7 @@
     "DockAlignment": "Wyrównanie doku",
     "DockAlignmentDescription": "Wyrównanie do lewej, środka lub prawej dopasowuje szerokość doku do zawartości; pełna szerokość rozciąga go od krawędzi do krawędzi.",
     "TrayApps": "Aplikacje w zasobniku",
+    "TrayMenuHint": "Ctrl + prawy przycisk na ikonie, aby ją przypiąć lub zamknąć",
     "TrayEmpty": "Brak uruchomionych aplikacji z ikoną w obszarze powiadomień.",
     "LauncherHotkey": "Skrót wyszukiwarki",
     "LauncherHotkeyDescription": "Skrót klawiaturowy do otwarcia wyszukiwania i programu uruchamiającego.",

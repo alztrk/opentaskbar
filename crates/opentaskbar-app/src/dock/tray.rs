@@ -3116,6 +3116,13 @@ fn tray_note(snapshot: Option<&TrayFlyoutSnapshot>, state: &TrayDiscoveryState) 
     })))
 }
 
+/// Tooltip of the dock button: the panel name and how to reach our own icon menu,
+/// which an app with a native menu otherwise hides.
+pub(super) fn button_tooltip() -> String {
+    let [name, hint] = loc::t([loc::Key::TrayApps, loc::Key::TrayMenuHint]);
+    format!("{name}\n{hint}")
+}
+
 /// One icon per background app, side by side; a note stands in while there is
 /// nothing to show.
 fn build_tray_flyout_spec(

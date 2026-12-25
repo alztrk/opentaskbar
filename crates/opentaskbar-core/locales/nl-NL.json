@@ -2519,6 +2519,7 @@
     "DockAlignment": "Dockuitlijning",
     "DockAlignmentDescription": "Links, midden en rechts houden het dock zo breed als de inhoud; met volledige breedte loopt het van rand tot rand.",
     "TrayApps": "Systeemvak-apps",
+    "TrayMenuHint": "Ctrl + rechtsklik op een pictogram om het vast te maken of te sluiten",
     "TrayEmpty": "Er zijn geen actieve apps met een pictogram in het systeemvak.",
     "LauncherHotkey": "Sneltoets zoekvenster",
     "LauncherHotkeyDescription": "Sneltoets om zoeken en de launcher te openen.",

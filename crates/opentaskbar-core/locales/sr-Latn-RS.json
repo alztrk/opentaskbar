@@ -2519,6 +2519,7 @@
         "DockAlignment": "Poravnanje doka",
         "DockAlignmentDescription": "Levo, centar i desno drže dok širokim onoliko koliko je sadržaj; puna širina ga rasteže od ivice do ivice.",
         "TrayApps": "Pozadinske aplikacije",
+        "TrayMenuHint": "Ctrl + desni klik na ikonu da je zakačite ili zatvorite",
         "TrayEmpty": "Nema pokrenutih aplikacija sa ikonom u oblasti obaveštenja.",
         "LauncherHotkey": "Prečica pokretača",
         "LauncherHotkeyDescription": "Prečica na tastaturi za otvaranje pretrage i pokretača.",

@@ -2519,6 +2519,7 @@
         "DockAlignment": "Dock 對齊",
         "DockAlignmentDescription": "左、置中同右會令 Dock 闊度配合內容；全闊就會延伸到兩邊邊緣。",
         "TrayApps": "背景應用程式",
+        "TrayMenuHint": "喺圖示上面撳 Ctrl + 右鍵，就可以釘選或者關閉",
         "TrayEmpty": "冇執行緊又有通知區域圖示嘅應用程式。",
         "LauncherHotkey": "啟動器快捷鍵",
         "LauncherHotkeyDescription": "開啟搜尋同啟動器嘅鍵盤快捷鍵。",

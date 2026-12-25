@@ -2519,6 +2519,7 @@
     "DockAlignment": "對齊方式",
     "DockAlignmentDescription": "靠左、置中或靠右對齊時，Dock 寬度會依內容調整；全寬模式則會從螢幕一側延伸至另一側。",
     "TrayApps": "背景應用程式",
+    "TrayMenuHint": "在圖示上按 Ctrl + 右鍵，即可釘選或關閉",
     "TrayEmpty": "沒有正在執行且顯示通知區域圖示的應用程式。",
     "LauncherHotkey": "Spotlight 快速鍵",
     "LauncherHotkeyDescription": "用於開啟搜尋和啟動器的鍵盤快速鍵。",

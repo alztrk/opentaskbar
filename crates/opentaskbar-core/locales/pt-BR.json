@@ -2519,6 +2519,7 @@
     "DockAlignment": "Alinhamento",
     "DockAlignmentDescription": "Os alinhamentos à esquerda, ao centro e à direita mantêm o dock na largura do conteúdo; a largura total o estende de uma borda à outra.",
     "TrayApps": "Aplicativos em segundo plano",
+    "TrayMenuHint": "Ctrl + clique direito em um ícone para fixar ou fechar",
     "TrayEmpty": "Não há aplicativos em execução com um ícone na área de notificação.",
     "LauncherHotkey": "Atalho do inicializador",
     "LauncherHotkeyDescription": "Atalho de teclado para abrir a pesquisa e o inicializador.",
