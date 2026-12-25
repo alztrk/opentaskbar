@@ -1,4 +1,5 @@
 use crate::*;
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmailActivityDisplay {
@@ -90,6 +91,68 @@ pub fn email_page_account_index(widget_id: &str) -> Option<usize> {
 pub fn is_email_widget_id(widget_id: &str) -> bool {
     let trimmed = widget_id.trim();
     trimmed.eq_ignore_ascii_case("email") || email_page_account_index(trimmed).is_some()
+}
+
+/// Stable key of a connected account. Settings keep this digest, never the address.
+/// `None` while the provider has not reported the address yet.
+fn email_account_key(account: &telemetry::EmailAccountSnapshot) -> Option<String> {
+    let address = account.address.trim().to_lowercase();
+    if address.is_empty() {
+        return None;
+    }
+    let provider = match account.provider {
+        telemetry::EmailProvider::Outlook => "outlook",
+        telemetry::EmailProvider::Gmail => "gmail",
+        telemetry::EmailProvider::Generic => "generic",
+    };
+    let digest = Sha256::digest(format!("{provider}:{address}"));
+    let mut first = [0; 8];
+    first.copy_from_slice(&digest[..8]);
+    Some(format!("{:016x}", u64::from_be_bytes(first)))
+}
+
+/// Takes the chip of one account (`email:<n>`) off the dock. The account stays connected,
+/// and turning the Email widget on again brings its chip back. Returns `false` when the id
+/// names no known account or no other chip would remain; the whole widget goes off then.
+pub fn hide_email_chip(
+    settings: &mut DockSettings,
+    accounts: &[telemetry::EmailAccountSnapshot],
+    widget_id: &str,
+) -> bool {
+    let Some(key) = email_page_account_index(widget_id)
+        .and_then(|index| accounts.get(index))
+        .and_then(email_account_key)
+    else {
+        return false;
+    };
+    let mut hidden = settings.hidden_email_accounts();
+    hidden.push(key);
+    if accounts.iter().all(|account| is_hidden(account, &hidden)) {
+        return false;
+    }
+    settings.set_hidden_email_accounts(hidden);
+    true
+}
+
+fn is_hidden(account: &telemetry::EmailAccountSnapshot, hidden: &[String]) -> bool {
+    email_account_key(account).is_some_and(|key| hidden.contains(&key))
+}
+
+/// Drops the `email:<n>` chips of the accounts taken off the dock. They all stay when the
+/// enabled widget would otherwise have no chip left.
+pub fn retain_shown_email_chips(
+    widgets: &mut Vec<registry::WidgetDescriptorHandle>,
+    accounts: &[telemetry::EmailAccountSnapshot],
+    hidden: &[String],
+) {
+    if accounts.iter().all(|account| is_hidden(account, hidden)) {
+        return;
+    }
+    widgets.retain(|widget| {
+        email_page_account_index(widget.id.as_ref())
+            .and_then(|index| accounts.get(index))
+            .is_none_or(|account| !is_hidden(account, hidden))
+    });
 }
 
 /// Expands `"email"` into separate Dynamic Island pages (`"email:0"`, `"email:1"`, ...)

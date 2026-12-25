@@ -2206,7 +2206,8 @@ impl DockState {
                     }
                 }
                 WidgetContextAction::Remove => {
-                    edit_mode::remove_widget(&mut self.settings, wid.as_str());
+                    let accounts = self.email_accounts();
+                    edit_mode::remove_widget(&mut self.settings, &accounts, wid.as_str());
                     if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                         opentaskbar_core::log::error(format!(
                             "Could not remove widget {wid}: {error}"

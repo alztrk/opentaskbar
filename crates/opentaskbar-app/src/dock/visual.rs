@@ -1175,11 +1175,19 @@ impl DockState {
             &mut instance_cache,
         );
         // One chip per connected email account when more than one is connected.
-        widgets::registry::expand_email_dock_instances_with_cache(
+        let mut chips = widgets::registry::expand_email_dock_instances_with_cache(
             expanded,
             widgets::email_display_account_count(&self.widget_runtime.email_activity),
             &mut instance_cache,
-        )
+        );
+        let hidden = self.settings.hidden_email_accounts();
+        if !hidden.is_empty() {
+            let accounts =
+                widgets::email_activity_display_from_shared(&self.widget_runtime.email_activity)
+                    .accounts;
+            widgets::retain_shown_email_chips(&mut chips, &accounts, &hidden);
+        }
+        chips
     }
 
     pub(crate) fn ordered_dock_widgets(&self) -> Vec<widgets::WidgetDescriptorHandle> {

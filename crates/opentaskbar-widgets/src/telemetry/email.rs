@@ -709,59 +709,6 @@ pub fn connected_email_accounts(
     Ok(accounts)
 }
 
-/// Disconnects the account at a combined display index (Outlook accounts first,
-/// then Gmail — the snapshot order behind `email:<idx>` pages). Returns false
-/// when no account exists at that index. Used by dock edit-mode removal so
-/// dropping one per-account chip never disables the whole Email widget.
-pub fn disconnect_email_account_at_index(
-    index: usize,
-    client_id: &str,
-    google_client_id: &str,
-) -> bool {
-    let outlook_count = read_email_vault()
-        .ok()
-        .flatten()
-        .filter(|vault| {
-            opentaskbar_core::settings::normalized_microsoft_client_id(&vault.client_id)
-                .is_some_and(|id| id == client_id.trim())
-        })
-        .map_or(0, |vault| vault.accounts.len());
-    if index < outlook_count {
-        let Ok(Some(mut vault)) = read_email_vault() else {
-            return false;
-        };
-        if index >= vault.accounts.len() {
-            return false;
-        }
-        vault.accounts.remove(index);
-        return if vault.accounts.is_empty() {
-            clear_dpapi_secret(OUTLOOK_CREDENTIALS_SECRET)
-        } else {
-            write_email_vault(&vault).is_ok()
-        };
-    }
-    let gmail_index = index - outlook_count;
-    let Ok(Some(mut vault)) = read_gmail_vault() else {
-        return false;
-    };
-    let matching: Vec<usize> = vault
-        .accounts
-        .iter()
-        .enumerate()
-        .filter(|(_, account)| account.client_id == google_client_id.trim())
-        .map(|(position, _)| position)
-        .collect();
-    let Some(&position) = matching.get(gmail_index) else {
-        return false;
-    };
-    vault.accounts.remove(position);
-    if vault.accounts.is_empty() {
-        clear_dpapi_secret(GMAIL_CREDENTIALS_SECRET)
-    } else {
-        write_gmail_vault(&vault).is_ok()
-    }
-}
-
 fn fetch_email_snapshot(
     client_id: String,
     google_client_id: String,
