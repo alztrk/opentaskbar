@@ -272,6 +272,18 @@ fn editor_token_overrides_reach_the_real_palette_and_clear() {
 }
 
 #[test]
+fn held_glass_is_painted_like_full_opacity() {
+    use SurfaceBackground::{Glass, None, Solid, TrueBlack};
+    assert_eq!(guarded_opacity(Glass, 0.65, true), 1.0);
+    assert_eq!(guarded_opacity(Glass, 0.65, false), 0.65);
+    // An invisible surface stays invisible, and other backgrounds have no glass.
+    assert_eq!(guarded_opacity(Glass, 0.0, true), 0.0);
+    for other in [Solid, TrueBlack, None] {
+        assert_eq!(guarded_opacity(other, 0.65, true), 0.65);
+    }
+}
+
+#[test]
 fn saved_json_tokens_parse_to_solids_and_gradients_and_ignore_opacity_tokens() {
     use serde_json::{Map, json};
     let mut map = Map::new();

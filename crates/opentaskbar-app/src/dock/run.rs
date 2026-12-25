@@ -1039,7 +1039,8 @@ pub(crate) fn notify_shell_restarted() {
 }
 
 /// Posts `WM_APP_SYSTEM_THEME_CHANGED` to every live dock window after the
-/// glass guard disables live glass so sibling monitors and islands repaint plain.
+/// glass guard disables live glass so sibling monitors and islands repaint plain,
+/// and wakes an open Settings window so its stopped-glass notice stays current.
 pub(crate) fn notify_glass_stopped() {
     let hwnds = {
         let guard = ACTIVE_DOCK_HWNDS
@@ -1051,6 +1052,7 @@ pub(crate) fn notify_glass_stopped() {
         // SAFETY: posting a pointer-free message to a published dock HWND.
         unsafe { PostMessageW(hwnd as HWND, super::WM_APP_SYSTEM_THEME_CHANGED, 0, 0) };
     }
+    settings_ui::notify_glass_stopped();
 }
 
 /// Posts `WM_APP_DISMISS_POPUPS` to every live dock window so any open flyout

@@ -400,6 +400,45 @@ static GUARD: OnceLock<Mutex<GuardState>> = OnceLock::new();
 // host after a look change needs to enter the guard and arm the new trial.
 static REARM_ON_REUSE: AtomicBool = AtomicBool::new(false);
 
+// Helper processes that never run a guard of their own must opt in before the
+// shared record is consulted, so test and preview processes stay deterministic
+// instead of depending on the user's guard file.
+static RECORD_OBSERVATION: AtomicBool = AtomicBool::new(false);
+
+/// Lets a helper process without its own guard (Settings) see holds recorded by
+/// the guard process. Call once at helper startup, before the first surface is
+/// painted; processes that never call it always report glass as allowed.
+pub fn enable_record_observation() {
+    RECORD_OBSERVATION.store(true, Ordering::Release);
+}
+
+/// Path of the shared guard record. Used directly only by helper processes
+/// that never call [`init`].
+fn record_file_path() -> PathBuf {
+    #[cfg(test)]
+    {
+        let override_path = RECORD_PATH_OVERRIDE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(override_path) = override_path {
+            return override_path;
+        }
+    }
+    opentaskbar_core::paths::shared_app_data_dir().join(GUARD_FILE_NAME)
+}
+
+#[cfg(test)]
+static RECORD_PATH_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Whether a guard process recorded a hold in the shared record.
+fn record_file_held() -> bool {
+    match read_record(&record_file_path()) {
+        Some(Ok(record)) => record.held && record.version == APP_VERSION,
+        _ => false,
+    }
+}
+
 /// Initializes the process-wide guard once at startup before any glass surface
 /// or GPU device is created. Safe Mode disables live glass without modifying
 /// the persisted guard file.
@@ -549,7 +588,8 @@ pub(crate) fn begin_trial() -> bool {
 
 /// Polls the guard on the existing dock timer (no background polling thread).
 /// Returns `true` when a compositor restart was detected and live glass has
-/// just been disabled for the current appearance.
+/// just been disabled for the current appearance, or when a hold that another
+/// process cleared (Settings Retry) was adopted and the surfaces must rebuild.
 pub fn poll() -> bool {
     let Some(mutex) = GUARD.get() else {
         return false;
@@ -557,7 +597,13 @@ pub fn poll() -> bool {
     let mut state = mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if state.safe_mode || state.record.held || !state.live_attached {
+    if state.safe_mode {
+        return false;
+    }
+    if state.record.held && adopt_cleared_hold(&mut state) {
+        return true;
+    }
+    if state.record.held || !state.live_attached {
         return false;
     }
     let trial_started = state.trial_started;
@@ -611,6 +657,41 @@ pub fn poll() -> bool {
     }
 }
 
+/// Adopts a hold that a helper process (Settings Retry) cleared in the shared
+/// record while this process sat dormant. Only a same-version, same-look
+/// cleared record counts; anything else keeps the local hold. Returns `true`
+/// when the caller must rebuild its glass surfaces under a fresh trial.
+fn adopt_cleared_hold(state: &mut GuardState) -> bool {
+    let incoming = match read_record(&state.path) {
+        Some(Ok(record))
+            if record.version == state.record.version
+                && record.matches_look(state.record.look_hash) =>
+        {
+            Some(record)
+        }
+        _ => None,
+    };
+    let Some(incoming) = incoming else {
+        return false;
+    };
+    if incoming.held || !state.record.held {
+        return false;
+    }
+    state.record.held = false;
+    state.record.trial_active = false;
+    state.record.dwm_pid = 0;
+    state.record.cut_trials = incoming.cut_trials;
+    state.trial_started = None;
+    state.frame_probe = None;
+    state.live_attached = false;
+    state.proven_this_session = false;
+    crate::spatial_glass::set_glass_disabled(false);
+    opentaskbar_core::log::info(
+        "Glass hold cleared by another process; surfaces rebuild with live glass under a fresh trial.",
+    );
+    true
+}
+
 /// Updates the tracked appearance hash after a settings reload. Switching to a
 /// different appearance clears any hold from the previous crashing look and
 /// protects the new look with a fresh trial window.
@@ -643,6 +724,117 @@ pub fn update_look(look_hash: u64) {
     opentaskbar_core::log::info(
         "Appearance changed; clearing any previous live glass hold and arming a fresh trial.",
     );
+}
+
+/// Whether live glass is currently held off for the active appearance. Helper
+/// processes without their own guard read the shared record instead, so the
+/// Settings host sees a hold that another process recorded.
+pub fn held() -> bool {
+    let Some(mutex) = GUARD.get() else {
+        return RECORD_OBSERVATION.load(Ordering::Acquire) && record_file_held();
+    };
+    let state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.safe_mode || state.record.held
+}
+
+/// Re-reads the shared record so a stop or a retry recorded by another process
+/// is adopted; returns [`held`]. Processes without a guard have nothing to
+/// adopt and simply read the record.
+pub fn refresh() -> bool {
+    let Some(mutex) = GUARD.get() else {
+        return held();
+    };
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.safe_mode {
+        return true;
+    }
+    let incoming = match read_record(&state.path) {
+        Some(Ok(record))
+            if record.version == state.record.version
+                && record.matches_look(state.record.look_hash) =>
+        {
+            Some(record.held)
+        }
+        _ => None,
+    };
+    let mut adopted_stop = false;
+    let mut adopted_retry = false;
+    if let Some(incoming_held) = incoming
+        && incoming_held != state.record.held
+    {
+        state.record.held = incoming_held;
+        state.record.trial_active = false;
+        state.trial_started = None;
+        state.frame_probe = None;
+        state.live_attached = false;
+        state.proven_this_session = false;
+        crate::spatial_glass::set_glass_disabled(incoming_held);
+        adopted_stop = incoming_held;
+        adopted_retry = !incoming_held;
+    }
+    let now_held = state.record.held;
+    drop(state);
+    if adopted_stop {
+        opentaskbar_core::log::info("Glass hold recorded by another process; painting plain.");
+    } else if adopted_retry {
+        opentaskbar_core::log::info(
+            "Glass hold cleared by another process; arming a fresh trial on next attach.",
+        );
+    }
+    now_held
+}
+
+/// Clears a hold so glass can attach again under a fresh trial. Returns the
+/// resulting [`held`]. Works from processes without a guard by rewriting the
+/// shared record for the guard process to pick up.
+pub fn retry() -> bool {
+    let Some(mutex) = GUARD.get() else {
+        let path = record_file_path();
+        if let Some(Ok(mut record)) = read_record(&path)
+            && record.version == APP_VERSION
+            && record.held
+        {
+            record.held = false;
+            record.trial_active = false;
+            record.dwm_pid = 0;
+            record.cut_trials = 0;
+            if let Err(err) = write_record_synced(&path, &record) {
+                opentaskbar_core::log::warn(format!(
+                    "glass-guard.json hold could not be cleared from a helper process: {err}"
+                ));
+                return true;
+            }
+            opentaskbar_core::log::info("Glass allowed again by the user.");
+        }
+        return false;
+    };
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.safe_mode || !state.record.held {
+        return state.safe_mode;
+    }
+    state.record.held = false;
+    state.record.trial_active = false;
+    state.record.dwm_pid = 0;
+    state.record.cut_trials = 0;
+    state.trial_started = None;
+    state.frame_probe = None;
+    state.live_attached = false;
+    state.proven_this_session = false;
+    let cleared = write_record_synced(&state.path, &state.record).is_ok();
+    drop(state);
+    crate::spatial_glass::set_glass_disabled(false);
+    if cleared {
+        opentaskbar_core::log::info(
+            "Glass allowed again by the user; arming a fresh trial on next attach.",
+        );
+    }
+    false
 }
 
 /// Settles an unfinished trial when the user signs out or shuts the PC down. Must
@@ -1041,6 +1233,79 @@ mod tests {
             assert_eq!(started(), first);
             assert!(!path.exists());
         });
+    }
+
+    #[test]
+    fn held_refresh_and_retry_follow_the_shared_record() {
+        with_isolated_guard("held_refresh_and_retry_follow_the_shared_record", |path| {
+            let look = 7;
+            init_at(path.to_owned(), APP_VERSION.to_owned(), look, false);
+            assert!(!held());
+            let held_record = GuardRecord {
+                version: APP_VERSION.to_owned(),
+                look_hash: look,
+                trial_active: false,
+                held: true,
+                dwm_pid: 0,
+                cut_trials: 0,
+            };
+            write_record_synced(path, &held_record).unwrap();
+            assert!(refresh());
+            let state = GUARD.get().unwrap().lock().unwrap();
+            assert!(state.record.held);
+            drop(state);
+            assert!(!retry());
+            let record = read_record(path).expect("retry must rewrite the record");
+            let record = record.expect("record stays readable");
+            assert!(!record.held);
+            assert!(!record.trial_active);
+            assert_eq!(record.cut_trials, 0);
+            assert!(!held());
+            // A hold for a different look is not adopted by this process.
+            write_record_synced(
+                path,
+                &GuardRecord {
+                    look_hash: look + 1,
+                    ..held_record
+                },
+            )
+            .unwrap();
+            assert!(!refresh());
+            std::fs::remove_file(path).unwrap();
+        });
+    }
+
+    #[test]
+    fn helper_processes_read_and_clear_the_record_without_a_guard() {
+        with_isolated_guard(
+            "helper_processes_read_and_clear_the_record_without_a_guard",
+            |path| {
+                let held_record = GuardRecord {
+                    version: APP_VERSION.to_owned(),
+                    look_hash: 9,
+                    trial_active: true,
+                    held: true,
+                    dwm_pid: 100,
+                    cut_trials: 0,
+                };
+                write_record_synced(path, &held_record).unwrap();
+                *RECORD_PATH_OVERRIDE
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path.to_owned());
+                // Without observation a helper never sees the record.
+                assert!(!held());
+                enable_record_observation();
+                assert!(held());
+                assert!(!retry());
+                let record = read_record(path).expect("helper retry must rewrite the record");
+                let record = record.expect("record stays readable");
+                assert!(!record.held);
+                assert!(!record.trial_active);
+                assert_eq!(record.dwm_pid, 0);
+                assert!(!held());
+                std::fs::remove_file(path).unwrap();
+            },
+        );
     }
 
     #[test]

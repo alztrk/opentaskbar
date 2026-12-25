@@ -357,7 +357,13 @@ impl BorderStyle {
             opentaskbar_design::theme::SurfaceRole::Menu,
         );
         style.glass_mode = settings.menu_background == SurfaceBackground::Glass;
-        style.glass_tint_alpha = clear_crystal_tint_alpha(settings.menu_opacity, is_dark);
+        style.glass_tint_alpha = clear_crystal_tint_alpha(
+            opentaskbar_design::theme::surface_opacity(
+                settings.menu_background,
+                settings.menu_opacity,
+            ),
+            is_dark,
+        );
         // Active theme packs tint the glass body and rim; stock themes stay neutral.
         let (tint, rim) =
             opentaskbar_design::theme::theme_surface_tint("MenuMaterial", "MenuStroke");
@@ -397,7 +403,13 @@ impl BorderStyle {
             opentaskbar_design::theme::SurfaceRole::Widget,
         );
         style.glass_mode = settings.widget_background == SurfaceBackground::Glass;
-        style.glass_tint_alpha = clear_crystal_tint_alpha(settings.widget_opacity, is_dark);
+        style.glass_tint_alpha = clear_crystal_tint_alpha(
+            opentaskbar_design::theme::surface_opacity(
+                settings.widget_background,
+                settings.widget_opacity,
+            ),
+            is_dark,
+        );
         style.glass_config = SpatialGlassConfig::from_settings(
             settings,
             settings.widget_background,

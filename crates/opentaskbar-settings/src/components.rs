@@ -420,6 +420,7 @@ impl UiTheme {
         // glass host: Glass at full opacity is Solid (opaque canvas), Glass at zero
         // opacity is None. Otherwise the host detaches while this theme keeps
         // painting a transparent canvas over the window background.
+        let opacity = opentaskbar_design::theme::surface_opacity(background, opacity);
         let background = opentaskbar_design::theme::background_for_opacity(background, opacity);
         let palette_is_dark = matches!(background, SurfaceBackground::TrueBlack) || is_dark;
         let colors = SettingsColors::active(palette_is_dark);
@@ -427,9 +428,7 @@ impl UiTheme {
         // sidebar) carry the opacity alpha like the dock pill does; text and
         // controls stay opaque. At opacity 1.0 nothing changes.
         let scale_alpha = |argb: u32| -> u32 {
-            let alpha = (f64::from(argb & 0xff)
-                * opentaskbar_design::theme::clamp_opacity(opacity))
-            .round();
+            let alpha = (f64::from(argb & 0xff) * opacity).round();
             (argb & !0xff) | (alpha as u32).min(0xff)
         };
         match background {
