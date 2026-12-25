@@ -3054,10 +3054,12 @@ impl DockState {
         let accent = snapshot.accent;
 
         let glass_cfg = glass_config(&self.settings, dock_background, self.applied_appearance());
-        if glass_cfg.enabled {
+        if glass_cfg.enabled && !dcomp::recovery::plain_surface() {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(glass_cfg);
-            } else {
+            } else if !paint_only {
+                // The settings reload attached the glass before the fade began.
+                // A host that failed there must not be retried on every frame.
                 self.spatial_glass =
                     design::spatial_glass::SpatialGlassHost::attach(self.hwnd, false, glass_cfg);
                 if let Some(glass) = &mut self.spatial_glass {

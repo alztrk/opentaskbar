@@ -284,6 +284,12 @@ impl DockState {
                 glass_animating,
             ) {
                 self.dcomp.note_failure(&error);
+                if glass.keeps_failing() {
+                    dcomp::recovery::use_plain_surface();
+                    // SAFETY: posts to this dock's own window on its UI thread;
+                    // the switch must not run in the middle of a frame.
+                    unsafe { PostMessageW(self.hwnd as HWND, WM_APP_GRAPHICS_FAULT, 0, 0) };
+                }
             }
             #[cfg(nui_counters)]
             crate::dock::dcomp::counters::record_material_update(material_started.elapsed());

@@ -555,6 +555,14 @@ pub fn unregister(hwnd: usize, reason: &str) -> usize {
     send(ABM_REMOVE, &mut data, reason)
 }
 
+/// Repeats a removal that did not reach the shell, right before the window is
+/// destroyed: afterwards this process can no longer release the reservation.
+/// Bounded; each attempt waits at most for the liveness probe of [`send`].
+pub fn remove_before_destroy(mut remove: impl FnMut() -> usize) -> bool {
+    const ATTEMPTS: u32 = 3;
+    (0..ATTEMPTS).any(|_| remove() != 0)
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/appbar_tests.rs"]
 mod tests;

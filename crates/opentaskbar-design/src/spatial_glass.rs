@@ -106,6 +106,56 @@ fn effect_graph_key(config: SpatialGlassConfig, transparency_enabled: bool) -> E
     }
 }
 
+/// Whether a new configuration needs new drawing surfaces. The rim colour is
+/// left out on purpose: a theme fade changes it on every frame, and it can be
+/// redrawn in the surface that is already on screen.
+#[cfg(any(windows, test))]
+fn surfaces_changed(previous: &SpatialGlassConfig, next: &SpatialGlassConfig) -> bool {
+    previous.top_flush != next.top_flush
+        || previous.is_dark != next.is_dark
+        || previous.rim_style != next.rim_style
+        || previous.edge_glow != next.edge_glow
+        || previous.noise != next.noise
+        || previous.pointer_light != next.pointer_light
+        || previous.optics != next.optics
+        || previous.frosted != next.frosted
+}
+
+/// Drawing work one sync owes a glass segment.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceWork {
+    Keep,
+    /// Redraw the rim inside its existing surface.
+    Rim,
+    /// Replace the mask, rim and glint surfaces.
+    Rebuild,
+}
+
+/// `drawn` is the geometry of the surfaces on screen, `None` when they are
+/// missing or outdated.
+#[cfg(any(windows, test))]
+fn surface_work<K: PartialEq>(
+    drawn: Option<&K>,
+    wanted: &K,
+    animating: bool,
+    rim_dirty: bool,
+) -> SurfaceWork {
+    match drawn {
+        None => SurfaceWork::Rebuild,
+        Some(drawn) if drawn == wanted => {
+            if rim_dirty {
+                SurfaceWork::Rim
+            } else {
+                SurfaceWork::Keep
+            }
+        }
+        // A moving size stretches its surfaces until it settles.
+        Some(_) if animating => SurfaceWork::Keep,
+        Some(_) => SurfaceWork::Rebuild,
+    }
+}
+
 /// Arithmetic-composite weights `(c1, c2, c3, c4)` that reshape the blurred backdrop,
 /// fed to both inputs, as `c1*x*x + (c2 + c3)*x + c4` per channel so it cannot wash out the
 /// glass text. Dark glass uses `x - k*x*x`: slope 1 at black, so dark and mid wallpaper tones
@@ -520,7 +570,7 @@ mod imp {
     use windows_numerics::{Vector2, Vector3};
 
     use super::{
-        FrostedBody, GlassRect, GlassRimStyle, SpatialGlassConfig, glass_body_weights,
+        FrostedBody, GlassRect, GlassRimStyle, SpatialGlassConfig, SurfaceWork, glass_body_weights,
         readability_curve,
     };
 
@@ -1232,6 +1282,10 @@ mod imp {
         pub(super) fn on_success(&mut self) {
             *self = Self::new();
         }
+        /// The longest backoff was reached without one success in between.
+        pub(super) fn exhausted(&self) -> bool {
+            self.failures >= Self::MAX_FAILURES
+        }
     }
 
     /// Live `Windows.UI.Composition` Clear Crystal glass host bound to one HWND.
@@ -1442,6 +1496,17 @@ mod imp {
 
         pub fn is_enabled(&self) -> bool {
             self.config.enabled
+        }
+
+        /// Every bounded retry of the brush or of a segment failed: the owner
+        /// should drop this host and paint its plain surface.
+        pub fn keeps_failing(&self) -> bool {
+            self.brush_retry.exhausted()
+                || self.primary.retry.exhausted()
+                || self
+                    .secondary
+                    .as_ref()
+                    .is_some_and(|segment| segment.retry.exhausted())
         }
 
         pub fn apply_config(&mut self, config: SpatialGlassConfig) {
@@ -1952,6 +2017,8 @@ mod imp {
         /// Last successfully committed clip geometry (`w, h, radius, top_flush`).
         last_geom: Option<(u32, u32, u32, bool)>,
         surface_key: Option<SurfaceKey>,
+        /// The rim surface still shows an earlier rim colour.
+        rim_dirty: bool,
         /// Bounded retry state for a failed surface rebuild.
         retry: SurfaceRetry,
         config: SpatialGlassConfig,
@@ -2074,6 +2141,7 @@ mod imp {
                 last_geom: None,
                 last_layout: None,
                 surface_key: None,
+                rim_dirty: false,
                 retry: SurfaceRetry::new(),
                 config,
                 closed: false,
@@ -2121,18 +2189,12 @@ mod imp {
             let previous = self.config;
             self.config = config;
             let _ = self.sync_shadow_visibility();
-            if previous.top_flush != config.top_flush
-                || previous.is_dark != config.is_dark
-                || previous.rim_style != config.rim_style
-                || previous.rim_rgb != config.rim_rgb
-                || previous.edge_glow != config.edge_glow
-                || previous.noise != config.noise
-                || previous.pointer_light != config.pointer_light
-                || previous.optics != config.optics
-                || previous.frosted != config.frosted
-            {
-                self.surface_key = None;
-                self.retry = SurfaceRetry::new();
+            if super::surfaces_changed(&previous, &config) {
+                self.invalidate_surfaces();
+            } else if previous.rim_rgb != config.rim_rgb {
+                // Keeps the retry backoff: a fade must not turn a failing
+                // surface into one attempt per frame.
+                self.rim_dirty = true;
             }
         }
 
@@ -2224,16 +2286,26 @@ mod imp {
                 self.last_layout = Some(layout);
             }
             self.apply_geometry(rw, rh, rr)?;
-            if self.surface_key != Some(key)
-                && (!animating || self.surface_key.is_none())
-                && self.retry.ready()
-            {
-                match self.rebuild_geometry_surfaces(compositor, gfx, rw, rh, rr, dpi) {
+            let work =
+                super::surface_work(self.surface_key.as_ref(), &key, animating, self.rim_dirty);
+            if work != SurfaceWork::Keep && self.retry.ready() {
+                let drawn = match (work, &self.rim_overlay_surface) {
+                    (SurfaceWork::Rim, Some(surface)) => {
+                        self.redraw_static_rim(surface, rw, rh, rr, dpi)
+                    }
+                    _ => self.rebuild_geometry_surfaces(compositor, gfx, rw, rh, rr, dpi),
+                };
+                match drawn {
                     Ok(()) => {
                         self.surface_key = Some(key);
+                        self.rim_dirty = false;
                         self.retry.on_success();
                     }
                     Err(error) => {
+                        if work == SurfaceWork::Rim {
+                            // The next attempt starts from new surfaces.
+                            self.surface_key = None;
+                        }
                         // Keep the previous surfaces and retry with backoff:
                         // neither every frame nor suppressed forever.
                         self.retry.on_failure();
@@ -2327,7 +2399,6 @@ mod imp {
             };
             pill_brush.SetStretch(CompositionStretch::Fill)?;
 
-            self.drop_shadow_lift.SetMask(&pill_brush)?;
             self.drop_shadow_lift.SetBlurRadius(28.0 * dpi)?;
             self.drop_shadow_lift.SetOffset(Vector3 {
                 X: 0.0,
@@ -2339,7 +2410,6 @@ mod imp {
                 Z: 0.0,
             })?;
 
-            self.drop_shadow_contact.SetMask(&pill_brush)?;
             self.drop_shadow_contact.SetBlurRadius(6.0 * dpi)?;
             self.drop_shadow_contact.SetOffset(Vector3 {
                 X: 0.0,
@@ -2347,6 +2417,17 @@ mod imp {
                 Z: 0.0,
             })?;
             self.sync_shadow_visibility()?;
+            // Bind the masks last: a failure closes the new brush, so no shadow
+            // may keep pointing at it.
+            self.drop_shadow_lift.SetMask(&pill_brush)?;
+            if let Err(error) = self.drop_shadow_contact.SetMask(&pill_brush) {
+                let previous = self
+                    .pill_brush
+                    .as_ref()
+                    .and_then(|brush| brush.cast::<CompositionBrush>().ok());
+                let _ = self.drop_shadow_lift.SetMask(previous.as_ref());
+                return Err(error);
+            }
             pill_brush_guard.disarm();
             pill_surf_guard.disarm();
             if let Some(old_brush) = self.pill_brush.replace(pill_brush) {
@@ -3244,6 +3325,9 @@ mod imp {
         }
         pub fn is_enabled(&self) -> bool {
             self.config.enabled
+        }
+        pub fn keeps_failing(&self) -> bool {
+            false
         }
         pub fn apply_config(&mut self, config: SpatialGlassConfig) {
             self.config = config;

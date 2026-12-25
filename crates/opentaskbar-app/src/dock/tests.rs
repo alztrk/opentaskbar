@@ -1774,6 +1774,29 @@ fn mirror_dock_registers_and_releases_its_own_appbar() {
     }
 }
 
+/// Regression: a removal Explorer did not take was forgotten, so nothing gave
+/// the reserved strip back and an empty band stayed after the exit.
+#[test]
+fn a_failed_appbar_removal_is_kept_for_a_retry() {
+    let settings = include_str!("sync/settings.rs");
+    assert_eq!(
+        settings.matches("appbar::unregister(").count(),
+        1,
+        "every live release goes through release_appbar"
+    );
+    assert!(settings.contains("self.appbar_registered = !removed && !adopted;"));
+
+    let run = include_str!("run.rs");
+    assert!(run.contains("opentaskbar_shell::appbar::remove_before_destroy("));
+    let clear = run
+        .find("\n        opentaskbar_shell::taskbar::clear_appbar_registration();")
+        .expect("teardown clears the primary reservation on exit and rebuild");
+    let destroy = run[clear..]
+        .find("DestroyWindow(hwnd);")
+        .expect("dock windows are destroyed afterwards");
+    assert!(destroy > 0);
+}
+
 #[test]
 fn multi_window_click_activates_windows_without_picker() {
     let src = concat!(

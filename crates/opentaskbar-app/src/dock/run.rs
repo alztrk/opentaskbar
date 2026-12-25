@@ -3558,9 +3558,9 @@ pub fn run(
         if let Ok(mut anchors) = SHELL_BUTTON_ANCHORS.lock() {
             anchors.clear();
         }
-        if rebuilding {
-            opentaskbar_shell::taskbar::clear_appbar_registration();
-        }
+        // On shutdown the restore above normally removed it already. A removal
+        // that did not land gets this last chance while the window exists.
+        opentaskbar_shell::taskbar::clear_appbar_registration();
         // Tear down WinRT SMTC event subscriptions and reset the cached session
         // manager before destroying dock windows on both rebuild and shutdown.
         crate::widgets::telemetry::unsubscribe_smtc_events();
@@ -3573,8 +3573,15 @@ pub fn run(
                 if !rebuilding || shutdown_requested() {
                     (*ptr).finish_show_desktop_for_shutdown();
                 }
-                if (*ptr).appbar_registered {
-                    opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason);
+                if (*ptr).appbar_registered
+                    && !opentaskbar_shell::appbar::remove_before_destroy(|| {
+                        opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason)
+                    })
+                {
+                    opentaskbar_core::log::warn(format!(
+                        "The {} work-area reservation could not be removed.",
+                        (*ptr).appbar_reason
+                    ));
                 }
                 if (*ptr).shell_hook_registered {
                     let _ = DeregisterShellHookWindow(hwnd);

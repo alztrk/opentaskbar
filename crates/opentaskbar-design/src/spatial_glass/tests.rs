@@ -186,6 +186,97 @@ fn generation_guard_bounds_refresh_attempts_without_ignoring_later_generations()
 
 #[cfg(windows)]
 #[test]
+fn a_segment_reports_exhausted_retries_until_one_succeeds() {
+    use imp::SurfaceRetry;
+
+    let mut retry = SurfaceRetry::new();
+    let mut failures = 0;
+    while !retry.exhausted() {
+        retry.on_failure();
+        failures += 1;
+        assert!(failures < 20, "the retries must be bounded");
+    }
+    assert!(failures > 1, "one failure must not give the glass up");
+    retry.on_failure();
+    assert!(retry.exhausted());
+    retry.on_success();
+    assert!(!retry.exhausted());
+}
+
+/// Regression: a theme fade interpolates the rim colour on every frame, and each
+/// step used to replace the mask, rim and glint surfaces and the glint effect.
+#[test]
+fn a_rim_colour_fade_never_replaces_the_glass_surfaces() {
+    let faded = |step: u8| {
+        SpatialGlassConfig::default_glass(true, 0.9)
+            .with_theme_tint(Some((step, step, step)), Some((255 - step, step, 40)))
+    };
+    let key = (1200_u32, 64_u32);
+    let mut previous = faded(0);
+    for step in 1..=60 {
+        let next = faded(step);
+        assert_ne!(previous.rim_rgb, next.rim_rgb);
+        assert!(!surfaces_changed(&previous, &next), "step {step}");
+        for animating in [true, false] {
+            assert_eq!(
+                surface_work(Some(&key), &key, animating, true),
+                SurfaceWork::Rim
+            );
+        }
+        previous = next;
+    }
+    assert_eq!(
+        surface_work(Some(&key), &key, false, false),
+        SurfaceWork::Keep,
+        "a settled fade owes nothing"
+    );
+}
+
+#[test]
+fn only_missing_or_settled_geometry_rebuilds_the_glass_surfaces() {
+    let (drawn, wanted) = (1_u32, 2_u32);
+    for rim_dirty in [false, true] {
+        for animating in [false, true] {
+            assert_eq!(
+                surface_work(None, &wanted, animating, rim_dirty),
+                SurfaceWork::Rebuild
+            );
+        }
+        assert_eq!(
+            surface_work(Some(&drawn), &wanted, true, rim_dirty),
+            SurfaceWork::Keep
+        );
+        assert_eq!(
+            surface_work(Some(&drawn), &wanted, false, rim_dirty),
+            SurfaceWork::Rebuild
+        );
+    }
+}
+
+#[test]
+fn every_other_drawn_input_still_replaces_the_glass_surfaces() {
+    let base = SpatialGlassConfig::default_glass(true, 0.9);
+    assert!(!surfaces_changed(&base, &base));
+    let changes: [fn(&mut SpatialGlassConfig); 6] = [
+        |config| config.top_flush = !config.top_flush,
+        |config| config.is_dark = !config.is_dark,
+        |config| config.rim_style = GlassRimStyle::None,
+        |config| config.edge_glow += 0.1,
+        |config| config.noise += 0.1,
+        |config| config.pointer_light = !config.pointer_light,
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let mut next = base;
+        change(&mut next);
+        assert_ne!(base, next, "change {index} must differ from the default");
+        assert!(surfaces_changed(&base, &next), "change {index}");
+    }
+    let clear = base.with_dock_material(DockGlassMaterial::LensEdge);
+    assert!(surfaces_changed(&base, &clear));
+}
+
+#[cfg(windows)]
+#[test]
 fn release_thread_resources_clears_dispatcher_queue_before_com_uninitialize() {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
