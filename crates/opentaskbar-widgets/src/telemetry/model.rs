@@ -1225,6 +1225,26 @@ pub struct BatteryInfo {
     pub life_secs: Option<u32>,
 }
 
+/// Pure decision behind [`sample_battery`]. A battery exists when the system
+/// reports one (flag bit 128 clear), even when the firmware leaves the charge
+/// unknown (`BatteryLifePercent == 255`); rejecting that case used to hide the
+/// Battery widget on laptops whose firmware does not report a level. The
+/// percent only carries through for a real 0-100 reading, so an unknown charge
+/// never renders as `255%`.
+fn battery_presence(battery_flag: u8, life_percent: u8) -> (bool, u32) {
+    let present = (battery_flag & 128) == 0;
+    let known = life_percent <= 100;
+    let has_battery = present && (known || life_percent == 255);
+    let percent = if !has_battery {
+        100
+    } else if known {
+        u32::from(life_percent)
+    } else {
+        0
+    };
+    (has_battery, percent)
+}
+
 pub fn sample_battery() -> BatteryInfo {
     let mut st: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
     if unsafe { GetSystemPowerStatus(&mut st) } == 0 {
@@ -1237,14 +1257,10 @@ pub fn sample_battery() -> BatteryInfo {
             life_secs: None,
         };
     }
-    let has_battery = (st.BatteryFlag & 128) == 0 && st.BatteryLifePercent <= 100;
+    let (has_battery, percent) = battery_presence(st.BatteryFlag, st.BatteryLifePercent);
     BatteryInfo {
         has_battery,
-        percent: if has_battery {
-            u32::from(st.BatteryLifePercent)
-        } else {
-            100
-        },
+        percent,
         on_ac: st.ACLineStatus == 1,
         charging: (st.BatteryFlag & 8) != 0,
         saver_enabled: match st.SystemStatusFlag {
@@ -1582,4 +1598,42 @@ pub fn day_progress_metrics() -> (f32, f32, f32, u32) {
         detail.year_ratio,
         detail.remaining_hours,
     )
+}
+
+#[cfg(test)]
+mod battery_presence_tests {
+    use super::battery_presence;
+
+    const NO_BATTERY_FLAG: u8 = 128; // bit 7 set: no system battery.
+    const BATTERY_FLAG: u8 = 2; // bit 1: discharging, a battery is present.
+
+    #[test]
+    fn a_known_charge_reports_the_battery_and_its_level() {
+        let (has_battery, percent) = battery_presence(BATTERY_FLAG, 64);
+        assert!(has_battery);
+        assert_eq!(percent, 64);
+    }
+
+    #[test]
+    fn an_unknown_charge_still_counts_as_a_battery() {
+        // Regression: firmware reporting 255 (unknown) used to classify the
+        // laptop as battery-less, so the Battery widget could not be installed.
+        let (has_battery, percent) = battery_presence(BATTERY_FLAG, 255);
+        assert!(has_battery, "an unknown charge is still a battery");
+        assert_eq!(percent, 0, "an unknown level must not render as 255%");
+    }
+
+    #[test]
+    fn a_desktop_with_no_battery_is_rejected() {
+        let (has_battery, percent) = battery_presence(NO_BATTERY_FLAG, 255);
+        assert!(!has_battery);
+        assert_eq!(percent, 100);
+    }
+
+    #[test]
+    fn a_full_charge_is_accepted() {
+        let (has_battery, percent) = battery_presence(BATTERY_FLAG, 100);
+        assert!(has_battery);
+        assert_eq!(percent, 100);
+    }
 }
