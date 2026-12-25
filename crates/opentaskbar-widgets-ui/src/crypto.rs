@@ -1,4 +1,5 @@
 use opentaskbar_core::i18n as loc;
+use opentaskbar_core::l10n_format;
 use opentaskbar_core::settings::DockSettings;
 use std::sync::{Arc, Mutex};
 
@@ -394,10 +395,7 @@ fn group_separator() -> char {
 }
 
 fn locale_uses_decimal_comma() -> bool {
-    let language = loc::language().to_ascii_lowercase();
-    ["de", "es", "fr", "it", "nl", "pl", "pt", "ru", "tr", "uk"]
-        .iter()
-        .any(|prefix| language.starts_with(prefix))
+    l10n_format::number_symbols(loc::language()).decimal == ','
 }
 
 fn format_utc_time(unix_seconds: u64) -> String {

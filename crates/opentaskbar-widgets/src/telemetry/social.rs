@@ -12,6 +12,8 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use opentaskbar_core::l10n_format;
+
 use crate::telemetry::{
     Arc, Duration, Instant, Mutex, has_dpapi_secret, http::winhttp_auth_json as winhttp_json, loc,
     read_dpapi_secret, spawn_named,
@@ -276,11 +278,7 @@ pub fn format_social_delta(delta: i64) -> Option<String> {
 #[must_use]
 pub fn format_social_compact_count_for_locale(count: u64, lang: &str) -> String {
     let is_tr = lang.eq_ignore_ascii_case("tr-TR") || lang.starts_with("tr");
-    let use_comma_decimal = is_tr
-        || matches!(
-            lang.get(..2).unwrap_or("").to_ascii_lowercase().as_str(),
-            "de" | "es" | "fr" | "it" | "nl" | "pl" | "pt" | "ru" | "uk"
-        );
+    let use_comma_decimal = l10n_format::number_symbols(lang).decimal == ',';
     let (k_suffix, m_suffix, b_suffix) = if is_tr {
         ("B", "Mn", "Mr")
     } else {
@@ -321,11 +319,7 @@ pub fn format_social_compact_count_for_locale(count: u64, lang: &str) -> String 
 /// Locale-aware integer grouping (e.g. `48.240` in `tr-TR`/`de-DE`, `48,240` in `en-US`).
 #[must_use]
 pub fn format_grouped_count_for_locale(count: u64, lang: &str) -> String {
-    let sep = match lang.get(..2).unwrap_or("").to_ascii_lowercase().as_str() {
-        "tr" | "de" | "es" | "it" | "nl" | "pt" => '.',
-        "fr" | "pl" | "ru" | "uk" => '\u{00A0}',
-        _ => ',',
-    };
+    let sep = l10n_format::number_symbols(lang).group;
     let digits = count.to_string();
     let len = digits.len();
     if len <= 3 {
