@@ -1377,14 +1377,18 @@ impl WidgetRuntime {
             }};
         }
         let toggle_app_mute = |idx: usize| {
-            if let Some(session) = media_ext::list_app_sessions().get(idx) {
+            let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Full, None);
+            if let Some(session) = audio.sessions.get(idx) {
                 let _ = media_ext::set_app_mute(&session.session_id, !session.muted);
+                telemetry::invalidate_audio_cache();
             }
         };
         let set_app_vol = |idx: usize, ratio: f32| {
-            if let Some(session) = media_ext::list_app_sessions().get(idx) {
+            let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Full, None);
+            if let Some(session) = audio.sessions.get(idx) {
                 let _ =
                     media_ext::set_app_volume(&session.session_id, (ratio * 100.0).round() as u32);
+                telemetry::invalidate_audio_cache();
             }
         };
 
@@ -4693,7 +4697,9 @@ impl WidgetRuntime {
                     })),
                 );
                 let build_qs_home = |runtime: &Self, qs_settings: &DockSettings| {
-                    let mic_muted = telemetry::get_mic_state().is_some_and(|(_, muted)| muted);
+                    let mic_muted = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None)
+                        .mic
+                        .is_some_and(|(_, muted)| muted);
                     let blue = opentaskbar_design::active_palette(is_dark).widget_blue;
                     let snap = runtime.brightness.snapshot();
                     let primary_mon = snap

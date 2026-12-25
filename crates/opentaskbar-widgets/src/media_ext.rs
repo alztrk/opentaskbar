@@ -1489,7 +1489,9 @@ pub fn cycle_media_session() -> bool {
     let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
         return false;
     };
-    let Ok(manager) = op.join() else {
+    let Ok(manager) =
+        crate::telemetry::wait_async_operation(&op, std::time::Duration::from_secs(2))
+    else {
         return false;
     };
     let Ok(sessions) = manager.GetSessions() else {
