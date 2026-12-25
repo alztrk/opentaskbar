@@ -1127,6 +1127,33 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
 }
 
 #[test]
+fn system_slider_hover_uses_the_button_index_space() {
+    use crate::widgets::island_system::SystemSlider;
+
+    let sliders = [
+        IslandSliderLayout {
+            kind: SystemSlider::Volume,
+            label: (0.0, 0.0, 10.0, 10.0),
+            track: (10.0, 20.0, 100.0, 32.0),
+        },
+        IslandSliderLayout {
+            kind: SystemSlider::Brightness,
+            label: (0.0, 40.0, 10.0, 50.0),
+            track: (10.0, 60.0, 100.0, 72.0),
+        },
+    ];
+    // Sliders continue the button index space; the painter lights the hover
+    // outline on `layout.buttons.len() + slider index`, the same index the
+    // keyboard focus sets.
+    assert_eq!(system_slider_action_index(3, &sliders, 40.0, 26.0), Some(3));
+    assert_eq!(system_slider_action_index(3, &sliders, 6.0, 26.0), Some(3));
+    assert_eq!(system_slider_action_index(3, &sliders, 40.0, 66.0), Some(4));
+    // The gap between tracks and points outside every track hover nothing.
+    assert_eq!(system_slider_action_index(3, &sliders, 40.0, 45.0), None);
+    assert_eq!(system_slider_action_index(3, &sliders, 200.0, 26.0), None);
+}
+
+#[test]
 fn quick_settings_buttons_follow_reading_direction_in_action_order() {
     use opentaskbar_ui::direction::Direction;
 

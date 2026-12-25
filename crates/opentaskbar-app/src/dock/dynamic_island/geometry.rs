@@ -3036,6 +3036,23 @@ pub(crate) struct IslandSystemLayout {
     pub(crate) timeline_labels: Option<DipRect>,
 }
 
+/// Action index of the expanded System card slider whose track (with a 4 DIP
+/// hover margin) is under the pointer. Sliders continue the button index
+/// space as `buttons_len + index`, the same index the keyboard focus sets and
+/// the System card painter tests with `hovered`.
+pub(crate) fn system_slider_action_index(
+    buttons_len: usize,
+    sliders: &[IslandSliderLayout],
+    mx: f32,
+    my: f32,
+) -> Option<usize> {
+    sliders.iter().enumerate().find_map(|(index, slider)| {
+        let track = slider.track;
+        let hit = (track.0 - 4.0, track.1 - 4.0, track.2 + 4.0, track.3 + 4.0);
+        rect_contains(hit, mx, my).then_some(buttons_len + index)
+    })
+}
+
 /// Quick Settings actions retain their semantic order in both reading directions.
 pub(crate) fn quick_tile_buttons(
     left: f32,
