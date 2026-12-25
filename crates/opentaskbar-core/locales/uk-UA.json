@@ -2338,7 +2338,7 @@
     "RadioBluetoothStatus": "Bluetooth: {0}",
     "RadioWifiStatus": "Wi-Fi: {0}",
     "StatsGpuTooltip": "GPU {0}%",
-    "StatsGpuTooltipWithTemp": "GPU {0}% · {1}°C",
+    "StatsGpuTooltipWithTemp": "GPU {0}% · {1}",
     "StatsTooltip": "ЦП {0}% · сер. {1}% · ОЗП {2}% · {3} · {4} {5}",
     "StorageNoFixedDrives": "Фіксовані диски не знайдено",
     "StorageDiskCleanup": "Очищення диска",

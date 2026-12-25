@@ -263,6 +263,8 @@ const TIMER_GRAPHICS_RECOVERY: usize = 20;
 const TIMER_DRAG_HOVER: usize = 22;
 /// One-shot end of the app volume tooltip.
 const TIMER_APP_VOLUME_TIP: usize = 23;
+/// One-shot redraw of a glass look that changed faster than it may be built.
+const TIMER_GLASS_LOOK: usize = 24;
 /// Cadence of the dock poll (shell state, slots, tray) driven by the coalesced
 /// scheduler.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(800);

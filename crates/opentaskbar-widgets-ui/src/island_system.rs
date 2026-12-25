@@ -435,7 +435,12 @@ impl WidgetRuntime {
                 temperature: self
                     .gpu_temp_c
                     .filter(|_| settings.stats_meters & 32 != 0)
-                    .map(|c| telemetry::format_temperature(f64::from(c), weather_unit(settings))),
+                    .map(|c| {
+                        telemetry::format_temperature(
+                            f64::from(c),
+                            settings.effective_stats_temperature_unit(),
+                        )
+                    }),
                 history: self.stats.gpu_history.with_samples(history),
             });
         }

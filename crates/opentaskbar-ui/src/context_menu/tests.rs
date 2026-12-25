@@ -604,6 +604,34 @@ fn native_commands_keep_their_original_ids_and_internal_separators() {
 }
 
 #[test]
+fn a_window_that_must_not_be_ended_keeps_close_but_loses_end_task() {
+    use super::{
+        APP_MENU_CLOSE, APP_MENU_TERMINATE, build_app_context_menu_sections, remove_terminate_entry,
+    };
+
+    let (_, mut bottom) = build_app_context_menu_sections(
+        Vec::new(),
+        Vec::new(),
+        false,
+        true,
+        false,
+        false,
+        &[],
+        None,
+    );
+    let count = bottom.len();
+    remove_terminate_entry(&mut bottom);
+    let offers = |wanted: u32| {
+        bottom
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::Item { id, .. } if *id == wanted))
+    };
+    assert!(offers(APP_MENU_CLOSE));
+    assert!(!offers(APP_MENU_TERMINATE));
+    assert_eq!(bottom.len(), count - 1);
+}
+
+#[test]
 fn app_context_menu_sections_keep_fixed_bottom_order_and_omit_empty_top() {
     use super::{
         APP_MENU_ADMIN, APP_MENU_CLOSE, APP_MENU_CREATE_GROUP, APP_MENU_EDIT_GROUP,

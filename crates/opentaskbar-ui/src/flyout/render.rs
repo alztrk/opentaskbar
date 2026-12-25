@@ -43,7 +43,7 @@ pub struct FlyoutState<'a> {
     pub(crate) stays_open: bool,
     /// The caller's `stays_open` preference, restored after external-menu retention.
     pub(crate) base_stays_open: bool,
-    pub(crate) hook: Option<HHOOK>,
+    pub(crate) hook: Option<MouseHook>,
     pub(crate) shadow_rings: u8,
     pub(crate) wheel_slider: Option<(u32, f32)>,
     pub(crate) wheel_any_slider_step: Option<f32>,

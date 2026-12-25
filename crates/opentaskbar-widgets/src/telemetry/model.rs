@@ -1194,15 +1194,16 @@ where
     full_flag.load(Ordering::Acquire)
 }
 
+/// One menu click permanently clears the bins of every drive, so the shell's own
+/// confirmation stays enabled here. Only callers that already asked may suppress it.
+pub(crate) const EMPTY_BIN_MENU_FLAGS: u32 = SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+
 pub fn empty_recycle_bin(owner_hwnd: usize, refresh_message: u32) {
     let _ = std::thread::Builder::new()
         .name("opentaskbar-empty-bin".into())
         .spawn(move || unsafe {
-            let result = SHEmptyRecycleBinW(
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
-            );
+            let result =
+                SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), EMPTY_BIN_MENU_FLAGS);
             if result == 0 {
                 RECYCLE_BIN_FULL.store(false, Ordering::Release);
             }
@@ -1340,23 +1341,39 @@ impl DriveSpace {
     }
 }
 
-pub fn sample_drives() -> Vec<DriveSpace> {
-    let mask = unsafe { GetLogicalDrives() };
+/// `DRIVE_REMOTE` from the Win32 drive-type enumeration.
+pub(super) const DRIVE_TYPE_REMOTE: u32 = 4;
+
+/// Drive letters present in the `GetLogicalDrives` bitmask that are worth
+/// querying for free space, in drive order. The type probe runs first because
+/// `GetDiskFreeSpaceExW` on a disconnected network share can block the shared
+/// drive worker for the whole SMB timeout.
+pub(super) fn sampleable_drive_letters(mask: u32, drive_type: impl Fn(char) -> u32) -> Vec<char> {
     (0..26u32)
         .filter(|i| (mask & (1 << i)) != 0)
-        .filter_map(|i| {
-            let letter = (b'A' + i as u8) as char;
-            let root: Vec<u16> = format!("{letter}:\\\0").encode_utf16().collect();
-            let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
-            let ok =
-                unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut avail, &mut total, &mut free) };
-            (ok != 0 && total > 0).then_some(DriveSpace {
-                letter,
-                free_gb: avail as f64 / 1_073_741_824.0,
-                total_gb: total as f64 / 1_073_741_824.0,
-            })
-        })
+        .map(|i| (b'A' + i as u8) as char)
+        .filter(|&letter| drive_type(letter) != DRIVE_TYPE_REMOTE)
         .collect()
+}
+
+pub fn sample_drives() -> Vec<DriveSpace> {
+    let mask = unsafe { GetLogicalDrives() };
+    sampleable_drive_letters(mask, |letter| {
+        let root = [letter as u16, u16::from(b':'), u16::from(b'\\'), 0];
+        unsafe { GetDriveTypeW(root.as_ptr()) }
+    })
+    .into_iter()
+    .filter_map(|letter| {
+        let root: Vec<u16> = format!("{letter}:\\\0").encode_utf16().collect();
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut avail, &mut total, &mut free) };
+        (ok != 0 && total > 0).then_some(DriveSpace {
+            letter,
+            free_gb: avail as f64 / 1_073_741_824.0,
+            total_gb: total as f64 / 1_073_741_824.0,
+        })
+    })
+    .collect()
 }
 
 // --- Keyboard Layout ---

@@ -73,6 +73,32 @@ pub(crate) fn collect_live_dock_hwnds(hwnds: &[usize]) -> Vec<usize> {
     hwnds.iter().copied().filter(|&h| h != 0).collect()
 }
 
+/// Whether the thread of `hwnd` stopped reading its messages. Never blocks:
+/// the window manager keeps this state itself.
+pub(crate) fn window_hangs(hwnd: usize) -> bool {
+    // SAFETY: accepts any window value and only reads its input state.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsHungAppWindow(hwnd as HWND) != 0 }
+}
+
+/// Docks that can act on a key which the hook then swallows. A post to a hung
+/// window succeeds although nobody reads it: the key would be lost for the
+/// whole system until the watchdog ends the dock, so it must reach Windows.
+fn answering_docks(hwnds: &[usize], hangs: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut docks = collect_live_dock_hwnds(hwnds);
+    docks.retain(|&hwnd| !hangs(hwnd));
+    docks
+}
+
+/// [`answering_docks`] for the hook thread. A busy registry counts as no dock,
+/// because the hook must never wait.
+fn answering_dock_hwnds() -> Vec<usize> {
+    let hwnds = match ACTIVE_DOCK_HWNDS.try_lock() {
+        Ok(list) => list.clone(),
+        Err(_) => return Vec::new(),
+    };
+    answering_docks(&hwnds, window_hangs)
+}
+
 pub(crate) fn attention_relay_targets(
     docks: &[usize],
     source: usize,
@@ -716,14 +742,10 @@ pub(crate) fn post_show_desktop_to_monitor(monitor: usize) -> bool {
 /// `Win+D` variant of the Show Desktop routing used by the low-level hook: the
 /// target monitor comes from the hook (cursor or active window). Unlike
 /// [`post_show_desktop_to_monitor`] it runs on the hook thread, so it must never
-/// block: a busy dock registry fails the post and the caller lets the key pass
-/// through to Windows instead of swallowing it.
+/// block: a busy dock registry or a hung dock fails the post and the caller lets
+/// the key pass through to Windows instead of swallowing it.
 pub(crate) fn post_show_desktop_shortcut(target_monitor: usize) -> bool {
-    let Ok(active) = ACTIVE_DOCK_HWNDS.try_lock() else {
-        return false;
-    };
-    let docks = collect_live_dock_hwnds(&active);
-    drop(active);
+    let docks = answering_dock_hwnds();
     let owner = docks.iter().copied().find(|hwnd| {
         // SAFETY: the registry contains borrowed dock HWNDs.
         target_monitor != 0
@@ -1634,17 +1656,13 @@ pub struct KbdLlHookStruct {
     pub(crate) extra_info: usize,
 }
 
-/// Whether any live dock window sits on `target_monitor` (`0` matches every
+/// Whether an answering dock window sits on `target_monitor` (`0` matches every
 /// dock, mirroring the snapshotted-monitor fallback in the wndproc handlers).
 fn dock_owns_monitor(target_monitor: usize) -> bool {
-    let Ok(list) = ACTIVE_DOCK_HWNDS.try_lock() else {
-        return false;
-    };
-    list.iter().any(|hwnd| {
-        *hwnd != 0
-            && (target_monitor == 0
-                || unsafe { MonitorFromWindow(*hwnd as HWND, MONITOR_DEFAULTTONEAREST) as usize }
-                    == target_monitor)
+    answering_dock_hwnds().into_iter().any(|hwnd| {
+        target_monitor == 0
+            || unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST) as usize }
+                == target_monitor
     })
 }
 
@@ -1731,6 +1749,31 @@ fn release_replayed_win_down(vk_code: u16) {
 fn drain_replayed_win_down() {
     release_replayed_win_down(VK_LWIN);
     release_replayed_win_down(VK_RWIN);
+}
+
+/// The system's own view of one Win key. Inside the hook this is the state
+/// before the current event.
+fn win_side_down(vk_code: u32) -> bool {
+    // SAFETY: `GetAsyncKeyState` only reads the state of a virtual key.
+    unsafe { GetAsyncKeyState(vk_code as i32) < 0 }
+}
+
+/// Reads the buffered Win press for a physical keydown and forgets it first when
+/// its keyup was lost ([`layout::win_press_lost`]). The system released the
+/// replayed down with the keyup it saw, so the replay is not owed any more;
+/// keeping it recorded would block the replay of the next chord.
+fn buffered_win_press(time: u32, system_down: impl Fn(u32) -> bool) -> Option<BufferedWinKey> {
+    let buffered = BUFFERED_WIN_KEY.with(std::cell::Cell::get)?;
+    if !layout::win_press_lost(buffered, system_down(buffered.vk_code), time) {
+        return Some(buffered);
+    }
+    BUFFERED_WIN_KEY.with(|slot| slot.set(None));
+    if buffered.combo_seen {
+        let bit = replayed_win_bit(buffered.vk_code as u16);
+        REPLAYED_WIN_DOWN.with(|held| held.set(held.get() & !bit));
+        WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
+    }
+    None
 }
 
 /// Clears the per-key state owned by `win_key_hook`. Only an actual hook
@@ -1834,7 +1877,11 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         // registered as Win chords. A buffered press is replayed as a
         // synthetic Win down when a chord follows, and its keyup passes to
         // pair with that replay.
-        let mut buffered_state = BUFFERED_WIN_KEY.with(std::cell::Cell::get);
+        let mut buffered_state = if is_key_down && !injected {
+            buffered_win_press(info.time, win_side_down)
+        } else {
+            BUFFERED_WIN_KEY.with(std::cell::Cell::get)
+        };
         let buffered_at_entry = buffered_state;
         let is_win = info.vk_code == VK_LWIN as u32 || info.vk_code == VK_RWIN as u32;
         if is_win && is_key_down && !injected {
@@ -1848,10 +1895,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                         is_win: true,
                         is_key_down: true,
                         injected,
+                        time: info.time,
                         context: WinTapContext {
                             swallow_eligible: false,
                             debounce_allowed: false,
                             monitor: 0,
+                            system_down: false,
                         },
                     },
                 );
@@ -1910,10 +1959,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     is_win: true,
                     is_key_down: true,
                     injected,
+                    time: info.time,
                     context: WinTapContext {
                         swallow_eligible,
                         debounce_allowed: false,
                         monitor,
+                        system_down: false,
                     },
                 },
             );
@@ -1950,10 +2001,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     is_win: true,
                     is_key_down: false,
                     injected,
+                    time: info.time,
                     context: WinTapContext {
                         swallow_eligible: false,
                         debounce_allowed,
                         monitor: 0,
+                        system_down: win_side_down(info.vk_code),
                     },
                 },
             );
@@ -1964,31 +2017,27 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     // owning dock cannot accept the toggle, replay a complete
                     // native tap rather than silently swallowing the gesture.
                     let mut posted = false;
-                    if let Ok(list) = ACTIVE_DOCK_HWNDS.try_lock() {
-                        for hwnd in list.iter() {
-                            if *hwnd != 0
-                                && (buffered.monitor == 0
-                                    || unsafe {
-                                        MonitorFromWindow(*hwnd as HWND, MONITOR_DEFAULTTONEAREST)
-                                            as usize
-                                    } == buffered.monitor)
-                            {
-                                unsafe {
-                                    let _ = PostMessageW(
-                                        *hwnd as HWND,
-                                        WM_APP_WINKEY_REVEAL,
-                                        buffered.monitor,
-                                        0,
-                                    );
-                                    if PostMessageW(
-                                        *hwnd as HWND,
-                                        WM_APP_WINKEY_START_TOGGLE,
-                                        buffered.monitor,
-                                        0,
-                                    ) != 0
-                                    {
-                                        posted = true;
-                                    }
+                    for hwnd in answering_dock_hwnds() {
+                        if buffered.monitor == 0
+                            || unsafe {
+                                MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST) as usize
+                            } == buffered.monitor
+                        {
+                            unsafe {
+                                let _ = PostMessageW(
+                                    hwnd as HWND,
+                                    WM_APP_WINKEY_REVEAL,
+                                    buffered.monitor,
+                                    0,
+                                );
+                                if PostMessageW(
+                                    hwnd as HWND,
+                                    WM_APP_WINKEY_START_TOGGLE,
+                                    buffered.monitor,
+                                    0,
+                                ) != 0
+                                {
+                                    posted = true;
                                 }
                             }
                         }
@@ -2039,10 +2088,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     is_win: false,
                     is_key_down: true,
                     injected,
+                    time: info.time,
                     context: WinTapContext {
                         swallow_eligible: false,
                         debounce_allowed: false,
                         monitor: 0,
+                        system_down: false,
                     },
                 },
             );
@@ -2119,11 +2170,7 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                 _ => None,
             };
             if let Some(action) = volume_action {
-                let primary = ACTIVE_DOCK_HWNDS
-                    .try_lock()
-                    .ok()
-                    .and_then(|list| list.first().copied())
-                    .unwrap_or(0);
+                let primary = answering_dock_hwnds().first().copied().unwrap_or(0);
                 if primary != 0 {
                     // SAFETY: `primary` is our live primary dock HWND; `PostMessageW` is thread-safe.
                     unsafe {
@@ -2165,11 +2212,7 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                 return 1;
             }
             let shift_held = isize::from(shift_down < 0);
-            let primary = ACTIVE_DOCK_HWNDS
-                .try_lock()
-                .ok()
-                .and_then(|list| list.first().copied())
-                .unwrap_or(0);
+            let primary = answering_dock_hwnds().first().copied().unwrap_or(0);
             if primary != 0
                 && unsafe {
                     PostMessageW(primary as HWND, WM_APP_WIN_SLOT, slot_idx, shift_held) != 0
@@ -2259,6 +2302,34 @@ pub static NOTIFICATION_COUNTS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new(
 pub static ISLAND_ALERTS: Mutex<Vec<(String, isize)>> = Mutex::new(Vec::new());
 pub static ISLAND_ALERTS_ENABLED: AtomicBool = AtomicBool::new(false);
 pub const MAX_ISLAND_ALERTS: usize = 16;
+/// Hard caps for the hook-thread notification queues: the oldest entry is
+/// dropped when a queue is full.
+const MAX_NOTIFICATION_COUNTS: usize = 256;
+const MAX_NOTIFICATION_ALERTS: usize = 64;
+
+/// Adds one badge count for `path`, matching an existing entry regardless of
+/// case and capping the number of distinct executables.
+fn push_notification_count(counts: &mut Vec<(String, u32)>, path: &str) {
+    if let Some(entry) = counts
+        .iter_mut()
+        .find(|(exe, _)| exe.eq_ignore_ascii_case(path))
+    {
+        entry.1 = layout::notification_badge_count(entry.1, 1);
+    } else {
+        if counts.len() >= MAX_NOTIFICATION_COUNTS {
+            counts.remove(0);
+        }
+        counts.push((path.to_owned(), 1));
+    }
+}
+
+/// Appends an alert, dropping the oldest entry once the queue reached `cap`.
+fn push_alert<T>(queue: &mut Vec<(String, T)>, cap: usize, path: &str, value: T) {
+    if queue.len() >= cap {
+        queue.remove(0);
+    }
+    queue.push((path.to_owned(), value));
+}
 
 /// Resolves the executable behind an alert window once, on the hook thread.
 pub fn exe_path_from_hwnd(hwnd: HWND) -> String {
@@ -2283,6 +2354,70 @@ pub fn exe_path_from_hwnd(hwnd: HWND) -> String {
     }
 }
 
+#[cfg(test)]
+mod notification_queue_tests {
+    use super::{
+        MAX_ISLAND_ALERTS, MAX_NOTIFICATION_ALERTS, MAX_NOTIFICATION_COUNTS, push_alert,
+        push_notification_count,
+    };
+
+    #[test]
+    fn notification_alert_queues_stay_within_their_hard_caps() {
+        let mut alerts: Vec<(String, usize)> = Vec::new();
+        for index in 0..=MAX_NOTIFICATION_ALERTS + 10 {
+            push_alert(
+                &mut alerts,
+                MAX_NOTIFICATION_ALERTS,
+                &format!("app-{index}.exe"),
+                index,
+            );
+        }
+        assert_eq!(alerts.len(), MAX_NOTIFICATION_ALERTS);
+        assert!(
+            alerts.iter().all(|(_, hwnd)| *hwnd > 10),
+            "the oldest alerts are evicted first"
+        );
+        assert_eq!(
+            alerts.last().map(|(_, hwnd)| *hwnd),
+            Some(MAX_NOTIFICATION_ALERTS + 10)
+        );
+
+        let mut island: Vec<(String, isize)> = Vec::new();
+        for index in 0..=MAX_ISLAND_ALERTS + 4 {
+            push_alert(
+                &mut island,
+                MAX_ISLAND_ALERTS,
+                &format!("island-{index}.exe"),
+                index as isize,
+            );
+        }
+        assert_eq!(island.len(), MAX_ISLAND_ALERTS);
+        assert_eq!(island.first().map(|(_, hwnd)| *hwnd), Some(5));
+    }
+
+    #[test]
+    fn notification_counts_merge_per_executable_and_cap_distinct_entries() {
+        let mut counts: Vec<(String, u32)> = Vec::new();
+        push_notification_count(&mut counts, "C:\\Apps\\Mail.exe");
+        push_notification_count(&mut counts, "c:\\apps\\mail.exe");
+        assert_eq!(counts, vec![("C:\\Apps\\Mail.exe".to_owned(), 2)]);
+
+        for index in 1..=MAX_NOTIFICATION_COUNTS + 8 {
+            push_notification_count(&mut counts, &format!("app-{index}.exe"));
+        }
+        assert_eq!(counts.len(), MAX_NOTIFICATION_COUNTS);
+        assert!(
+            counts.iter().all(|(exe, _)| exe != "C:\\Apps\\Mail.exe"),
+            "the oldest distinct executable is evicted"
+        );
+        let newest = format!("app-{}.exe", MAX_NOTIFICATION_COUNTS + 8);
+        assert_eq!(
+            counts.last().map(|(exe, _)| exe.as_str()),
+            Some(newest.as_str())
+        );
+    }
+}
+
 pub unsafe extern "system" fn notification_alert_hook(
     _hook: HANDLE,
     _event: u32,
@@ -2302,34 +2437,16 @@ pub unsafe extern "system" fn notification_alert_hook(
     if path.is_empty() {
         return;
     }
-    const MAX_NOTIFICATION_COUNTS: usize = 256;
-    const MAX_NOTIFICATION_ALERTS: usize = 64;
     if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
-        if let Some(entry) = counts
-            .iter_mut()
-            .find(|(exe, _)| exe.eq_ignore_ascii_case(&path))
-        {
-            entry.1 = layout::notification_badge_count(entry.1, 1);
-        } else {
-            if counts.len() >= MAX_NOTIFICATION_COUNTS {
-                counts.remove(0);
-            }
-            counts.push((path.clone(), 1));
-        }
+        push_notification_count(&mut counts, &path);
     }
     if ISLAND_ALERTS_ENABLED.load(Ordering::Relaxed)
         && let Ok(mut queue) = ISLAND_ALERTS.lock()
     {
-        if queue.len() >= MAX_ISLAND_ALERTS {
-            queue.remove(0);
-        }
-        queue.push((path.clone(), hwnd as isize));
+        push_alert(&mut queue, MAX_ISLAND_ALERTS, &path, hwnd as isize);
     }
     if let Ok(mut queue) = NOTIFICATION_ALERTS.lock() {
-        if queue.len() >= MAX_NOTIFICATION_ALERTS {
-            queue.remove(0);
-        }
-        queue.push((path, hwnd as usize));
+        push_alert(&mut queue, MAX_NOTIFICATION_ALERTS, &path, hwnd as usize);
     }
     DOCK_HWNDS.with(|list| {
         for dock in list.borrow().iter() {
@@ -2736,7 +2853,12 @@ pub const FO_DELETE: u32 = 3;
 pub const FOF_SILENT: u16 = 0x0004;
 pub const FOF_NOCONFIRMATION: u16 = 0x0010;
 pub const FOF_ALLOWUNDO: u16 = 0x0040;
-pub const FOF_NOERRORUI: u16 = 0x0400;
+pub const FOF_WANTNUKEWARNING: u16 = 0x4000;
+/// Files that cannot be recycled (network or removable drives, or larger than the
+/// bin's quota) are destroyed for good, so the shell must ask first. Error UI stays
+/// enabled so nothing suppresses that question.
+pub const RECYCLE_DROP_FLAGS: u16 =
+    FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING;
 
 #[repr(C)]
 pub struct ShFileOpStructW {
@@ -2762,7 +2884,7 @@ pub fn delete_files_to_recycle_bin(owner_hwnd: usize, paths: &[String]) -> bool 
         w_func: FO_DELETE,
         p_from: from.as_ptr(),
         p_to: std::ptr::null(),
-        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+        f_flags: RECYCLE_DROP_FLAGS,
         f_any_operations_aborted: 0,
         h_name_mappings: std::ptr::null_mut(),
         lpsz_progress_title: std::ptr::null(),
@@ -3669,12 +3791,55 @@ pub fn run(
 #[cfg(test)]
 mod run_fix_tests {
     use super::{
-        HOOK_CALLBACK_WARN, group_editor_dock_reserve, hotkey_signature,
-        replace_volume_osd_enabled, slow_hook_warning, win_key_reveal_debounce_allowed,
+        BUFFERED_WIN_KEY, BufferedWinKey, HOOK_CALLBACK_WARN, REPLAYED_WIN_DOWN, VK_LWIN, VK_RWIN,
+        answering_docks, buffered_win_press, group_editor_dock_reserve, hotkey_signature,
+        replace_volume_osd_enabled, replayed_win_bit, slow_hook_warning,
+        win_key_reveal_debounce_allowed,
     };
     use opentaskbar_core::hotkey::HotkeyChoice;
     use opentaskbar_core::settings::DockSettings;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_hung_dock_never_owns_a_key() {
+        // Windows would accept a post to 0x202, but nobody reads it.
+        assert_eq!(answering_docks(&[0, 0x101, 0x202], |h| h == 0x202), [0x101]);
+        assert_eq!(answering_docks(&[0x101, 0x202], |_| true), [0_usize; 0]);
+        assert_eq!(answering_docks(&[0x202, 0x101], |_| false), [0x202, 0x101]);
+    }
+
+    #[test]
+    fn a_lost_win_keyup_releases_the_keyboard_and_the_next_replay() {
+        let press = |combo_seen| BufferedWinKey {
+            vk_code: u32::from(VK_LWIN),
+            monitor: 7,
+            combo_seen,
+            last_seen: 10_000,
+        };
+        let (left, right) = (replayed_win_bit(VK_LWIN), replayed_win_bit(VK_RWIN));
+
+        // A chord whose keyup went to an elevated window: the system released
+        // Win, so the hook must neither keep reading chords nor keep the
+        // replay marked as held, which would block the replay of the next one.
+        BUFFERED_WIN_KEY.set(Some(press(true)));
+        REPLAYED_WIN_DOWN.set(left | right);
+        assert_eq!(buffered_win_press(12_000, |_| false), None);
+        assert_eq!(BUFFERED_WIN_KEY.get(), None);
+        assert_eq!(REPLAYED_WIN_DOWN.get(), right);
+
+        // A chord that is still held survives any pause.
+        BUFFERED_WIN_KEY.set(Some(press(true)));
+        REPLAYED_WIN_DOWN.set(left);
+        assert_eq!(buffered_win_press(90_000, |_| true), Some(press(true)));
+        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
+
+        // A plain press without repeats for that long is not held any more.
+        BUFFERED_WIN_KEY.set(Some(press(false)));
+        assert_eq!(buffered_win_press(12_000, |_| false), Some(press(false)));
+        assert_eq!(buffered_win_press(14_000, |_| false), None);
+        assert_eq!(BUFFERED_WIN_KEY.get(), None);
+        REPLAYED_WIN_DOWN.set(0);
+    }
 
     #[test]
     fn hotkey_signature_tracks_changes_only_when_bindings_or_hwnd_change() {

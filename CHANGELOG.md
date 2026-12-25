@@ -6,6 +6,12 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Glass stability
+
+- With energy saver on or transparency effects off, glass keeps a solid enough body for its text. The dock, island and Settings follow the change while they run.
+- The original glass blurs the backdrop once instead of twice, which halves its blur work on the GPU.
+- Dragging a glass slider no longer makes the dock rebuild its glass effect up to 30 times a second.
+
 ### Widget and menu updates
 
 - The clipboard chip shows a count without copied text. Task checkboxes reflect pending work, and period percentages use the same rounding on the dock and in details.

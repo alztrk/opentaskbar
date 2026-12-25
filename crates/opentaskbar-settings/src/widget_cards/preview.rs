@@ -743,14 +743,32 @@ impl WidgetPreviews {
             PreviewKey::Widget(_, _) => self.fit,
             PreviewKey::Override(_, _)
             | PreviewKey::NetSpeedAppearance(_)
-            | PreviewKey::WirelessBatteryAppearance(_) => 0.78,
-            PreviewKey::OpenCodeAppearance(_) => 0.72,
-            PreviewKey::AiAppearance(_, _) | PreviewKey::ChipLook(_, _) => 0.78,
+            | PreviewKey::WirelessBatteryAppearance(_) => APPEARANCE_CHIP_FIT,
+            PreviewKey::OpenCodeAppearance(_) => OPENCODE_CHIP_FIT,
+            PreviewKey::AiAppearance(_, _) | PreviewKey::ChipLook(_, _) => APPEARANCE_CHIP_FIT,
             PreviewKey::ClockAppearance(_) | PreviewKey::PowerModeAppearance(_) => {
                 (34.0 / height.max(1.0)).min(self.fit).min(0.84)
             }
         }
     }
+}
+
+/// Chip scale for the appearance cards that share the standard preview fit
+/// (NetSpeed, Wireless Battery, AI, Chip Look and Override samples).
+pub(crate) const APPEARANCE_CHIP_FIT: f32 = 0.78;
+/// Chip scale for the slightly smaller OpenCode appearance card examples.
+pub(crate) const OPENCODE_CHIP_FIT: f32 = 0.72;
+const APPEARANCE_PREVIEW_MIN_HEIGHT: f32 = 38.0;
+
+/// Height the appearance card's preview box must reserve for a chip drawn at
+/// `chip_fit`. `build_chip` sizes appearance chips from the dock's cell
+/// profile (`cell / dock_fit`) and paint draws them at `chip_fit`, so a fixed
+/// 38 px box clipped the chip top and bottom on Large and ExtraLarge docks.
+/// Smaller docks keep the 38 px minimum.
+pub(crate) fn appearance_preview_box_height(settings: &DockSettings, chip_fit: f32) -> f32 {
+    let profile = opentaskbar_ui::layout::size_profile(settings);
+    let dock_fit = opentaskbar_design::widget_fit_scale(profile.shelf);
+    (profile.cell * chip_fit / dock_fit).max(APPEARANCE_PREVIEW_MIN_HEIGHT)
 }
 
 impl SettingsView {
@@ -2821,7 +2839,21 @@ mod tests {
                         assert!(price.is_some() && change.is_some() && !stale, "{id}");
                         assert!(trend.len() > 1, "{id}");
                     }
-                    ChipLookData::Waiting { status, .. } => panic!("{id} preview shows {status}"),
+                    ChipLookData::Waiting {
+                        placeholder,
+                        status,
+                        ..
+                    } => {
+                        // Developer previews keep an error or unconfigured reason instead of samples.
+                        assert_eq!(
+                            placeholder, "–",
+                            "{id} {choice:?} preview is still loading: {status}"
+                        );
+                        assert!(
+                            id.starts_with("dev_") || id == "githubactivity",
+                            "{id} {choice:?} preview shows {status}"
+                        );
+                    }
                     ChipLookData::Pulls {
                         total,
                         share,
@@ -3515,5 +3547,40 @@ mod tests {
         // Building a media preview must not leak sample data into the live hint.
         assert_eq!(chip_media_hint(), sentinel);
         set_chip_media_hint(original_hint);
+    }
+
+    #[test]
+    fn appearance_preview_box_fits_large_and_extra_large_chips() {
+        use opentaskbar_core::settings::DockSize;
+        for size in [DockSize::Large, DockSize::ExtraLarge] {
+            let settings = DockSettings {
+                size,
+                ..DockSettings::default()
+            };
+            let profile = opentaskbar_ui::layout::size_profile(&settings);
+            let dock_fit = opentaskbar_design::widget_fit_scale(profile.shelf);
+            for chip_fit in [APPEARANCE_CHIP_FIT, OPENCODE_CHIP_FIT] {
+                let drawn = profile.cell * chip_fit / dock_fit;
+                let box_height = appearance_preview_box_height(&settings, chip_fit);
+                assert!(
+                    box_height >= drawn,
+                    "{size:?}: preview box {box_height} clips drawn chip {drawn}"
+                );
+            }
+            assert!(
+                appearance_preview_box_height(&settings, APPEARANCE_CHIP_FIT) > 38.0,
+                "{size:?}: the old fixed 38 px box was too small"
+            );
+        }
+
+        // Small docks keep the original 38 px preview well.
+        let compact = DockSettings {
+            size: DockSize::Compact,
+            ..DockSettings::default()
+        };
+        assert_eq!(
+            appearance_preview_box_height(&compact, APPEARANCE_CHIP_FIT),
+            38.0
+        );
     }
 }

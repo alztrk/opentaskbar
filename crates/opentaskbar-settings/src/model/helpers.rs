@@ -1060,7 +1060,8 @@ pub struct SettingsView {
         Option<std::time::SystemTime>,
         Vec<crate::pages::themes::ThemeCardSpec>,
     )>,
-    pub(crate) last_glass_sync: Option<(SpatialGlassConfig, u32, u32, u32)>,
+    /// Look, size, scale and live backdrop state of the last glass sync.
+    pub(crate) last_glass_sync: Option<(SpatialGlassConfig, u32, u32, u32, bool)>,
     pub(crate) system_is_dark: bool,
     pub(crate) theme_studio_open: bool,
     pub(crate) theme_studio_focus: FocusHandle,

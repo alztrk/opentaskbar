@@ -1,4 +1,5 @@
 use opentaskbar_core::i18n as loc;
+use opentaskbar_core::l10n_format;
 use opentaskbar_core::settings::{DockSettings, currency_instance_id, parse_currency_instance_id};
 use std::sync::{Arc, Mutex};
 
@@ -252,13 +253,5 @@ pub(super) fn format_decimal(value: f64, max_decimals: usize, min_decimals: usiz
 }
 
 fn decimal_separator() -> char {
-    let language = loc::language().to_ascii_lowercase();
-    if ["de", "es", "fr", "it", "nl", "pl", "pt", "ru", "tr", "uk"]
-        .iter()
-        .any(|prefix| language.starts_with(prefix))
-    {
-        ','
-    } else {
-        '.'
-    }
+    l10n_format::number_symbols(loc::language()).decimal
 }

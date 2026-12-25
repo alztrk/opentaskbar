@@ -4422,8 +4422,11 @@ impl WidgetRuntime {
                                 .last()
                                 .map_or(0, |&(s, cs)| s.saturating_mul(100) + u64::from(cs));
                             if cur > prev {
-                                self.stopwatch_laps
-                                    .push((self.stopwatch_secs, self.stopwatch_cs));
+                                crate::model::push_stopwatch_lap(
+                                    &mut self.stopwatch_laps,
+                                    self.stopwatch_secs,
+                                    self.stopwatch_cs,
+                                );
                             }
                         }
                         LiveOutcome::Update(self.build_stopwatch_spec(is_dark))

@@ -12,6 +12,9 @@ use std::path::{Component, Prefix};
 const MAX_SCAN_DEPTH: usize = 8;
 /// Upper bound on visited directory entries per walk, keeping worst-case work bounded.
 const MAX_SCAN_ENTRIES: usize = 25_000;
+/// Temporary entries younger than this are left alone: a running installer, a document
+/// opened from an archive or an update being staged often keeps files there unlocked.
+const TEMP_MIN_AGE: Duration = Duration::from_hours(24);
 /// `FILE_ATTRIBUTE_REPARSE_POINT`: set on symlinks, junctions and mount points.
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
@@ -277,6 +280,39 @@ fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
     meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+/// Whether an entry was neither created nor modified within [`TEMP_MIN_AGE`] of `now`.
+/// Extracted files keep an old modification time, so both times count. Unknown or future
+/// times are treated as recent.
+fn is_past_temp_age(now: SystemTime, created: SystemTime, modified: SystemTime) -> bool {
+    now.duration_since(created.max(modified))
+        .is_ok_and(|age| age >= TEMP_MIN_AGE)
+}
+
+fn is_stale_temp_entry(meta: &std::fs::Metadata, now: SystemTime) -> bool {
+    match (meta.created(), meta.modified()) {
+        (Ok(created), Ok(modified)) => is_past_temp_age(now, created, modified),
+        _ => false,
+    }
+}
+
+fn is_stale_temp_file(path: &Path, now: SystemTime) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| is_stale_temp_entry(&meta, now))
+}
+
+/// Measures stale temporary files with the same rule [`clean_temp_files`] deletes by.
+fn scan_temp_files(root: &Path, now: SystemTime) -> (u64, u64) {
+    scan_dir_matching(root, MAX_SCAN_DEPTH, |path| is_stale_temp_file(path, now))
+}
+
+fn clean_temp_files(root: &Path, now: SystemTime) -> CleanupResult {
+    clean_dir_matching(
+        root,
+        MAX_SCAN_DEPTH,
+        |path| is_stale_temp_file(path, now),
+        |meta| is_stale_temp_entry(meta, now),
+    )
+}
+
 /// Sums the byte size and count of matching regular files under `root`.
 ///
 /// Reparse points are skipped rather than followed, and the walk is bounded by `max_depth`
@@ -327,7 +363,8 @@ fn scan_walk<F: Fn(&Path) -> bool>(
     }
 }
 
-/// Removes matching regular files under `root`, optionally deleting emptied subdirectories.
+/// Removes matching regular files under `root`, then every emptied subdirectory accepted by
+/// `remove_subdir`, which sees the metadata read before the directory's files were removed.
 ///
 /// Reparse points are never followed. Locked or in-use files are counted as skipped rather
 /// than aborting the cleanup.
@@ -335,7 +372,7 @@ fn clean_dir_matching(
     root: &Path,
     max_depth: usize,
     filter: impl Fn(&Path) -> bool,
-    remove_empty_subdirs: bool,
+    remove_subdir: impl Fn(&std::fs::Metadata) -> bool,
 ) -> CleanupResult {
     let Ok(root_meta) = std::fs::symlink_metadata(root) else {
         return CleanupResult::default();
@@ -344,16 +381,16 @@ fn clean_dir_matching(
         return CleanupResult::default();
     }
     let mut acc = CleanupAccumulator::default();
-    clean_walk(root, 0, max_depth, &filter, remove_empty_subdirs, &mut acc);
+    clean_walk(root, 0, max_depth, &filter, &remove_subdir, &mut acc);
     acc.result
 }
 
-fn clean_walk<F: Fn(&Path) -> bool>(
+fn clean_walk<F: Fn(&Path) -> bool, D: Fn(&std::fs::Metadata) -> bool>(
     root: &Path,
     depth: usize,
     max_depth: usize,
     filter: &F,
-    remove_empty_subdirs: bool,
+    remove_subdir: &D,
     acc: &mut CleanupAccumulator,
 ) {
     if depth > max_depth || acc.entries >= MAX_SCAN_ENTRIES {
@@ -375,15 +412,8 @@ fn clean_walk<F: Fn(&Path) -> bool>(
             continue;
         }
         if meta.is_dir() {
-            clean_walk(
-                &path,
-                depth + 1,
-                max_depth,
-                filter,
-                remove_empty_subdirs,
-                acc,
-            );
-            if remove_empty_subdirs {
+            clean_walk(&path, depth + 1, max_depth, filter, remove_subdir, acc);
+            if remove_subdir(&meta) {
                 // Bottom-up: children were just processed, so an emptied subdir can go.
                 let _ = std::fs::remove_dir(&path);
             }
@@ -491,7 +521,7 @@ pub fn scan_drive_cleanup(letter: char) -> DriveCleanupScan {
 
     let temp = std::env::temp_dir();
     if temp_root_on_drive(&temp, drive) {
-        let (bytes, file_count) = scan_dir_matching(&temp, MAX_SCAN_DEPTH, |_| true);
+        let (bytes, file_count) = scan_temp_files(&temp, SystemTime::now());
         push_category(
             &mut categories,
             CleanupCategoryKind::TempFiles,
@@ -562,7 +592,7 @@ fn clean_one_category(drive: char, kind: CleanupCategoryKind) -> CleanupResult {
         CleanupCategoryKind::TempFiles => {
             let temp = std::env::temp_dir();
             if temp_root_on_drive(&temp, drive) {
-                clean_dir_matching(&temp, MAX_SCAN_DEPTH, |_| true, true)
+                clean_temp_files(&temp, SystemTime::now())
             } else {
                 CleanupResult::default()
             }
@@ -571,7 +601,7 @@ fn clean_one_category(drive: char, kind: CleanupCategoryKind) -> CleanupResult {
             if let Some(dir) = explorer_cache_dir()
                 && category_root_on_drive(&dir, drive)
             {
-                clean_dir_matching(&dir, 1, is_thumbnail_cache_file, false)
+                clean_dir_matching(&dir, 1, is_thumbnail_cache_file, |_| false)
             } else {
                 CleanupResult::default()
             }
@@ -580,7 +610,7 @@ fn clean_one_category(drive: char, kind: CleanupCategoryKind) -> CleanupResult {
             if let Some(dir) = crash_dumps_dir()
                 && category_root_on_drive(&dir, drive)
             {
-                clean_dir_matching(&dir, MAX_SCAN_DEPTH, |_| true, false)
+                clean_dir_matching(&dir, MAX_SCAN_DEPTH, |_| true, |_| false)
             } else {
                 CleanupResult::default()
             }
@@ -711,13 +741,43 @@ mod tests {
         let dir = TempDir::create("clean")?;
         build_sample_tree(&dir)?;
 
-        let result = clean_dir_matching(&dir.path, MAX_SCAN_DEPTH, is_txt, true);
+        let result = clean_dir_matching(&dir.path, MAX_SCAN_DEPTH, is_txt, |_| true);
         assert_eq!(result.freed_bytes, 15);
         assert_eq!(result.skipped_files, 0);
 
         assert!(!dir.path.join("alpha.txt").exists());
         assert!(!dir.path.join("sub").join("gamma.txt").exists());
         assert!(dir.path.join("beta.log").exists());
+        assert!(!dir.path.join("sub").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn temp_age_uses_the_newest_time_and_treats_future_times_as_recent() {
+        let now = SystemTime::now();
+        let hours = |count| now - Duration::from_hours(count);
+        assert!(is_past_temp_age(now, hours(24), hours(24)));
+        assert!(!is_past_temp_age(now, hours(23), hours(900)));
+        assert!(!is_past_temp_age(now, hours(900), hours(23)));
+        let future = now + Duration::from_hours(1);
+        assert!(!is_past_temp_age(now, hours(900), future));
+    }
+
+    #[test]
+    fn temp_cleanup_keeps_recent_entries_and_scans_what_it_frees() -> std::io::Result<()> {
+        let dir = TempDir::create("age")?;
+        build_sample_tree(&dir)?;
+
+        let now = SystemTime::now();
+        assert_eq!(scan_temp_files(&dir.path, now), (0, 0));
+        assert_eq!(clean_temp_files(&dir.path, now), CleanupResult::default());
+        assert!(dir.path.join("alpha.txt").exists());
+        assert!(dir.path.join("sub").join("empty").exists());
+
+        let later = now + Duration::from_hours(25);
+        assert_eq!(scan_temp_files(&dir.path, later), (35, 3));
+        assert_eq!(clean_temp_files(&dir.path, later).freed_bytes, 35);
+        assert!(!dir.path.join("alpha.txt").exists());
         assert!(!dir.path.join("sub").exists());
         Ok(())
     }

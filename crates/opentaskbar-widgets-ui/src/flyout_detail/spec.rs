@@ -2,6 +2,7 @@
 use super::calendar::CalendarPage;
 use crate::*;
 use opentaskbar_core::i18n::StrTranslationExt as _;
+use opentaskbar_core::l10n_format;
 use opentaskbar_ui::atmosphere::{DayArcPhase, SkyTime, SurfaceAtmosphere};
 use opentaskbar_ui::flyout::{
     FlyoutButton, GalleryBadge, GalleryInk, GalleryItem, GalleryQuote, GallerySelect,
@@ -2417,16 +2418,7 @@ fn parse_iso_month_day(iso: &str) -> Option<String> {
 }
 
 fn locale_decimal_sep() -> char {
-    let lang = loc::language();
-    let prefix = lang.split(['-', '_']).next().unwrap_or("");
-    if matches!(
-        prefix,
-        "tr" | "de" | "es" | "fr" | "it" | "nl" | "pl" | "pt" | "ru" | "uk"
-    ) {
-        ','
-    } else {
-        '.'
-    }
+    l10n_format::number_symbols(loc::language()).decimal
 }
 
 /// Howard Hinnant's inverse of `days_from_civil` (days since 1970-01-01 -> `(year, month, day)`).

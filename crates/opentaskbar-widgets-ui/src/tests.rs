@@ -1348,6 +1348,68 @@ fn middle_click_records_lap_when_running_and_resets_when_stopped() {
 }
 
 #[test]
+fn middle_click_laps_stay_bounded_for_a_long_running_stopwatch() {
+    let cap = crate::model::MAX_STOPWATCH_LAPS;
+    let mut runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    runtime.stopwatch_running = true;
+    for secs in 1..=cap as u64 + 3 {
+        runtime.stopwatch_secs = secs;
+        assert!(runtime.handle_middle_click("stopwatch", &settings));
+    }
+    assert_eq!(runtime.stopwatch_laps.len(), cap);
+    assert_eq!(
+        runtime.stopwatch_laps.first(),
+        Some(&(4, 0)),
+        "the oldest laps are dropped once the cap is reached"
+    );
+    assert_eq!(runtime.stopwatch_laps.last(), Some(&(cap as u64 + 3, 0)));
+}
+
+#[test]
+fn stats_temperature_unit_applies_to_island_card_and_tooltip() {
+    use opentaskbar_core::settings::TemperatureUnit;
+    let mut runtime = WidgetRuntime {
+        gpu_samples: 4,
+        gpu_temp_c: Some(70),
+        ..WidgetRuntime::default()
+    };
+    let settings = DockSettings {
+        weather_unit: TemperatureUnit::Celsius,
+        stats_temperature_unit: Some(TemperatureUnit::Fahrenheit),
+        stats_meters: 16 | 32,
+        ..DockSettings::default()
+    };
+
+    // Expanded island Stats card.
+    let (_, card) = runtime
+        .island_system_detail("stats", &settings)
+        .expect("stats is a system widget");
+    let crate::island_system::SystemCard::Stats(card) = card else {
+        panic!("stats card expected");
+    };
+    let temperature = card
+        .metrics
+        .iter()
+        .find_map(|metric| metric.temperature.clone());
+    assert_eq!(temperature.as_deref(), Some("158°F"));
+
+    // Island detail spec row.
+    let spec = runtime.island_detail_spec("stats", &settings);
+    let row = spec
+        .rows
+        .iter()
+        .find(|row| row.label == loc::t(loc::Key::GpuTemperature))
+        .expect("GPU temperature row");
+    assert_eq!(row.value, "158°F");
+
+    // Hover tooltip.
+    let tooltip = runtime.build_hover_tooltip("stats", None, &settings);
+    assert!(tooltip.contains("158°F"), "{tooltip}");
+    assert!(!tooltip.contains("70°C"), "{tooltip}");
+}
+
+#[test]
 fn clock_weekday_redundancy_and_percent_helpers() {
     assert!(clock_weekday_is_redundant("Fri, Nov 27", "Fri"));
     assert!(clock_weekday_is_redundant("Cum, 27 Kas", "cum"));
@@ -4876,7 +4938,8 @@ fn email_disclosure_rows_toggle_expanded_state() {
             unread_count: Some(3),
             state: telemetry::EmailAccountState::Available,
             stale: false,
-        }],
+        }]
+        .into(),
         state_key: "EmailAvailable",
         stale: false,
     };
@@ -5374,7 +5437,8 @@ fn dump_lead_d_flyout_pngs_when_requested() {
                 state: telemetry::EmailAccountState::Available,
                 stale: false,
             },
-        ],
+        ]
+        .into(),
         state_key: "EmailAvailable",
         stale: false,
     };
@@ -5612,7 +5676,8 @@ fn email_flyout_lists_one_row_per_connected_account() {
                 state: telemetry::EmailAccountState::Available,
                 stale: false,
             },
-        ],
+        ]
+        .into(),
         state_key: "EmailAvailable",
         stale: false,
     };

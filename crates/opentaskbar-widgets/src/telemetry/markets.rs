@@ -115,6 +115,22 @@ pub fn market_is_try_quoted(code: &str) -> bool {
     market_fx_pair(&canonical_market_code(code)).is_some_and(|(_, quote)| quote == "TRY")
 }
 
+/// Currency symbol for a Markets ticker's quote currency. FX pairs are shown
+/// in their quote currency (`EURTRY` -> `₺`, `GBPJPY` -> `¥`); non-FX tickers
+/// such as crypto and metals are priced in USD, so they keep `$`.
+fn market_quote_symbol(code: &str) -> &'static str {
+    match market_fx_pair(&canonical_market_code(code)) {
+        Some((_, "TRY")) => "₺",
+        Some((_, "EUR")) => "€",
+        Some((_, "GBP")) => "£",
+        Some((_, "JPY")) => "¥",
+        Some((_, "CHF")) => "CHF",
+        Some((_, "CAD")) => "CA$",
+        Some((_, "AUD")) => "AU$",
+        _ => "$",
+    }
+}
+
 /// Maps a canonical Markets code to its Binance `/api/v3/ticker/24hr` symbol, if applicable.
 #[must_use]
 pub fn binance_pair_for_market(code: &str) -> Option<String> {
@@ -449,17 +465,19 @@ pub fn format_market_price_compact(symbol: &str, price: f64) -> String {
         return "–".to_owned();
     }
     if market_is_try_quoted(symbol) {
-        format!("₺{price:.2}")
-    } else if price >= 10_000.0 {
-        format!("${:.1}k", price / 1_000.0)
+        return format!("₺{price:.2}");
+    }
+    let sym = market_quote_symbol(symbol);
+    if price >= 10_000.0 {
+        format!("{sym}{:.1}k", price / 1_000.0)
     } else if price >= 1_000.0 {
-        format!("${:.2}k", price / 1_000.0)
+        format!("{sym}{:.2}k", price / 1_000.0)
     } else if price >= 1.0 {
-        format!("${price:.2}")
+        format!("{sym}{price:.2}")
     } else if price >= 0.01 {
-        format!("${price:.4}")
+        format!("{sym}{price:.4}")
     } else {
-        format!("${price:.6}")
+        format!("{sym}{price:.6}")
     }
 }
 
@@ -483,20 +501,22 @@ pub fn format_market_price_full(symbol: &str, price: f64) -> String {
         return "–".to_owned();
     }
     if market_is_try_quoted(symbol) {
-        format!("₺{price:.2}")
-    } else if price >= 10_000.0 {
-        format!("${}", format_grouped_integer(price.round() as u64))
+        return format!("₺{price:.2}");
+    }
+    let sym = market_quote_symbol(symbol);
+    if price >= 10_000.0 {
+        format!("{sym}{}", format_grouped_integer(price.round() as u64))
     } else if price >= 1.0 {
         let cents = (price * 100.0).round() as u64;
         format!(
-            "${}.{:02}",
+            "{sym}{}.{:02}",
             format_grouped_integer(cents / 100),
             cents % 100
         )
     } else if price >= 0.01 {
-        format!("${price:.4}")
+        format!("{sym}{price:.4}")
     } else {
-        format!("${price:.6}")
+        format!("{sym}{price:.6}")
     }
 }
 
@@ -900,6 +920,23 @@ mod tests {
         assert_eq!(format_market_delta(2.43), "+2.4%");
         assert_eq!(format_market_delta(-1.85), "-1.9%");
         assert_eq!(format_market_delta(0.02), "0.0%");
+    }
+
+    #[test]
+    fn price_symbols_follow_the_quote_currency() {
+        // Non-FX tickers are priced in USD.
+        assert_eq!(market_quote_symbol("BTC"), "$");
+        assert_eq!(market_quote_symbol("GOLD"), "$");
+        // FX pairs show their quote currency, not a hardcoded `$`.
+        assert_eq!(market_quote_symbol("EURUSD"), "$");
+        assert_eq!(market_quote_symbol("GBPJPY"), "¥");
+        assert_eq!(market_quote_symbol("EURTRY"), "₺");
+        assert_eq!(market_quote_symbol("USDCAD"), "CA$");
+        assert_eq!(market_quote_symbol("AUDCHF"), "CHF");
+        // Both formatters use the same symbol.
+        assert_eq!(format_market_price_full("GBPJPY", 157.25), "¥157.25");
+        assert_eq!(format_market_price_compact("GBPJPY", 157.25), "¥157.25");
+        assert_eq!(format_market_price_compact("EURTRY", 48.6), "₺48.60");
     }
 
     #[test]

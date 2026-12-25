@@ -2139,10 +2139,13 @@ impl WidgetRuntime {
                 ));
                 if gpu_metrics_visible(self.gpu_samples, self.gpu_misses) {
                     lines.push(match self.gpu_temp_c {
-                        Some(t) => loc::t(
-                            loc::Key::StatsGpuTooltipWithTemp
-                                .args(&[&self.gpu_pct.to_string(), &t.to_string()]),
-                        ),
+                        Some(t) => loc::t(loc::Key::StatsGpuTooltipWithTemp.args(&[
+                            &self.gpu_pct.to_string(),
+                            &telemetry::format_temperature(
+                                f64::from(t),
+                                settings.effective_stats_temperature_unit(),
+                            ),
+                        ])),
                         None => loc::t(loc::Key::StatsGpuTooltip.arg(&self.gpu_pct.to_string())),
                     });
                 }
@@ -2882,8 +2885,11 @@ impl WidgetRuntime {
             }
             "stopwatch" => {
                 if self.stopwatch_running {
-                    self.stopwatch_laps
-                        .push((self.stopwatch_secs, self.stopwatch_cs));
+                    crate::model::push_stopwatch_lap(
+                        &mut self.stopwatch_laps,
+                        self.stopwatch_secs,
+                        self.stopwatch_cs,
+                    );
                 } else {
                     self.stopwatch_secs = 0;
                     self.stopwatch_cs = 0;

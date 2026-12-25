@@ -622,7 +622,11 @@ impl SettingsView {
                             let glass = crate::settings_glass_config(&view.settings, dark);
                             let glass_changed = view
                                 .last_glass_sync
-                                .is_some_and(|(config, ..)| config != glass)
+                                .is_some_and(|(config, .., live)| {
+                                    config != glass
+                                        || live
+                                            != opentaskbar_design::windows_palette::live_backdrop_available()
+                                })
                                 || view
                                     .last_glass_hwnd_state
                                     .is_some_and(|(_, enabled, _)| enabled != glass.enabled);

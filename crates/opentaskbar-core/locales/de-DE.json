@@ -2338,7 +2338,7 @@
     "RadioBluetoothStatus": "Bluetooth: {0}",
     "RadioWifiStatus": "WLAN: {0}",
     "StatsGpuTooltip": "GPU-Last {0}%",
-    "StatsGpuTooltipWithTemp": "GPU-Last {0}% · {1}°C",
+    "StatsGpuTooltipWithTemp": "GPU-Last {0}% · {1}",
     "StatsTooltip": "CPU {0}% · Ø {1}% · RAM {2}% · {3} · {4} {5}",
     "StorageNoFixedDrives": "Keine festen Laufwerke gefunden",
     "StorageDiskCleanup": "Datenträgerbereinigung",

@@ -2155,7 +2155,10 @@ impl WidgetRuntime {
                 if let Some(c) = self.gpu_temp_c {
                     rows.push(row(
                         loc::t(loc::Key::GpuTemperature),
-                        telemetry::format_temperature(f64::from(c), weather_unit(settings)),
+                        telemetry::format_temperature(
+                            f64::from(c),
+                            settings.effective_stats_temperature_unit(),
+                        ),
                         Some(c as f32 / 100.0),
                     ));
                 }
@@ -3292,8 +3295,11 @@ impl WidgetRuntime {
             }
             ("stopwatch", "lap") => {
                 self.tick_timers(settings);
-                self.stopwatch_laps
-                    .push((self.stopwatch_secs, self.stopwatch_cs));
+                crate::model::push_stopwatch_lap(
+                    &mut self.stopwatch_laps,
+                    self.stopwatch_secs,
+                    self.stopwatch_cs,
+                );
                 true
             }
             ("stopwatch", "reset") => {

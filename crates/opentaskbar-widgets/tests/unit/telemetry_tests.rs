@@ -1345,3 +1345,23 @@ fn a_duplicate_gpu_reading_within_a_second_is_recorded_once() {
     sampler.push_gpu_history(0.75);
     assert_eq!(sampler.gpu_history.as_vec(), [0.5, 0.75]);
 }
+
+#[test]
+fn emptying_the_bin_from_the_menu_keeps_the_shell_confirmation() {
+    assert_eq!(EMPTY_BIN_MENU_FLAGS & SHERB_NOCONFIRMATION, 0);
+}
+
+#[test]
+fn sample_drives_skips_network_drives_before_querying_free_space() {
+    const DRIVE_FIXED: u32 = 3;
+    // C: and D: are fixed disks; Z: is a mapped network share; E: is absent.
+    let mask = (1 << 2) | (1 << 3) | (1 << (b'Z' - b'A'));
+    let letters = model::sampleable_drive_letters(mask, |letter| {
+        if letter == 'Z' {
+            model::DRIVE_TYPE_REMOTE
+        } else {
+            DRIVE_FIXED
+        }
+    });
+    assert_eq!(letters, vec!['C', 'D']);
+}

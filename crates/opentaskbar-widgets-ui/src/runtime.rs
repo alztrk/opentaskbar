@@ -938,6 +938,7 @@ impl WidgetRuntime {
                         .unwrap_or_else(std::sync::PoisonError::into_inner),
                 );
             }
+            telemetry::clear_recent_github_responses();
             self.github_activity_alert_repository = None;
             self.github_activity_alert_account = None;
             self.github_activity_alert_credential_revision = None;

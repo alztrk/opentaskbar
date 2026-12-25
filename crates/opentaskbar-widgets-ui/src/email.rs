@@ -4,7 +4,9 @@ use sha2::{Digest, Sha256};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmailActivityDisplay {
     pub total_unread: Option<u32>,
-    pub accounts: Vec<telemetry::EmailAccountSnapshot>,
+    /// Shared buffer from the cache snapshot; cloning a display is a refcount
+    /// bump instead of copying every account's address/state strings.
+    pub accounts: std::sync::Arc<[telemetry::EmailAccountSnapshot]>,
     pub state_key: &'static str,
     pub stale: bool,
 }
@@ -19,7 +21,9 @@ pub fn email_activity_display_from_shared(
     let snapshot = guard.snapshot.as_ref();
     EmailActivityDisplay {
         total_unread: snapshot.and_then(telemetry::EmailActivitySnapshot::total_unread),
-        accounts: snapshot.map_or_else(Vec::new, |value| value.accounts.clone()),
+        accounts: snapshot.map_or_else(Default::default, |value| {
+            std::sync::Arc::clone(&value.accounts)
+        }),
         state_key: email_activity_state_key(guard.state),
         stale: guard.state != telemetry::EmailActivityState::Available
             && snapshot.is_some_and(|value| value.accounts.iter().any(|account| account.stale)),
@@ -394,7 +398,8 @@ mod tests {
                 unread_count: Some(0),
                 state: telemetry::EmailAccountState::Available,
                 stale: false,
-            }],
+            }]
+            .into(),
             state_key: "EmailAvailable",
             stale: false,
         };
@@ -418,7 +423,8 @@ mod tests {
                     unread_count: Some(8),
                     state: telemetry::EmailAccountState::AuthenticationRequired,
                     stale: true,
-                }],
+                }]
+                .into(),
                 retrieved_at_unix: 0,
             });
         }
@@ -449,7 +455,7 @@ mod tests {
             // An unknown count is not a sign-out.
             let display = EmailActivityDisplay {
                 total_unread: None,
-                accounts: vec![unknown.clone()],
+                accounts: vec![unknown.clone()].into(),
                 state_key: "EmailFailed",
                 stale: false,
             };
@@ -478,6 +484,44 @@ mod tests {
         assert_eq!(
             email_account_value(&stale),
             loc::t(loc::Key::EmailAuthenticationRequired)
+        );
+    }
+
+    #[test]
+    fn shared_display_passes_reuse_the_cached_account_buffer() {
+        let cache = std::sync::Arc::new(std::sync::Mutex::new(
+            telemetry::EmailActivityCache::default(),
+        ));
+        {
+            let mut guard = cache.lock().expect("test cache lock");
+            guard.state = telemetry::EmailActivityState::Available;
+            guard.snapshot = Some(telemetry::EmailActivitySnapshot {
+                accounts: vec![telemetry::EmailAccountSnapshot {
+                    address: "account@example.com".to_owned(),
+                    provider: telemetry::EmailProvider::Outlook,
+                    unread_count: Some(3),
+                    state: telemetry::EmailAccountState::Available,
+                    stale: false,
+                }]
+                .into(),
+                retrieved_at_unix: 0,
+            });
+        }
+        let first = email_activity_display_from_shared(&cache);
+        let second = email_activity_display_from_shared(&cache);
+        assert_eq!(first, second);
+        assert_eq!(first.total_unread, Some(3));
+        assert!(
+            std::sync::Arc::ptr_eq(&first.accounts, &second.accounts),
+            "repeated chip passes must share the cached account buffer"
+        );
+        let cached_accounts = {
+            let guard = cache.lock().expect("test cache lock");
+            std::sync::Arc::clone(&guard.snapshot.as_ref().expect("snapshot").accounts)
+        };
+        assert!(
+            std::sync::Arc::ptr_eq(&first.accounts, &cached_accounts),
+            "the display must borrow the snapshot buffer, not copy it"
         );
     }
 }

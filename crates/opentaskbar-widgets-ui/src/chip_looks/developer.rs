@@ -346,10 +346,15 @@ pub(super) fn fill_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSe
     const MONTH: [u64; 10] = [0, 2, 3, 8, 11, 12, 19, 23, 26, 34];
     let id = canonical_widget_id(id);
     let data = match spec {
-        WidgetChipSpec::Styled {
-            data: data @ ChipLookData::Waiting { .. },
-            ..
-        } => data,
+        WidgetChipSpec::Styled { data, .. } => {
+            let ChipLookData::Waiting { placeholder, .. } = &*data else {
+                return;
+            };
+            if *placeholder != "…" {
+                return;
+            }
+            data
+        }
         // The original repository chip shows the widget's name until it has data.
         WidgetChipSpec::IslandDevPill {
             icon: IslandDevIcon::GitBranch,
@@ -446,6 +451,54 @@ mod tests {
                     } => assert_eq!((placeholder.as_str(), reason), (mark, status(error, false))),
                     other => panic!("{other:?}"),
                 }
+            }
+        }
+    }
+    #[test]
+    fn samples_keep_error_states_visible_in_the_settings_preview() {
+        use opentaskbar_core::settings::ChipLook;
+        let settings = DockSettings::default();
+        let styled = |data| WidgetChipSpec::Styled {
+            base: Box::new(WidgetChipSpec::IslandDevPill {
+                icon: IslandDevIcon::GitBranch,
+                primary: String::new(),
+                secondary: None,
+                secondary_icon: None,
+                secondary_positive: false,
+                primary_mono: true,
+                progress: None,
+                heatmap_strip: None,
+            }),
+            look: ChipLook::Original,
+            data,
+        };
+        // A loading chip without a reading gets the sample so the preview is informative.
+        let mut spec = styled(account_look(Widget::Linear, None, None));
+        fill_sample(&mut spec, "dev_linear", &settings);
+        assert!(matches!(
+            &spec,
+            WidgetChipSpec::Styled {
+                data: ChipLookData::Service { value, .. },
+                ..
+            } if value == &format::compact_count(25)
+        ));
+        // Errors keep their waiting placeholder and localized reason instead of a
+        // healthy sample the preview never fetched.
+        for error in [
+            Error::Unconfigured,
+            Error::Unauthorized,
+            Error::RateLimited(std::time::Duration::from_secs(30)),
+        ] {
+            let expected = account_look(Widget::Linear, None, Some(error));
+            assert!(matches!(
+                &expected,
+                ChipLookData::Waiting { placeholder, .. } if placeholder == "–"
+            ));
+            let mut spec = styled(expected.clone());
+            fill_sample(&mut spec, "dev_linear", &settings);
+            match &spec {
+                WidgetChipSpec::Styled { data, .. } => assert_eq!(data, &expected),
+                other => panic!("{other:?}"),
             }
         }
     }

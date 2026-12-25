@@ -639,6 +639,19 @@ pub(crate) struct TimersSnapshot {
     pub(crate) tick_debt_secs: f64,
 }
 
+/// Oldest-first cap for recorded stopwatch laps. The lap list is cloned into
+/// the shared timer snapshot on every advance/merge, so it must stay bounded
+/// on a long-running stopwatch with repeated lap taps.
+pub(crate) const MAX_STOPWATCH_LAPS: usize = 100;
+
+/// Records a stopwatch lap, dropping the oldest once the cap is reached.
+pub(crate) fn push_stopwatch_lap(laps: &mut Vec<(u64, u32)>, secs: u64, cs: u32) {
+    if laps.len() >= MAX_STOPWATCH_LAPS {
+        laps.remove(0);
+    }
+    laps.push((secs, cs));
+}
+
 impl TimersSnapshot {
     /// Advances by `elapsed_secs` with the historical fractional accumulation.
     /// Returns `(whole_secs, countdown_finished)`.

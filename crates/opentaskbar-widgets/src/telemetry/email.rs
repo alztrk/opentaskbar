@@ -115,7 +115,9 @@ pub struct EmailAccountSnapshot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmailActivitySnapshot {
-    pub accounts: Vec<EmailAccountSnapshot>,
+    /// Shared with every display copy built from the cache, so a chip pass
+    /// clones only the refcount instead of every account's address/state.
+    pub accounts: Arc<[EmailAccountSnapshot]>,
     pub retrieved_at_unix: u64,
 }
 
@@ -897,7 +899,7 @@ fn fetch_email_snapshot(
         });
     }
     Ok(EmailActivitySnapshot {
-        accounts,
+        accounts: accounts.into(),
         retrieved_at_unix: now_unix,
     })
 }
@@ -1344,8 +1346,8 @@ mod tests {
             state,
             stale: false,
         };
-        let snapshot = |accounts| EmailActivitySnapshot {
-            accounts,
+        let snapshot = |accounts: Vec<EmailAccountSnapshot>| EmailActivitySnapshot {
+            accounts: accounts.into(),
             retrieved_at_unix: 0,
         };
         assert_eq!(
@@ -1385,7 +1387,8 @@ mod tests {
                     state: EmailAccountState::Available,
                     stale: false,
                 },
-            ],
+            ]
+            .into(),
             retrieved_at_unix: 0,
         };
         assert_eq!(snapshot.total_unread(), Some(4));
@@ -1397,7 +1400,8 @@ mod tests {
                 unread_count: Some(8),
                 state: EmailAccountState::AuthenticationRequired,
                 stale: true,
-            }],
+            }]
+            .into(),
             retrieved_at_unix: 0,
         };
         assert_eq!(stale_only.total_unread(), None);
@@ -1418,7 +1422,8 @@ mod tests {
                     state: EmailAccountState::AuthenticationRequired,
                     stale: true,
                 },
-            ],
+            ]
+            .into(),
             retrieved_at_unix: 0,
         };
         assert_eq!(mixed.total_unread(), Some(2));
