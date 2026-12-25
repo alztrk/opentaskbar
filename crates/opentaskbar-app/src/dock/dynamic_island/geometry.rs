@@ -3339,3 +3339,18 @@ pub fn quick_pill_layout(width: f32, height: f32) -> QuickPillLayout {
         opacity_value: mirror(opacity_value),
     }
 }
+
+/// Bounding box and divider edge for a two-segment pill (the main toggle and
+/// its "more" chevron) whose rects [`quick_pill_layout`] already mirrors for
+/// RTL.
+///
+/// The filled background must span both segments, so it is the bounding box of
+/// the two rects. Using `(main.0, more.2)` instead collapses to zero width in
+/// RTL, where mirroring puts `more` to the left of `main` and `main.0 ==
+/// more.2`. The divider sits on the edge the two segments share: `more.0` in
+/// LTR, `more.2` in RTL.
+pub fn pill_split_rects(main: DipRect, more: DipRect, is_rtl: bool) -> (DipRect, f32) {
+    let whole = (main.0.min(more.0), main.1, main.2.max(more.2), main.3);
+    let divider = if is_rtl { more.2 } else { more.0 };
+    (whole, divider)
+}

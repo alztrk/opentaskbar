@@ -4,7 +4,7 @@
 
 use crate::dock::dcomp::ink::Ink;
 use crate::dock::dcomp::*;
-use crate::dock::dynamic_island::{IslandDetailLayout, quick_pill_layout};
+use crate::dock::dynamic_island::{IslandDetailLayout, pill_split_rects, quick_pill_layout};
 use crate::ui::flyout::FlyoutIcon;
 use crate::widgets::IslandDetailSpec;
 use crate::widgets::island_system::{
@@ -1100,14 +1100,14 @@ unsafe fn paint_pill(
             } => {
                 let regions = quick_pill_layout(width, height);
                 let split = |main: Rect, more: Rect, on: bool, g: &str| -> Result<()> {
-                    let whole = (main.0, main.1, more.2, more.3);
+                    let (whole, divider) = pill_split_rects(main, more, dir.is_rtl());
                     let (fill, alpha, ink_c) = if on {
                         (accent, 1.0, accent_fg)
                     } else {
                         (ink.theme_ink(), if ink.is_dark { 0.10 } else { 0.07 }, fg)
                     };
                     ink.fill(whole, 13.0, fill, alpha)?;
-                    ink.vline(more.0, more.1 + 6.0, more.3 - 6.0, ink_c, 0.35)?;
+                    ink.vline(divider, more.1 + 6.0, more.3 - 6.0, ink_c, 0.35)?;
                     ink.glyph(g, main, 14.0, ink_c, 0.98)?;
                     ink.glyph(
                         opentaskbar_ui::direction::glyph(glyph::CHEVRON_RIGHT),

@@ -1150,6 +1150,31 @@ fn quick_settings_buttons_follow_reading_direction_in_action_order() {
 }
 
 #[test]
+fn pill_split_background_and_divider_survive_rtl_mirroring() {
+    // LTR: `main` sits left of `more`; the background spans both and the
+    // divider is the shared edge `more.0`.
+    let (whole, divider) = pill_split_rects((8.0, 0.0, 38.0, 26.0), (38.0, 0.0, 58.0, 26.0), false);
+    assert_eq!(whole, (8.0, 0.0, 58.0, 26.0));
+    assert_eq!(divider, 38.0);
+
+    // RTL: `quick_pill_layout` mirrors the rects so `more` sits left of
+    // `main`. The old `(main.0, more.2)` background collapsed to zero width
+    // (main.0 == more.2 == 222) and the divider landed on the outer edge
+    // (more.0 == 202); the bounding box and the `more.2` divider fix both.
+    let (whole, divider) =
+        pill_split_rects((222.0, 0.0, 252.0, 26.0), (202.0, 0.0, 222.0, 26.0), true);
+    assert_eq!(whole, (202.0, 0.0, 252.0, 26.0));
+    assert!(
+        whole.2 > whole.0,
+        "RTL background must keep a non-zero width"
+    );
+    assert_eq!(
+        divider, 222.0,
+        "divider must sit on the shared edge, not the outer edge"
+    );
+}
+
+#[test]
 fn system_detail_layout_handles_non_finite_dimensions() {
     use crate::widgets::island_system::SystemCard;
 
