@@ -259,28 +259,8 @@ impl DcompEngine {
                 crate::widgets::widget_icons::load_bgra(std::path::Path::new(path))
             })
         })?;
-        let (bw, bh, pixels) = &*decoded;
-        let props = windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-        };
-        let pitch = bgra_upload_pitch(*bw, *bh, pixels.len())?;
-        unsafe {
-            dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: *bw,
-                    height: *bh,
-                },
-                Some(pixels.as_ptr().cast()),
-                pitch,
-                &raw const props,
-            )
-            .ok()
-        }
+        // Same cover repainted (media tick / wave): reuse the uploaded bitmap.
+        self.widget_icon_bitmaps.borrow_mut().bitmap(dc, &decoded)
     }
 
     /// Paints the album cover in `art_rect`, or a note while the item has none.

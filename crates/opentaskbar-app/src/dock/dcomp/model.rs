@@ -679,11 +679,34 @@ pub(crate) fn clear_shared_text_caches() {
 const WIDGET_ICON_BITMAP_CACHE_ENTRIES: usize = 64;
 const WIDGET_ICON_BITMAP_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
+/// Decoded buffer the bitmap was uploaded from. The cache keeps an owned
+/// clone so neither the buffer address nor its pixels can be recycled while
+/// the entry exists.
+struct IconBitmapSource {
+    _decoded: Option<Arc<(u32, u32, Vec<u8>)>>,
+    _slice: Option<Arc<[u8]>>,
+}
+
+impl IconBitmapSource {
+    fn decoded(icon: &Arc<(u32, u32, Vec<u8>)>) -> Self {
+        Self {
+            _decoded: Some(Arc::clone(icon)),
+            _slice: None,
+        }
+    }
+
+    fn slice(pixels: &Arc<[u8]>) -> Self {
+        Self {
+            _decoded: None,
+            _slice: Some(Arc::clone(pixels)),
+        }
+    }
+}
+
 struct WidgetIconBitmapEntry {
     stamp: u64,
-    /// Kept so neither the decoded buffer's address nor its pixels can be
-    /// recycled while the bitmap that was uploaded from them is cached.
-    icon: Arc<(u32, u32, Vec<u8>)>,
+    _source: IconBitmapSource,
+    bytes: usize,
     bitmap: ID2D1Bitmap,
 }
 
@@ -691,7 +714,7 @@ struct WidgetIconBitmapEntry {
 ///
 /// A repaint of an unchanged asset icon (media covers, theme icon chips) used
 /// to create a fresh `ID2D1Bitmap` and re-upload its pixels every time. The
-/// entry keeps the decoded `Arc` and the render target that created the
+/// entry keeps the decoded buffer and the render target that created the
 /// bitmap, so an address can never be reused by different pixels or a
 /// different target: any target change clears the cache.
 #[derive(Default)]
@@ -710,6 +733,40 @@ impl WidgetIconBitmapCache {
         dc: &ID2D1RenderTarget,
         icon: &Arc<(u32, u32, Vec<u8>)>,
     ) -> Option<ID2D1Bitmap> {
+        let (width, height, pixels) = &**icon;
+        let source = IconBitmapSource::decoded(icon);
+        self.upload(
+            dc,
+            Arc::as_ptr(icon) as usize,
+            *width,
+            *height,
+            pixels,
+            source,
+        )
+    }
+
+    /// Like [`Self::bitmap`] for a BGRA buffer whose pixels live in a shared
+    /// `Arc<[u8]>` (flyout process icons).
+    pub(crate) fn bitmap_slice(
+        &mut self,
+        dc: &ID2D1RenderTarget,
+        pixels: &Arc<[u8]>,
+        width: u32,
+        height: u32,
+    ) -> Option<ID2D1Bitmap> {
+        let source = IconBitmapSource::slice(pixels);
+        self.upload(dc, pixels.as_ptr() as usize, width, height, pixels, source)
+    }
+
+    fn upload(
+        &mut self,
+        dc: &ID2D1RenderTarget,
+        identity: usize,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        source: IconBitmapSource,
+    ) -> Option<ID2D1Bitmap> {
         if self
             .target
             .as_ref()
@@ -719,8 +776,7 @@ impl WidgetIconBitmapCache {
             self.bytes = 0;
             self.target = Some(dc.clone());
         }
-        let (width, height, pixels) = &**icon;
-        let key = (Arc::as_ptr(icon) as usize, *width, *height);
+        let key = (identity, width, height);
         self.clock = self.clock.wrapping_add(1);
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.stamp = self.clock;
@@ -734,15 +790,12 @@ impl WidgetIconBitmapCache {
             dpiX: 96.0,
             dpiY: 96.0,
         };
-        let pitch = bgra_upload_pitch(*width, *height, pixels.len())?;
+        let pitch = bgra_upload_pitch(width, height, pixels.len())?;
         // SAFETY: `pitch` validates the buffer length for these dimensions and
         // `dc` is live for the duration of the caller's paint.
         let bitmap = unsafe {
             dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: *width,
-                    height: *height,
-                },
+                D2D_SIZE_U { width, height },
                 Some(pixels.as_ptr().cast()),
                 pitch,
                 &raw const props,
@@ -763,7 +816,7 @@ impl WidgetIconBitmapCache {
                     break;
                 };
                 if let Some(removed) = self.entries.remove(&oldest) {
-                    self.bytes = self.bytes.saturating_sub(removed.icon.2.len());
+                    self.bytes = self.bytes.saturating_sub(removed.bytes);
                 }
             }
             self.bytes = self.bytes.saturating_add(bytes);
@@ -771,7 +824,8 @@ impl WidgetIconBitmapCache {
                 key,
                 WidgetIconBitmapEntry {
                     stamp: self.clock,
-                    icon: Arc::clone(icon),
+                    _source: source,
+                    bytes,
                     bitmap: bitmap.clone(),
                 },
             );
