@@ -70,7 +70,7 @@ pub(crate) fn githubactivity_dev_pill_from_display(
             } else {
                 let (issues_text, _) =
                     issue_count.display_text(last_known_issues, format::compact_count);
-                ("—".to_owned(), Some(issues_text))
+                ("–".to_owned(), Some(issues_text))
             }
         }
     };
@@ -128,7 +128,7 @@ pub(crate) fn githubactivity_pr_issues_chip_from_display(
                 let (issues, _) =
                     issue_count.display_text(last_known_issues, format::compact_count);
                 WidgetChipSpec::GitHubPrIssues {
-                    prs: "—".to_owned(),
+                    prs: "–".to_owned(),
                     issues,
                     available: false,
                     issues_muted: true,
@@ -243,15 +243,15 @@ pub fn format_twitch_followers(followers: u64) -> String {
 }
 
 /// Primary compact label shown on the Twitch dock chip and Dynamic Island headline:
-/// - Unconfigured or before the first poll completes: `—`
-/// - 1 channel configured: `● <viewers>` when live, `<followers>` when offline & known, else `—`
+/// - Unconfigured or before the first poll completes: `–`
+/// - 1 channel configured: `● <viewers>` when live, `<followers>` when offline & known, else `–`
 /// - Multiple channels: `● <live_count>` when any live, else `0`
 pub fn twitch_primary_label(
     configured_channels: &[String],
     cache: &telemetry::TwitchCache,
 ) -> String {
     if configured_channels.is_empty() || cache.channels.is_empty() {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     if configured_channels.len() == 1 {
         return match twitch_single_channel(configured_channels, cache) {
@@ -260,8 +260,8 @@ pub fn twitch_primary_label(
             }
             Some(channel) => channel
                 .followers
-                .map_or_else(|| "—".to_owned(), telemetry::format_twitch_count),
-            None => "—".to_owned(),
+                .map_or_else(|| "–".to_owned(), telemetry::format_twitch_count),
+            None => "–".to_owned(),
         };
     }
     let live_count = cache.live_count();
@@ -416,7 +416,7 @@ impl WidgetRuntime {
             let value_text = match snap.primary_count {
                 Some(count) => telemetry::format_compact_count(count),
                 None if snap.loading => "…".to_owned(),
-                None => "—".to_owned(),
+                None => "–".to_owned(),
             };
             let icon = match analytics.id {
                 "dev_plausible" => IslandDevIcon::Plausible,
@@ -473,13 +473,13 @@ impl WidgetRuntime {
         };
         let (label, value_text) = if let Some(stats) = snap.data {
             let count = if stats.hidden_subscriber_count {
-                "—".to_owned()
+                "–".to_owned()
             } else {
                 telemetry::format_social_compact_count(stats.subscriber_count)
             };
             (stats.title, count)
         } else {
-            (format_youtube_channel_label(channel_id), "—".to_owned())
+            (format_youtube_channel_label(channel_id), "–".to_owned())
         };
         WidgetChipSpec::Social {
             widget_id: telemetry::SOCIAL_YOUTUBE_ID,
@@ -549,7 +549,7 @@ impl WidgetRuntime {
                         label: error
                             .clone()
                             .unwrap_or_else(|| loc::t(loc::Key::AiUsageStatusLoading).to_owned()),
-                        value: if error.is_some() { "—" } else { "…" }.to_owned(),
+                        value: if error.is_some() { "–" } else { "…" }.to_owned(),
                         ratio: None,
                         icon: fallback_icon,
                         color: pal.danger,
@@ -574,7 +574,7 @@ impl WidgetRuntime {
             let value_text = match snap.primary_count {
                 Some(count) => telemetry::format_compact_count(count),
                 None if snap.loading => "…".to_owned(),
-                None => "—".to_owned(),
+                None => "–".to_owned(),
             };
             let trend_text = snap
                 .primary_count
@@ -620,7 +620,7 @@ impl WidgetRuntime {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_secs());
                     let reset = |win: Option<&telemetry::AiWindowData>| {
-                        win.map_or_else(|| "—".to_owned(), |w| w.live_reset_text(now_secs))
+                        win.map_or_else(|| "–".to_owned(), |w| w.live_reset_text(now_secs))
                     };
                     let s_row = (
                         loc::t(loc::Key::AiUsageSessionShort).to_owned(),
@@ -673,7 +673,7 @@ impl WidgetRuntime {
                             win.map_or_else(|| default_lbl.to_owned(), |w| w.label.clone()),
                             used,
                             used.map_or(pal.text_secondary, bar_accent),
-                            win.map_or_else(|| "—".to_owned(), |w| w.reset_text.clone()),
+                            win.map_or_else(|| "–".to_owned(), |w| w.reset_text.clone()),
                         )],
                         session_row: 0,
                         percent: telemetry::AiPercentMode::Off,
@@ -697,7 +697,7 @@ impl WidgetRuntime {
                         }
                     } else {
                         WidgetChipSpec::AiCopilot {
-                            value_text: "—".to_owned(),
+                            value_text: "–".to_owned(),
                             meta_text: if snap.has_cred {
                                 loc::t(loc::Key::SystemDataUnavailable).to_owned()
                             } else {
@@ -714,13 +714,13 @@ impl WidgetRuntime {
                         provider_id: ai.id,
                         name: ai.short,
                         brand_color: ai_provider_color_for_theme(ai.id, is_dark),
-                        value_text: snap.balance_text.unwrap_or_else(|| "—".to_owned()),
+                        value_text: snap.balance_text.unwrap_or_else(|| "–".to_owned()),
                     }
                 }
                 _ => WidgetChipSpec::AiDual {
                     provider_id: ai.id,
                     brand_color: Some(ai_provider_color_for_theme(ai.id, is_dark)),
-                    rows: vec![("5h".to_owned(), None, pal.text_secondary, "—".to_owned())],
+                    rows: vec![("5h".to_owned(), None, pal.text_secondary, "–".to_owned())],
                     session_row: 0,
                     percent: telemetry::AiPercentMode::Off,
                 },
@@ -1316,7 +1316,7 @@ impl WidgetRuntime {
                     mode: opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced,
                     appearance: settings.power_mode_appearance.resolved(),
                     color_emphasis: settings.power_mode_color_emphasis,
-                    label: "—".into(),
+                    label: "–".into(),
                     source_label: "".into(),
                     available: false,
                 }),
@@ -1492,7 +1492,7 @@ impl WidgetRuntime {
                 let configured_channels = twitch_channels(settings);
                 let configured = !configured_channels.is_empty();
                 let (live_count, label, live) = if !configured {
-                    (0, "—".to_owned(), None)
+                    (0, "–".to_owned(), None)
                 } else {
                     let cache = self
                         .twitch
@@ -1594,15 +1594,15 @@ impl WidgetRuntime {
                         telemetry::format_social_compact_count_for_locale(stats.followers, lang);
                     let secondary = platform.has_following().then(|| {
                         stats.following.map_or_else(
-                            || "—".to_owned(),
+                            || "–".to_owned(),
                             |c| telemetry::format_social_compact_count_for_locale(c, lang),
                         )
                     });
                     (primary, secondary)
                 } else {
                     (
-                        "—".to_owned(),
-                        platform.has_following().then(|| "—".to_owned()),
+                        "–".to_owned(),
+                        platform.has_following().then(|| "–".to_owned()),
                     )
                 };
                 WidgetChipSpec::SocialFollowers {
@@ -2339,7 +2339,7 @@ impl WidgetRuntime {
                     .unwrap_or_default();
                 if let Some(stats) = snap.data {
                     let count = if stats.hidden_subscriber_count {
-                        "—".to_owned()
+                        "–".to_owned()
                     } else {
                         telemetry::format_social_compact_count(stats.subscriber_count)
                     };

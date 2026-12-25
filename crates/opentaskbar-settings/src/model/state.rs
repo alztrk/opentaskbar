@@ -495,6 +495,7 @@ impl SettingsView {
             saved_confirmation_generation: 0,
             saved_confirmation_task: None,
             settings_unreadable,
+            font_downloads: FontDownloads::new(&installed_fonts),
             installed_fonts,
             font_picker: SearchableDropdownState::new(),
             font_picker_focus: cx.focus_handle(),
@@ -502,6 +503,7 @@ impl SettingsView {
             recording_generation: 0,
             hotkey_error: None,
             theme_status: String::new(),
+            appearance_share: crate::pages::themes::AppearanceShare::default(),
             close_confirm_pending: false,
             stepper_repeat_generation: 0,
             stepper_repeat_task: None,
@@ -1974,6 +1976,7 @@ impl SettingsView {
         // Credential edits are staged in the text buffers until Save; discarding
         // them must not touch the DPAPI store.
         self.discard_secret_drafts();
+        self.font_downloads.cancel();
         // A stale save-error banner must not survive Cancel. The unreadable
         // banner is the exception: it routes through `save_error` too, but
         // saving stays blocked for the session, so it stays until Start clean.

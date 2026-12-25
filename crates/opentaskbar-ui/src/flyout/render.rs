@@ -64,7 +64,7 @@ pub struct FlyoutState<'a> {
     /// active strictly when `border.glass_config.enabled` is true.
     pub(crate) spatial_glass: Option<SpatialGlassHost>,
     pub(crate) dcomp_fg: Option<DCompForeground>,
-    /// Per-target premultiplied `ID2D1Bitmap` cache for `ActionRow` / `AppRow` icons.
+    /// Per-target premultiplied `ID2D1Bitmap` cache for `ActionRow` and grid icons.
     pub(crate) buffer: Option<DibBuffer>,
     pub(crate) icon_bitmaps: D2dIconBitmapCache,
     /// Screen-reader elements of the tray flyout; empty for every other flyout.

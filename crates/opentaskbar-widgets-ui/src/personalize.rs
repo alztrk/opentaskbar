@@ -683,7 +683,7 @@ fn composed_metrics(id: &str, base: &WidgetChipSpec) -> Vec<ComposedMetric> {
                     let value = if connected {
                         format_percent(dev.percent)
                     } else {
-                        "—".to_owned()
+                        "–".to_owned()
                     };
                     metric(
                         telemetry::bluetooth_kind_label(dev.kind),
@@ -1529,7 +1529,7 @@ mod tests {
         let extra = vec![
             (String::new(), "3 laps".to_owned()),
             (String::new(), "3 laps".to_owned()),
-            (String::new(), "—".to_owned()),
+            (String::new(), "–".to_owned()),
         ];
         assert_eq!(expansion_lines(&clock, extra).len(), 3);
     }

@@ -8,7 +8,9 @@ pub fn create_menu_formats() -> Option<MenuTextFormats> {
     unsafe {
         let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
         // Single verified installed family name for DirectWrite (never a CSS comma list).
-        let ui_font = HSTRING::from(fonts::dwrite_ui_family().as_str());
+        let ui_family = fonts::dwrite_ui_family();
+        let ui_font = HSTRING::from(ui_family.as_str());
+        let ui_collection = fonts::collection_for(&ui_family);
         let icon_font = HSTRING::from(opentaskbar_design::icons::icon_font_family());
         let locale = HSTRING::from(fonts::ui_locale().as_str());
 
@@ -21,7 +23,7 @@ pub fn create_menu_formats() -> Option<MenuTextFormats> {
         let text_fmt = dwrite
             .CreateTextFormat(
                 &ui_font,
-                None,
+                ui_collection.as_ref(),
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
@@ -45,7 +47,7 @@ pub fn create_menu_formats() -> Option<MenuTextFormats> {
         let hint_fmt = dwrite
             .CreateTextFormat(
                 &ui_font,
-                None,
+                ui_collection.as_ref(),
                 fonts::dwrite_role_weight(TypeRole::Metadata),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,

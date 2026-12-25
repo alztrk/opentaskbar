@@ -118,7 +118,7 @@ fn collect_stock_quotes(rt: &WidgetRuntime, settings: &DockSettings) -> HashMap<
 
 fn format_alert_price(value: f64) -> String {
     if !value.is_finite() || value <= 0.0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     if value >= 1.0 && value.fract().abs() < 0.005 {
         format!("{value:.0}")

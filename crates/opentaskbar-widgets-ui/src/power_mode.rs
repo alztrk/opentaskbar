@@ -314,7 +314,7 @@ impl PowerModeController {
         } else if snap.available {
             loc::t(short_mode_key(active_mode)).to_owned()
         } else {
-            "—".to_owned()
+            "–".to_owned()
         };
         let active_mode_full = if snap.available {
             loc::t(full_mode_key(active_mode)).to_owned()
@@ -345,7 +345,7 @@ impl PowerModeController {
         let full_label_arc: Arc<str> = if snap.available {
             active_mode_full.as_str().into()
         } else {
-            "—".into()
+            "–".into()
         };
         let plan_label_arc: Option<Arc<str>> = active_plan_name.map(Into::into);
         let source_label_arc: Arc<str> = source_label.as_str().into();

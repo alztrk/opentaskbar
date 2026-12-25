@@ -604,6 +604,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(fit_speed("—", 0.0, width), ("—", ""));
+        assert_eq!(fit_speed("–", 0.0, width), ("–", ""));
     }
 }

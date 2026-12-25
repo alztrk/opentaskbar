@@ -323,6 +323,11 @@ pub struct BorderStyle {
     pub system_colors: Option<(Rgb, Rgb)>,
 }
 
+/// High contrast keeps the original glass. The system is only asked while the option is on.
+fn allows_adaptive_glass(settings: &DockSettings) -> bool {
+    settings.smart_glass && crate::win32::forced_window_colors().is_none()
+}
+
 impl BorderStyle {
     /// Popup menus follow the `menu_border_*` and `menu_background` settings.
     pub fn from_menu_settings(is_dark: bool, settings: &DockSettings) -> Self {
@@ -344,7 +349,8 @@ impl BorderStyle {
             is_dark,
             false,
         )
-        .with_theme_tint(tint, rim);
+        .with_theme_tint(tint, rim)
+        .adaptive_when(allows_adaptive_glass(settings));
         if !settings.uses_clear_glass() {
             return style;
         }
@@ -379,7 +385,8 @@ impl BorderStyle {
             settings.widget_opacity,
             is_dark,
             false,
-        );
+        )
+        .adaptive_when(allows_adaptive_glass(settings));
         style
     }
 
@@ -508,6 +515,10 @@ pub struct MenuPane {
     session: *mut MenuSession,
     /// MSAA/UIA child buttons mirroring the visible rows.
     accessible: accessible::AccessibleRows,
+    /// Glass opacity of the fully open menu.
+    resting_opacity: f32,
+    /// Running open or close transition.
+    fade: Option<transition::MenuFade>,
 }
 
 impl MenuPane {
@@ -1172,11 +1183,13 @@ mod input;
 mod layout;
 mod model;
 mod paint;
+mod transition;
 
 pub use self::input::*;
 pub use self::layout::*;
 pub use self::model::*;
 pub use self::paint::*;
+pub use self::transition::{finish_closing_menu, set_transitions_enabled};
 
 #[cfg(test)]
 mod tests;

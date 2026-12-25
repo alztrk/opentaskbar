@@ -2398,7 +2398,7 @@ fn sample_at_index(
     }
 }
 
-/// Formats the interactive chart hover readout (`("%81", "4h later")` or `("—", "3h ago · Off")`).
+/// Formats the interactive chart hover readout (`("%81", "4h later")` or `("–", "3h ago · Off")`).
 pub(crate) fn format_hover_readout(
     idx: u8,
     history: &[Option<u8>; 25],
@@ -2432,11 +2432,11 @@ pub(crate) fn format_hover_readout(
         (val_str, time_label)
     } else if idx <= 24 {
         (
-            "—".to_owned(),
+            "–".to_owned(),
             format!("{time_label} · {}", labels.off_label),
         )
     } else {
-        ("—".to_owned(), time_label)
+        ("–".to_owned(), time_label)
     }
 }
 

@@ -14,7 +14,6 @@ pub(crate) enum TargetSpace {
 pub struct HitTarget {
     pub(crate) id: u32,
     pub(crate) rect: RECT,
-    pub(crate) menu_id: u32,
     pub(crate) is_slider: bool,
     /// C2 `SeekSlider`: draggable timeline emitting `LiveEvent::Seek`.
     pub(crate) is_seek: bool,
@@ -38,7 +37,16 @@ impl HitTarget {
         matches!(self.space, TargetSpace::Header)
     }
     pub(crate) const fn click(id: u32, rect: RECT) -> Self {
-        Self::with_menu(id, id, rect)
+        Self {
+            id,
+            rect,
+            is_slider: false,
+            is_seek: false,
+            is_text: false,
+            overlay: false,
+            drag_group: None,
+            space: TargetSpace::Content,
+        }
     }
 
     pub(crate) const fn header_click(id: u32, rect: RECT) -> Self {
@@ -62,25 +70,10 @@ impl HitTarget {
         }
     }
 
-    pub(crate) const fn with_menu(id: u32, menu_id: u32, rect: RECT) -> Self {
-        Self {
-            id,
-            rect,
-            menu_id,
-            is_slider: false,
-            is_seek: false,
-            is_text: false,
-            overlay: false,
-            drag_group: None,
-            space: TargetSpace::Content,
-        }
-    }
-
     pub(crate) const fn slider(id: u32, rect: RECT, is_seek: bool) -> Self {
         Self {
             id,
             rect,
-            menu_id: id,
             is_slider: true,
             is_seek,
             is_text: false,
@@ -94,7 +87,6 @@ impl HitTarget {
         Self {
             id,
             rect,
-            menu_id: id,
             is_slider: false,
             is_seek: false,
             is_text: true,
@@ -607,59 +599,6 @@ pub fn hover_progress(hot: bool, current: f32, elapsed_ms: f32, duration_ms: u32
     }
 }
 
-/// Background-app row: `[app | pin | stop | close]`.
-/// Computes `[app_main, pin, stop, close]` hit/paint rects for `FlyoutBlock::AppRow`,
-/// reserving only the action pills that are actually present (`has_stop`, `has_close`)
-/// so rows without stop/close actions (e.g. Clipboard History) give the full remaining
-/// width to the row title instead of wasting 70 DIP on empty trailing slots.
-pub fn app_row_targets_for(
-    left: i32,
-    right: i32,
-    top: i32,
-    dpi: f32,
-    has_stop: bool,
-    has_close: bool,
-) -> [RECT; 4] {
-    let action_w = (30.0 * dpi).round() as i32;
-    let gap = (5.0 * dpi).round() as i32;
-    let bottom = top + (42.0 * dpi).round() as i32;
-    let mut cursor = right;
-    let close = if has_close {
-        let l = (cursor - action_w).max(left);
-        let rc = (l, cursor);
-        cursor = (l - gap).max(left);
-        rc
-    } else {
-        (right, right)
-    };
-    let stop = if has_stop {
-        let l = (cursor - action_w).max(left);
-        let rc = (l, cursor);
-        cursor = (l - gap).max(left);
-        rc
-    } else {
-        (cursor, cursor)
-    };
-    let pin_l = (cursor - action_w).max(left);
-    let pin = (pin_l, cursor);
-    let main = (left, pin_l.max(left));
-    let dir = crate::direction::direction();
-    [main, pin, stop, close].map(|(l, r)| {
-        let (ml, mr) = crate::direction::mirror_span_i32(dir, left, right, l, r);
-        RECT {
-            left: ml,
-            top,
-            right: mr,
-            bottom,
-        }
-    })
-}
-
-/// Legacy 3-action wrapper kept for existing callers/tests.
-pub fn app_row_targets(left: i32, right: i32, top: i32, dpi: f32) -> [RECT; 4] {
-    app_row_targets_for(left, right, top, dpi, true, true)
-}
-
 /// Height (in DIPs) of a single `FlyoutBlock::QuoteRow`.
 pub const QUOTE_ROW_HEIGHT_DIPS: f32 = 44.0;
 
@@ -951,36 +890,31 @@ pub fn tray_grid_metrics_px(count: usize, content_w: i32, dpi: f32) -> TrayGridM
     }
 }
 
-/// Keyboard target after an arrow, Home or End key in a flyout whose first
-/// `cells` targets are grid cells, followed by the action buttons, which sit
-/// below each other when `stacked`. `None` when `key` is not a navigation key
-/// or there is nothing to focus.
+/// Cell to focus after an arrow, Home or End key in a grid of `cells` icons.
+/// `None` when `key` is not a navigation key or there is nothing to focus.
 #[must_use]
 pub fn tray_grid_key_target(
     key: u16,
     current: Option<usize>,
     cells: usize,
     cols: usize,
-    targets: usize,
-    stacked: bool,
 ) -> Option<usize> {
-    if targets == 0
+    if cells == 0
         || cols == 0
         || !matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END)
     {
         return None;
     }
-    let last = targets - 1;
+    let last = cells - 1;
     let Some(index) = current.filter(|&index| index <= last) else {
-        return Some(if matches!(key, VK_UP | VK_END) && cells > 0 {
-            cells - 1
+        return Some(if matches!(key, VK_UP | VK_END) {
+            last
         } else {
             0
         });
     };
     Some(match key {
         VK_HOME => 0,
-        VK_END if cells > 0 => cells - 1,
         VK_END => last,
         VK_LEFT | VK_RIGHT => {
             let delta =
@@ -991,15 +925,11 @@ pub fn tray_grid_key_target(
                 (index + 1).min(last)
             }
         }
-        VK_UP if stacked && index > cells => index - 1,
-        VK_UP if index >= cells => cells.saturating_sub(1),
         VK_UP => index.checked_sub(cols).unwrap_or(index),
-        _ if index >= cells && stacked => (index + 1).min(last),
-        _ if index >= cells => index,
         _ if index + cols < cells => index + cols,
-        // A shorter last row: land on its last icon before leaving the grid.
-        _ if index / cols < (cells - 1) / cols => cells - 1,
-        _ => cells.min(last),
+        // A shorter last row: land on its last icon.
+        _ if index / cols < last / cols => last,
+        _ => index,
     })
 }
 
@@ -1027,34 +957,6 @@ pub fn tray_tooltip_top(
         bottom + 2.0 * dpi
     };
     Some(wanted.min(panel_height - 20.0 * dpi - edge).max(edge))
-}
-
-/// Whether two glyph buttons with these labels fit side by side in a standard
-/// `ButtonBar` spanning `content_dips`.
-#[must_use]
-pub fn button_pair_fits(labels: [&str; 2], content_dips: f32) -> bool {
-    // Horizontal padding, plus slack for the estimate running short on mixed scripts.
-    let room = (content_dips - 6.0) * 0.5 - 24.0 - 8.0;
-    labels
-        .iter()
-        .all(|label| estimate_button_label_width_dips(label, true) <= room)
-}
-
-/// Square icon button of a [`FlyoutBlock::HeaderAction`], in client pixels.
-#[must_use]
-pub fn header_action_rect(width_px: i32, pad: i32, dpi: f32) -> RECT {
-    let s = |v: f32| (v * dpi).round() as i32;
-    let size = s(28.0);
-    let right = width_px - pad + s(4.0);
-    let top = pad - s(3.0);
-    let (ml, mr) = crate::direction::mirror_span_i32(
-        crate::direction::direction(),
-        0,
-        width_px,
-        right - size,
-        right,
-    );
-    rect_i32(ml, top, mr, top + size)
 }
 
 /// Nominal tile width (DIP) for `AppTileGrid`; the grid drops columns on
@@ -2207,7 +2109,6 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::TrayIconGrid(cells) => {
             tray_grid_metrics_px(cells.len(), content_w, dpi).height
         }
-        FlyoutBlock::HeaderAction { .. } => 0,
         FlyoutBlock::MetricTiles(tiles) => {
             let cols = metric_tile_columns(tiles.len(), dpi, content_w);
             let rows = tiles.len().div_ceil(cols) as i32;
@@ -2286,7 +2187,6 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::ActionRow { subtitle, .. } => {
             (if subtitle.is_some() { s(42.0) } else { s(34.0) }) + s(4.0)
         }
-        FlyoutBlock::AppRow { .. } => s(42.0) + s(3.0),
         FlyoutBlock::QuoteRow { .. } => s(QUOTE_ROW_HEIGHT_DIPS),
         FlyoutBlock::ButtonBar(buttons) => s(button_bar_height_dips(buttons)) + s(6.0),
         FlyoutBlock::FullWidthButton { .. } => s(38.0),
@@ -2722,12 +2622,6 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 }
                 y += grid.height;
             }
-            FlyoutBlock::HeaderAction { id, .. } => {
-                targets.push(HitTarget {
-                    space: TargetSpace::Header,
-                    ..HitTarget::click(*id, header_action_rect(width_px, pad, dpi))
-                });
-            }
             FlyoutBlock::MetricTiles(_) => {
                 y += block_height_px_for_width(block, dpi, content_w);
             }
@@ -2978,31 +2872,6 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     rect_i32(pad, y, pad + content_w, y + h),
                 ));
                 y += h + s(4.0);
-            }
-            FlyoutBlock::AppRow {
-                id: menu_id,
-                pin_id,
-                stop_id,
-                close_id,
-                ..
-            } => {
-                let rects = app_row_targets_for(
-                    pad,
-                    pad + content_w,
-                    y,
-                    dpi,
-                    stop_id.is_some(),
-                    close_id.is_some(),
-                );
-                for (id, rect) in [Some(*menu_id), Some(*pin_id), *stop_id, *close_id]
-                    .into_iter()
-                    .zip(rects)
-                {
-                    if let Some(id) = id {
-                        targets.push(HitTarget::with_menu(id, *menu_id, rect));
-                    }
-                }
-                y += s(42.0) + s(3.0);
             }
             FlyoutBlock::QuoteRow { id, pin_id, .. } => {
                 let [body, pin] = quote_row_targets(pad, pad + content_w, y, dpi);
@@ -3586,10 +3455,11 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
             }
         }
     }
-    // A trailing button bar or inline add row sits on the outer padding, so drop its inter-block gap
+    // A trailing button bar, icon grid or inline add row sits on the outer padding, so drop its inter-block gap
     // to keep the footer padding equal to the header/side padding.
     match spec.blocks.last() {
         Some(FlyoutBlock::ButtonBar(_)) => y -= s(6.0),
+        Some(FlyoutBlock::TrayIconGrid(cells)) if !cells.is_empty() => y -= s(6.0),
         Some(FlyoutBlock::InlineAddRow { .. }) => y -= s(19.0),
         Some(FlyoutBlock::NotePaperEditor { .. }) => y -= s(16.0),
         _ => {}
@@ -3732,16 +3602,6 @@ mod height_parity_tests {
                 badge: None,
                 icon: None,
                 destructive: false,
-            },
-            FlyoutBlock::AppRow {
-                id: 10,
-                identity: None,
-                title: "app".to_owned(),
-                icon: None,
-                pin_id: 11,
-                pinned: false,
-                stop_id: Some(12),
-                close_id: Some(13),
             },
             FlyoutBlock::QuoteRow {
                 id: 100,

@@ -16,6 +16,7 @@ mod brush_picker;
 mod cards;
 mod icon_appearance;
 mod page;
+mod share;
 mod studio;
 
 pub use self::accent::*;
@@ -23,6 +24,7 @@ pub use self::animations::*;
 pub use self::brush_picker::*;
 pub use self::cards::*;
 pub use self::page::*;
+pub(crate) use self::share::AppearanceShare;
 pub use self::studio::*;
 
 /// Resolves an editor token (or the theme manager override) to RGBA, falling

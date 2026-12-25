@@ -378,7 +378,7 @@ fn screenshot_widget_context_menu_exposes_capture_modes() {
         false,
         false,
         &settings,
-        "Screenshot — Settings",
+        "Screenshot: Settings",
     );
 
     let ids: Vec<u32> = entries
@@ -419,7 +419,7 @@ fn widget_context_menu_exposes_open_settings_above_remove() {
         false,
         false,
         &settings,
-        "Clock — Settings",
+        "Clock: Settings",
     );
 
     let settings_idx = entries
@@ -505,7 +505,7 @@ fn island_widget_menu_exposes_details_and_pin_in_both_states() {
                 false,
                 false,
                 &settings,
-                "Battery — Settings",
+                "Battery: Settings",
             );
             let details_label = loc::t(if expanded {
                 "DynamicIslandCollapse"

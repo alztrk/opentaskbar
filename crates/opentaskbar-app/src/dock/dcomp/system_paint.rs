@@ -130,7 +130,7 @@ impl DcompEngine {
                             device.charging,
                         )?;
                         let pct = match device.state {
-                            WirelessChipState::Disconnected => "—".to_owned(),
+                            WirelessChipState::Disconnected => "–".to_owned(),
                             WirelessChipState::Sleeping => {
                                 format!("~{}", crate::widgets::format_percent(device.percent))
                             }
@@ -796,7 +796,7 @@ fn pill_width(pill: &SystemPill, measure: &dyn Fn(&str, f32, bool) -> f32) -> f3
                     + 25.0
                     + PILL_PAD
             }
-            None => PILL_PAD * 2.0 + 24.0 + measure("—", 13.0, true),
+            None => PILL_PAD * 2.0 + 24.0 + measure("–", 13.0, true),
         },
         SystemPill::Storage {
             label, capacity, ..
@@ -927,7 +927,7 @@ unsafe fn paint_pill(
                 else {
                     ink.glyph("\u{E702}", full(x, x + 18.0), 15.0, fg, 0.9)?;
                     ink.text(
-                        "—",
+                        "–",
                         13.0,
                         true,
                         1,
@@ -973,7 +973,7 @@ unsafe fn paint_pill(
                     *state == WirelessChipState::Charging,
                 )?;
                 let pct = match state {
-                    WirelessChipState::Disconnected => "—".to_owned(),
+                    WirelessChipState::Disconnected => "–".to_owned(),
                     WirelessChipState::Sleeping => {
                         format!("~{}", crate::widgets::format_percent(*percent))
                     }

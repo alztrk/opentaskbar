@@ -219,7 +219,7 @@ pub fn format_price(value: f64) -> String {
 
 pub fn format_price_with_currency(value: f64, currency: Option<&str>) -> String {
     if !value.is_finite() || value <= 0.0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let formatted = format_number(value, 2, true);
     let normalized = currency
@@ -238,7 +238,7 @@ pub fn format_price_with_currency(value: f64, currency: Option<&str>) -> String 
 
 pub fn format_stock_percent(value: f64) -> String {
     if !value.is_finite() {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let sign = if value >= 0.0 { "+" } else { "−" };
     let percent = loc::t(loc::Key::Percent.arg(&format_number(value.abs(), 2, false)));
@@ -317,9 +317,9 @@ mod tests {
 
     #[test]
     fn price_format_rejects_non_positive_values() {
-        assert_eq!(format_price(0.0), "—");
-        assert_eq!(format_price(f64::NAN), "—");
-        assert_eq!(format_price_with_currency(-5.0, Some("TRY")), "—");
+        assert_eq!(format_price(0.0), "–");
+        assert_eq!(format_price(f64::NAN), "–");
+        assert_eq!(format_price_with_currency(-5.0, Some("TRY")), "–");
     }
 
     #[test]

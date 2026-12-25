@@ -8,7 +8,7 @@ use telemetry::{DeveloperData as Data, DeveloperError as Error, DeveloperWidget 
 
 /// Placeholder of a value that is still loading, or that cannot be read.
 pub(super) fn placeholder(loading: bool) -> String {
-    if loading { "…" } else { "—" }.to_owned()
+    if loading { "…" } else { "–" }.to_owned()
 }
 
 /// Look data of a widget backed by the shared account feed.
@@ -437,7 +437,7 @@ mod tests {
             Widget::Supabase,
             Widget::LeetCode,
         ] {
-            for (error, mark) in [(None, "…"), (Some(Error::Unconfigured), "—")] {
+            for (error, mark) in [(None, "…"), (Some(Error::Unconfigured), "–")] {
                 match account_look(widget, None, error) {
                     ChipLookData::Waiting {
                         placeholder,
@@ -762,7 +762,7 @@ mod tests {
         };
         assert!(matches!(
             repo_look(&empty, &settings),
-            ChipLookData::Waiting { placeholder, .. } if placeholder == "—"
+            ChipLookData::Waiting { placeholder, .. } if placeholder == "–"
         ));
     }
 

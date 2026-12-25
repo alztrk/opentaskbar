@@ -313,7 +313,7 @@ fn period_label(period_hours: u32) -> String {
 
 pub(crate) fn format_quote_price(value: f64, quote: &str) -> String {
     if !value.is_finite() || value <= 0.0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let decimals = if value >= 1.0 && value.fract().abs() < 0.005 {
         0
@@ -342,7 +342,7 @@ pub(crate) fn format_quote_price(value: f64, quote: &str) -> String {
 
 fn format_percent(value: f64) -> String {
     if !value.is_finite() {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let sign = if value >= 0.0 { "+" } else { "−" };
     let percent = loc::t(loc::Key::Percent.arg(&format_decimal(value.abs(), 2)));

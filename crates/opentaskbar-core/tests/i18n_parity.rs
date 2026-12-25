@@ -798,6 +798,19 @@ fn no_catalog_has_empty_values_or_lost_placeholders() {
 }
 
 #[test]
+fn no_catalog_joins_phrases_with_an_em_dash() {
+    for tag in LANGS {
+        for key in i18n::keys(DEFAULT_LANGUAGE) {
+            let value = i18n::t(key.as_str().locale(tag));
+            assert!(
+                !value.contains('\u{2014}'),
+                "{tag}/{key} uses an em dash: {value}"
+            );
+        }
+    }
+}
+
+#[test]
 fn alt_tab_style_keys_are_translated_in_every_language() {
     for style in opentaskbar_core::settings::AltTabStyle::ALL {
         let key = style.locale_key();

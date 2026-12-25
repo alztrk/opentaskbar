@@ -14,7 +14,7 @@ use crate::chip_marks::{
 use crate::chip_spec::WidgetChipSpec;
 
 /// Shown for a reading the provider did not report. Never replaced by a zero.
-const MISSING: &str = "—";
+const MISSING: &str = "–";
 const CONTENT_LEFT: f32 = 39.0;
 
 /// One quota window as printed on the chip.
@@ -671,6 +671,7 @@ impl Pen<'_> {
             self.lead();
         }
         match look {
+            Look::Headline | Look::Split if value == MISSING => self.missing_balance(compact),
             Look::Segments => {
                 let (floor, steps) = if compact { (38.0, 5) } else { (64.0, 10) };
                 let right = self.x + width_of(self, 12.0).max(floor);
@@ -702,6 +703,24 @@ impl Pen<'_> {
                 self.value_only(value, size, width);
             }
         }
+    }
+
+    /// Centred in the room of a short amount, so the chip is never narrower than its
+    /// neighbours.
+    fn missing_balance(&mut self, compact: bool) {
+        let size = if compact { 12.0 } else { 14.0 };
+        let right = self.x + self.text_width("$0", size, true);
+        self.text(
+            MISSING,
+            size,
+            true,
+            MarkAlign::Center,
+            self.x,
+            right,
+            0.0,
+            MarkInk::Primary,
+        );
+        self.x = right;
     }
 
     /// Currency in a tile of its own, then the whole amount with small decimals.
@@ -889,7 +908,7 @@ mod tests {
                 .iter()
                 .zip(["5h", "7d"])
                 .map(|(used, label)| {
-                    let reset = if used.is_some() { "2h 14m" } else { "—" };
+                    let reset = if used.is_some() { "2h 14m" } else { "–" };
                     (label.to_owned(), *used, (10, 200, 90), reset.to_owned())
                 })
                 .collect(),
@@ -900,7 +919,7 @@ mod tests {
 
     fn copilot(used: Option<f32>) -> WidgetChipSpec {
         WidgetChipSpec::AiCopilot {
-            value_text: used.map_or("—".into(), |used| percent_text(1.0 - used)),
+            value_text: used.map_or("–".into(), |used| percent_text(1.0 - used)),
             meta_text: if used.is_some() { "01-04" } else { "Sign in" }.into(),
             used,
             bar_color: (10, 200, 90),
@@ -947,7 +966,7 @@ mod tests {
             let ratio = matches!(id, "aiusage_openrouter" | "aiusage_ollama").then_some(0.62);
             samples.push((id, balance(id, name, "$12.50", ratio)));
             samples.push((id, balance(id, name, "104250.75 CNY", ratio)));
-            samples.push((id, balance(id, name, "—", None)));
+            samples.push((id, balance(id, name, "–", None)));
         }
         samples
     }
@@ -1119,7 +1138,7 @@ mod tests {
         for &look in &AiWidgetFamily::DualQuota.appearances()[1..] {
             let missing = layout(&missing, look, true, None, &measure);
             let exhausted = layout(&exhausted, look, true, None, &measure);
-            assert!(texts(&missing).contains(&"—"), "{look:?}");
+            assert!(texts(&missing).contains(&"–"), "{look:?}");
             assert!(!texts(&missing).contains(&percent_text(0.0).as_str()));
             assert!(texts(&exhausted).contains(&percent_text(0.0).as_str()));
             assert!(missing.marks.iter().all(|mark| !matches!(
@@ -1207,7 +1226,7 @@ mod tests {
     fn currencies_leave_an_amount_whole_when_they_are_not_one() {
         assert_eq!(split_currency("$12.50"), (Some("$"), "12.50"));
         assert_eq!(split_currency("104.20 CNY"), (Some("CNY"), "104.20"));
-        for whole in ["12.50", "-$3.10", "—", "", "62% left", "$5 / $10 left"] {
+        for whole in ["12.50", "-$3.10", "–", "", "62% left", "$5 / $10 left"] {
             assert_eq!(split_currency(whole), (None, whole));
         }
     }
@@ -1217,6 +1236,6 @@ mod tests {
         assert_eq!(split_amount("$12.50"), ("$12", ".50"));
         assert_eq!(split_amount("104.20 CNY"), ("104", ".20 CNY"));
         assert_eq!(split_amount("$12"), ("$12", ""));
-        assert_eq!(split_amount("—"), ("—", ""));
+        assert_eq!(split_amount("–"), ("–", ""));
     }
 }

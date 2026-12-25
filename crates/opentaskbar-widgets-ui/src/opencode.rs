@@ -243,10 +243,10 @@ pub fn build_opencode_chip_spec_at(
             } else {
                 (
                     lbl.to_owned(),
-                    "—".to_owned(),
+                    "–".to_owned(),
                     None,
                     pal.text_secondary,
-                    "—".to_owned(),
+                    "–".to_owned(),
                 )
             }
         })
@@ -449,8 +449,8 @@ mod tests {
         let missing = columns.last().expect("missing column");
         assert_eq!(missing.0, "5h");
         assert!(missing.2.is_none());
-        assert_eq!(missing.1, "—");
-        assert_eq!(missing.4, "—");
+        assert_eq!(missing.1, "–");
+        assert_eq!(missing.4, "–");
 
         let empty = telemetry::AiUsageSnapshot::default();
         let WidgetChipSpec::AiOpenCode { columns, .. } =
@@ -458,7 +458,7 @@ mod tests {
         else {
             panic!("expected AiOpenCode");
         };
-        assert!(columns.iter().all(|c| c.2.is_none() && c.1 == "—"));
+        assert!(columns.iter().all(|c| c.2.is_none() && c.1 == "–"));
     }
 
     #[test]

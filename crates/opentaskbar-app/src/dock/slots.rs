@@ -3165,7 +3165,11 @@ impl DockState {
                     if end - start <= 0.5 {
                         continue;
                     }
-                    let name = if slot.label.trim().is_empty() {
+                    // The level replaces the name while its tooltip shows, so a screen reader
+                    // announces the change on the focused icon.
+                    let name = if let Some(level) = self.app_volume.tip_for(&slot.key) {
+                        Cow::Borrowed(level)
+                    } else if slot.label.trim().is_empty() {
                         Cow::Owned(exe_display_name(&slot.launch_path, &slot.key))
                     } else {
                         Cow::Borrowed(slot.label.as_str())

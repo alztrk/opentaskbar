@@ -583,7 +583,7 @@ impl WidgetRuntime {
                         let (down, up, unit) = speed_pair(rx, tx);
                         (down, up, unit.to_owned())
                     }
-                    _ => ("—".to_owned(), "—".to_owned(), String::new()),
+                    _ => ("–".to_owned(), "–".to_owned(), String::new()),
                 };
                 let (down_history, up_history) =
                     net_histories(&self.net_down_history, &self.net_up_history);
@@ -791,7 +791,7 @@ impl WidgetRuntime {
             "netspeed" => {
                 let (down, up, unit) = match (self.net.rx_bps, self.net.tx_bps) {
                     (Some(rx), Some(tx)) => speed_pair(rx, tx),
-                    _ => ("—".to_owned(), "—".to_owned(), ""),
+                    _ => ("–".to_owned(), "–".to_owned(), ""),
                 };
                 let (history, _) = net_histories(&self.net_down_history, &self.net_up_history);
                 SystemPill::Net {

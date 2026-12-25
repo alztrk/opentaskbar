@@ -1187,14 +1187,14 @@ pub fn clipboard_history_chip_text(
     }
     if !collection_enabled {
         return (
-            "—".to_owned(),
+            "–".to_owned(),
             loc::t(loc::Key::DetailClipboardPaused).to_owned(),
             false,
         );
     }
     let Some(data) = store.data() else {
         return (
-            "—".to_owned(),
+            "–".to_owned(),
             loc::t(loc::Key::WidgetDetailStatus).to_owned(),
             false,
         );
@@ -1375,7 +1375,7 @@ pub fn local_widget_chip_text(
     }
     let Some(data) = store.data() else {
         return (
-            "—".to_owned(),
+            "–".to_owned(),
             loc::t(loc::Key::WidgetDetailStatus).to_owned(),
             false,
         );
@@ -1391,7 +1391,7 @@ pub fn local_widget_chip_text(
                 )
             } else if notes.is_empty() {
                 (
-                    "—".to_owned(),
+                    "–".to_owned(),
                     loc::t(loc::Key::QuickNotesEmpty).to_owned(),
                     false,
                 )
@@ -1407,7 +1407,7 @@ pub fn local_widget_chip_text(
             let tasks = data.tasks();
             if tasks.is_empty() {
                 (
-                    "—".to_owned(),
+                    "–".to_owned(),
                     loc::t(loc::Key::TodoEmpty).to_owned(),
                     false,
                 )
@@ -1424,7 +1424,7 @@ pub fn local_widget_chip_text(
             let count = data.file_drop_entries().len();
             if count == 0 {
                 (
-                    "—".to_owned(),
+                    "–".to_owned(),
                     loc::t(loc::Key::FileDropEmpty).to_owned(),
                     false,
                 )
@@ -1436,7 +1436,7 @@ pub fn local_widget_chip_text(
                 )
             }
         }
-        _ => ("—".to_owned(), String::new(), false),
+        _ => ("–".to_owned(), String::new(), false),
     }
 }
 

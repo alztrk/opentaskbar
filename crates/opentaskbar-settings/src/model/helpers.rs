@@ -486,12 +486,15 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "RecycleBin" => "SettingDescRecycleBin",
         "WidgetShowDesktop" => "WidgetShowDesktopDescription",
         "MiddleClickAction" => "SettingDescMiddleClickAction",
+        "AppVolumeControl" => "SettingDescAppVolumeControl",
         "Theme" => "SettingDescTheme",
         "DockCornerRadius" => "DockCornerRadiusDescription",
         "GlassBlurLabel" => "SettingDescGlassBlur",
         "GlassSaturationLabel" => "SettingDescGlassSaturation",
         "GlassEdgeGlowLabel" => "SettingDescGlassEdgeGlow",
         "GlassReadabilityLabel" => "SettingDescGlassReadability",
+        "SmartGlass" => "SettingDescSmartGlass",
+        "AppearanceShare" => "SettingDescAppearanceShare",
         "GlassPointerLightLabel" => "SettingDescGlassPointerLight",
         "GlassMaterialLabel" => "SettingDescGlassMaterial",
         "SurfaceDock" => "SettingDescSurfaceDock",
@@ -509,6 +512,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "Magnification" => "MagnificationDescription",
         "FisheyeIntensity" => "SettingDescFisheyeIntensity",
         "AnimationFps" => "SettingDescAnimationFps",
+        "MicroAnimations" => "SettingDescMicroAnimations",
         "WidgetDensityOverrideClock"
         | "WidgetDensityOverrideWeather"
         | "WidgetDensityOverrideStats" => "SettingDescWidgetDensity",
@@ -521,6 +525,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "ClockAppearance" => "SettingDescClockAppearance",
         "ClockSecondHand" => "SettingDescClockSecondHand",
         "ClockFontFamily" => "SettingDescClockFontFamily",
+        "UiFontFamily" => "SettingDescUiFontFamily",
         "WeatherHourlyForecast" => "SettingDescWeatherHourlyForecast",
         "WeatherRainCountdown" => "SettingDescWeatherRainCountdown",
         "StatsMiniGraphs" => "SettingDescStatsMiniGraphs",
@@ -1224,6 +1229,7 @@ pub struct SettingsView {
     /// recoverable original with defaults, so writes stay blocked until the user
     /// explicitly discards it with "Start clean".
     pub settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
+    pub(crate) font_downloads: FontDownloads,
     /// Cached installed Windows font families for the in-app searchable font dropdown.
     pub installed_fonts: Vec<String>,
     pub font_picker: SearchableDropdownState,
@@ -1232,6 +1238,7 @@ pub struct SettingsView {
     pub recording_generation: u64,
     pub hotkey_error: Option<(HotkeySlot, String)>,
     pub theme_status: String,
+    pub(crate) appearance_share: crate::pages::themes::AppearanceShare,
     /// True while the native "discard unsaved changes?" dialog for a close
     /// request is open, so repeated X / Alt+F4 requests cannot stack dialogs.
     pub(crate) close_confirm_pending: bool,
@@ -1403,30 +1410,30 @@ pub(crate) fn widget_placement_choices(
                 mon.settings_id()
             )),
             format!(
-                "{dock} — {}",
+                "{dock}: {}",
                 monitor_option_label(index, mon, friendly_names)
             ),
         ));
     }
     choices.extend([(
         Some(settings::DYNAMIC_ISLAND_ALL_DISPLAYS.to_owned()),
-        format!("{island} — {all_displays}"),
+        format!("{island}: {all_displays}"),
     )]);
     for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(mon.settings_id().to_owned()),
             format!(
-                "{island} — {}",
+                "{island}: {}",
                 monitor_option_label(index, mon, friendly_names)
             ),
         ));
     }
-    choices.push((Some("both".to_owned()), format!("{both} — {all_displays}")));
+    choices.push((Some("both".to_owned()), format!("{both}: {all_displays}")));
     for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(format!("both:{}", mon.settings_id())),
             format!(
-                "{both} — {}",
+                "{both}: {}",
                 monitor_option_label(index, mon, friendly_names)
             ),
         ));
@@ -1645,12 +1652,12 @@ pub(crate) fn unavailable_widget_placement_label(current: &str) -> String {
     };
     if device.starts_with("monitor-") {
         format!(
-            "{scope} — {}",
+            "{scope}: {}",
             loc::t(loc::Key::DynamicIslandDisplayDisconnected)
         )
     } else {
         format!(
-            "{scope} — {device} ({})",
+            "{scope}: {device} ({})",
             loc::t(loc::Key::DynamicIslandDisplayDisconnected)
         )
     }

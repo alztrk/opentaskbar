@@ -402,7 +402,7 @@ pub(crate) fn format_delta(growth: u64) -> String {
 /// Delivered share of the emails sent in the rolling seven-day window.
 pub(crate) fn delivery_rate(sent: u64, delivered: u64) -> String {
     if sent == 0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     let percent = (delivered.saturating_mul(100) + sent / 2)
         .checked_div(sent)
@@ -437,7 +437,7 @@ fn delivery_status_glyph(status: &str) -> u16 {
 }
 
 fn format_rank(ranking: Option<u64>) -> String {
-    ranking.map_or_else(|| "—".to_owned(), |r| format!("#{r}"))
+    ranking.map_or_else(|| "–".to_owned(), |r| format!("#{r}"))
 }
 
 fn short_date(iso: &str) -> Option<String> {
@@ -545,7 +545,7 @@ fn metrics(data: &Data) -> Vec<(String, String)> {
             ),
             (
                 loc::t(loc::Key::DeveloperRequestsDay).to_owned(),
-                requests.map_or_else(|| "—".to_owned(), |n| n.to_string()),
+                requests.map_or_else(|| "–".to_owned(), |n| n.to_string()),
             ),
         ],
         Data::GitHubNotifications {
@@ -649,7 +649,7 @@ fn pr_issues_chip_from_data(data: Option<&Data>, error: Option<Error>) -> Widget
             issues_muted,
         }
     } else {
-        let placeholder = if error.is_none() { "…" } else { "—" };
+        let placeholder = if error.is_none() { "…" } else { "–" };
         WidgetChipSpec::GitHubPrIssues {
             prs: placeholder.to_owned(),
             issues: placeholder.to_owned(),
@@ -1137,7 +1137,7 @@ pub(crate) fn build_flyout_blocks(
                     0xE774,
                     SKY_BLUE,
                     loc::t(loc::Key::DeveloperDomains).to_owned(),
-                    domains.map_or_else(|| "—".to_owned(), |domains| domains.to_string()),
+                    domains.map_or_else(|| "–".to_owned(), |domains| domains.to_string()),
                 ),
             ]));
             if !statuses.is_empty() {
@@ -1179,7 +1179,7 @@ pub(crate) fn build_flyout_blocks(
             region,
         } => {
             let healthy = project_state == "ACTIVE_HEALTHY";
-            let requests_text = requests.map_or_else(|| "—".to_owned(), format::compact_count);
+            let requests_text = requests.map_or_else(|| "–".to_owned(), format::compact_count);
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE81E,
                 glyph_color: SUPABASE_GREEN,
@@ -1204,7 +1204,7 @@ pub(crate) fn build_flyout_blocks(
                     0xE774,
                     SKY_BLUE,
                     loc::t(loc::Key::DeveloperRegion).to_owned(),
-                    region.clone().unwrap_or_else(|| "—".to_owned()),
+                    region.clone().unwrap_or_else(|| "–".to_owned()),
                 ),
                 (
                     0xE8B7,
@@ -1304,7 +1304,7 @@ pub fn island_chip_from_data(
         if error.is_none() {
             "…".to_owned()
         } else {
-            "—".to_owned()
+            "–".to_owned()
         }
     };
     match widget {
@@ -1686,7 +1686,7 @@ pub fn island_dev_detail_from_data(
                     boxed: false,
                     cells: vec![
                         cell(
-                            requests.map_or_else(|| "—".to_owned(), format::compact_count),
+                            requests.map_or_else(|| "–".to_owned(), format::compact_count),
                             loc::t(loc::Key::DeveloperRequests).to_owned(),
                             false,
                         ),
@@ -1859,7 +1859,7 @@ pub(super) fn island(widget: Widget, settings: &DockSettings) -> super::IslandDe
     super::IslandDetailSpec {
         widget_id: widget.id().to_owned(),
         title: widget_name(widget.id()),
-        headline: data.as_deref().map_or_else(|| "—".to_owned(), summary),
+        headline: data.as_deref().map_or_else(|| "–".to_owned(), summary),
         subtitle: if error.is_some() || data.is_none() {
             status(error, data.is_some())
         } else {
@@ -2496,7 +2496,7 @@ mod tests {
                 ref issues,
                 available: false,
                 issues_muted: true,
-            } if prs == "—" && issues == "—"
+            } if prs == "–" && issues == "–"
         ));
     }
 }

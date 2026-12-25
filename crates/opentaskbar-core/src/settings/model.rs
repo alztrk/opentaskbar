@@ -2066,6 +2066,10 @@ pub struct DockSettings {
     pub animations_enabled: bool,
     #[serde(default)]
     pub genie_effect: bool,
+    /// Short badge and menu transitions (default off). Follows `animations_enabled` and the
+    /// system animation preference.
+    #[serde(default)]
+    pub micro_animations: bool,
     /// Target animation frame rate (`None` = monitor VSync/Hz, `Some(fps)` = `15..=monitor_hz`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_fps: Option<u32>,
@@ -2078,6 +2082,10 @@ pub struct DockSettings {
     pub fisheye_intensity: FisheyeIntensity,
     #[serde(default)]
     pub middle_click_action: MiddleClickAction,
+    /// Ctrl + wheel, Ctrl + middle click and the matching keys change the volume of the app
+    /// under a dock icon (default off). The plain gestures are never affected.
+    #[serde(default)]
+    pub app_volume_control: bool,
     #[serde(alias = "FocusModeEnabled")]
     pub focus_mode: bool,
     pub show_recycle_bin: bool,
@@ -2547,6 +2555,10 @@ pub struct DockSettings {
     /// limit (default `0.5`). Backdrops darker than the limit are left untouched.
     #[serde(default = "default_glass_readability")]
     pub glass_readability: f64,
+    /// The original glass adapts every pixel to the luminance behind it (default off).
+    /// Replaces `glass_readability` while on; clear and frosted looks are not affected.
+    #[serde(default)]
+    pub smart_glass: bool,
     /// Gallery preset currently applied (`None` = fully custom look). Tracked so the
     /// Settings theme gallery can highlight the active card; not a rendering input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2615,11 +2627,13 @@ impl Default for DockSettings {
             icon_animations: IconAnimationSettings::default(),
             animations_enabled: true,
             genie_effect: false,
+            micro_animations: false,
             animation_fps: None,
             magnification_enabled: true,
             magnification_expands_dock: true,
             fisheye_intensity: FisheyeIntensity::Normal,
             middle_click_action: MiddleClickAction::NewWindow,
+            app_volume_control: false,
             focus_mode: false,
             show_recycle_bin: true,
             show_tray_button: true,
@@ -2817,6 +2831,7 @@ impl Default for DockSettings {
             dock_glass_material: DockGlassMaterial::Original,
             glass_noise: 0.0,
             glass_readability: default_glass_readability(),
+            smart_glass: false,
             active_shell_preset: None,
 
             extra: Map::new(),

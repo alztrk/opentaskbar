@@ -425,6 +425,7 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
+            out.push(self.render_appearance_share(t, cx));
         }
 
         // ---------------------------------------------------------------------
@@ -593,6 +594,27 @@ impl SettingsView {
                                     this.sync_settings_glass(win);
                                     this.auto_save(cx);
                                 }
+                            },
+                            cx,
+                        ),
+                        SettingRowLayout::Inline,
+                    ),
+                    self.setting_row(
+                        Some("SmartGlass"),
+                        t,
+                        None,
+                        loc::t(loc::Key::SmartGlass),
+                        None,
+                        self.bool_switch(
+                            "sw-smart-glass",
+                            t,
+                            BoolSwitchBinding::Custom {
+                                checked: self.settings.smart_glass,
+                                on_toggle: std::rc::Rc::new(|this, win, cx| {
+                                    this.settings.smart_glass = !this.settings.smart_glass;
+                                    this.sync_settings_glass(win);
+                                    this.auto_save(cx);
+                                }),
                             },
                             cx,
                         ),
@@ -1324,6 +1346,7 @@ impl SettingsView {
                     let _ = native_entity.update(app, |this, cx| {
                         this.open_dropdown = None;
                         this.clear_picker_state("ui-font-family");
+                        this.font_downloads.cancel();
                         this.settings.ui_font_family.clear();
                         fonts::set_selected_family("");
                         this.auto_save(cx);
@@ -1347,6 +1370,7 @@ impl SettingsView {
                         let _ = entity.update(app, |this, cx| {
                             this.open_dropdown = None;
                             this.clear_picker_state("ui-font-family");
+                            this.font_downloads.cancel();
                             this.settings.ui_font_family = family.clone();
                             fonts::set_selected_family(&family);
                             this.auto_save(cx);
@@ -1354,6 +1378,63 @@ impl SettingsView {
                     }),
                 });
             }
+
+            const DOWNLOAD_GLYPH: &str = "\u{E896}";
+            for (family, missing) in self.font_downloads.offered() {
+                let entity = cx.entity().downgrade();
+                font_options.push(DropdownOption {
+                    label: if missing {
+                        SharedString::from(format!(
+                            "{family} · {}",
+                            opentaskbar_core::google_fonts::SOURCE_NAME
+                        ))
+                    } else {
+                        SharedString::new_static(family)
+                    },
+                    flag_path: None,
+                    glyph: missing.then_some(DOWNLOAD_GLYPH),
+                    selected: self.settings.ui_font_family.eq_ignore_ascii_case(family),
+                    on_select: std::rc::Rc::new(move |_win, app| {
+                        let _ = entity.update(app, |this, cx| {
+                            this.open_dropdown = None;
+                            this.clear_picker_state("ui-font-family");
+                            this.select_google_font(family, cx);
+                        });
+                    }),
+                });
+            }
+            let (font_status, failed_font) = match self.font_downloads.phase() {
+                FontDownloadPhase::Idle => (None, None),
+                FontDownloadPhase::Downloading(family) => {
+                    (Some(loc::t(loc::Key::FontDownloading.arg(family))), None)
+                }
+                FontDownloadPhase::Failed(family) => (
+                    Some(loc::t(loc::Key::FontDownloadFailed.arg(family))),
+                    Some(family),
+                ),
+            };
+            let font_picker = self.make_searchable_dropdown(
+                "ui-font-family",
+                t,
+                &self.font_picker_focus,
+                &font_options,
+                cx,
+            );
+            let font_control = match failed_font {
+                None => font_picker,
+                Some(family) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(compact_card_button(
+                        "btn-ui-font-retry",
+                        t,
+                        loc::t(loc::Key::FlyoutRetry),
+                        ButtonVariant::Secondary,
+                        cx.listener(move |this, _, _, cx| this.select_google_font(family, cx)),
+                    ))
+                    .child(font_picker),
+            };
 
             let threshold_options: Vec<(String, i32)> = [0, 10, 20, 30, 50]
                 .into_iter()
@@ -1380,14 +1461,8 @@ impl SettingsView {
                         t,
                         None,
                         loc::t(loc::Key::UiFontFamily),
-                        None,
-                        self.make_searchable_dropdown(
-                            "ui-font-family",
-                            t,
-                            &self.font_picker_focus,
-                            &font_options,
-                            cx,
-                        ),
+                        font_status.map(SharedString::from),
+                        font_control,
                         SettingRowLayout::Inline,
                     ),
                     self.setting_row(

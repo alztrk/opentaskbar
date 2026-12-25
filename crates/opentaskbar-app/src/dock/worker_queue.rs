@@ -52,6 +52,20 @@ impl<T> IdleExitQueue<T> {
         state.claim_worker(self.max_workers)
     }
 
+    /// Like [`Self::push`], but first offers `request` to the last pending one. `merge`
+    /// returns whether it took the request over.
+    pub(super) fn push_or_merge(&self, request: T, merge: impl FnOnce(&mut T, &T) -> bool) -> bool {
+        let mut state = self.lock();
+        let merged = state
+            .pending
+            .back_mut()
+            .is_some_and(|last| merge(last, &request));
+        if !merged {
+            state.pending.push_back(request);
+        }
+        state.claim_worker(self.max_workers)
+    }
+
     /// Makes `request` the only pending one. Returns whether the caller must
     /// start the worker, and the request it superseded.
     pub(super) fn replace(&self, request: T) -> (bool, Option<T>) {
@@ -86,6 +100,28 @@ impl<T> IdleExitQueue<T> {
 #[cfg(test)]
 mod tests {
     use super::IdleExitQueue;
+
+    #[test]
+    fn a_merged_request_stays_one_and_still_has_a_worker() {
+        let queue = IdleExitQueue::new();
+        let add_even = |last: &mut i32, next: &i32| {
+            let even = next % 2 == 0;
+            if even {
+                *last += next;
+            }
+            even
+        };
+        assert!(queue.push_or_merge(1, add_even));
+        assert!(!queue.push_or_merge(4, add_even));
+        assert!(!queue.push_or_merge(3, add_even));
+        assert_eq!(queue.next_or_retire(), Some(5));
+        assert_eq!(queue.next_or_retire(), Some(3));
+        assert_eq!(queue.next_or_retire(), None);
+        assert!(
+            queue.push_or_merge(2, add_even),
+            "nothing left to merge with"
+        );
+    }
 
     #[test]
     fn worker_retires_when_idle_and_the_next_request_respawns_it() {

@@ -254,6 +254,11 @@ pub fn catalog(
                 "genie window minimize restore transition",
             ),
             (
+                "MicroAnimations",
+                "",
+                "micro animations menu open close fade notification badge",
+            ),
+            (
                 "AnimResetAll",
                 "",
                 "animation effect mouse-over launch bounce restore attention press close reset",
@@ -629,6 +634,11 @@ pub fn catalog(
                 "SettingShowDesktopAllMonitors",
                 "",
                 "show desktop all screens monitors this screen only",
+            ),
+            (
+                "AppVolumeControl",
+                "",
+                "app volume mute sound audio dock icon ctrl wheel",
             ),
             (
                 "MiddleClickAction",
@@ -1656,6 +1666,15 @@ pub fn catalog(
     );
     add(
         SettingsPage::Themes,
+        "AppearanceShareSection",
+        &[(
+            "AppearanceShare",
+            "",
+            "share look theme export import file undo preview",
+        )],
+    );
+    add(
+        SettingsPage::Themes,
         "ThemeStudioTitle",
         &[
             (
@@ -1712,6 +1731,11 @@ pub fn catalog(
                 "GlassReadabilityLabel",
                 "",
                 "glass readability contrast text bright backdrop okunurluk kontrast",
+            ),
+            (
+                "SmartGlass",
+                "",
+                "smart glass adaptive readability contrast text background akilli cam",
             ),
             (
                 "GlassPointerLightLabel",
@@ -1812,7 +1836,11 @@ pub fn catalog(
         SettingsPage::Themes,
         "ThemeSectionTypography",
         &[
-            ("UiFontFamily", "", "font family typeface ui"),
+            (
+                "UiFontFamily",
+                "",
+                "font family typeface ui google fonts download",
+            ),
             ("UiFontSize", "", "font size text pixels ui"),
         ],
     );

@@ -9,6 +9,7 @@ use crate::dock::drag_input;
 use crate::dock::widget_transfer::{self, WidgetTransferSource, WidgetTransferSurface};
 use crate::dock::*;
 use crate::touch::{FLICK_MIN_VELOCITY, TouchEvent, TouchGesture};
+use opentaskbar_platform::core_audio::AppVolumeChange;
 use opentaskbar_ui::chip_look::TailAction;
 use windows_sys::Win32::Foundation::POINT;
 
@@ -1816,6 +1817,9 @@ impl DockState {
                 self.tooltip_cache = None;
                 self.update_visuals();
             }
+            Some(MiddlePressTarget::App(idx)) if self.app_volume_modifier() => {
+                self.request_app_volume(idx, AppVolumeChange::ToggleMute);
+            }
             Some(MiddlePressTarget::App(idx)) => {
                 if let Some(slot) = self.slots.get_mut(idx) {
                     match self.settings.middle_click_action {
@@ -2110,6 +2114,9 @@ impl DockState {
 
     pub(crate) fn handle_mouse_wheel(&mut self, mx: f32, my: f32, delta: i16, horizontal: bool) {
         if delta == 0 {
+            return;
+        }
+        if !horizontal && self.handle_app_volume_wheel(mx, my, delta) {
             return;
         }
         let now = Instant::now();

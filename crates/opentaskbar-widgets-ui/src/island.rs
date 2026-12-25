@@ -548,7 +548,7 @@ impl WidgetRuntime {
                 let pct = format_percent(
                     (opentaskbar_design::remaining_quota_ratio(w.used) * 100.0).round() as u32,
                 );
-                let val = if w.reset_text.trim().is_empty() || w.reset_text == "—" {
+                let val = if w.reset_text.trim().is_empty() || w.reset_text == "–" {
                     pct
                 } else {
                     format!("{pct} · {}", w.reset_text)
@@ -639,11 +639,11 @@ impl WidgetRuntime {
                 None => compact,
             }
         } else if !configured {
-            "—".to_owned()
+            "–".to_owned()
         } else if snap.loading {
             "…".to_owned()
         } else {
-            "—".to_owned()
+            "–".to_owned()
         };
 
         let subtitle = if analytics.requires_site_id {
@@ -793,7 +793,7 @@ impl WidgetRuntime {
             vec![IslandDevStatCell {
                 value: rows
                     .first()
-                    .map_or_else(|| "—".to_owned(), |r| r.value.clone().into_owned()),
+                    .map_or_else(|| "–".to_owned(), |r| r.value.clone().into_owned()),
                 label: loc::t(loc::Key::WidgetDetailStatus).to_owned(),
                 accent_positive: false,
             }]
@@ -1115,7 +1115,7 @@ impl WidgetRuntime {
         }
         let dash_or = |s: &str| {
             if s.is_empty() {
-                "—".to_owned()
+                "–".to_owned()
             } else {
                 s.to_owned()
             }
@@ -1167,7 +1167,7 @@ impl WidgetRuntime {
             let headline = chip.as_ref().map_or_else(
                 || {
                     if custom_widgets::error(id).is_some() {
-                        "—".to_owned()
+                        "–".to_owned()
                     } else {
                         "…".to_owned()
                     }
@@ -1241,7 +1241,7 @@ impl WidgetRuntime {
                 );
             }
             return make_spec(
-                "—".to_owned(),
+                "–".to_owned(),
                 loc::t(if !configured {
                     "PrayerChooseCity"
                 } else if self.prayer_fetching_for(widget_id, settings) {
@@ -1321,7 +1321,7 @@ impl WidgetRuntime {
                     .find(|t| t.city.id == active.id)
                     .or_else(|| times.first());
                 let headline = active_time.map_or_else(
-                    || "—".to_owned(),
+                    || "–".to_owned(),
                     |t| {
                         format!(
                             "{} · {}",
@@ -1372,7 +1372,7 @@ impl WidgetRuntime {
                 let wind = snap.formatted_wind(weather_unit(settings));
                 make_spec(
                     if snap.temp_c.is_empty() {
-                        "—".to_owned()
+                        "–".to_owned()
                     } else {
                         temp
                     },
@@ -1385,7 +1385,7 @@ impl WidgetRuntime {
                         row(
                             loc::t(loc::Key::FeelsLikeLabel),
                             if snap.feels_like.is_empty() {
-                                "—".to_owned()
+                                "–".to_owned()
                             } else {
                                 feels
                             },
@@ -1976,7 +1976,7 @@ impl WidgetRuntime {
                 let summary = self.local_widget_store.lock().map_or_else(
                     |_| {
                         (
-                            "—".to_owned(),
+                            "–".to_owned(),
                             loc::t(loc::Key::LocalWidgetDataError).to_owned(),
                             true,
                         )
@@ -2089,7 +2089,7 @@ impl WidgetRuntime {
                 let summary = self.local_widget_store.lock().map_or_else(
                     |_| {
                         (
-                            "—".to_owned(),
+                            "–".to_owned(),
                             loc::t(loc::Key::LocalWidgetDataError).to_owned(),
                             true,
                         )
@@ -2435,7 +2435,7 @@ impl WidgetRuntime {
                 let primary_pct = Self::brightness_primary_percent(&snap);
                 let supported_count = snap.monitors.iter().filter(|m| m.is_supported()).count();
                 let headline =
-                    primary_pct.map_or_else(|| "—".to_owned(), |p| format_percent(u32::from(p)));
+                    primary_pct.map_or_else(|| "–".to_owned(), |p| format_percent(u32::from(p)));
                 let subtitle = if !snap.initialized && snap.loading {
                     loc::t(loc::Key::BrightnessDetecting).to_owned()
                 } else if snap.monitors.is_empty() {
@@ -2735,7 +2735,7 @@ impl WidgetRuntime {
                     .unwrap_or_default();
                 let live_count = cache.live_count();
                 let headline = if !configured {
-                    "—".to_owned()
+                    "–".to_owned()
                 } else if channels.len() == 1 {
                     if let Some(primary) = cache.primary_channel() {
                         if primary.is_live {
@@ -2819,12 +2819,12 @@ impl WidgetRuntime {
                     .unwrap_or_default();
                 if let Some(stats) = snap.data {
                     let subs = if stats.hidden_subscriber_count {
-                        "—".to_owned()
+                        "–".to_owned()
                     } else {
                         telemetry::format_social_compact_count(stats.subscriber_count)
                     };
                     let subs_full = if stats.hidden_subscriber_count {
-                        "—".to_owned()
+                        "–".to_owned()
                     } else {
                         telemetry::format_grouped_count(stats.subscriber_count)
                     };
@@ -2932,7 +2932,7 @@ impl WidgetRuntime {
                     )];
                     if platform.has_following() {
                         let following_full = stats.following.map_or_else(
-                            || "—".to_owned(),
+                            || "–".to_owned(),
                             |c| telemetry::format_grouped_count_for_locale(c, lang),
                         );
                         rows.push(row(

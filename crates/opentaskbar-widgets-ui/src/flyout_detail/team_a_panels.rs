@@ -480,7 +480,7 @@ impl WidgetRuntime {
         let received_total = network_total_text(net.session_rx, net.rx_bps.is_some());
         let sent_total = network_total_text(net.session_tx, net.tx_bps.is_some());
         let connection = if net.adapter_name.is_empty() {
-            "—".to_owned()
+            "–".to_owned()
         } else {
             net.adapter_name.clone()
         };

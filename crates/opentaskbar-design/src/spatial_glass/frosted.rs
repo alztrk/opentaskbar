@@ -131,6 +131,7 @@ impl SpatialGlassConfig {
             rim_rgb: None,
             noise: 0.0,
             readability: FROST_READABILITY,
+            adaptive: false,
             optics: None,
             frosted: Some(FrostedBody {
                 scrim: layer_strength(scrim, opacity),

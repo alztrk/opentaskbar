@@ -45,6 +45,8 @@ struct SharedText {
 #[derive(Clone, PartialEq, Eq)]
 struct TextKey {
     family: String,
+    /// Changes when the files behind an unchanged family name do.
+    font_revision: u64,
     locale: String,
     tooltip_size: u32,
     fallback_size: u32,
@@ -54,6 +56,7 @@ struct TextKey {
 fn shared_text() -> Result<SharedText> {
     shared_text_for(TextKey {
         family: design::fonts::dwrite_ui_family_for_weight(500),
+        font_revision: design::fonts::font_revision(),
         locale: design::fonts::ui_locale(),
         tooltip_size: design::fonts::scaled_size(12.0).to_bits(),
         fallback_size: design::fonts::scaled_size(18.0).to_bits(),
@@ -78,6 +81,7 @@ fn shared_text_for(key: TextKey) -> Result<SharedText> {
 fn create_shared_text(key: &TextKey) -> Result<SharedText> {
     let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
     let font_name = HSTRING::from(key.family.as_str());
+    let collection = design::fonts::collection_for(&key.family);
     let locale = HSTRING::from(key.locale.as_str());
     let reading = if key.rtl {
         windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
@@ -89,7 +93,7 @@ fn create_shared_text(key: &TextKey) -> Result<SharedText> {
     unsafe {
         let tooltip = factory.CreateTextFormat(
             &font_name,
-            None,
+            collection.as_ref(),
             DWRITE_FONT_WEIGHT_MEDIUM,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -110,7 +114,7 @@ fn create_shared_text(key: &TextKey) -> Result<SharedText> {
         }
         let fallback = factory.CreateTextFormat(
             &font_name,
-            None,
+            collection.as_ref(),
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -1260,7 +1264,7 @@ impl DcompEngine {
         unsafe {
             let fmt = self.dwrite_factory.CreateTextFormat(
                 &HSTRING::from(family.as_ref()),
-                None,
+                design::fonts::collection_for(&family).as_ref(),
                 if bold {
                     DWRITE_FONT_WEIGHT_SEMI_BOLD
                 } else {
@@ -2224,7 +2228,7 @@ impl DcompEngine {
                             let count = email.unread_count.unwrap_or(0);
                             let txt = email
                                 .unread_count
-                                .map_or_else(|| "—".to_owned(), |count| count.to_string());
+                                .map_or_else(|| "–".to_owned(), |count| count.to_string());
                             let bw = (txt.chars().count() as f32 * 6.5 + 12.0).clamp(20.0, 36.0);
                             let bl = (badge_r - bw).max(title_l + name_w + 4.0);
                             let br = opentaskbar_design::d2d::d2d_rect(bl, hd_cy - 9.0, badge_r, hd_cy + 9.0);
@@ -2734,7 +2738,7 @@ impl DcompEngine {
                                 let filename = shot
                                     .last_filename
                                     .as_deref()
-                                    .unwrap_or("—");
+                                    .unwrap_or("–");
                                 draw_text(
                                     filename,
                                     &fmt_small,
@@ -5529,6 +5533,7 @@ mod tests {
     fn shared_text_objects_are_reused_per_key_and_rebuilt_on_change() {
         let key = TextKey {
             family: "Segoe UI".to_owned(),
+            font_revision: 0,
             locale: "en-us".to_owned(),
             tooltip_size: 12.0f32.to_bits(),
             fallback_size: 18.0f32.to_bits(),
@@ -5542,6 +5547,14 @@ mod tests {
             "an unchanged key must reuse the same shared format"
         );
         assert_eq!(first.factory.as_raw(), second.factory.as_raw());
+
+        // Repaired font files keep the family name and still need new formats.
+        let repaired = shared_text_for(TextKey {
+            font_revision: 1,
+            ..key.clone()
+        })
+        .expect("DirectWrite resources");
+        assert_ne!(first.tooltip.as_raw(), repaired.tooltip.as_raw());
 
         // Any shaping input (here the language direction) invalidates the cache.
         let changed = shared_text_for(TextKey { rtl: true, ..key }).expect("DirectWrite resources");

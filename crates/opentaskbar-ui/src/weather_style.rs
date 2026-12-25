@@ -330,8 +330,8 @@ pub fn weather_styled_width_dips(
                 let temp_sz = scaled_size(if mini { 10.5 } else { 14.0 });
                 let temp_w =
                     measure(&style.temp_short, temp_sz, true).max(if mini { 20.0 } else { 26.0 });
-                let lo = style.lo_label.as_deref().unwrap_or("—");
-                let hi = style.hi_label.as_deref().unwrap_or("—");
+                let lo = style.lo_label.as_deref().unwrap_or("–");
+                let hi = style.hi_label.as_deref().unwrap_or("–");
                 let lbl_sz = scaled_size(if mini { 8.5 } else { 10.0 });
                 let lo_hi_w = measure(lo, lbl_sz, false) + measure(hi, lbl_sz, true) + 12.0;
                 let meta_w = if mini {
@@ -383,8 +383,8 @@ pub fn weather_styled_width_dips(
                             .min(if mini { 56.0 } else { 88.0 })
                     };
                 let left_col_w = temp_w.max(sub_w);
-                let hum = style.humidity.as_deref().unwrap_or("—");
-                let wind = style.wind.as_deref().unwrap_or("—");
+                let hum = style.humidity.as_deref().unwrap_or("–");
+                let wind = style.wind.as_deref().unwrap_or("–");
                 let m_sz = scaled_size(if mini { 8.5 } else { 10.5 });
                 let m_icon = if mini { 11.0 } else { 13.0 };
                 let right_w = m_icon

@@ -275,19 +275,19 @@ pub struct PlaceSuggestion {
 }
 
 impl PlaceSuggestion {
-    /// Picker label: `Moda — Kadıköy, İstanbul`, or just the name.
+    /// Picker label: `Moda, Kadıköy, İstanbul`, or just the name.
     #[must_use]
     pub fn label(&self) -> String {
         if self.area.is_empty() {
             self.name.clone()
         } else {
-            format!("{} — {}", self.name, self.area)
+            format!("{}, {}", self.name, self.area)
         }
     }
 
     /// Picker label when `city` is already picked above the picker: the
-    /// city segment of the area is dropped (`Kadıköy`, `Moda — Kadıköy`
-    /// instead of `Kadıköy — İstanbul`, `Moda — Kadıköy, İstanbul`), since
+    /// city segment of the area is dropped (`Kadıköy`, `Moda, Kadıköy`
+    /// instead of `Kadıköy, İstanbul`, `Moda, Kadıköy, İstanbul`), since
     /// the province next to every row adds nothing.
     #[must_use]
     pub fn label_for_city(&self, city: &str) -> String {
@@ -306,7 +306,7 @@ impl PlaceSuggestion {
         if areas.is_empty() {
             self.name.clone()
         } else {
-            format!("{} — {}", self.name, areas.join(", "))
+            format!("{}, {}", self.name, areas.join(", "))
         }
     }
 

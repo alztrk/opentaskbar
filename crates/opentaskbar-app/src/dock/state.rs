@@ -2023,6 +2023,10 @@ pub struct DockState {
     pub(crate) pill_reflow: PillReflow,
     /// Active indicator sliding to a sibling slot (`Snappy`).
     pub(crate) indicator_slide: IndicatorSlide,
+    /// Badge transitions of the dock icons (`MicroAnimations`).
+    pub(crate) badge_motion: badge_motion::BadgeMotion,
+    /// Tooltip and wheel remainder of the per-app volume gesture.
+    pub(crate) app_volume: app_volume::AppVolumeState,
     pub(crate) hide_opacity_applied: f32,
     pub(crate) target_hidden: bool,
     /// Smoothed motion of the glass hover light (pointer follow + intensity
@@ -2504,6 +2508,7 @@ impl DockState {
             effective_animations_enabled(settings.animations_enabled, settings.focus_mode),
             initial_fps,
         );
+        crate::ui::menu::set_transitions_enabled(micro_animations_effective(&settings));
         let target_fps = Arc::new(AtomicU32::new(initial_fps));
         let monitor_key = monitor.settings_id().to_owned();
         let restored_show_desktop = super::genie::take_show_desktop_restore_state(
@@ -2813,6 +2818,8 @@ impl DockState {
             hide_native: false,
             pill_reflow: PillReflow::resting(),
             indicator_slide: IndicatorSlide::resting(),
+            badge_motion: badge_motion::BadgeMotion::default(),
+            app_volume: app_volume::AppVolumeState::default(),
             hide_opacity_applied: 1.0,
             target_hidden: false,
             glass_light: crate::dock::dcomp::GlassHoverLight::new(),
@@ -3009,11 +3016,18 @@ impl DockState {
 /// HiDPI, large, or magnified docks.
 pub(crate) const DOCK_ICON_BUCKETS: &[u32] = &[64, 96, 128, 192, 256];
 
+/// In-between edges for icons whose regular bucket would be more than twice the
+/// resting size. The compositor samples two source pixels per axis, so such a
+/// surface skips pixels at rest and thin strokes break up.
+const DOCK_ICON_STEP_BUCKETS: &[u32] = &[80, 112, 160, 224];
+
 /// Target physical pixel edge for dock slot and stack icon GPU surfaces.
 ///
 /// Requests enough resolution for `icon_dips * dpi * max_scale` snapped to
 /// [`DOCK_ICON_BUCKETS`], while capping near `2.0 * resting_px` so
-/// DirectComposition's mipmap-less `LINEAR` downscale at rest stays crisp.
+/// DirectComposition's mipmap-less `LINEAR` downscale at rest stays crisp. A
+/// bucket above that cap gives way to the smaller of
+/// [`DOCK_ICON_STEP_BUCKETS`] that still covers the peak.
 pub(crate) fn dock_icon_surface_px(icon_dips: f32, dpi: f32, max_scale: f32) -> u32 {
     let icon_dips = if icon_dips.is_finite() && icon_dips > 0.0 {
         icon_dips
@@ -3036,11 +3050,12 @@ pub(crate) fn dock_icon_surface_px(icon_dips: f32, dpi: f32, max_scale: f32) -> 
     let desired = peak_px
         .min(max_no_alias)
         .clamp(icon_cache::ICON_PX, icon_cache::RECYCLE_BIN_ICON_PX);
-    DOCK_ICON_BUCKETS
-        .iter()
-        .copied()
-        .find(|&bucket| bucket >= desired)
-        .unwrap_or(icon_cache::RECYCLE_BIN_ICON_PX)
+    let covering = |buckets: &[u32]| buckets.iter().copied().find(|&bucket| bucket >= desired);
+    let bucket = covering(DOCK_ICON_BUCKETS).unwrap_or(icon_cache::RECYCLE_BIN_ICON_PX);
+    if bucket <= max_no_alias {
+        return bucket;
+    }
+    covering(DOCK_ICON_STEP_BUCKETS).map_or(bucket, |step| step.min(bucket))
 }
 
 /// The unused icon surface may be absent until the bin changes state.

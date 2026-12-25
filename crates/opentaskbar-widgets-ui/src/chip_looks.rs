@@ -89,7 +89,7 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
             value: match percent {
                 Some(_) if !show_percent => String::new(),
                 Some(percent) => format_percent(u32::from(*percent)),
-                None => "—".to_owned(),
+                None => "–".to_owned(),
             },
             caption: match monitor_count {
                 0 => String::new(),
@@ -750,7 +750,7 @@ mod tests {
             (some("0.00%"), QuoteMove::Flat)
         );
         assert_eq!(read(None, None), (None, QuoteMove::Unknown));
-        assert_eq!(read(Some("—"), Some(f64::NAN)), (None, QuoteMove::Unknown));
+        assert_eq!(read(Some("–"), Some(f64::NAN)), (None, QuoteMove::Unknown));
     }
 
     fn currency_snapshot(rate: f64, change: Option<f64>) -> telemetry::CurrencyQuoteSnapshot {
@@ -887,7 +887,7 @@ mod tests {
         assert!(caption.starts_with("2 · "), "{caption}");
         assert_eq!(brightness(Some(75), 2, true, false).0, "");
         let (value, caption, share, _) = brightness(None, 0, false, true);
-        assert_eq!((value.as_str(), caption.as_str(), share), ("—", "", None));
+        assert_eq!((value.as_str(), caption.as_str(), share), ("–", "", None));
     }
 
     #[test]

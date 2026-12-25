@@ -291,7 +291,7 @@ impl SettingsView {
         match check.shape {
             widgets::telemetry::AiApiKeyShape::UnexpectedPrefix => Some(loc::t(
                 loc::Key::AiUsageKeyFormatUnexpectedPrefix
-                    .arg(check.expected_prefix.unwrap_or("—")),
+                    .arg(check.expected_prefix.unwrap_or("–")),
             )),
             widgets::telemetry::AiApiKeyShape::UnexpectedFormat => {
                 Some(loc::t(loc::Key::AiUsageKeyFormatUnexpectedFormat).to_owned())

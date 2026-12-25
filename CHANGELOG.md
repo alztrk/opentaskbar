@@ -6,10 +6,24 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Motion, app volume, look files and smart glass
+
+- Micro animations fade menus in and out and give notification badges a short motion when they appear, rise and clear. They follow the animation switch and the system's reduced-motion preference, and nothing runs while the dock is idle.
+- Change the volume of one app from its dock icon with Ctrl + wheel, or mute it with Ctrl + middle click. With the icon focused, Ctrl + Up, Ctrl + Down and Ctrl + M do the same. Only audio sessions that certainly belong to that app are touched; when one process serves several apps, nothing changes.
+- Export the look of the dock to a file and import one from someone else. The file holds visual preferences only; Settings lists every change before it is applied, and the import can be undone.
+- Smart glass adjusts the original glass to the brightness behind each pixel so text stays readable. High contrast and turned-off transparency keep their existing look.
+- Icons, badges and tray images are scaled several times faster with an identical result, and scaling no longer needs a temporary copy of the whole image.
+- The new effects and controls are off by default, and existing settings files keep their look.
+
 ### App icon looks
 
 - Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.
 - Each icon is processed once in the background and kept in memory only. Nothing runs per frame, app files and shortcuts stay untouched, and high contrast always shows the original icons.
+
+### More interface fonts
+
+- The interface font list in Settings > Themes also offers 132 open source families from Google Fonts. A family is downloaded when you pick it, applies to Settings, the Dock, flyouts and menus without a restart, and works offline afterwards.
+- If a download fails, the current font stays in use and you can retry. Inter remains the default, and existing settings files keep their font.
 
 ### Widget personalization
 
@@ -51,6 +65,12 @@ gated against it by `cargo xtask gate version`.
 
 ### Dock interaction
 
+- Removing a widget from its right-click menu no longer blanks the other widgets until the next refresh. Chips that stay keep their painted surface.
+- Removing an extra weather, prayer time, repository, GitHub account or city chip from its right-click menu drops only that chip.
+- Removing the chip of an email account, from the menu or in edit mode, keeps the account connected. Turning the Email widget off and on brings the chip back; only Settings disconnects accounts.
+- Background Apps is a single icon grid without buttons below it. Hold `Ctrl` while right-clicking an icon to pin, close or end an app that has its own menu; the button's tooltip says so.
+- The line between pull request and issue counts is quieter. High contrast keeps it unchanged.
+- Labels use plain punctuation instead of em dashes, and missing values share one short dash.
 - Hover over a running app while dragging to activate its window. For apps with multiple windows, hover over a thumbnail to activate the selected window.
 - Dragging a widget from a Dock onto the Dynamic Island now works while the island rests hidden: it reveals on approach, stays open until the drop, and the drag activates on either axis.
 - Keep a loaded icon while a better source is still resolving, publish each icon as soon as it is ready and stop reloading failed icons on every poll.

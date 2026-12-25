@@ -2565,12 +2565,12 @@ impl WidgetRuntime {
                                 crate::chips::format_youtube_channel_label(
                                     &settings.youtube_channel_id,
                                 ),
-                                "—".to_owned(),
+                                "–".to_owned(),
                             )
                         },
                         |stats| {
                             let count = if stats.hidden_subscriber_count {
-                                "—".to_owned()
+                                "–".to_owned()
                             } else {
                                 telemetry::format_social_compact_count(stats.subscriber_count)
                             };
@@ -2610,9 +2610,9 @@ impl WidgetRuntime {
                     .map_or_else(
                         || {
                             if platform.has_following() {
-                                "—  |  —".to_owned()
+                                "–  |  –".to_owned()
                             } else {
-                                "—".to_owned()
+                                "–".to_owned()
                             }
                         },
                         |stats| {
@@ -2622,7 +2622,7 @@ impl WidgetRuntime {
                             );
                             if platform.has_following() {
                                 let sec = stats.following.map_or_else(
-                                    || "—".to_owned(),
+                                    || "–".to_owned(),
                                     |c| telemetry::format_social_compact_count_for_locale(c, lang),
                                 );
                                 format!("{sec}  |  {primary}")

@@ -663,7 +663,7 @@ pub(super) mod tests {
                 family,
                 ChipLookData::Waiting {
                     icon: IslandDevIcon::GitHub,
-                    placeholder: "—".into(),
+                    placeholder: "–".into(),
                     status: "Choose a repository in Settings".into(),
                 },
             ));

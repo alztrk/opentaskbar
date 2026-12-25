@@ -27,6 +27,8 @@ use opentaskbar_core::settings::{
 
 use super::theme::background_for_opacity;
 
+#[cfg(any(windows, test))]
+mod adaptive;
 mod frosted;
 mod optics;
 pub use frosted::{FrostedBody, FrostedSurface};
@@ -87,6 +89,8 @@ struct EffectGraphKey {
     clear: bool,
     /// Layer weight, plain opacity and live state of a frosted body.
     frosted: Option<(u32, u32, bool)>,
+    /// Limit and tint weight of an adaptive body.
+    adaptive: Option<(u32, u32)>,
 }
 
 #[cfg(any(windows, test))]
@@ -103,6 +107,8 @@ fn effect_graph_key(config: SpatialGlassConfig, transparency_enabled: bool) -> E
         frosted: config
             .frosted
             .map(|body| (body.scrim.to_bits(), body.plain.to_bits(), body.live)),
+        adaptive: adaptive::adaptive_body(config, transparency_enabled)
+            .map(|body| (body.limit.to_bits(), body.tint.to_bits())),
     }
 }
 
@@ -154,6 +160,16 @@ fn surface_work<K: PartialEq>(
         Some(_) if animating => SurfaceWork::Keep,
         Some(_) => SurfaceWork::Rebuild,
     }
+}
+
+/// Body tint of the original glass: the theme pack colour or the neutral slate.
+#[cfg(any(windows, test))]
+fn body_tint_rgb(config: SpatialGlassConfig) -> crate::Rgb {
+    config.tint_rgb.unwrap_or(if config.is_dark {
+        (18, 22, 30)
+    } else {
+        (246, 248, 252)
+    })
 }
 
 /// Arithmetic-composite weights `(c1, c2, c3, c4)` that reshape the blurred backdrop,
@@ -340,6 +356,8 @@ pub struct SpatialGlassConfig {
     pub noise: f32,
     /// Strength of the backdrop brightness limit (`0.0` = off); see `readability_curve`.
     pub readability: f32,
+    /// Limits each backdrop pixel by its own luminance instead of using `readability`.
+    pub adaptive: bool,
     /// Clear dock material with a surface-sized rim (`None` = original tinted glass).
     pub optics: Option<ClearOptics>,
     /// Colourless frosted body of menus and Settings (`None` = the original tinted glass).
@@ -363,6 +381,7 @@ impl SpatialGlassConfig {
             rim_style: GlassRimStyle::Sheen,
             noise: 0.0,
             readability: DEFAULT_GLASS_READABILITY as f32,
+            adaptive: false,
             optics: None,
             frosted: None,
         }
@@ -384,6 +403,7 @@ impl SpatialGlassConfig {
             rim_style: GlassRimStyle::Sheen,
             noise: 0.0,
             readability: 0.0,
+            adaptive: false,
             optics: None,
             frosted: None,
         }
@@ -442,9 +462,18 @@ impl SpatialGlassConfig {
             } else {
                 DEFAULT_GLASS_READABILITY as f32
             },
+            adaptive: enabled && settings.smart_glass,
             optics: None,
             frosted: None,
         }
+    }
+
+    /// Falls back to the original glass where the adaptive body must not run, for example
+    /// in high contrast. Never turns adaptation on.
+    #[must_use]
+    pub const fn adaptive_when(mut self, allowed: bool) -> Self {
+        self.adaptive = self.adaptive && allowed;
+        self
     }
 
     /// Applies optional theme-pack glass body and rim tints when glass is enabled.
@@ -478,6 +507,7 @@ impl SpatialGlassConfig {
                 rim_rgb: None,
                 noise: 0.0,
                 readability: 0.0,
+                adaptive: false,
                 optics: Some(optics),
                 ..self
             },
@@ -570,8 +600,9 @@ mod imp {
     use windows_numerics::{Vector2, Vector3};
 
     use super::{
-        FrostedBody, GlassRect, GlassRimStyle, SpatialGlassConfig, SurfaceWork, glass_body_weights,
-        readability_curve,
+        FrostedBody, GlassRect, GlassRimStyle, SpatialGlassConfig, SurfaceWork,
+        adaptive::{AdaptiveBody, LUMA, adaptive_body},
+        body_tint_rgb, glass_body_weights, readability_curve,
     };
 
     // One DispatcherQueueController per UI thread (Windows rejects creating a second one on
@@ -754,13 +785,8 @@ mod imp {
             let alpha = if body.live { 1.0 } else { body.plain };
             return ui_color((alpha * 255.0).round() as u8, r, g, b);
         }
-        if let Some((r, g, b)) = config.tint_rgb {
-            ui_color(255, r, g, b)
-        } else if config.is_dark {
-            ui_color(255, 18, 22, 30)
-        } else {
-            ui_color(255, 246, 248, 252)
-        }
+        let (r, g, b) = body_tint_rgb(config);
+        ui_color(255, r, g, b)
     }
 
     fn point_light_color(config: SpatialGlassConfig) -> Color {
@@ -1075,6 +1101,137 @@ mod imp {
         fn GetSourceCount(&self) -> WinResult<u32> {
             Ok(1)
         }
+    }
+
+    /// Color matrix that replaces every channel with the backdrop's luma.
+    ///
+    /// The result carries no alpha: an arithmetic composite then keeps the alpha of its
+    /// other input, so the limited backdrop stays opaque without another pass.
+    #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+    struct LumaEffect {
+        source: IGraphicsEffectSource,
+    }
+
+    impl IGraphicsEffectSource_Impl for LumaEffect_Impl {}
+
+    impl IGraphicsEffect_Impl for LumaEffect_Impl {
+        fn Name(&self) -> WinResult<HSTRING> {
+            Ok(HSTRING::from("BackdropLuma"))
+        }
+        fn SetName(&self, _name: &HSTRING) -> WinResult<()> {
+            Ok(())
+        }
+    }
+
+    impl IGraphicsEffectD2D1Interop_Impl for LumaEffect_Impl {
+        fn GetEffectId(&self) -> WinResult<GUID> {
+            Ok(CLSID_D2D1ColorMatrix)
+        }
+        fn GetNamedPropertyMapping(
+            &self,
+            _name: &PCWSTR,
+            _index: *mut u32,
+            _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+        ) -> WinResult<()> {
+            Err(windows::Win32::Foundation::E_INVALIDARG.into())
+        }
+        fn GetPropertyCount(&self) -> WinResult<u32> {
+            Ok(3)
+        }
+        fn GetProperty(&self, index: u32) -> WinResult<IPropertyValue> {
+            // Rows: input red, green, blue, alpha, offset; columns: output red, green, blue,
+            // alpha. Alpha mode 2 = D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT.
+            let [r, g, b] = LUMA;
+            match index {
+                0 => PropertyValue::CreateSingleArray(&[
+                    r, r, r, 0.0, g, g, g, 0.0, b, b, b, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.0,
+                ])?
+                .cast(),
+                1 => PropertyValue::CreateUInt32(2)?.cast(),
+                2 => PropertyValue::CreateBoolean(true)?.cast(),
+                _ => Err(windows::Win32::Foundation::E_INVALIDARG.into()),
+            }
+        }
+        fn GetSource(&self, index: u32) -> WinResult<IGraphicsEffectSource> {
+            if index == 0 {
+                Ok(self.source.clone())
+            } else {
+                Err(windows::Win32::Foundation::E_INVALIDARG.into())
+            }
+        }
+        fn GetSourceCount(&self) -> WinResult<u32> {
+            Ok(1)
+        }
+    }
+
+    /// Effect of an adaptive body: per-pixel luminance limit, one blur, saturation, tint.
+    ///
+    /// Like the frosted body, the limit runs on the plain backdrop, so a single blur is
+    /// enough where the readability curve of the original glass needs two.
+    fn adaptive_effect(
+        compositor: &Compositor,
+        config: SpatialGlassConfig,
+        body: AdaptiveBody,
+    ) -> WinResult<CompositionEffectFactory> {
+        let parameter = |name: &str| -> WinResult<IGraphicsEffectSource> {
+            CompositionEffectSourceParameter::Create(&HSTRING::from(name))?.cast()
+        };
+        let limited = if body.limit > 0.0 {
+            let luma = IGraphicsEffect::from(LumaEffect {
+                source: parameter("Backdrop")?,
+            })
+            .cast()?;
+            let (c1, c2, c3, c4) = body.limiter(config.is_dark);
+            IGraphicsEffect::from(ArithmeticCompositeEffect {
+                name: RefCell::new(HSTRING::from("AdaptiveLimit")),
+                c1,
+                c2,
+                c3,
+                c4,
+                source1: parameter("Backdrop")?,
+                source2: luma,
+            })
+            .cast()?
+        } else {
+            parameter("Backdrop")?
+        };
+        let blurred = IGraphicsEffect::from(GaussianBlurEffect {
+            name: RefCell::new(HSTRING::from("AdaptiveBlur")),
+            blur_sigma: config.blur_sigma,
+            source: limited,
+        })
+        .cast()?;
+        let saturated = IGraphicsEffect::from(SaturationEffect {
+            name: RefCell::new(HSTRING::from("AdaptiveSaturation")),
+            saturation: config.saturation,
+            source: blurred,
+        })
+        .cast()?;
+        let glass: IGraphicsEffect = IGraphicsEffect::from(ArithmeticCompositeEffect {
+            name: RefCell::new(HSTRING::from("AdaptiveBody")),
+            c1: 0.0,
+            c2: 1.0 - body.tint,
+            c3: body.tint,
+            c4: 0.0,
+            source1: saturated,
+            source2: parameter("Tint")?,
+        });
+        compositor.CreateEffectFactory(&glass)
+    }
+
+    /// Builds the adaptive effect on a windowless compositor.
+    #[cfg(test)]
+    pub(super) fn build_adaptive_for_test(config: SpatialGlassConfig) -> WinResult<()> {
+        ensure_dispatcher_queue()?;
+        let compositor = Compositor::new()?;
+        let _compositor_guard = guard_close!(compositor);
+        let body = adaptive_body(config, true).expect("adaptive body");
+        let brush = adaptive_effect(&compositor, config, body)?.CreateBrush()?;
+        let backdrop = compositor.CreateHostBackdropBrush()?;
+        brush.SetSourceParameter(&HSTRING::from("Backdrop"), &backdrop)?;
+        let tint = compositor.CreateColorBrushWithColor(tint_color(config))?;
+        brush.SetSourceParameter(&HSTRING::from("Tint"), &tint)
     }
 
     /// Effect of a frosted body: brightness limit, one blur, neutral layer.
@@ -1888,24 +2045,9 @@ mod imp {
             Ok(())
         }
 
-        fn rebuild_glass_brush(&mut self) -> WinResult<()> {
+        /// Effect of the original tinted glass.
+        fn original_effect(&self, transparency: bool) -> WinResult<CompositionEffectFactory> {
             let p = self.config;
-            if let Some(optics) = p.optics {
-                return self.rebuild_clear_brushes(optics);
-            }
-            if let Some(body) = p.frosted {
-                return self.rebuild_frosted_brush(body);
-            }
-            let tint_rgb = tint_color(p);
-            let tint_brush: CompositionColorBrush =
-                self.compositor.CreateColorBrushWithColor(tint_rgb)?;
-            let tint_brush_guard = {
-                let b = tint_brush.clone();
-                CloseGuard::new(move || {
-                    let _ = b.Close();
-                })
-            };
-
             let tint_param: IGraphicsEffectSource =
                 CompositionEffectSourceParameter::Create(&HSTRING::from("Tint"))?.cast()?;
 
@@ -1954,8 +2096,7 @@ mod imp {
             };
 
             // Complementary weights keep the glass opaque to unblurred backdrop pixels.
-            let (c2, c3) =
-                glass_body_weights(p, crate::windows_palette::system_transparency_enabled());
+            let (c2, c3) = glass_body_weights(p, transparency);
             let tinted_glass: IGraphicsEffect = IGraphicsEffect::from(ArithmeticCompositeEffect {
                 name: RefCell::new(HSTRING::from("GlassBody")),
                 c1: 0.0,
@@ -1965,15 +2106,57 @@ mod imp {
                 source1: shaped,
                 source2: tint_param,
             });
+            self.compositor.CreateEffectFactory(&tinted_glass)
+        }
 
-            let factory = self.compositor.CreateEffectFactory(&tinted_glass)?;
+        fn rebuild_glass_brush(&mut self) -> WinResult<()> {
+            let p = self.config;
+            if let Some(optics) = p.optics {
+                return self.rebuild_clear_brushes(optics);
+            }
+            if let Some(body) = p.frosted {
+                return self.rebuild_frosted_brush(body);
+            }
+            let tint_rgb = tint_color(p);
+            let tint_brush: CompositionColorBrush =
+                self.compositor.CreateColorBrushWithColor(tint_rgb)?;
+            let tint_brush_guard = {
+                let b = tint_brush.clone();
+                CloseGuard::new(move || {
+                    let _ = b.Close();
+                })
+            };
+
+            let build = |factory: CompositionEffectFactory| {
+                let factory_guard = guard_close!(factory);
+                let brush = factory.CreateBrush()?;
+                factory_guard.disarm();
+                WinResult::Ok((factory, brush))
+            };
+            let transparency = crate::windows_palette::system_transparency_enabled();
+            // The dock treats a failed brush as a graphics fault. An adaptive effect the
+            // system rejects must therefore end in the original glass, not in recovery; a
+            // real device fault also fails the original effect and is still reported.
+            let adaptive = adaptive_body(p, transparency).and_then(|body| {
+                adaptive_effect(&self.compositor, p, body)
+                    .and_then(build)
+                    .inspect_err(|error| {
+                        opentaskbar_core::log::warn(format!(
+                            "adaptive glass is unavailable; using the original glass: {error}"
+                        ));
+                    })
+                    .ok()
+            });
+            let (factory, effect_brush) = match adaptive {
+                Some(built) => built,
+                None => build(self.original_effect(transparency)?)?,
+            };
             let factory_guard = {
                 let f = factory.clone();
                 CloseGuard::new(move || {
                     let _ = f.Close();
                 })
             };
-            let effect_brush = factory.CreateBrush()?;
             let effect_brush_guard = {
                 let b = effect_brush.clone();
                 CloseGuard::new(move || {

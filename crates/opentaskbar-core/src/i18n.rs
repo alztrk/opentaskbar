@@ -1635,7 +1635,7 @@ impl TranslationQuery for PluralQuery<'_> {
         let base_name = match self.key {
             QueryKey::Typed(key) => {
                 // Reverse-lookup is only needed for typed plural base keys; callers
-                // typically use dynamic base strings (`"TrayAppsRunning".count(n)`).
+                // typically use dynamic base strings (`"QuickNotesCount".count(n)`).
                 key_name(key.id()).unwrap_or("")
             }
             QueryKey::Dynamic(name) => name,

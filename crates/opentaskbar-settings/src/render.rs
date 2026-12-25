@@ -466,11 +466,7 @@ impl EntityInputHandler for SettingsView {
         let byte = Self::byte_index_for_utf16(text, range_utf16.start);
         let prefix = &text[..byte];
         let mut style = window.text_style();
-        style.font_family = SharedString::from(if self.settings.ui_font_family.trim().is_empty() {
-            fonts::native_ui_face().to_owned()
-        } else {
-            self.settings.ui_font_family.clone()
-        });
+        style.font_family = fonts::gpui_ui_family(&self.settings.ui_font_family);
         let font_size = match field {
             ActiveTextField::Search => fonts::scaled_role_size(TypeRole::Compact),
             _ => fonts::scaled_role_size(TypeRole::Caption),
@@ -631,6 +627,7 @@ pub(crate) fn style_direction() -> plainui::style::StyleDirection {
 
 impl SettingsView {
     fn render_directed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_ui_font(cx);
         let is_dark = self.resolve_is_dark();
         // Every navigation path (sidebar, search result, deep link) reaches the same render
         // pass; detecting the change here keeps one transition source of truth.
@@ -1318,11 +1315,7 @@ impl SettingsView {
         );
         let has_selection = !selected_text.is_empty();
         let caret_byte = text_before.len();
-        let family = SharedString::from(if self.settings.ui_font_family.trim().is_empty() {
-            fonts::native_ui_face().to_owned()
-        } else {
-            self.settings.ui_font_family.clone()
-        });
+        let family = fonts::gpui_ui_family(&self.settings.ui_font_family);
         let typing = self.typing.sample(
             &self.search_text,
             caret_byte,

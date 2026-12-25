@@ -379,6 +379,8 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("alt_tab_3d/mod.rs"),
         include_str!("alt_tab_3d/scene.rs"),
         include_str!("metrics.rs"),
+        include_str!("badge_motion.rs"),
+        include_str!("app_volume.rs"),
         include_str!("clipboard_history.rs"),
         include_str!("stacks.rs"),
         include_str!("monitors.rs"),
@@ -402,6 +404,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("sync/icons.rs"),
         include_str!("sync/settings.rs"),
         include_str!("sync/visuals.rs"),
+        include_str!("ui_font.rs"),
         include_str!("vsync.rs"),
         include_str!("wake_scheduler.rs"),
         include_str!("flyouts.rs"),
@@ -1314,6 +1317,7 @@ fn dock_run_releases_thread_com_and_d2d_caches_before_ole_uninitialize() {
         .find("OleUninitialize()")
         .expect("DockUiComGuard::drop must call OleUninitialize()");
     for required in [
+        "ui::menu::finish_closing_menu()",
         "design::d2d::release_thread_resources()",
         "widgets::media_ext::release_audio_meter_cache()",
         "tracker::release_thread_resources()",
@@ -2242,6 +2246,8 @@ fn profile_widget_ids_match_canonically() {
 /// must not truncate every file that follows it in the concatenation.
 fn dock_production_sources() -> String {
     [
+        include_str!("app_volume.rs"),
+        include_str!("badge_motion.rs"),
         include_str!("personalize.rs"),
         include_str!("widget_overflow.rs"),
         include_str!("alt_tab_3d/cache.rs"),
@@ -2529,6 +2535,57 @@ fn settings_reload_syncs_widget_and_stack_visuals_before_sizing() {
         .find("self.sync_window_bounds()")
         .expect("bounds");
     assert!(sync < resize && resize < bounds);
+}
+
+#[test]
+fn chip_reuse_follows_ids_through_removal_reorder_and_addition() {
+    let chips = |ids: &[&str]| -> Vec<(String, usize)> {
+        ids.iter()
+            .enumerate()
+            .map(|(index, id)| ((*id).to_owned(), index))
+            .collect()
+    };
+    let reuse = |previous: Vec<(String, usize)>, next: &[&str]| -> Vec<Option<usize>> {
+        visual::reuse_by_id(previous, next, |chip| chip.0.as_str())
+            .into_iter()
+            .map(|chip| chip.map(|(_, index)| index))
+            .collect()
+    };
+    let previous = ["clock", "weather", "stats"];
+    assert_eq!(
+        reuse(chips(&previous), &["clock", "stats"]),
+        [Some(0), Some(2)]
+    );
+    assert_eq!(
+        reuse(chips(&previous), &["stats", "notes", "clock"]),
+        [Some(2), None, Some(0)]
+    );
+    // One item never serves two places.
+    assert_eq!(
+        reuse(chips(&previous), &["clock", "clock"]),
+        [Some(0), None]
+    );
+    assert_eq!(reuse(chips(&previous), &[]), []);
+}
+
+/// Repaints are refused while the menu guard is held, so the handler has to
+/// finish them after the guard is gone.
+#[test]
+fn menu_commands_repaint_the_chips_once_the_menu_guard_is_released() {
+    let code = dock_production_sources();
+    let handler = code
+        .find("fn handle_rbutton_up(&mut self, mx: f32, my: f32)")
+        .expect("right-click handler");
+    let body = &code[handler..];
+    let body = &body[..body.find("\n    fn ").expect("next function")];
+    let guarded = body
+        .find("this.handle_rbutton_up_at(mx, my);\n        });")
+        .expect("the guarded menu ends here");
+    let repaint = body
+        .find("self.refresh_widgets_interaction()")
+        .expect("pending chips repaint");
+    let commit = body.find("self.update_visuals()").expect("commit");
+    assert!(guarded < repaint && repaint < commit);
 }
 
 /// WIDGET-02/ALLOC-06: one refresh builds each widget's chip spec once and
@@ -5492,6 +5549,17 @@ fn animation_edits_apply_live_and_survive_the_settings_file() {
     let mut mixed = next.clone();
     mixed.dock_scale = 0.7;
     assert!(!is_animation_only_change(&current, &mixed));
+
+    let mut micro = current.clone();
+    assert!(!micro_animations_effective(&micro), "opt-in");
+    micro.micro_animations = true;
+    assert!(is_animation_only_change(&current, &micro));
+    assert!(micro_animations_effective(&micro));
+    micro.focus_mode = true;
+    assert!(!micro_animations_effective(&micro));
+    micro.focus_mode = false;
+    micro.animations_enabled = false;
+    assert!(!micro_animations_effective(&micro));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -5587,6 +5655,128 @@ fn dock_icon_surface_px_tracks_dpi_and_magnification_within_buckets() {
             px >= peak_px.min(RECYCLE_BIN_ICON_PX),
             "surface {px}px would upscale peak {peak_px}px for ({icon_dips}, {dpi}, {max_scale})"
         );
+    }
+}
+
+#[test]
+fn dock_icon_surface_px_stays_near_twice_the_resting_size() {
+    use crate::dock::state::dock_icon_surface_px;
+
+    // A strongly magnified small dock used to rest on a surface nearly three
+    // times its size, where linear sampling skips source pixels.
+    assert_eq!(dock_icon_surface_px(34.0, 1.0, 2.0), 80);
+    assert_eq!(dock_icon_surface_px(34.0, 1.5, 2.0), 112);
+    assert_eq!(dock_icon_surface_px(48.0, 1.5, 1.8), 160);
+
+    for icon_dips in [28.0_f32, 34.0, 38.0, 44.0, 48.0, 64.0] {
+        for dpi in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for max_scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+                let resting = icon_dips * dpi;
+                let px = dock_icon_surface_px(icon_dips, dpi, max_scale);
+                let peak = (resting * max_scale).ceil().min((resting * 2.0).floor());
+                assert!(
+                    px as f32 >= peak.min(256.0),
+                    "{px}px upscales the {peak}px peak of ({icon_dips}, {dpi}, {max_scale})"
+                );
+                assert!(
+                    px == 64 || px as f32 <= resting * 2.5,
+                    "{px}px skips pixels at {resting}px for ({icon_dips}, {dpi}, {max_scale})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn resting_icons_cover_whole_pixels() {
+    // A 60 px icon centred on a half pixel lands 1:1 on the grid.
+    assert_eq!(
+        flyouts::icon_rect_px((10.5, 7.25, 60.0, 60.0), true),
+        (11.0, 7.0, 60.0, 60.0)
+    );
+    // A fractional size rounds about the same centre.
+    let (x, y, w, h) = flyouts::icon_rect_px((100.3, 40.7, 42.5, 42.5), true);
+    assert_eq!((w, h), (43.0, 43.0));
+    for (start, size, centre) in [(x, w, 121.55_f32), (y, h, 61.95)] {
+        assert_eq!(start.fract(), 0.0);
+        assert!((start + size * 0.5 - centre).abs() <= 0.5);
+    }
+    // Moving icons keep the sub-pixel path; a vanished one never pops back to a pixel.
+    let moving = (100.3, 40.7, 42.5, 42.5);
+    assert_eq!(flyouts::icon_rect_px(moving, false), moving);
+    let vanished = (100.3, 40.7, 0.0, 0.0);
+    assert_eq!(flyouts::icon_rect_px(vanished, true), vanished);
+}
+
+#[test]
+fn still_icons_stay_snapped_while_a_neighbour_moves() {
+    let still = dcomp::NodeState::default();
+    let moving = dcomp::NodeState::default();
+    let rest = [10.5, 7.25, 60.0, 60.0];
+    assert!(!still.holds_rect(rest), "the first frame has no history");
+    moving.holds_rect(rest);
+    for frame in 1..=3_u8 {
+        assert!(still.holds_rect(rest));
+        assert!(!moving.holds_rect([10.5 + f32::from(frame), 7.25, 60.0, 60.0]));
+    }
+    assert!(
+        moving.holds_rect([13.5, 7.25, 60.0, 60.0]),
+        "it came to rest"
+    );
+}
+
+#[test]
+fn only_time_driven_chips_join_the_animation_tick() {
+    for id in ["media", "battery", "twitch", "kick"] {
+        assert!(visual::chip_moves_with_time(id), "{id}");
+    }
+    for id in ["clock", "weather", "stats", "currency:EUR-TRY", "awake"] {
+        assert!(!visual::chip_moves_with_time(id), "{id}");
+    }
+}
+
+#[test]
+fn animation_tick_reflows_by_the_full_refresh_tolerance() {
+    assert!(!visual::chip_needs_reflow((120.0, 0.0), (120.4, 0.0)));
+    assert!(visual::chip_needs_reflow((120.0, 0.0), (120.6, 0.0)));
+    assert!(visual::chip_needs_reflow((120.0, 0.0), (119.4, 0.0)));
+    // Details can open by as much as the chip itself shrinks.
+    assert!(visual::chip_needs_reflow((120.0, 0.0), (120.0, 24.0)));
+}
+
+/// The full pass is the fallback, so the animation tick has to hand over before it
+/// painted anything: a half-painted strip would lose the redraw request.
+#[test]
+fn animation_tick_decides_before_it_paints() {
+    let src = include_str!("visual.rs");
+    let body = src
+        .split("fn repaint_time_driven_chips")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("animation repaint exists");
+    let paint = body
+        .find("self.paint_dock_widget_chip_with_spec(")
+        .expect("it paints with the measured spec");
+    assert!(body.rfind("return None;").expect("fallback") < paint);
+    assert!(body[..paint].contains("chip_needs_reflow("));
+    assert!(body[..paint].contains("island.tick();"));
+}
+
+/// The frame is measured before the chips step their own width.
+#[test]
+fn chip_width_steps_discard_the_measured_frame() {
+    let src = include_str!("sync/visuals.rs");
+    let changed = src
+        .split("if chip_width_changed {")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .expect("width change branch exists");
+    for reset in [
+        "prepared = None;",
+        "growth = None;",
+        "layout_moving = true;",
+    ] {
+        assert!(changed.contains(reset), "missing `{reset}`");
     }
 }
 

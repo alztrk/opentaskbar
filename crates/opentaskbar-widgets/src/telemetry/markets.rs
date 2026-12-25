@@ -446,7 +446,7 @@ pub fn parse_er_api_fx(body: &str) -> Option<FxRates> {
 #[must_use]
 pub fn format_market_price_compact(symbol: &str, price: f64) -> String {
     if !price.is_finite() || price <= 0.0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     if market_is_try_quoted(symbol) {
         format!("₺{price:.2}")
@@ -480,7 +480,7 @@ fn format_grouped_integer(value: u64) -> String {
 #[must_use]
 pub fn format_market_price_full(symbol: &str, price: f64) -> String {
     if !price.is_finite() || price <= 0.0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     if market_is_try_quoted(symbol) {
         format!("₺{price:.2}")
@@ -504,7 +504,7 @@ pub fn format_market_price_full(symbol: &str, price: f64) -> String {
 #[must_use]
 pub fn format_market_volume_compact(volume_usd: f64) -> String {
     if !volume_usd.is_finite() || volume_usd <= 0.0 {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     if volume_usd >= 1_000_000_000.0 {
         format!("${:.2}B", volume_usd / 1_000_000_000.0)
@@ -895,7 +895,7 @@ mod tests {
         assert_eq!(format_market_price_compact("USDTRY", 34.85), "₺34.85");
         assert_eq!(format_market_price_full("BTC", 96_420.4), "$96,420");
         assert_eq!(format_market_price_full("USDTRY", 34.85), "₺34.85");
-        assert_eq!(format_market_price_compact("BTC", 0.0), "—");
+        assert_eq!(format_market_price_compact("BTC", 0.0), "–");
         assert_eq!(format_market_volume_compact(1_420_000_000.0), "$1.42B");
         assert_eq!(format_market_delta(2.43), "+2.4%");
         assert_eq!(format_market_delta(-1.85), "-1.9%");

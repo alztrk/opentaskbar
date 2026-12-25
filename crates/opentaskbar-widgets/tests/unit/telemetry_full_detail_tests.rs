@@ -58,14 +58,14 @@ fn copilot_and_cursor_reset_time_uses_real_provider_data_only() {
     });
     assert_eq!(
         crate::telemetry::ai::copilot_reset_text(&missing_copilot),
-        "—"
+        "–"
     );
 
     let with_date_copilot = serde_json::json!({
         "quota_reset_date": "2030-05-01"
     });
     let reset = crate::telemetry::ai::copilot_reset_text(&with_date_copilot);
-    assert_ne!(reset, "—");
+    assert_ne!(reset, "–");
     assert_ne!(reset, "");
 
     let cursor_nested = r#"{
@@ -73,12 +73,12 @@ fn copilot_and_cursor_reset_time_uses_real_provider_data_only() {
     }"#;
     let d = parse_full_detail(cursor_nested, "aiusage_cursor").unwrap();
     assert!(d.reset_unix_ms.is_some());
-    assert_ne!(d.reset_text, "—");
+    assert_ne!(d.reset_text, "–");
 
     let cursor_no_reset = r#"{"planUsage": { "totalPercentUsed": 45.0 }}"#;
     let d_missing = parse_full_detail(cursor_no_reset, "aiusage_cursor").unwrap();
     assert_eq!(d_missing.reset_unix_ms, None);
-    assert_eq!(d_missing.reset_text, "—");
+    assert_eq!(d_missing.reset_text, "–");
 }
 
 #[test]

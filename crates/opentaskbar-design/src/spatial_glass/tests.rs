@@ -614,3 +614,126 @@ fn keep_com_loaded() {
     // SAFETY: only adds a process-wide reference that is held until the process ends.
     unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.expect("COM stays loaded");
 }
+
+fn adaptive(dark: bool, opacity: f64) -> SpatialGlassConfig {
+    SpatialGlassConfig {
+        adaptive: true,
+        ..SpatialGlassConfig::default_glass(dark, opacity)
+    }
+}
+
+#[test]
+fn smart_glass_is_opt_in_and_only_adapts_the_original_glass() {
+    let config = |smart_glass, background| {
+        let settings = DockSettings {
+            smart_glass,
+            ..DockSettings::default()
+        };
+        SpatialGlassConfig::from_settings(&settings, background, 0.9, true, false)
+    };
+    let off = config(false, SurfaceBackground::Glass);
+    let on = config(true, SurfaceBackground::Glass);
+    assert!(!off.adaptive && on.adaptive);
+    assert_eq!(on.adaptive_when(false), off, "high contrast fallback");
+    assert_eq!(off.adaptive_when(true), off);
+    for solid in [SurfaceBackground::Solid, SurfaceBackground::TrueBlack] {
+        assert!(!config(true, solid).adaptive);
+    }
+
+    assert_ne!(effect_graph_key(off, true), effect_graph_key(on, true));
+    assert_eq!(
+        effect_graph_key(off, false),
+        effect_graph_key(on, false),
+        "without transparency effects the original graph is used"
+    );
+    for material in CLEAR_MATERIALS {
+        assert_eq!(
+            on.with_dock_material(material),
+            off.with_dock_material(material)
+        );
+    }
+    for surface in [FrostedSurface::Menu, FrostedSurface::Window] {
+        assert_eq!(
+            on.with_frosted_body(surface, 0.9, true),
+            off.with_frosted_body(surface, 0.9, true)
+        );
+    }
+}
+
+/// Checks a dense colour grid, not only the corners the solver looks at.
+#[test]
+fn adaptive_glass_keeps_primary_text_readable_over_any_backdrop() {
+    for dark in [true, false] {
+        let (r, g, b) = if dark {
+            crate::DARK.text_primary
+        } else {
+            crate::LIGHT.text_primary
+        };
+        let ink = crate::tokens::Rgba::from_rgb(r, g, b);
+        for opacity in [0.05, 0.3, 0.6, 0.9, 0.98] {
+            for saturation in [0.8, 1.32, 2.0] {
+                let config = SpatialGlassConfig {
+                    saturation,
+                    ..adaptive(dark, opacity)
+                };
+                let body = adaptive::adaptive_body(config, true).expect("adaptive body");
+                assert!((0.0..=0.5).contains(&body.limit) && body.tint <= 0.85);
+                for index in 0..1000_u16 {
+                    let backdrop = [index % 10, index / 10 % 10, index / 100]
+                        .map(|channel| f32::from(channel) / 9.0);
+                    let contrast = body.color_over(config, backdrop).contrast_ratio(ink);
+                    assert!(
+                        contrast >= 4.4,
+                        "dark={dark} opacity={opacity} saturation={saturation} \
+                         backdrop={backdrop:?}: {contrast:.2}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adaptive_glass_leaves_calm_backdrops_alone() {
+    for (dark, calm, harsh) in [(true, 0.1, 1.0), (false, 0.9, 0.0)] {
+        let body = adaptive::adaptive_body(adaptive(dark, 0.3), true).expect("adaptive body");
+        assert!(body.limit > 0.0, "a clear glass needs the limit");
+        let (c1, c2, c3, c4) = body.limiter(dark);
+        let limited = |x: f32| c1 * x * x + (c2 + c3) * x + c4;
+        assert!((limited(calm) - calm).abs() < 0.01);
+        assert!((limited(harsh) - harsh).abs() > 0.2);
+        for step in 0..20_u8 {
+            let x = f32::from(step) / 20.0;
+            assert!(limited(x + 0.05) > limited(x), "tones keep their order");
+        }
+        // The grey input has no alpha, so the result has to stay opaque without it.
+        assert!((c2 + c4 - 1.0).abs() < 1e-6);
+    }
+    // A tint in the text colour cannot be fixed; it must not turn into a solid fill.
+    let hopeless = adaptive(true, 0.3).with_theme_tint(Some((244, 244, 245)), None);
+    let body = adaptive::adaptive_body(hopeless, true).expect("adaptive body");
+    assert_eq!(body.tint, glass_body_weights(hopeless, true).1);
+}
+
+/// The compositor checks the whole effect graph here, without showing a window.
+#[cfg(windows)]
+#[test]
+fn compositor_accepts_the_adaptive_body() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    std::thread::spawn(|| {
+        // SAFETY: a dedicated STA thread owns every composition object of the test.
+        assert!(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
+        keep_com_loaded();
+        for dark in [true, false] {
+            for opacity in [0.3, 0.98] {
+                imp::build_adaptive_for_test(adaptive(dark, opacity)).expect("adaptive effect");
+            }
+        }
+        release_thread_resources();
+        // SAFETY: paired with the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    })
+    .join()
+    .expect("adaptive effect must build and close cleanly");
+}

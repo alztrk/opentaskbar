@@ -4,7 +4,7 @@
 //! adapter (in the app binary crate, next to the dock) bridges the two so
 //! widget-card previews paint with the same engine as the live dock.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
 use opentaskbar_settings::ChipPreviewRenderer;
 use opentaskbar_ui::chip_spec::{ChipChrome, ChipPaintData, WidgetChipSpec, WidgetInteraction};
@@ -14,6 +14,9 @@ use crate::dock::dcomp::DcompEngine;
 
 pub struct DockChipPreviewRenderer {
     engine: OnceCell<Result<DcompEngine>>,
+    /// UI family, its loaded files and the size (in bits) the engine's cached text
+    /// was laid out with.
+    font: RefCell<(String, u64, u32)>,
 }
 
 /// Installs the dock-backed renderer into the settings crate. The renderer
@@ -29,7 +32,25 @@ impl DockChipPreviewRenderer {
     pub fn new() -> Self {
         Self {
             engine: OnceCell::new(),
+            font: RefCell::default(),
         }
+    }
+
+    /// The engine, with its cached text dropped when the user picked another font
+    /// or size since the last preview.
+    fn engine(&self) -> &Result<DcompEngine> {
+        let engine = self.engine.get_or_init(DcompEngine::for_previews);
+        let font = (
+            opentaskbar_design::fonts::dwrite_ui_family(),
+            opentaskbar_design::fonts::font_revision(),
+            opentaskbar_design::fonts::font_size().to_bits(),
+        );
+        if self.font.replace_with(|_| font.clone()) != font
+            && let Ok(engine) = engine
+        {
+            engine.clear_text_format_cache();
+        }
+        engine
     }
 }
 
@@ -46,7 +67,7 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
         border_thickness: f32,
         chrome: ChipChrome,
     ) -> Result<image::RgbaImage> {
-        let engine = self.engine.get_or_init(DcompEngine::for_previews);
+        let engine = self.engine();
         engine.as_ref().map_err(Clone::clone).and_then(|engine| {
             engine.paint_widget_chip_surface(
                 spec,
@@ -67,7 +88,7 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
     }
 
     fn widget_chip_width(&self, spec: &WidgetChipSpec, width: f32, height: f32) -> f32 {
-        match self.engine.get_or_init(DcompEngine::for_previews) {
+        match self.engine() {
             Ok(engine) => engine.preview_chip_width(spec, width, height),
             Err(_) => width,
         }

@@ -350,7 +350,7 @@ pub(super) unsafe fn paint_system_stats_style(
             );
         } else {
             draw_text(
-                "—",
+                "–",
                 fmt_11_b_c,
                 rect(8.0, 0.0, width_dips - 8.0, height_dips),
                 s_brush,
@@ -785,7 +785,7 @@ pub(super) unsafe fn paint_storage_style(
     };
     if source.is_empty() {
         draw_text(
-            "—",
+            "–",
             fmt_11_b_c,
             rect(8.0, 0.0, width_dips - 8.0, height_dips),
             s_brush,

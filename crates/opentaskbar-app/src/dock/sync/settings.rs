@@ -444,6 +444,7 @@ impl DockState {
         // The Settings window runs in a separate process: apply its language change here too.
         loc::set_language(&self.settings.language);
         design::fonts::apply_settings(&self.settings);
+        crate::dock::ui_font::restore_missing(&self.settings);
         // Live theme engine: theme pack, Windows accent layer and editor
         // token overrides are re-synced in one atomic snapshot before any
         // surface is rebuilt. The animated variant eases colour-source
@@ -464,6 +465,7 @@ impl DockState {
         let updated_fps = Self::compute_target_fps(&self.settings, &self.monitor.device_name);
         self.target_fps.store(updated_fps, Ordering::Relaxed);
         crate::ui::flyout::set_motion_prefs(self.animations_effective(), updated_fps);
+        self.sync_micro_animations();
         self.is_dark = appearance.is_dark;
         self.system_colors = appearance.system_colors;
         self.system_transparency = appearance.transparency;
@@ -649,11 +651,21 @@ impl DockState {
     fn apply_animations_live(&mut self, next: DockSettings) {
         self.replace_settings(next);
         self.hover_effects.clear();
+        self.sync_micro_animations();
         // A larger magnification needs more room above the dock.
         self.sync_window_bounds();
         self.update_visuals();
         // Shares the settle timer, which also absorbs duplicate broadcasts.
         self.arm_size_settle();
+    }
+
+    /// Applies the micro animation option to the menus and forgets badges it no longer moves.
+    fn sync_micro_animations(&mut self) {
+        let enabled = micro_animations_effective(&self.settings);
+        crate::ui::menu::set_transitions_enabled(enabled);
+        if !enabled {
+            self.badge_motion.clear();
+        }
     }
 
     fn arm_size_settle(&mut self) {
