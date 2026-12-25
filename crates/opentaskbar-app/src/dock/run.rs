@@ -2314,6 +2314,34 @@ pub static NOTIFICATION_COUNTS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new(
 pub static ISLAND_ALERTS: Mutex<Vec<(String, isize)>> = Mutex::new(Vec::new());
 pub static ISLAND_ALERTS_ENABLED: AtomicBool = AtomicBool::new(false);
 pub const MAX_ISLAND_ALERTS: usize = 16;
+/// Hard caps for the hook-thread notification queues: the oldest entry is
+/// dropped when a queue is full.
+const MAX_NOTIFICATION_COUNTS: usize = 256;
+const MAX_NOTIFICATION_ALERTS: usize = 64;
+
+/// Adds one badge count for `path`, matching an existing entry regardless of
+/// case and capping the number of distinct executables.
+fn push_notification_count(counts: &mut Vec<(String, u32)>, path: &str) {
+    if let Some(entry) = counts
+        .iter_mut()
+        .find(|(exe, _)| exe.eq_ignore_ascii_case(path))
+    {
+        entry.1 = layout::notification_badge_count(entry.1, 1);
+    } else {
+        if counts.len() >= MAX_NOTIFICATION_COUNTS {
+            counts.remove(0);
+        }
+        counts.push((path.to_owned(), 1));
+    }
+}
+
+/// Appends an alert, dropping the oldest entry once the queue reached `cap`.
+fn push_alert<T>(queue: &mut Vec<(String, T)>, cap: usize, path: &str, value: T) {
+    if queue.len() >= cap {
+        queue.remove(0);
+    }
+    queue.push((path.to_owned(), value));
+}
 
 /// Resolves the executable behind an alert window once, on the hook thread.
 pub fn exe_path_from_hwnd(hwnd: HWND) -> String {
@@ -2338,6 +2366,70 @@ pub fn exe_path_from_hwnd(hwnd: HWND) -> String {
     }
 }
 
+#[cfg(test)]
+mod notification_queue_tests {
+    use super::{
+        MAX_ISLAND_ALERTS, MAX_NOTIFICATION_ALERTS, MAX_NOTIFICATION_COUNTS, push_alert,
+        push_notification_count,
+    };
+
+    #[test]
+    fn notification_alert_queues_stay_within_their_hard_caps() {
+        let mut alerts: Vec<(String, usize)> = Vec::new();
+        for index in 0..=MAX_NOTIFICATION_ALERTS + 10 {
+            push_alert(
+                &mut alerts,
+                MAX_NOTIFICATION_ALERTS,
+                &format!("app-{index}.exe"),
+                index,
+            );
+        }
+        assert_eq!(alerts.len(), MAX_NOTIFICATION_ALERTS);
+        assert!(
+            alerts.iter().all(|(_, hwnd)| *hwnd > 10),
+            "the oldest alerts are evicted first"
+        );
+        assert_eq!(
+            alerts.last().map(|(_, hwnd)| *hwnd),
+            Some(MAX_NOTIFICATION_ALERTS + 10)
+        );
+
+        let mut island: Vec<(String, isize)> = Vec::new();
+        for index in 0..=MAX_ISLAND_ALERTS + 4 {
+            push_alert(
+                &mut island,
+                MAX_ISLAND_ALERTS,
+                &format!("island-{index}.exe"),
+                index as isize,
+            );
+        }
+        assert_eq!(island.len(), MAX_ISLAND_ALERTS);
+        assert_eq!(island.first().map(|(_, hwnd)| *hwnd), Some(5));
+    }
+
+    #[test]
+    fn notification_counts_merge_per_executable_and_cap_distinct_entries() {
+        let mut counts: Vec<(String, u32)> = Vec::new();
+        push_notification_count(&mut counts, "C:\\Apps\\Mail.exe");
+        push_notification_count(&mut counts, "c:\\apps\\mail.exe");
+        assert_eq!(counts, vec![("C:\\Apps\\Mail.exe".to_owned(), 2)]);
+
+        for index in 1..=MAX_NOTIFICATION_COUNTS + 8 {
+            push_notification_count(&mut counts, &format!("app-{index}.exe"));
+        }
+        assert_eq!(counts.len(), MAX_NOTIFICATION_COUNTS);
+        assert!(
+            counts.iter().all(|(exe, _)| exe != "C:\\Apps\\Mail.exe"),
+            "the oldest distinct executable is evicted"
+        );
+        let newest = format!("app-{}.exe", MAX_NOTIFICATION_COUNTS + 8);
+        assert_eq!(
+            counts.last().map(|(exe, _)| exe.as_str()),
+            Some(newest.as_str())
+        );
+    }
+}
+
 pub unsafe extern "system" fn notification_alert_hook(
     _hook: HANDLE,
     _event: u32,
@@ -2357,34 +2449,16 @@ pub unsafe extern "system" fn notification_alert_hook(
     if path.is_empty() {
         return;
     }
-    const MAX_NOTIFICATION_COUNTS: usize = 256;
-    const MAX_NOTIFICATION_ALERTS: usize = 64;
     if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
-        if let Some(entry) = counts
-            .iter_mut()
-            .find(|(exe, _)| exe.eq_ignore_ascii_case(&path))
-        {
-            entry.1 = layout::notification_badge_count(entry.1, 1);
-        } else {
-            if counts.len() >= MAX_NOTIFICATION_COUNTS {
-                counts.remove(0);
-            }
-            counts.push((path.clone(), 1));
-        }
+        push_notification_count(&mut counts, &path);
     }
     if ISLAND_ALERTS_ENABLED.load(Ordering::Relaxed)
         && let Ok(mut queue) = ISLAND_ALERTS.lock()
     {
-        if queue.len() >= MAX_ISLAND_ALERTS {
-            queue.remove(0);
-        }
-        queue.push((path.clone(), hwnd as isize));
+        push_alert(&mut queue, MAX_ISLAND_ALERTS, &path, hwnd as isize);
     }
     if let Ok(mut queue) = NOTIFICATION_ALERTS.lock() {
-        if queue.len() >= MAX_NOTIFICATION_ALERTS {
-            queue.remove(0);
-        }
-        queue.push((path, hwnd as usize));
+        push_alert(&mut queue, MAX_NOTIFICATION_ALERTS, &path, hwnd as usize);
     }
     DOCK_HWNDS.with(|list| {
         for dock in list.borrow().iter() {
