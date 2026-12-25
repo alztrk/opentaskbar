@@ -356,9 +356,11 @@ mod tests {
         assert!(normal.hooks);
         assert!(normal.shell_event_hooks_enabled());
 
-        let mut settings = DockSettings::default();
-        settings.enable_3d_alt_tab = true;
-        settings.animations_enabled = true;
+        let mut settings = DockSettings {
+            enable_3d_alt_tab: true,
+            animations_enabled: true,
+            ..DockSettings::default()
+        };
         parse(&[SAFE_MODE_ARG]).apply_to_settings(&mut settings);
         assert!(!settings.enable_3d_alt_tab);
         assert!(!settings.animations_enabled);
