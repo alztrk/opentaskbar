@@ -36,6 +36,24 @@ fn claude_and_codex_low_usage_is_not_read_as_a_ratio() {
 }
 
 #[test]
+fn cursor_total_percent_used_is_a_percentage_even_at_or_below_one() {
+    for (percent, expected) in [(0.0, 0.0), (0.5, 0.005), (1.0, 0.01), (2.0, 0.02)] {
+        let json = serde_json::json!({"planUsage": {"totalPercentUsed": percent}});
+        let detail = parse_full_detail(&json.to_string(), "aiusage_cursor").unwrap();
+        assert!((detail.used - expected).abs() < 1e-6, "{percent}%");
+        assert!(!detail.limit_reached, "{percent}%");
+    }
+}
+
+#[test]
+fn cursor_legacy_usage_fields_still_accept_ratios() {
+    for json in [r#"{"used":0.5}"#, r#"{"planUsage":{"used_percent":0.5}}"#] {
+        let detail = parse_full_detail(json, "cursor").unwrap();
+        assert_eq!(detail.used, 0.5);
+    }
+}
+
+#[test]
 fn cursor_full_detail_limit_and_breakdown() {
     let json = r#"{
           "planUsage":{"totalPercentUsed":100.0,"autoPercentUsed":82.0,"apiPercentUsed":18.0},

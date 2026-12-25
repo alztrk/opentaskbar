@@ -456,7 +456,8 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
         }
         "aiusage_cursor" | "cursor" => {
             let usage = full_obj(&root, "planUsage").unwrap_or(&root);
-            let total = full_pct(usage, &["totalPercentUsed", "used_percent", "used"])?;
+            let total = full_pct_100(usage, &["totalPercentUsed"])
+                .or_else(|| full_pct(usage, &["used_percent", "used"]))?;
             out.used = total;
             out.label = "30d".to_owned();
             let start = full_unix_ms(&root, &["billingCycleStart", "billing_cycle_start"])
