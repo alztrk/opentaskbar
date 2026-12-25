@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "아날로그 시계에 부드럽게 움직이는 초침을 표시합니다. 애니메이션이 켜져 있고 보이는 동안 초당 최대 6번의 작은 그리기가 있습니다. 동작 줄이기에서는 초침이 한 번에 이동합니다.",
     "ClockFontFamily": "시계 글꼴",
     "SettingDescClockFontFamily": "시계에만 설치된 다른 글꼴을 사용합니다.",
+    "SettingDescUiFontFamily": "다운로드 아이콘이 있는 글꼴은 Google Fonts에서 제공됩니다. 선택하면 다운로드되어 이 기기에 저장됩니다.",
     "ClockFontDefault": "앱과 동일",
     "SettingDescWeatherHourlyForecast": "날씨 세부 정보에 다음 시간을 표시합니다.",
     "SettingDescWeatherRainCountdown": "시간별 예보를 바탕으로 비가 시작되거나 그칠 것으로 보이는 때를 표시합니다.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar는 Windows 작업 표시줄을 숨기고 그 자리에 독을 사용할 수 있습니다.\n\nOpenTaskbar를 종료하면 Windows 작업 표시줄이 자동으로 다시 나타나며, 설정의 \"Windows 작업 표시줄 복원\"으로 언제든지 되돌릴 수 있습니다.\n\nWindows 작업 표시줄을 숨기려면 [예]를, 그대로 두고 독을 함께 사용하려면 [아니요]를 선택하세요. 시작, 검색, 빠른 설정도 열릴 때 독 옆으로 이동합니다."
   },
   "themes": {
+    "FontDownloading": "{0} 다운로드 중…",
+    "FontDownloadFailed": "{0} 글꼴을 다운로드할 수 없습니다. 현재 글꼴을 계속 사용합니다.",
     "ThemeNameField": "테마 이름",
     "Theme": "테마",
     "ThemePack": "테마 팩",

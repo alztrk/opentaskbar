@@ -1787,7 +1787,11 @@ pub fn catalog(
         SettingsPage::Themes,
         "ThemeSectionTypography",
         &[
-            ("UiFontFamily", "", "font family typeface ui"),
+            (
+                "UiFontFamily",
+                "",
+                "font family typeface ui google fonts download",
+            ),
             ("UiFontSize", "", "font size text pixels ui"),
         ],
     );

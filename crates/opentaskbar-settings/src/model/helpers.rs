@@ -525,6 +525,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "ClockAppearance" => "SettingDescClockAppearance",
         "ClockSecondHand" => "SettingDescClockSecondHand",
         "ClockFontFamily" => "SettingDescClockFontFamily",
+        "UiFontFamily" => "SettingDescUiFontFamily",
         "WeatherHourlyForecast" => "SettingDescWeatherHourlyForecast",
         "WeatherRainCountdown" => "SettingDescWeatherRainCountdown",
         "StatsMiniGraphs" => "SettingDescStatsMiniGraphs",
@@ -1223,6 +1224,7 @@ pub struct SettingsView {
     /// recoverable original with defaults, so writes stay blocked until the user
     /// explicitly discards it with "Start clean".
     pub settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
+    pub(crate) font_downloads: FontDownloads,
     /// Cached installed Windows font families for the in-app searchable font dropdown.
     pub installed_fonts: Vec<String>,
     pub font_picker: SearchableDropdownState,

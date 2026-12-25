@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Mostra una lancetta dei secondi che scorre in modo fluido sull’orologio analogico. Con l’animazione attiva e visibile, al massimo 6 piccoli disegni al secondo. Con movimento ridotto, la lancetta avanza in un solo passo.",
     "ClockFontFamily": "Carattere orologio",
     "SettingDescClockFontFamily": "Usa un altro carattere installato solo per l’orologio.",
+    "SettingDescUiFontFamily": "I caratteri con l’icona di download provengono da Google Fonts. Vengono scaricati quando li scegli e restano su questo dispositivo.",
     "ClockFontDefault": "Come l’app",
     "SettingDescWeatherHourlyForecast": "Mostra le prossime ore nei dettagli meteo.",
     "SettingDescWeatherRainCountdown": "Mostra quando è probabile che la pioggia inizi o finisca, in base alle previsioni orarie.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar può nascondere la barra delle applicazioni di Windows e usare il dock al suo posto.\n\nLa barra delle applicazioni di Windows torna automaticamente quando OpenTaskbar viene chiuso, e puoi ripristinarla in qualsiasi momento con «Ripristina la barra delle applicazioni di Windows» nelle Impostazioni.\n\nScegli Sì per nascondere la barra delle applicazioni di Windows oppure No per mantenerla e usare il dock accanto. Start, Cerca e Impostazioni rapide si sposteranno accanto al dock quando si aprono."
   },
   "themes": {
+    "FontDownloading": "Download di {0} in corso…",
+    "FontDownloadFailed": "Impossibile scaricare {0}. Resta in uso il carattere attuale.",
     "ThemeNameField": "Nome del tema",
     "Theme": "Tema",
     "ThemePack": "Pacchetto temi",

@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "在模拟表盘上显示平滑走动的秒针。动画开启且可见时，每秒最多 6 次小幅绘制。减少动态效果时，秒针一步到位。",
     "ClockFontFamily": "时钟字体",
     "SettingDescClockFontFamily": "仅为时钟使用另一款已安装字体。",
+    "SettingDescUiFontFamily": "带下载图标的字体来自 Google Fonts。选择后才会下载，并保存在此设备上。",
     "ClockFontDefault": "与应用相同",
     "SettingDescWeatherHourlyForecast": "在天气详情中显示接下来的小时。",
     "SettingDescWeatherRainCountdown": "根据逐小时预报显示降雨可能开始或停止的时间。",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隐藏 Windows 任务栏，并用程序坞代替它。\n\n退出 OpenTaskbar 时，Windows 任务栏会自动恢复；你也可以随时在设置中使用“还原 Windows 任务栏”将其恢复。\n\n选择“是”隐藏 Windows 任务栏，或选择“否”保留它并同时使用程序坞。开始菜单、搜索和快速设置打开时也会移动到程序坞旁边。"
   },
   "themes": {
+    "FontDownloading": "正在下载 {0}…",
+    "FontDownloadFailed": "无法下载 {0}。将继续使用当前字体。",
     "ThemeNameField": "主题名称",
     "Theme": "主题",
     "ThemePack": "主题包",

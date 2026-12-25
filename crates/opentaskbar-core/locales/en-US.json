@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Show a smoothly moving second hand on the analog clock. While animation is on and visible, at most 6 small draws per second. With reduced motion, the hand advances in a single step.",
     "ClockFontFamily": "Clock font",
     "SettingDescClockFontFamily": "Use a different installed font for the clock only.",
+    "SettingDescUiFontFamily": "Fonts with a download icon come from Google Fonts. They are downloaded when you choose them and stay on this device.",
     "ClockFontDefault": "Same as the app",
     "SettingDescWeatherHourlyForecast": "Show the next hours in the weather details.",
     "SettingDescWeatherRainCountdown": "Show when rain is likely to start or stop, based on the hourly forecast.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar can hide the Windows taskbar and use the dock in its place.\n\nThe Windows taskbar comes back automatically when OpenTaskbar exits, and you can bring it back at any time with \"Restore Windows taskbar\" in Settings.\n\nChoose Yes to hide the Windows taskbar, or No to keep it and run the dock next to it. Start, Search and Quick Settings will also move next to the dock when they open."
   },
   "themes": {
+    "FontDownloading": "Downloading {0}…",
+    "FontDownloadFailed": "{0} could not be downloaded. The current font stays in use.",
     "ThemeNameField": "Theme name",
     "Theme": "Theme",
     "ThemePack": "Theme pack",

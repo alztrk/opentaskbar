@@ -404,6 +404,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("sync/icons.rs"),
         include_str!("sync/settings.rs"),
         include_str!("sync/visuals.rs"),
+        include_str!("ui_font.rs"),
         include_str!("vsync.rs"),
         include_str!("wake_scheduler.rs"),
         include_str!("flyouts.rs"),

@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Einen sanft laufenden Sekundenzeiger auf der analogen Uhr anzeigen. Bei aktiver und sichtbarer Animation höchstens 6 kleine Zeichnungen pro Sekunde. Bei reduzierter Bewegung rückt der Zeiger in einem Schritt vor.",
     "ClockFontFamily": "Uhrschrift",
     "SettingDescClockFontFamily": "Eine andere installierte Schrift nur für die Uhr verwenden.",
+    "SettingDescUiFontFamily": "Schriftarten mit Download-Symbol stammen von Google Fonts. Sie werden bei der Auswahl heruntergeladen und bleiben auf diesem Gerät.",
     "ClockFontDefault": "Wie die App",
     "SettingDescWeatherHourlyForecast": "Die nächsten Stunden in den Wetterdetails anzeigen.",
     "SettingDescWeatherRainCountdown": "Anhand der stündlichen Vorhersage zeigen, wann Regen voraussichtlich beginnt oder endet.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar kann die Windows-Taskleiste ausblenden und stattdessen das Dock verwenden.\n\nDie Windows-Taskleiste wird automatisch wiederhergestellt, wenn OpenTaskbar beendet wird, und Sie können sie jederzeit in den Einstellungen mit „Windows-Taskleiste wiederherstellen“ zurückholen.\n\nWählen Sie „Ja“, um die Windows-Taskleiste auszublenden, oder „Nein“, um sie zu behalten und das Dock daneben auszuführen. Start, Suche und Schnelleinstellungen werden beim Öffnen ebenfalls neben das Dock verschoben."
   },
   "themes": {
+    "FontDownloading": "{0} wird heruntergeladen…",
+    "FontDownloadFailed": "{0} konnte nicht heruntergeladen werden. Die aktuelle Schriftart wird weiter verwendet.",
     "ThemeNameField": "Designname",
     "Theme": "Design",
     "ThemePack": "Design-Paket",

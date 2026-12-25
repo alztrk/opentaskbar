@@ -369,7 +369,7 @@ mod dc_renderer {
                     .dwrite
                     .CreateTextFormat(
                         &HSTRING::from(family.as_ref()),
-                        None,
+                        fonts::collection_for(&family).as_ref(),
                         weight,
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,

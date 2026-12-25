@@ -600,6 +600,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         include_str!("model.rs"),
         include_str!("model/actions.rs"),
         include_str!("model/fields.rs"),
+        include_str!("model/font_download.rs"),
         include_str!("model/helpers.rs"),
         include_str!("model/state.rs"),
         include_str!("plainui_theme.rs"),

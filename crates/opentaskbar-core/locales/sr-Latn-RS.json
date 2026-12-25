@@ -250,6 +250,7 @@
         "SettingDescClockSecondHand": "Prikazuje glatko pokretnu sekundnu kazaljku na analognom satu. Kada je animacija aktivna i vidljiva, najviše 6 malih crtanja u sekundi. Pri smanjenom kretanju kazaljka napreduje u jednom koraku.",
         "ClockFontFamily": "Font sata",
         "SettingDescClockFontFamily": "Koristi drugi instalirani font samo za sat.",
+        "SettingDescUiFontFamily": "Fontovi sa ikonom za preuzimanje dolaze iz usluge Google Fonts. Preuzimaju se kada ih izaberete i ostaju na ovom uređaju.",
         "ClockFontDefault": "Kao u aplikaciji",
         "SettingDescWeatherHourlyForecast": "Prikaži naredne sate u detaljima vremena.",
         "SettingDescWeatherRainCountdown": "Prikaži kada će kiša verovatno početi ili stati, na osnovu satne prognoze.",
@@ -2584,6 +2585,8 @@
         "TaskbarReplacementConsentMessage": "OpenTaskbar može da sakrije Windows traku zadataka i da koristi dok na njenom mestu.\n\nWindows traka zadataka se automatski vraća kada OpenTaskbar izađe, a možete je vratiti u bilo kom trenutku pomoću „Vrati Windows traku zadataka” u podešavanjima.\n\nIzaberite „Da” da biste sakrili Windows traku zadataka ili „Ne” da biste je zadržali i pokrenuli dok pored nje. Početak, pretraga i brza podešavanja takođe će se pri otvaranju prikazati pored doka."
     },
     "themes": {
+        "FontDownloading": "Preuzimanje {0}…",
+        "FontDownloadFailed": "Preuzimanje fonta {0} nije uspelo. Trenutni font ostaje u upotrebi.",
         "ThemeNameField": "Naziv teme",
         "Theme": "Tema",
         "ThemePack": "Paket tema",

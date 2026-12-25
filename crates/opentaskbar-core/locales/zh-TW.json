@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "在類比錶盤上顯示平滑走動的秒針。動畫開啟且可見時，每秒最多 6 次小幅繪製。減少動態效果時，秒針一步到位。",
     "ClockFontFamily": "時鐘字型",
     "SettingDescClockFontFamily": "僅為時鐘使用另一款已安裝字型。",
+    "SettingDescUiFontFamily": "帶有下載圖示的字型來自 Google Fonts。選擇後才會下載，並儲存在此裝置上。",
     "ClockFontDefault": "與應用程式相同",
     "SettingDescWeatherHourlyForecast": "在天氣詳情中顯示接下來的小時。",
     "SettingDescWeatherRainCountdown": "根據逐時預報顯示降雨可能開始或停止的時間。",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隱藏 Windows 工作列，並用 Dock 代替它。\n\n退出 OpenTaskbar 時，Windows 工作列會自動還原；你也可以隨時在設定中使用「還原 Windows 工作列」將其還原。\n\n選擇「是」隱藏 Windows 工作列，或選擇「否」保留它並同時使用 Dock。 開始功能表、搜尋和快速設定開啟時也會移到 Dock 旁邊。"
   },
   "themes": {
+    "FontDownloading": "正在下載 {0}…",
+    "FontDownloadFailed": "無法下載 {0}。將繼續使用目前的字型。",
     "ThemeNameField": "主題名稱",
     "Theme": "主題",
     "ThemePack": "主題包",

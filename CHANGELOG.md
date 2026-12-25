@@ -20,6 +20,11 @@ gated against it by `cargo xtask gate version`.
 - Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.
 - Each icon is processed once in the background and kept in memory only. Nothing runs per frame, app files and shortcuts stay untouched, and high contrast always shows the original icons.
 
+### More interface fonts
+
+- The interface font list in Settings > Themes also offers 132 open source families from Google Fonts. A family is downloaded when you pick it, applies to Settings, the Dock, flyouts and menus without a restart, and works offline afterwards.
+- If a download fails, the current font stays in use and you can retry. Inter remains the default, and existing settings files keep their font.
+
 ### Widget personalization
 
 - Choose which parts a widget chip shows (icon, label, value, graph) and in which order.

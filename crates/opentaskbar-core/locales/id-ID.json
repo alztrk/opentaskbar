@@ -250,6 +250,7 @@
         "SettingDescClockSecondHand": "Tampilkan jarum detik yang bergerak mulus di jam analog. Saat animasi aktif dan terlihat, paling banyak 6 gambar kecil per detik. Dengan gerakan dikurangi, jarum maju dalam satu langkah.",
         "ClockFontFamily": "Font jam",
         "SettingDescClockFontFamily": "Gunakan font terpasang lain hanya untuk jam.",
+        "SettingDescUiFontFamily": "Font dengan ikon unduh berasal dari Google Fonts. Font diunduh saat Anda memilihnya dan tersimpan di perangkat ini.",
         "ClockFontDefault": "Sama seperti aplikasi",
         "SettingDescWeatherHourlyForecast": "Tampilkan jam-jam berikutnya di detail cuaca.",
         "SettingDescWeatherRainCountdown": "Tampilkan kapan hujan kemungkinan mulai atau berhenti, berdasarkan prakiraan per jam.",
@@ -2584,6 +2585,8 @@
         "TaskbarReplacementConsentMessage": "OpenTaskbar dapat menyembunyikan bilah tugas Windows dan menggunakan dock sebagai gantinya.\n\nBilah tugas Windows kembali secara otomatis saat OpenTaskbar keluar, dan Anda dapat mengembalikannya kapan saja dengan “Pulihkan bilah tugas Windows” di Pengaturan.\n\nPilih Ya untuk menyembunyikan bilah tugas Windows, atau Tidak untuk mempertahankannya dan menjalankan dock di sampingnya. Mulai, Pencarian, dan Pengaturan cepat juga akan berpindah ke samping dock saat dibuka."
     },
     "themes": {
+        "FontDownloading": "Mengunduh {0}…",
+        "FontDownloadFailed": "{0} tidak dapat diunduh. Font saat ini tetap digunakan.",
         "ThemeNameField": "Nama tema",
         "Theme": "Tema",
         "ThemePack": "Paket tema",

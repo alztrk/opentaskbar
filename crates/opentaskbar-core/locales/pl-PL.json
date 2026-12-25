@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Pokazuj płynnie przesuwającą się wskazówkę sekundową na zegarze analogowym. Przy włączonej i widocznej animacji najwyżej 6 małych rysunków na sekundę. Przy ograniczeniu ruchu wskazówka przesuwa się jednym krokiem.",
     "ClockFontFamily": "Czcionka zegara",
     "SettingDescClockFontFamily": "Użyj innej zainstalowanej czcionki tylko dla zegara.",
+    "SettingDescUiFontFamily": "Czcionki z ikoną pobierania pochodzą z Google Fonts. Są pobierane po wybraniu i pozostają na tym urządzeniu.",
     "ClockFontDefault": "Jak w aplikacji",
     "SettingDescWeatherHourlyForecast": "Pokazuj kolejne godziny w szczegółach pogody.",
     "SettingDescWeatherRainCountdown": "Pokazuj, kiedy deszcz prawdopodobnie zacznie się lub ustanie, na podstawie prognozy godzinowej.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar może ukryć pasek zadań Windows i używać zamiast niego doku.\n\nPasek zadań Windows wraca automatycznie po zamknięciu OpenTaskbar, a w każdej chwili możesz go przywrócić opcją „Przywróć pasek zadań Windows” w Ustawieniach.\n\nWybierz Tak, aby ukryć pasek zadań Windows, lub Nie, aby go zachować i używać doku obok niego. Start, Wyszukiwanie i Szybkie ustawienia również przesuną się obok doka po otwarciu."
   },
   "themes": {
+    "FontDownloading": "Pobieranie {0}…",
+    "FontDownloadFailed": "Nie udało się pobrać {0}. Nadal używana jest bieżąca czcionka.",
     "ThemeNameField": "Nazwa motywu",
     "Theme": "Motyw",
     "ThemePack": "Pakiet motywów",

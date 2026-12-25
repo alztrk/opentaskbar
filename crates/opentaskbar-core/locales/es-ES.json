@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Muestra una aguja de segundos que se mueve con suavidad en el reloj analógico. Con la animación activa y visible, como máximo 6 dibujos pequeños por segundo. Con movimiento reducido, la aguja avanza en un solo paso.",
     "ClockFontFamily": "Fuente del reloj",
     "SettingDescClockFontFamily": "Usa otra fuente instalada solo para el reloj.",
+    "SettingDescUiFontFamily": "Las fuentes con un icono de descarga provienen de Google Fonts. Se descargan al elegirlas y se guardan en este dispositivo.",
     "ClockFontDefault": "Igual que la aplicación",
     "SettingDescWeatherHourlyForecast": "Muestra las próximas horas en los detalles del tiempo.",
     "SettingDescWeatherRainCountdown": "Muestra cuándo es probable que empiece o pare la lluvia, según el pronóstico por horas.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar puede ocultar la barra de tareas de Windows y usar el dock en su lugar.\n\nLa barra de tareas de Windows vuelve automáticamente al cerrar OpenTaskbar, y puedes recuperarla en cualquier momento con «Restaurar la barra de tareas de Windows» en Configuración.\n\nElige Sí para ocultar la barra de tareas de Windows o No para conservarla y usar el dock junto a ella. Inicio, Búsqueda y Ajustes rápidos también se moverán junto al dock cuando se abran."
   },
   "themes": {
+    "FontDownloading": "Descargando {0}…",
+    "FontDownloadFailed": "No se pudo descargar {0}. Se sigue usando la fuente actual.",
     "ThemeNameField": "Nombre de tema",
     "Theme": "Tema",
     "ThemePack": "Paquete de temas",

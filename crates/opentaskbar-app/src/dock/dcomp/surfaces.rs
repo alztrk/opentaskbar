@@ -78,6 +78,7 @@ fn shared_text_for(key: TextKey) -> Result<SharedText> {
 fn create_shared_text(key: &TextKey) -> Result<SharedText> {
     let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
     let font_name = HSTRING::from(key.family.as_str());
+    let collection = design::fonts::collection_for(&key.family);
     let locale = HSTRING::from(key.locale.as_str());
     let reading = if key.rtl {
         windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
@@ -89,7 +90,7 @@ fn create_shared_text(key: &TextKey) -> Result<SharedText> {
     unsafe {
         let tooltip = factory.CreateTextFormat(
             &font_name,
-            None,
+            collection.as_ref(),
             DWRITE_FONT_WEIGHT_MEDIUM,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -110,7 +111,7 @@ fn create_shared_text(key: &TextKey) -> Result<SharedText> {
         }
         let fallback = factory.CreateTextFormat(
             &font_name,
-            None,
+            collection.as_ref(),
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -1260,7 +1261,7 @@ impl DcompEngine {
         unsafe {
             let fmt = self.dwrite_factory.CreateTextFormat(
                 &HSTRING::from(family.as_ref()),
-                None,
+                design::fonts::collection_for(&family).as_ref(),
                 if bold {
                     DWRITE_FONT_WEIGHT_SEMI_BOLD
                 } else {

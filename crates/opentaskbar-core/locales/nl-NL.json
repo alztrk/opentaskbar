@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Toon een soepel bewegende secondewijzer op de analoge klok. Bij actieve en zichtbare animatie hoogstens 6 kleine tekeningen per seconde. Bij verminderde beweging gaat de wijzer in één stap vooruit.",
     "ClockFontFamily": "Kloklettertype",
     "SettingDescClockFontFamily": "Gebruik een ander geïnstalleerd lettertype alleen voor de klok.",
+    "SettingDescUiFontFamily": "Lettertypen met een downloadpictogram komen van Google Fonts. Ze worden gedownload wanneer u ze kiest en blijven op dit apparaat.",
     "ClockFontDefault": "Zelfde als de app",
     "SettingDescWeatherHourlyForecast": "Toon de komende uren in de weerdetails.",
     "SettingDescWeatherRainCountdown": "Toon wanneer regen waarschijnlijk begint of stopt, op basis van de uurlijkse verwachting.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar kan de Windows-taakbalk verbergen en het dock in plaats daarvan gebruiken.\n\nDe Windows-taakbalk komt automatisch terug wanneer OpenTaskbar wordt afgesloten, en je kunt hem op elk moment terughalen met \"Windows-taakbalk herstellen\" in Instellingen.\n\nKies Ja om de Windows-taakbalk te verbergen, of Nee om hem te houden en het dock ernaast te gebruiken. Start, Zoeken en Snelle instellingen verplaatsen zich bij het openen ook naast het dock."
   },
   "themes": {
+    "FontDownloading": "{0} downloaden…",
+    "FontDownloadFailed": "{0} kon niet worden gedownload. Het huidige lettertype blijft in gebruik.",
     "ThemeNameField": "Themanaam",
     "Theme": "Thema",
     "ThemePack": "Themapakket",

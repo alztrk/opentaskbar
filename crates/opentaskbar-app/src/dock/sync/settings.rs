@@ -444,6 +444,7 @@ impl DockState {
         // The Settings window runs in a separate process: apply its language change here too.
         loc::set_language(&self.settings.language);
         design::fonts::apply_settings(&self.settings);
+        crate::dock::ui_font::restore_missing(&self.settings);
         // Live theme engine: theme pack, Windows accent layer and editor
         // token overrides are re-synced in one atomic snapshot before any
         // surface is rebuilt. The animated variant eases colour-source

@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Analog saatte yumuşak kayan bir saniye ibresi gösterin. Animasyon etkin ve görünürken saniyede en çok 6 küçük çizim yapılır. Hareket azaltmada ibre tek adımda ilerler.",
     "ClockFontFamily": "Saat yazı tipi",
     "SettingDescClockFontFamily": "Yalnızca saat için yüklü başka bir yazı tipi kullanın.",
+    "SettingDescUiFontFamily": "İndirme simgesi olan yazı tipleri Google Fonts'tan gelir. Seçtiğinizde indirilir ve bu cihazda saklanır.",
     "ClockFontDefault": "Uygulamayla aynı",
     "SettingDescWeatherHourlyForecast": "Hava durumu ayrıntılarında sonraki saatleri gösterin.",
     "SettingDescWeatherRainCountdown": "Saatlik tahmine göre yağmurun ne zaman başlayıp bitebileceğini gösterin.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapandığında Windows görev çubuğu otomatik olarak geri gelir; ayrıca Ayarlar'daki \"Windows görev çubuğunu geri yükle\" ile istediğiniz zaman geri getirebilirsiniz.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin. Başlat, Arama ve Hızlı Ayarlar da açıldığında dock'un yanına taşınır."
   },
   "themes": {
+    "FontDownloading": "{0} indiriliyor…",
+    "FontDownloadFailed": "{0} indirilemedi. Geçerli yazı tipi kullanılmaya devam ediyor.",
     "ThemeNameField": "Tema adı",
     "Theme": "Tema",
     "ThemePack": "Tema paketi",

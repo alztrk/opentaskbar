@@ -250,6 +250,7 @@
         "SettingDescClockSecondHand": "يعرض عقرب ثوانٍ يتحرك بسلاسة على الساعة التناظرية. أثناء تفعيل الحركة وظهورها، 6 رسومات صغيرة كحد أقصى في الثانية. عند تقليل الحركة يتقدم العقرب بخطوة واحدة.",
         "ClockFontFamily": "خط الساعة",
         "SettingDescClockFontFamily": "استخدم خطًا مثبتًا آخر للساعة فقط.",
+        "SettingDescUiFontFamily": "الخطوط التي تحمل أيقونة تنزيل مصدرها Google Fonts. يتم تنزيلها عند اختيارها وتبقى على هذا الجهاز.",
         "ClockFontDefault": "مثل التطبيق",
         "SettingDescWeatherHourlyForecast": "اعرض الساعات التالية في تفاصيل الطقس.",
         "SettingDescWeatherRainCountdown": "اعرض متى يُرجَّح أن يبدأ المطر أو يتوقف وفق التوقعات الساعية.",
@@ -2584,6 +2585,8 @@
         "TaskbarReplacementConsentMessage": "يمكن لـ OpenTaskbar إخفاء شريط مهام Windows واستخدام الرصيف بدلاً منه.\n\nيعود شريط مهام Windows تلقائياً عند خروج OpenTaskbar، ويمكنك استعادته في أي وقت عبر «استعادة شريط مهام Windows» في الإعدادات.\n\nاختر نعم لإخفاء شريط مهام Windows، أو لا للاحتفاظ به وتشغيل الرصيف بجانبه. وسينتقل أيضاً ابدأ والبحث والإعدادات السريعة إلى جانب الرصيف عند فتحها."
     },
     "themes": {
+        "FontDownloading": "جارٍ تنزيل {0}…",
+        "FontDownloadFailed": "تعذّر تنزيل {0}. سيستمر استخدام الخط الحالي.",
         "ThemeNameField": "اسم المظهر",
         "Theme": "المظهر",
         "ThemePack": "حزمة المظاهر",

@@ -3452,6 +3452,7 @@ pub fn run(
         LIFECYCLE.running();
         UPDATE_DOCK_READY.set(main_created);
         acknowledge_update_startup();
+        super::ui_font::restore_missing(&settings);
         if rebuild_pending() || shutdown_requested() {
             // A synchronous creation callback can request a transition before
             // the message loop starts receiving messages.

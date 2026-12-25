@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "アナログ時計に滑らかに動く秒針を表示します。動きが有効で表示されている間は、1秒あたり最大6回の小さな描画です。動きを減らす設定では、秒針は1段階で進みます。",
     "ClockFontFamily": "時計のフォント",
     "SettingDescClockFontFamily": "時計だけに別のインストール済みフォントを使います。",
+    "SettingDescUiFontFamily": "ダウンロードアイコンの付いたフォントは Google Fonts から提供されます。選択するとダウンロードされ、このデバイスに保存されます。",
     "ClockFontDefault": "アプリと同じ",
     "SettingDescWeatherHourlyForecast": "天気の詳細に今後の時間を表示します。",
     "SettingDescWeatherRainCountdown": "時間別予報に基づき、雨の開始や終了の見込みを表示します。",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nWindows タスクバーは OpenTaskbar の終了時に自動的に元に戻ります。また、設定の「Windows タスクバーを復元」でいつでも元に戻せます。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。 スタート、検索、クイック設定も開いたときにドックの横に移動します。"
   },
   "themes": {
+    "FontDownloading": "{0} をダウンロードしています…",
+    "FontDownloadFailed": "{0} をダウンロードできませんでした。現在のフォントを引き続き使用します。",
     "ThemeNameField": "テーマ名",
     "Theme": "テーマ",
     "ThemePack": "テーマ パック",

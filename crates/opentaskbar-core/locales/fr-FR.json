@@ -251,6 +251,7 @@
     "SettingDescClockSecondHand": "Affiche une aiguille des secondes qui glisse en douceur sur l’horloge analogique. Tant que l’animation est active et visible, au plus 6 petits dessins par seconde. Avec un mouvement réduit, l’aiguille avance d’un seul pas.",
     "ClockFontFamily": "Police de l’horloge",
     "SettingDescClockFontFamily": "Utiliser une autre police installée uniquement pour l’horloge.",
+    "SettingDescUiFontFamily": "Les polices avec une icône de téléchargement proviennent de Google Fonts. Elles sont téléchargées lorsque vous les choisissez et restent sur cet appareil.",
     "ClockFontDefault": "Comme l’application",
     "SettingDescWeatherHourlyForecast": "Afficher les prochaines heures dans les détails météo.",
     "SettingDescWeatherRainCountdown": "Indiquer quand la pluie devrait commencer ou s’arrêter, d’après les prévisions horaires.",
@@ -2584,6 +2585,8 @@
     "TaskbarReplacementConsentMessage": "OpenTaskbar peut masquer la barre des tâches Windows et utiliser le dock à sa place.\n\nLa barre des tâches Windows réapparaît automatiquement à la fermeture d’OpenTaskbar, et vous pouvez la rétablir à tout moment avec « Restaurer la barre des tâches Windows » dans les Paramètres.\n\nChoisissez Oui pour masquer la barre des tâches Windows, ou Non pour la conserver et utiliser le dock à côté. Démarrer, Rechercher et les Paramètres rapides se déplaceront également à côté du dock lorsqu'ils s'ouvrent."
   },
   "themes": {
+    "FontDownloading": "Téléchargement de {0}…",
+    "FontDownloadFailed": "Impossible de télécharger {0}. La police actuelle reste utilisée.",
     "ThemeNameField": "Nom du thème",
     "Theme": "Thème",
     "ThemePack": "Pack de thèmes",

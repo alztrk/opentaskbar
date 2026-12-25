@@ -250,6 +250,7 @@
         "SettingDescClockSecondHand": "Visa en mjukt rörlig sekundvisare på den analoga urtavlan. När animeringen är aktiv och synlig görs högst 6 små ritningar per sekund. Med minskad rörelse går visaren fram i ett enda steg.",
         "ClockFontFamily": "Klockteckensnitt",
         "SettingDescClockFontFamily": "Använd ett annat installerat teckensnitt bara för klockan.",
+        "SettingDescUiFontFamily": "Teckensnitt med en nedladdningsikon kommer från Google Fonts. De laddas ned när du väljer dem och sparas på den här enheten.",
         "ClockFontDefault": "Samma som appen",
         "SettingDescWeatherHourlyForecast": "Visa de kommande timmarna i väderdetaljerna.",
         "SettingDescWeatherRainCountdown": "Visa när regn troligen börjar eller slutar, utifrån timprognosen.",
@@ -2584,6 +2585,8 @@
         "TaskbarReplacementConsentMessage": "OpenTaskbar kan dölja Windows aktivitetsfält och använda dockan i stället.\n\nWindows aktivitetsfält kommer tillbaka automatiskt när OpenTaskbar avslutas, och du kan ta tillbaka det när som helst med ”Återställ Windows aktivitetsfält” i Inställningar.\n\nVälj Ja för att dölja Windows aktivitetsfält, eller Nej för att behålla det och köra dockan bredvid. Start, Sök och Snabbinställningar flyttas också bredvid dockan när de öppnas."
     },
     "themes": {
+        "FontDownloading": "Laddar ned {0}…",
+        "FontDownloadFailed": "{0} kunde inte laddas ned. Det nuvarande teckensnittet används fortfarande.",
         "ThemeNameField": "Temanamn",
         "Theme": "Tema",
         "ThemePack": "Temapaket",
