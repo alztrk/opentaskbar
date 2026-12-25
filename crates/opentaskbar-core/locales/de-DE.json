@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Verbleibende Zeit bis zum Ziel",
     "ScreenTimeStyleFocusCapsule": "Fokuskapsel",
     "ScreenTimeStyleFocusCapsuleDesc": "Kapsel füllt sich bis zum Ziel",
+    "ScreenTimeStyleIconsOnly": "Nur Symbole",
+    "ScreenTimeStyleIconsOnlyDesc": "Top-3-App-Symbole, ohne Zeitangabe",
     "ScreenTimeGoalRemaining": "{0} übrig",
     "ScreenTimeGoalExceeded": "+{0} drüber",
     "ScreenTimeNoRecord": "Keine Daten",

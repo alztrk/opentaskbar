@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Temps restant sur l'objectif",
     "ScreenTimeStyleFocusCapsule": "Capsule focus",
     "ScreenTimeStyleFocusCapsuleDesc": "Capsule remplie selon l'objectif",
+    "ScreenTimeStyleIconsOnly": "Icônes uniquement",
+    "ScreenTimeStyleIconsOnlyDesc": "3 icônes principales, sans texte de durée",
     "ScreenTimeGoalRemaining": "{0} restants",
     "ScreenTimeGoalExceeded": "+{0} dépassés",
     "ScreenTimeNoRecord": "Aucune donnée",

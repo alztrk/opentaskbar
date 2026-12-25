@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Czas pozostały do limitu",
     "ScreenTimeStyleFocusCapsule": "Kapsuła skupienia",
     "ScreenTimeStyleFocusCapsuleDesc": "Kapsuła wypełniana według celu",
+    "ScreenTimeStyleIconsOnly": "Tylko ikony",
+    "ScreenTimeStyleIconsOnlyDesc": "3 główne ikony aplikacji, bez tekstu czasu",
     "ScreenTimeGoalRemaining": "Zostało {0}",
     "ScreenTimeGoalExceeded": "+{0} ponad",
     "ScreenTimeNoRecord": "Brak danych",

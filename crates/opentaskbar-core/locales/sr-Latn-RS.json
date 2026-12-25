@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "Preostalo vreme do dnevnog cilja",
         "ScreenTimeStyleFocusCapsule": "Kapsula fokusa",
         "ScreenTimeStyleFocusCapsuleDesc": "Kapsula popunjena prema cilju",
+        "ScreenTimeStyleIconsOnly": "Samo ikone",
+        "ScreenTimeStyleIconsOnlyDesc": "Ikone top 3 aplikacije, bez teksta vremena",
         "ScreenTimeGoalRemaining": "Preostalo {0}",
         "ScreenTimeGoalExceeded": "+{0} preko",
         "ScreenTimeNoRecord": "Nema podataka",

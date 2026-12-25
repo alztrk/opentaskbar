@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Tempo restante da meta diária",
     "ScreenTimeStyleFocusCapsule": "Cápsula de foco",
     "ScreenTimeStyleFocusCapsuleDesc": "Cápsula preenchida conforme a meta",
+    "ScreenTimeStyleIconsOnly": "Apenas ícones",
+    "ScreenTimeStyleIconsOnlyDesc": "3 principais ícones de apps, sem texto de tempo",
     "ScreenTimeGoalRemaining": "Restam {0}",
     "ScreenTimeGoalExceeded": "+{0} acima",
     "ScreenTimeNoRecord": "Sem dados",

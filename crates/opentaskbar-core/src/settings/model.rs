@@ -874,17 +874,20 @@ pub enum ScreenTimeChipStyle {
     Remaining,
     /// Fill-to-level capsule background proportional to daily goal + total + goal percentage.
     FocusCapsule,
+    /// Up to 3 overlapping top-app icons only, with no duration text.
+    IconsOnly,
 }
 
 impl ScreenTimeChipStyle {
-    /// All 6 Screen Time appearance variants in canonical 2x3 card order.
-    pub const ALL: [Self; 6] = [
+    /// All 7 Screen Time appearance variants in canonical picker order.
+    pub const ALL: [Self; 7] = [
         Self::AppStack,
         Self::TimeOnly,
         Self::GoalRing,
         Self::SegmentedBar,
         Self::Remaining,
         Self::FocusCapsule,
+        Self::IconsOnly,
     ];
 
     #[must_use]
@@ -896,6 +899,7 @@ impl ScreenTimeChipStyle {
             Self::SegmentedBar => "segmented-bar",
             Self::Remaining => "remaining",
             Self::FocusCapsule => "focus-capsule",
+            Self::IconsOnly => "icons-only",
         }
     }
 
@@ -908,6 +912,7 @@ impl ScreenTimeChipStyle {
             "segmented-bar" | "segmented_bar" | "segmentedbar" => Some(Self::SegmentedBar),
             "remaining" => Some(Self::Remaining),
             "focus-capsule" | "focus_capsule" | "focuscapsule" => Some(Self::FocusCapsule),
+            "icons-only" | "icons_only" | "iconsonly" => Some(Self::IconsOnly),
             _ => None,
         }
     }

@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "தினசரி இலக்கில் மீதமுள்ள நேரம்",
         "ScreenTimeStyleFocusCapsule": "கவனம் கேப்சூல்",
         "ScreenTimeStyleFocusCapsuleDesc": "இலக்கு விகிதத்திற்கு நிரம்பும் கேப்சூல்",
+        "ScreenTimeStyleIconsOnly": "ஐகான்கள் மட்டும்",
+        "ScreenTimeStyleIconsOnlyDesc": "முதல் 3 செயலி ஐகான்கள், நேர உரை இல்லை",
         "ScreenTimeGoalRemaining": "{0} மீதம்",
         "ScreenTimeGoalExceeded": "+{0} அதிகம்",
         "ScreenTimeNoRecord": "தரவு இல்லை",

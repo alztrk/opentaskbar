@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "일일 목표까지 남은 시간",
     "ScreenTimeStyleFocusCapsule": "집중 캡슐",
     "ScreenTimeStyleFocusCapsuleDesc": "목표 비율만큼 채워지는 캡슐",
+    "ScreenTimeStyleIconsOnly": "아이콘만",
+    "ScreenTimeStyleIconsOnlyDesc": "상위 3개 앱 아이콘, 시간 텍스트 없음",
     "ScreenTimeGoalRemaining": "{0} 남음",
     "ScreenTimeGoalExceeded": "+{0} 초과",
     "ScreenTimeNoRecord": "기록 없음",

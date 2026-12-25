@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Сколько осталось до дневной цели",
     "ScreenTimeStyleFocusCapsule": "Капсула фокуса",
     "ScreenTimeStyleFocusCapsuleDesc": "Капсула, заполняемая по цели",
+    "ScreenTimeStyleIconsOnly": "Только значки",
+    "ScreenTimeStyleIconsOnlyDesc": "3 значка приложений, без текста времени",
     "ScreenTimeGoalRemaining": "Осталось {0}",
     "ScreenTimeGoalExceeded": "+{0} сверх",
     "ScreenTimeNoRecord": "Нет данных",

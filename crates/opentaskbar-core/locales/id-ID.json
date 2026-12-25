@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "Sisa waktu dari target harian",
         "ScreenTimeStyleFocusCapsule": "Kapsul Fokus",
         "ScreenTimeStyleFocusCapsuleDesc": "Kapsul terisi sesuai rasio target",
+        "ScreenTimeStyleIconsOnly": "Hanya Ikon",
+        "ScreenTimeStyleIconsOnlyDesc": "Ikon 3 aplikasi teratas, tanpa teks waktu",
         "ScreenTimeGoalRemaining": "Sisa {0}",
         "ScreenTimeGoalExceeded": "+{0} berlebih",
         "ScreenTimeNoRecord": "Tidak ada data",

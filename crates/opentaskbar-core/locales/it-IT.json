@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Tempo rimanente all'obiettivo",
     "ScreenTimeStyleFocusCapsule": "Capsula focus",
     "ScreenTimeStyleFocusCapsuleDesc": "Capsula riempita fino all'obiettivo",
+    "ScreenTimeStyleIconsOnly": "Solo icone",
+    "ScreenTimeStyleIconsOnlyDesc": "Prime 3 icone app, nessun testo durata",
     "ScreenTimeGoalRemaining": "{0} rimasti",
     "ScreenTimeGoalExceeded": "+{0} oltre",
     "ScreenTimeNoRecord": "Nessun dato",

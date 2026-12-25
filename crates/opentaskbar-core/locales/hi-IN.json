@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "दैनिक लक्ष्य में बचा समय",
         "ScreenTimeStyleFocusCapsule": "फ़ोकस कैप्सूल",
         "ScreenTimeStyleFocusCapsuleDesc": "लक्ष्य अनुपात के अनुसार भरा कैप्सूल",
+        "ScreenTimeStyleIconsOnly": "केवल आइकन",
+        "ScreenTimeStyleIconsOnlyDesc": "शीर्ष 3 ऐप आइकन, कोई समय पाठ नहीं",
         "ScreenTimeGoalRemaining": "{0} शेष",
         "ScreenTimeGoalExceeded": "+{0} अधिक",
         "ScreenTimeNoRecord": "कोई डेटा नहीं",

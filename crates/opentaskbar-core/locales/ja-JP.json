@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "1日の目標までの残り時間",
     "ScreenTimeStyleFocusCapsule": "フォーカスカプセル",
     "ScreenTimeStyleFocusCapsuleDesc": "目標比率に応じて満たされるカプセル",
+    "ScreenTimeStyleIconsOnly": "アイコンのみ",
+    "ScreenTimeStyleIconsOnlyDesc": "上位3アプリのアイコン、時間テキストなし",
     "ScreenTimeGoalRemaining": "残り {0}",
     "ScreenTimeGoalExceeded": "+{0} 超過",
     "ScreenTimeNoRecord": "記録なし",

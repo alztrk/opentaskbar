@@ -3235,11 +3235,30 @@ impl DockState {
                     );
                     let rect = client_px_rect(rect, dpi);
                     // While the keyboard is on a button of the chip, the chip is named
-                    // after what Enter does now.
+                    // after what Enter does now. Icons-only Screen Time has no visible
+                    // duration text, so its accessible name keeps the total from the tooltip.
                     if let Some(button) = self.focused_button(&widget.id) {
                         let name = self.widget_runtime.build_hover_tooltip(
                             &widget.id,
                             Some(button),
+                            &self.settings,
+                        );
+                        pool.want(
+                            hwnd,
+                            &widget.order_token,
+                            DockAccessibleKind::Widget,
+                            &name,
+                            rect,
+                        );
+                        continue;
+                    }
+                    if widget.id == "screentime"
+                        && self.settings.screen_time_chip_style()
+                            == opentaskbar_core::settings::ScreenTimeChipStyle::IconsOnly
+                    {
+                        let name = self.widget_runtime.build_hover_tooltip(
+                            &widget.id,
+                            None,
                             &self.settings,
                         );
                         pool.want(

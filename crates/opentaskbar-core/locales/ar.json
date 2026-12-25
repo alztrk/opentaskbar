@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "الوقت المتبقي من الهدف اليومي",
         "ScreenTimeStyleFocusCapsule": "كبسولة التركيز",
         "ScreenTimeStyleFocusCapsuleDesc": "كبسولة تمتلئ بنسبة تحقيق الهدف",
+        "ScreenTimeStyleIconsOnly": "أيقونات فقط",
+        "ScreenTimeStyleIconsOnlyDesc": "أيقونات أكثر 3 تطبيقات استخدامًا، دون نص المدة",
         "ScreenTimeGoalRemaining": "متبقي {0}",
         "ScreenTimeGoalExceeded": "زيادة +{0}",
         "ScreenTimeNoRecord": "لا توجد بيانات",
