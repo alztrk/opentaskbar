@@ -196,6 +196,20 @@ pub fn collection_for(family: &str) -> Option<IDWriteFontCollection> {
     }
 }
 
+/// Part of the key of every text format cached by family name. A repaired file
+/// changes the faces behind an unchanged name, and only this number tells the two
+/// apart. Zero while the family comes from the system collection.
+pub fn font_revision() -> u64 {
+    revision_of(selection().as_ref())
+}
+
+fn revision_of(selected: Option<&SelectedFamily>) -> u64 {
+    match selected {
+        Some(SelectedFamily::Downloaded(font)) => font.revision,
+        Some(SelectedFamily::Installed(_)) | None => 0,
+    }
+}
+
 /// The app's default UI family. Inter is bundled (four weights) so every machine
 /// renders the same typography; this is used by both dock DComp text and GPUI.
 pub fn native_ui_face() -> &'static str {

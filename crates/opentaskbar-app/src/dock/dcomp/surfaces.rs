@@ -45,6 +45,8 @@ struct SharedText {
 #[derive(Clone, PartialEq, Eq)]
 struct TextKey {
     family: String,
+    /// Changes when the files behind an unchanged family name do.
+    font_revision: u64,
     locale: String,
     tooltip_size: u32,
     fallback_size: u32,
@@ -54,6 +56,7 @@ struct TextKey {
 fn shared_text() -> Result<SharedText> {
     shared_text_for(TextKey {
         family: design::fonts::dwrite_ui_family_for_weight(500),
+        font_revision: design::fonts::font_revision(),
         locale: design::fonts::ui_locale(),
         tooltip_size: design::fonts::scaled_size(12.0).to_bits(),
         fallback_size: design::fonts::scaled_size(18.0).to_bits(),
@@ -5530,6 +5533,7 @@ mod tests {
     fn shared_text_objects_are_reused_per_key_and_rebuilt_on_change() {
         let key = TextKey {
             family: "Segoe UI".to_owned(),
+            font_revision: 0,
             locale: "en-us".to_owned(),
             tooltip_size: 12.0f32.to_bits(),
             fallback_size: 18.0f32.to_bits(),
@@ -5543,6 +5547,14 @@ mod tests {
             "an unchanged key must reuse the same shared format"
         );
         assert_eq!(first.factory.as_raw(), second.factory.as_raw());
+
+        // Repaired font files keep the family name and still need new formats.
+        let repaired = shared_text_for(TextKey {
+            font_revision: 1,
+            ..key.clone()
+        })
+        .expect("DirectWrite resources");
+        assert_ne!(first.tooltip.as_raw(), repaired.tooltip.as_raw());
 
         // Any shaping input (here the language direction) invalidates the cache.
         let changed = shared_text_for(TextKey { rtl: true, ..key }).expect("DirectWrite resources");

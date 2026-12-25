@@ -6,6 +6,7 @@
 //! not need to be refreshed for a font that arrived while the app is running.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use opentaskbar_core::google_fonts::{self, FamilyStamp, StoredFace};
 use windows::Win32::Graphics::DirectWrite::{
@@ -18,6 +19,8 @@ use windows::core::{BOOL, HSTRING, Interface};
 /// A stored family that DirectWrite accepted.
 pub(super) struct DownloadedFamily {
     pub(super) family: &'static str,
+    /// Differs for every opened set of files, see [`super::font_revision`].
+    pub(super) revision: u64,
     stamp: FamilyStamp,
     collection: IDWriteFontCollection,
     /// Family names to request for weights 500 and 600.
@@ -29,6 +32,7 @@ impl DownloadedFamily {
     /// Opens the stored files of `family` below `root`. `None` when the regular
     /// face is missing or damaged, or when DirectWrite does not list the family.
     pub(super) fn open(root: &Path, family: &'static str) -> Option<Self> {
+        static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
         // Taken first: a file replaced during the load then changes the stamp.
         let stamp = google_fonts::family_stamp(root, family);
         let stored = google_fonts::read_family(root, family)?;
@@ -41,6 +45,7 @@ impl DownloadedFamily {
         let offered = |weight| stored.faces.iter().any(|face| face.weight == weight);
         Some(Self {
             family,
+            revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
             stamp,
             medium: name_for_weight(&collection, family, "Medium", 500, offered(500)),
             semibold: name_for_weight(&collection, family, "SemiBold", 600, offered(600)),

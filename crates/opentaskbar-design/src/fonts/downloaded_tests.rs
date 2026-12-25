@@ -91,6 +91,30 @@ fn unchanged_files_are_reused_and_changed_files_are_loaded_again() {
     assert_eq!(weight_of(&second, 700), Some(700));
 }
 
+/// A dock that is already running keeps text formats by family name. Repairing one
+/// of the other weights leaves that name alone, so the revision has to change.
+#[test]
+fn a_repaired_weight_changes_the_revision_but_a_reload_does_not() {
+    let store = Store::new("revision", &[400, 700]);
+    std::fs::write(store.face(500), b"damaged").expect("face");
+    let first = open_downloaded(INTER_FAMILY, None, &store.0).expect("downloaded family");
+    let reloaded = open_downloaded(INTER_FAMILY, Some(&first), &store.0).expect("same files");
+    assert_ne!(revision_of(Some(&first)), 0);
+    assert_eq!(revision_of(Some(&first)), revision_of(Some(&reloaded)));
+
+    std::fs::write(store.face(500), FONT_MEDIUM).expect("face");
+    let repaired = open_downloaded(INTER_FAMILY, Some(&first), &store.0).expect("repaired family");
+    assert_eq!(first.name(), repaired.name());
+    assert_ne!(revision_of(Some(&first)), revision_of(Some(&repaired)));
+}
+
+#[test]
+fn system_fonts_share_one_revision() {
+    assert_eq!(revision_of(None), 0);
+    let installed = SelectedFamily::Installed("Arial".to_owned());
+    assert_eq!(revision_of(Some(&installed)), 0);
+}
+
 #[test]
 fn unknown_families_do_not_reach_the_store() {
     let store = Store::new("unknown", &INTER_WEIGHTS);

@@ -14,8 +14,9 @@ use crate::dock::dcomp::DcompEngine;
 
 pub struct DockChipPreviewRenderer {
     engine: OnceCell<Result<DcompEngine>>,
-    /// UI family and size (in bits) the engine's cached text was laid out with.
-    font: RefCell<(String, u32)>,
+    /// UI family, its loaded files and the size (in bits) the engine's cached text
+    /// was laid out with.
+    font: RefCell<(String, u64, u32)>,
 }
 
 /// Installs the dock-backed renderer into the settings crate. The renderer
@@ -41,6 +42,7 @@ impl DockChipPreviewRenderer {
         let engine = self.engine.get_or_init(DcompEngine::for_previews);
         let font = (
             opentaskbar_design::fonts::dwrite_ui_family(),
+            opentaskbar_design::fonts::font_revision(),
             opentaskbar_design::fonts::font_size().to_bits(),
         );
         if self.font.replace_with(|_| font.clone()) != font

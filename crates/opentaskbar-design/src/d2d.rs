@@ -206,6 +206,7 @@ mod dc_renderer {
         u8,
         std::borrow::Cow<'static, str>,
         &'static str,
+        u64,
     );
 
     fn wide_text<'a>(text: &str, scratch: &'a mut [u16]) -> std::borrow::Cow<'a, [u16]> {
@@ -359,6 +360,7 @@ mod dc_renderer {
                 align.code(),
                 family.clone(),
                 locale,
+                fonts::font_revision(),
             );
             if let Some(fmt) = self.formats.get_mut(&key) {
                 return Some(fmt.clone());
