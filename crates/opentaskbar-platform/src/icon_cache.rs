@@ -37,6 +37,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::com::ComApartment;
+use super::icon_resample::resize_lanczos3;
 use super::pins::{apps_folder_id, package_install_roots, registered_package_entries};
 use super::win32_helpers::{CREATE_NO_WINDOW, wide};
 
@@ -738,24 +739,18 @@ fn normalize_to_square_with_upscale(
         }
     }
 
-    let src = image::RgbaImage::from_raw(icon.width, icon.height, premul_rgba)?;
-    let cropped = image::imageops::crop_imm(&src, left, top, width, height);
-    let resized = if scaled_w == width && scaled_h == height {
-        cropped.to_image()
-    } else {
-        image::imageops::resize(
-            &*cropped,
-            scaled_w,
-            scaled_h,
-            image::imageops::FilterType::Lanczos3,
-        )
-    };
+    let stride = icon.width as usize;
+    let resized_raw = resize_lanczos3(
+        premul_rgba.get((top as usize * stride + left as usize) * 4..)?,
+        stride,
+        (width, height),
+        (scaled_w, scaled_h),
+    )?;
 
     let target = out_size as usize;
     let mut canvas = vec![0u8; target * target * 4];
     let offset_x = ((out_size - scaled_w) / 2) as usize;
     let offset_y = ((out_size - scaled_h) / 2) as usize;
-    let resized_raw = resized.as_raw();
     let sw = scaled_w as usize;
 
     for y in 0..scaled_h as usize {
@@ -3372,14 +3367,14 @@ fn decode_image_file(path: &Path, size: u32) -> Option<RawIcon> {
             .clamp(1, size);
         (w, size)
     };
-    let resized = image::imageops::resize(
-        &decoded,
-        scaled_w,
-        scaled_h,
-        image::imageops::FilterType::Lanczos3,
-    );
+    let resized = resize_lanczos3(
+        decoded.as_raw(),
+        width as usize,
+        (width, height),
+        (scaled_w, scaled_h),
+    )?;
     let mut small_bgra = Vec::with_capacity(scaled_w as usize * scaled_h as usize * 4);
-    for pixel in resized.as_raw().as_chunks::<4>().0 {
+    for pixel in resized.as_chunks::<4>().0 {
         small_bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
     }
     normalize_to_square(

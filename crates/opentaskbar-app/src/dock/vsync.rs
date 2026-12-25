@@ -105,7 +105,11 @@ impl VsyncTarget {
                 }
             }
         }
-        self.next_due = if fps == 0 { now } else { now + interval };
+        self.next_due = if fps == 0 {
+            now
+        } else {
+            next_deadline(self.next_due, now, interval)
+        };
     }
 }
 
@@ -181,6 +185,18 @@ fn post_due(targets: &mut [VsyncTarget], now: Instant, mut post: impl FnMut(usiz
         }
         target.tick(now, &mut post);
     }
+}
+
+/// The deadline after a tick that was due at `due` and ran at `now`.
+///
+/// Deadlines stay on their own grid: a wake that runs a little late must not
+/// push every later one back, or the real rate drops below the cap (a 60 fps
+/// cap served by 144 Hz composition passes would land on every third pass).
+/// A target that was idle or stalled for a whole interval starts a new grid,
+/// so missed ticks are dropped instead of being posted in a burst.
+fn next_deadline(due: Instant, now: Instant, interval: Duration) -> Instant {
+    let next = due + interval;
+    if next > now { next } else { now + interval }
 }
 
 fn frame_interval(fps: u32) -> Duration {
@@ -600,6 +616,46 @@ mod tests {
             post_pass(&mut targets, start + Duration::from_millis(34)),
             [1, 2],
             "the 30 fps target keeps its own deadline"
+        );
+    }
+
+    #[test]
+    fn capped_target_keeps_its_rate_on_faster_composition_passes() {
+        let start = Instant::now();
+        let mut targets = [target_at(1, true, 60, start)];
+        let pass = Duration::from_nanos(1_000_000_000 / 144);
+        let posts: usize = (0..1_440)
+            .map(|index| post_pass(&mut targets, start + pass * index).len())
+            .sum();
+        assert!(
+            (599..=601).contains(&posts),
+            "ten seconds of 144 Hz passes must yield 60 fps, got {posts} ticks"
+        );
+    }
+
+    #[test]
+    fn late_wakes_do_not_accumulate() {
+        let start = Instant::now();
+        let mut targets = [target_at(1, true, 60, start)];
+        for _ in 0..600 {
+            let due = targets[0].next_due;
+            assert_eq!(post_pass(&mut targets, due + Duration::from_millis(3)), [1]);
+        }
+        assert_eq!(targets[0].next_due, start + frame_interval(60) * 600);
+    }
+
+    #[test]
+    fn stalled_target_restarts_without_a_burst() {
+        let start = Instant::now();
+        let mut targets = [target_at(1, true, 60, start)];
+        assert_eq!(post_pass(&mut targets, start), [1]);
+        let resumed = start + Duration::from_millis(500);
+        assert_eq!(post_pass(&mut targets, resumed), [1]);
+        assert_eq!(targets[0].next_due, resumed + frame_interval(60));
+        assert_eq!(
+            post_pass(&mut targets, resumed + Duration::from_millis(1)),
+            Vec::<usize>::new(),
+            "missed ticks are dropped"
         );
     }
 

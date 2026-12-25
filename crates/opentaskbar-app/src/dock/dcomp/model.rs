@@ -337,6 +337,17 @@ pub struct NodeState {
     pub(crate) alpha: Cell<Option<f32>>,
     pub(crate) content: Cell<Option<usize>>,
     pub(crate) clip: Cell<Option<usize>>,
+    /// Unsnapped rectangle of the previous frame, for [`Self::holds_rect`].
+    pub(crate) rect: Cell<Option<[f32; 4]>>,
+}
+
+impl NodeState {
+    /// Records the rectangle this frame wants and returns whether the previous
+    /// frame wanted the same one, so a node knows it stands still even while
+    /// others animate.
+    pub(crate) fn holds_rect(&self, rect: [f32; 4]) -> bool {
+        self.rect.replace(Some(rect)) == Some(rect)
+    }
 }
 pub struct ClipState {
     pub(crate) dirty: Weak<Cell<bool>>,

@@ -610,7 +610,9 @@ impl DockState {
         let wireless_motion = self.animations_effective() && self.widget_anim_gate_open();
         let mut awake_repaint = Vec::new();
         let mut awake_settled = false;
+        let mut chip_width_changed = false;
         for (idx, widget) in self.widget_visuals.iter_mut().enumerate() {
+            let width_before = widget.width_dips;
             if (widget.slide_x != 0.0 || widget.slide_vel_x != 0.0)
                 && step_scalar_spring(
                     &mut widget.slide_x,
@@ -674,6 +676,15 @@ impl DockState {
                     awake_repaint.push(idx);
                 }
             }
+            chip_width_changed |= widget.width_dips != width_before;
+        }
+        if chip_width_changed {
+            // The frame and its growth limit were measured with the old chip
+            // width. Measure again, or the pill trails its content by a frame
+            // and rests on the width before the last step.
+            prepared = None;
+            growth = None;
+            layout_moving = true;
         }
         for idx in awake_repaint {
             self.paint_dock_widget_chip(idx);

@@ -5591,6 +5591,128 @@ fn dock_icon_surface_px_tracks_dpi_and_magnification_within_buckets() {
 }
 
 #[test]
+fn dock_icon_surface_px_stays_near_twice_the_resting_size() {
+    use crate::dock::state::dock_icon_surface_px;
+
+    // A strongly magnified small dock used to rest on a surface nearly three
+    // times its size, where linear sampling skips source pixels.
+    assert_eq!(dock_icon_surface_px(34.0, 1.0, 2.0), 80);
+    assert_eq!(dock_icon_surface_px(34.0, 1.5, 2.0), 112);
+    assert_eq!(dock_icon_surface_px(48.0, 1.5, 1.8), 160);
+
+    for icon_dips in [28.0_f32, 34.0, 38.0, 44.0, 48.0, 64.0] {
+        for dpi in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for max_scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+                let resting = icon_dips * dpi;
+                let px = dock_icon_surface_px(icon_dips, dpi, max_scale);
+                let peak = (resting * max_scale).ceil().min((resting * 2.0).floor());
+                assert!(
+                    px as f32 >= peak.min(256.0),
+                    "{px}px upscales the {peak}px peak of ({icon_dips}, {dpi}, {max_scale})"
+                );
+                assert!(
+                    px == 64 || px as f32 <= resting * 2.5,
+                    "{px}px skips pixels at {resting}px for ({icon_dips}, {dpi}, {max_scale})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn resting_icons_cover_whole_pixels() {
+    // A 60 px icon centred on a half pixel lands 1:1 on the grid.
+    assert_eq!(
+        flyouts::icon_rect_px((10.5, 7.25, 60.0, 60.0), true),
+        (11.0, 7.0, 60.0, 60.0)
+    );
+    // A fractional size rounds about the same centre.
+    let (x, y, w, h) = flyouts::icon_rect_px((100.3, 40.7, 42.5, 42.5), true);
+    assert_eq!((w, h), (43.0, 43.0));
+    for (start, size, centre) in [(x, w, 121.55_f32), (y, h, 61.95)] {
+        assert_eq!(start.fract(), 0.0);
+        assert!((start + size * 0.5 - centre).abs() <= 0.5);
+    }
+    // Moving icons keep the sub-pixel path; a vanished one never pops back to a pixel.
+    let moving = (100.3, 40.7, 42.5, 42.5);
+    assert_eq!(flyouts::icon_rect_px(moving, false), moving);
+    let vanished = (100.3, 40.7, 0.0, 0.0);
+    assert_eq!(flyouts::icon_rect_px(vanished, true), vanished);
+}
+
+#[test]
+fn still_icons_stay_snapped_while_a_neighbour_moves() {
+    let still = dcomp::NodeState::default();
+    let moving = dcomp::NodeState::default();
+    let rest = [10.5, 7.25, 60.0, 60.0];
+    assert!(!still.holds_rect(rest), "the first frame has no history");
+    moving.holds_rect(rest);
+    for frame in 1..=3_u8 {
+        assert!(still.holds_rect(rest));
+        assert!(!moving.holds_rect([10.5 + f32::from(frame), 7.25, 60.0, 60.0]));
+    }
+    assert!(
+        moving.holds_rect([13.5, 7.25, 60.0, 60.0]),
+        "it came to rest"
+    );
+}
+
+#[test]
+fn only_time_driven_chips_join_the_animation_tick() {
+    for id in ["media", "battery", "twitch", "kick"] {
+        assert!(visual::chip_moves_with_time(id), "{id}");
+    }
+    for id in ["clock", "weather", "stats", "currency:EUR-TRY", "awake"] {
+        assert!(!visual::chip_moves_with_time(id), "{id}");
+    }
+}
+
+#[test]
+fn animation_tick_reflows_by_the_full_refresh_tolerance() {
+    assert!(!visual::chip_needs_reflow((120.0, 0.0), (120.4, 0.0)));
+    assert!(visual::chip_needs_reflow((120.0, 0.0), (120.6, 0.0)));
+    assert!(visual::chip_needs_reflow((120.0, 0.0), (119.4, 0.0)));
+    // Details can open by as much as the chip itself shrinks.
+    assert!(visual::chip_needs_reflow((120.0, 0.0), (120.0, 24.0)));
+}
+
+/// The full pass is the fallback, so the animation tick has to hand over before it
+/// painted anything: a half-painted strip would lose the redraw request.
+#[test]
+fn animation_tick_decides_before_it_paints() {
+    let src = include_str!("visual.rs");
+    let body = src
+        .split("fn repaint_time_driven_chips")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("animation repaint exists");
+    let paint = body
+        .find("self.paint_dock_widget_chip_with_spec(")
+        .expect("it paints with the measured spec");
+    assert!(body.rfind("return None;").expect("fallback") < paint);
+    assert!(body[..paint].contains("chip_needs_reflow("));
+    assert!(body[..paint].contains("island.tick();"));
+}
+
+/// The frame is measured before the chips step their own width.
+#[test]
+fn chip_width_steps_discard_the_measured_frame() {
+    let src = include_str!("sync/visuals.rs");
+    let changed = src
+        .split("if chip_width_changed {")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .expect("width change branch exists");
+    for reset in [
+        "prepared = None;",
+        "growth = None;",
+        "layout_moving = true;",
+    ] {
+        assert!(changed.contains(reset), "missing `{reset}`");
+    }
+}
+
+#[test]
 fn recycle_bin_uses_shell_button_lift() {
     // The bin is a trailing shell button: hover lifts it to the same 1.07 as
     // Start/Search/Task View, rest sits at 1.0 — no fisheye magnification, so

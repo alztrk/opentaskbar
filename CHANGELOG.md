@@ -6,6 +6,10 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Motion, app volume, look files and smart glass
+
+- Icons, badges and tray images are scaled several times faster with an identical result, and scaling no longer needs a temporary copy of the whole image.
+
 ### App icon looks
 
 - Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.

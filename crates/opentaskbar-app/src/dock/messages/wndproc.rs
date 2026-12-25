@@ -1767,7 +1767,9 @@ unsafe extern "system" fn dock_wnd_proc(
                 && !state.is_animating()
                 && state.refresh_widgets_animation()
             {
-                state.update_visuals();
+                // As in `tick_widgets`: a repainted chip surface alone keeps hit
+                // testing valid, and a resize already invalidated the layout.
+                state.draw_frame(None);
             }
             // Re-armed after the repaint so the next tick lands on the next phase step.
             state.sync_widget_anim_timer();

@@ -3009,11 +3009,18 @@ impl DockState {
 /// HiDPI, large, or magnified docks.
 pub(crate) const DOCK_ICON_BUCKETS: &[u32] = &[64, 96, 128, 192, 256];
 
+/// In-between edges for icons whose regular bucket would be more than twice the
+/// resting size. The compositor samples two source pixels per axis, so such a
+/// surface skips pixels at rest and thin strokes break up.
+const DOCK_ICON_STEP_BUCKETS: &[u32] = &[80, 112, 160, 224];
+
 /// Target physical pixel edge for dock slot and stack icon GPU surfaces.
 ///
 /// Requests enough resolution for `icon_dips * dpi * max_scale` snapped to
 /// [`DOCK_ICON_BUCKETS`], while capping near `2.0 * resting_px` so
-/// DirectComposition's mipmap-less `LINEAR` downscale at rest stays crisp.
+/// DirectComposition's mipmap-less `LINEAR` downscale at rest stays crisp. A
+/// bucket above that cap gives way to the smaller of
+/// [`DOCK_ICON_STEP_BUCKETS`] that still covers the peak.
 pub(crate) fn dock_icon_surface_px(icon_dips: f32, dpi: f32, max_scale: f32) -> u32 {
     let icon_dips = if icon_dips.is_finite() && icon_dips > 0.0 {
         icon_dips
@@ -3036,11 +3043,12 @@ pub(crate) fn dock_icon_surface_px(icon_dips: f32, dpi: f32, max_scale: f32) -> 
     let desired = peak_px
         .min(max_no_alias)
         .clamp(icon_cache::ICON_PX, icon_cache::RECYCLE_BIN_ICON_PX);
-    DOCK_ICON_BUCKETS
-        .iter()
-        .copied()
-        .find(|&bucket| bucket >= desired)
-        .unwrap_or(icon_cache::RECYCLE_BIN_ICON_PX)
+    let covering = |buckets: &[u32]| buckets.iter().copied().find(|&bucket| bucket >= desired);
+    let bucket = covering(DOCK_ICON_BUCKETS).unwrap_or(icon_cache::RECYCLE_BIN_ICON_PX);
+    if bucket <= max_no_alias {
+        return bucket;
+    }
+    covering(DOCK_ICON_STEP_BUCKETS).map_or(bucket, |step| step.min(bucket))
 }
 
 /// The unused icon surface may be absent until the bin changes state.

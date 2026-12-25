@@ -214,6 +214,13 @@ impl DockState {
         }
     }
 
+    /// Whether no further frame follows the one being drawn, so every icon can sit on
+    /// whole pixels. The last frame of a motion is drawn after the VSync loop parks,
+    /// exactly like the snapped glass surfaces.
+    pub(crate) fn icons_at_rest(&self) -> bool {
+        !self.is_animating() && self.resize_drag.is_none()
+    }
+
     /// True while the Windows session is locked or the display is powered off.
     pub(crate) fn is_suspended(&self) -> bool {
         self.session_locked || self.display_off
@@ -1182,10 +1189,16 @@ impl DockState {
 
     /// Chip width when fully expanded.
     pub(crate) fn widget_open_width_for(&self, id: &str) -> f32 {
+        self.widget_open_width_for_spec(id, None)
+    }
+
+    /// [`Self::widget_open_width_for`] reusing an already-built chip spec.
+    fn widget_open_width_for_spec(&self, id: &str, spec: Option<&dcomp::WidgetChipSpec>) -> f32 {
         if layout::is_vertical(effective_edge(&self.settings)) {
             return 60.0;
         }
-        self.widget_full_width_for(id) * self.widget_shrink.get(id).copied().unwrap_or(1.0)
+        self.widget_full_width_for_spec(id, spec)
+            * self.widget_shrink.get(id).copied().unwrap_or(1.0)
     }
 
     /// Pointer changes do not invalidate measurements or the runtime snapshot.
@@ -2072,13 +2085,23 @@ impl DockState {
         else {
             return (false, false);
         };
+        self.sync_power_mode_transition_with_spec(index, live_w, &spec)
+    }
+
+    /// [`Self::sync_power_mode_transition`] with the chip spec already built.
+    fn sync_power_mode_transition_with_spec(
+        &mut self,
+        index: usize,
+        live_w: f32,
+        spec: &dcomp::WidgetChipSpec,
+    ) -> (bool, bool) {
         let Some(next_state) =
             opentaskbar_ui::chip_spec::PowerModeVisualState::from_spec(spec.unstyled())
         else {
             return (false, false);
         };
-        let tail_changed = self.adopt_chip_tail(index, &spec);
-        let animate = self.eases_own_width(index, &spec);
+        let tail_changed = self.adopt_chip_tail(index, spec);
+        let animate = self.eases_own_width(index, spec);
         let wv = &mut self.widget_visuals[index];
         if !animate {
             let changed = (live_w - wv.width_dips).abs() > 0.5
@@ -2218,9 +2241,19 @@ impl DockState {
         index: usize,
         trigger_sheen: bool,
     ) -> bool {
-        let animate = self.animations_effective() && self.widget_anim_gate_open();
         let spec = self.dock_spec(self.widget_visuals[index].id.as_str());
-        let next_state = WirelessChipSnapshot::from_spec(&spec);
+        self.sync_wireless_chip_transition_with_spec(index, trigger_sheen, &spec)
+    }
+
+    /// [`Self::sync_wireless_chip_transition`] with the chip spec already built.
+    fn sync_wireless_chip_transition_with_spec(
+        &mut self,
+        index: usize,
+        trigger_sheen: bool,
+        spec: &dcomp::WidgetChipSpec,
+    ) -> bool {
+        let animate = self.animations_effective() && self.widget_anim_gate_open();
+        let next_state = WirelessChipSnapshot::from_spec(spec);
         let wv = &mut self.widget_visuals[index];
         let Some(next_state) = next_state else {
             wv.wireless_anim = None;
@@ -2292,8 +2325,51 @@ impl DockState {
     /// Animation-timer variant: repaints chips from the current state but leaves the
     /// heavy telemetry poll to the widget timer, so a 4 Hz media-progress tick cannot
     /// double the poll rate.
+    ///
+    /// Only the chips that move with time are rebuilt, so one playing track or one
+    /// charging battery costs the same with 4 widgets as with 64. The full pass runs
+    /// only when such a chip needs the strip laid out again; everything else keeps
+    /// its own triggers (`TIMER_WIDGETS`, fresh telemetry, the seconds clock).
     pub(crate) fn refresh_widgets_animation(&mut self) -> bool {
-        self.refresh_widgets_inner(false)
+        self.repaint_time_driven_chips()
+            .unwrap_or_else(|| self.refresh_widgets_inner(false))
+    }
+
+    /// Repaints the time-driven chips in place. Returns `None`, before painting
+    /// anything, when the full pass has to decide.
+    fn repaint_time_driven_chips(&mut self) -> Option<bool> {
+        if !crate::runtime_mode::widgets_enabled()
+            || dynamic_island::is_modal_flyout_active()
+            || self.content_order_drag.is_some()
+        {
+            return None;
+        }
+        let mut chips = Vec::new();
+        for (index, wv) in self.widget_visuals.iter().enumerate() {
+            if !chip_moves_with_time(&wv.id) {
+                continue;
+            }
+            // A rotating group shares the width of its widest member.
+            if wv.rotation_group.is_some() {
+                return None;
+            }
+            let spec = self.dock_spec(&wv.id);
+            let width = self.widget_open_width_for_spec(&wv.id, Some(&spec));
+            let tail = self.chip_tail_dips(&spec);
+            if chip_needs_reflow((wv.width_dips, wv.tail_dips), (width, tail)) {
+                return None;
+            }
+            chips.push((index, spec));
+        }
+        // The islands share this runtime: they only re-render what changed.
+        if let Some(island) = &mut self.dynamic_island {
+            island.tick();
+        }
+        let mut changed = false;
+        for (index, spec) in &chips {
+            changed |= self.paint_dock_widget_chip_with_spec(*index, spec);
+        }
+        Some(changed)
     }
 
     fn refresh_widgets_inner(&mut self, poll: bool) -> bool {
@@ -2323,14 +2399,10 @@ impl DockState {
             // reveal path refreshes widgets immediately, so nothing stale is ever shown.
             let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
             self.widget_runtime.set_remote_fetch_paused(fully_hidden);
-            if poll {
-                if fully_hidden {
-                    self.widget_runtime.tick_hidden(settings);
-                } else {
-                    self.widget_runtime.tick(settings);
-                }
+            if fully_hidden {
+                self.widget_runtime.tick_hidden(settings);
             } else {
-                self.widget_runtime.tick_animation(settings);
+                self.widget_runtime.tick(settings);
             }
         }
         // The rules read what this poll left in memory.
@@ -2392,7 +2464,10 @@ impl DockState {
                 awake_animating |= animating;
                 width_changed |= needs_bounds;
             } else if is_power_mode {
-                let (animating, needs_bounds) = self.sync_power_mode_transition(index, live_w);
+                let (animating, needs_bounds) = match spec {
+                    Some(spec) => self.sync_power_mode_transition_with_spec(index, live_w, spec),
+                    None => self.sync_power_mode_transition(index, live_w),
+                };
                 awake_animating |= animating;
                 width_changed |= needs_bounds;
             } else {
@@ -2409,8 +2484,13 @@ impl DockState {
                     wv.last_key.clear();
                     width_changed = true;
                 }
-                if is_wireless && self.sync_wireless_chip_transition(index, false) {
-                    awake_animating = true;
+                if is_wireless {
+                    awake_animating |= match spec {
+                        Some(spec) => {
+                            self.sync_wireless_chip_transition_with_spec(index, false, spec)
+                        }
+                        None => self.sync_wireless_chip_transition(index, false),
+                    };
                 }
             }
             changed |= match spec {
@@ -2452,6 +2532,22 @@ pub(super) fn chip_specs_for_pass<'a>(
     spec_for: impl FnMut(&'a str) -> dcomp::WidgetChipSpec,
 ) -> Vec<dcomp::WidgetChipSpec> {
     ids.into_iter().map(spec_for).collect()
+}
+
+/// Whether chip `id` can look different on the next `TIMER_WIDGET_ANIM` tick without
+/// any new data: the media timeline, the battery charging wave and the live pills.
+/// These are the sources `DockState::widget_anim_wanted` arms the timer for.
+pub(super) fn chip_moves_with_time(id: &str) -> bool {
+    matches!(
+        widgets::registry::canonical_widget_id(id),
+        "media" | "battery"
+    ) || widgets::LivePlatform::from_widget_id(id).is_some()
+}
+
+/// Whether a chip shown at `(width, tail)` no longer fits its content, by the same
+/// half-DIP tolerance the full refresh resizes with.
+pub(super) fn chip_needs_reflow(shown: (f32, f32), wanted: (f32, f32)) -> bool {
+    (wanted.0 - shown.0).abs() > 0.5 || (wanted.1 - shown.1).abs() > 0.5
 }
 
 /// Cadence of `TIMER_WIDGET_ANIM` for media and live pills.
