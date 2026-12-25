@@ -6,6 +6,12 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Glass crash guard
+
+- If the desktop compositor restarts unexpectedly while glass is on screen, the dock, island, flyouts, previews and Settings switch to plain surfaces instead of showing the same glass again. A new glass look that never ran safely also stays off at the next start.
+- Your glass settings are kept. Settings shows a short notice with a Retry button.
+- In Safe Mode the dock no longer uses glass.
+
 ### Motion, app volume, look files and smart glass
 
 - Micro animations fade menus in and out and give notification badges a short motion when they appear, rise and clear. They follow the animation switch and the system's reduced-motion preference, and nothing runs while the dock is idle.

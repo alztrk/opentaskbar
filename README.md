@@ -169,7 +169,7 @@ A bottom dock reserves only its visible bar and bottom gap, on every monitor it 
 | *(none)* | Acquire the single-instance lock, repair a pending journal, load settings, run the dock |
 | `--settings` | Open only the Settings window; exit when it closes |
 | `--restore` | Replay the taskbar/flyout recovery journal and exit |
-| `--safe-mode` | Read-only troubleshooting session: no taskbar replacement, no global input hooks, no widgets, default theme; settings are never written |
+| `--safe-mode` | Read-only troubleshooting session: no taskbar replacement, no global input hooks, no widgets, no glass, default theme; settings are never written |
 | `--disable-hooks` | Start without global input hooks, hotkeys or the 3D Alt+Tab switcher |
 | `--disable-widgets` | Start without widgets or the Dynamic Island |
 | `--no-hide-taskbar` | Keep the native Windows taskbar visible (no replacement, no consent prompt) |

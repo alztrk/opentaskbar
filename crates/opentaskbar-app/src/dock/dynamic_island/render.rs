@@ -1671,6 +1671,9 @@ impl DynamicIslandWindow {
         } else {
             None
         };
+        let background = self.settings.dynamic_island_background;
+        let opacity =
+            design::theme::surface_opacity(background, self.settings.dynamic_island_opacity);
         let mut key = std::mem::take(&mut self.render_scratch.chrome_key);
         key.clear();
         let _ = write!(
@@ -1684,8 +1687,8 @@ impl DynamicIslandWindow {
             self.capsule_width(),
             self.height_dips(),
             self.is_dark,
-            self.settings.dynamic_island_opacity,
-            self.settings.dynamic_island_background,
+            opacity,
+            background,
             self.top_flush(),
             self.corner_radius_dips(),
             self.current_page,
@@ -1706,8 +1709,8 @@ impl DynamicIslandWindow {
             dpi,
             is_dark: self.is_dark,
             system_colors,
-            opacity: self.settings.dynamic_island_opacity as f32,
-            background: self.settings.dynamic_island_background,
+            opacity: opacity as f32,
+            background,
             fill_rgb,
             top_flush: self.top_flush(),
             radius_dips: self.corner_radius_dips(),

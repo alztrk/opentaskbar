@@ -31,9 +31,15 @@ If you hit GPU driver glitches, blank windows, or rendering issues, run the foll
 
 If software rendering avoids the issue, include your GPU model, driver version, monitor count, resolution, and DPI scaling when reporting the bug.
 
+## Glass Was Stopped
+
+When the desktop compositor restarts unexpectedly while glass is on screen, OpenTaskbar takes the glass away and paints plain surfaces, so a crash cannot repeat in a loop. A look that did not survive its first seconds stays off after a restart too.
+
+Your glass settings are kept. Settings shows a notice with a **Retry** button that turns glass on again. The log records the version, the glass settings and the number of compositor restarts.
+
 ## Safe Mode and Diagnostic Packages
 
-Safe Mode starts a read-only troubleshooting session: the native Windows taskbar stays visible, no global input hooks, hotkeys, widgets or Dynamic Island run, and the default theme is used. Settings are never written during the session, so a broken configuration is not made worse.
+Safe Mode starts a read-only troubleshooting session: the native Windows taskbar stays visible, no global input hooks, hotkeys, widgets or Dynamic Island run, and the default theme is used with plain surfaces instead of glass. Settings are never written during the session, so a broken configuration is not made worse.
 
 ```powershell
 .\OpenTaskBar.exe --safe-mode

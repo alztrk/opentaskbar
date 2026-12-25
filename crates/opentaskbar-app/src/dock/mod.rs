@@ -349,6 +349,8 @@ const WM_APP_SYSTEM_THEME_CHANGED: u32 = WM_APP + 0x2F;
 const WM_APP_DISMISS_POPUPS: u32 = WM_APP + 0x34;
 /// The app volume worker answered; see `app_volume`.
 const WM_APP_APP_VOLUME: u32 = WM_APP + 0x40;
+/// The glass guard took live glass away: close popups and repaint plain.
+const WM_APP_GLASS_STOPPED: u32 = WM_APP + 0x41;
 /// Folder snapshot cache TTL for stack hover tooltips and instant stack flyout opens.
 const FOLDER_SNAPSHOT_TTL: Duration = Duration::from_secs(15);
 /// Maximum retries after an initial icon extraction miss (`1.5s -> 5s -> 15s -> 45s`).
