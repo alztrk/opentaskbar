@@ -252,7 +252,7 @@ unsafe extern "system" fn dock_wnd_proc(
     // so multiple dock windows and a concurrent WM_CLOSE cannot double-run
     // it. MSIX deployment does not guarantee these messages (it terminates
     // package processes for servicing), which is why the watchdog/journal
-    // remain the fallback — this handler only improves the graceful path.
+    // remain the fallback, this handler only improves the graceful path.
     if msg == WM_QUERYENDSESSION {
         return 1;
     }

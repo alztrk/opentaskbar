@@ -1,4 +1,4 @@
-//! Embedded UI localization catalogs — Engine V4 (`OTL4`, unified `t()` API).
+//! Embedded UI localization catalogs, Engine V4 (`OTL4`, unified `t()` API).
 //!
 //! Canonical JSON files live in `crates/opentaskbar-core/locales` and are
 //! compiled at build time (`build.rs`) into a compact binary table

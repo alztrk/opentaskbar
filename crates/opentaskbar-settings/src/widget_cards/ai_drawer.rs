@@ -1051,7 +1051,7 @@ impl SettingsView {
                 // Per-widget drawer writes only this provider's entry in the
                 // `AiUsageRingOverrides` map, which stays authoritative for the
                 // provider when present. The global typed `ai_usage_ring` is
-                // never written here — the global UI owns that field — so a
+                // never written here, the global UI owns that field, so a
                 // per-provider pick cannot silently move every provider.
                 // Picking the global value again clears the override, returning
                 // the provider to the global; the dropdown above already shows

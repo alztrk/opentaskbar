@@ -504,7 +504,7 @@ const GLYPH_MAX_COVERAGE: f64 = 0.85;
 /// Measured false positives sit well below this: folders average luminance
 /// 0.66-0.75 spread across yellow/blue/white, the Recycle Bin 0.59-0.69
 /// across blue/grey, and page/image icons near 0.68 dominated by a white
-/// sheet plus coloured marks — none puts >=80% of its visible weight in a
+/// sheet plus coloured marks, none puts >=80% of its visible weight in a
 /// single extreme cluster. Genuine white/black logos (e.g. mean luminance
 /// 1.00 at 0.47 coverage) put essentially all of theirs there; the 20%
 /// slack absorbs anti-aliased edges and resampling noise.
@@ -2347,7 +2347,7 @@ fn manifest_executable_path(xml: &str, app_id: &str, package_root: &Path) -> Opt
 /// assets): near-opaque square art whose border ring is one solid colour
 /// around a centered glyph. Modern assets draw the tile with rounded
 /// corners (transparent corner cut-outs), so the ring is sampled at a
-/// small inset from the edges instead of on the outermost pixel row —
+/// small inset from the edges instead of on the outermost pixel row:
 /// sampling the literal corners missed every rounded tile and let the
 /// MRT pipeline return the plated asset as if it were unplated art.
 fn is_plated_square_tile(icon: &RawIcon) -> bool {
@@ -2392,7 +2392,7 @@ fn is_plated_square_tile(icon: &RawIcon) -> bool {
     };
     // Every outer edge midpoint must carry the border colour. This keeps a
     // tile whose whole outer border was stripped (the classic unplated
-    // glyph) out, while rounded corners — which never reach the midpoints —
+    // glyph) out, while rounded corners, which never reach the midpoints,
     // do not disqualify a real plated tile.
     for midpoint in [
         pixel(w / 2, 0),

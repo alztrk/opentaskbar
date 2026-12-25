@@ -2228,7 +2228,7 @@ impl WidgetRuntime {
         {
             self.last_night_light_check = Some(now);
             self.night_light_on = telemetry::read_night_light().unwrap_or(self.night_light_on);
-            // C4: platform::radio::{state,set} — WinRT Radio control.
+            // C4: platform::radio::{state,set}, WinRT Radio control.
             self.wifi_on = opentaskbar_platform::radio::state("wifi");
             self.bluetooth_on = opentaskbar_platform::radio::state("bluetooth");
             // Reconcile a previous toggle: access denied has no refresh at all, a failed write
@@ -3071,7 +3071,7 @@ impl WidgetRuntime {
 
     /// Runs a lightweight periodic Screen Time accounting check on the existing
     /// dock tick (at most once every 30 s) to detect idle thresholds, midnight
-    /// rollover, and batched disk flushes — never polling foreground windows.
+    /// rollover, and batched disk flushes, never polling foreground windows.
     fn tick_screen_time(&mut self, settings: &DockSettings, now: Instant) {
         if !settings.screen_time_tracking_enabled() {
             return;

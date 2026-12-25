@@ -862,7 +862,7 @@ fn place_search_lists_each_place_with_the_areas_it_belongs_to() {
     // No city: district seats first, then the search order.
     assert_eq!(
         labels,
-        ["Kadıköy, İstanbul", "Moda, Kadıköy, İstanbul", "Ankara"]
+        ["Kadıköy: İstanbul", "Moda: Kadıköy, İstanbul", "Ankara"]
     );
     assert_eq!(places[1].to_place().latitude, 40.98);
     assert_eq!(parse_place_suggestions("not json", ""), []);
@@ -885,14 +885,14 @@ fn place_search_keeps_only_the_selected_citys_places_when_any_match() {
         .iter()
         .map(PlaceSuggestion::label)
         .collect();
-    assert_eq!(labels, ["Kadıköy, İstanbul"]);
+    assert_eq!(labels, ["Kadıköy: İstanbul"]);
     // No place matches the picked city (its name equals no admin area):
     // keep every place, ranked by seat then population.
     let labels: Vec<String> = parse_place_suggestions(body, "Nowhere")
         .iter()
         .map(PlaceSuggestion::label)
         .collect();
-    assert_eq!(labels, ["Kadıköy, İstanbul"]);
+    assert_eq!(labels, ["Kadıköy: İstanbul"]);
     let elsewhere = r#"{"results":[
         {"name":"Moda","latitude":40.98,"longitude":29.03,"admin1":"İstanbul","admin2":"Kadıköy"},
         {"name":"Bostancı","latitude":40.95,"longitude":29.10,"admin1":"İstanbul","admin2":"Kadıköy"}
@@ -903,7 +903,7 @@ fn place_search_keeps_only_the_selected_citys_places_when_any_match() {
         .collect();
     assert_eq!(
         labels,
-        ["Moda, Kadıköy, İstanbul", "Bostancı, Kadıköy, İstanbul"]
+        ["Moda: Kadıköy, İstanbul", "Bostancı: Kadıköy, İstanbul"]
     );
 }
 
@@ -942,7 +942,7 @@ fn city_district_parsers_read_subareas_and_lookup_payloads() {
         .iter()
         .map(PlaceSuggestion::label)
         .collect();
-    assert_eq!(labels, ["Beşiktaş, İstanbul", "Kadıköy, İstanbul"]);
+    assert_eq!(labels, ["Beşiktaş: İstanbul", "Kadıköy: İstanbul"]);
     assert_eq!(parse_nominatim_districts("not json", "İstanbul"), []);
 }
 
@@ -955,16 +955,16 @@ fn place_labels_drop_the_already_picked_city() {
         longitude: 29.02,
     };
     assert_eq!(kadikoy.label_for_city("İstanbul"), "Kadıköy");
-    assert_eq!(kadikoy.label_for_city("Ankara"), "Kadıköy, İstanbul");
-    assert_eq!(kadikoy.label_for_city(""), "Kadıköy, İstanbul");
+    assert_eq!(kadikoy.label_for_city("Ankara"), "Kadıköy: İstanbul");
+    assert_eq!(kadikoy.label_for_city(""), "Kadıköy: İstanbul");
     let moda = PlaceSuggestion {
         name: "Moda".to_owned(),
         area: "Kadıköy, İstanbul".to_owned(),
         latitude: 40.98,
         longitude: 29.03,
     };
-    assert_eq!(moda.label_for_city("İstanbul"), "Moda, Kadıköy");
-    assert_eq!(moda.label_for_city(""), "Moda, Kadıköy, İstanbul");
+    assert_eq!(moda.label_for_city("İstanbul"), "Moda: Kadıköy");
+    assert_eq!(moda.label_for_city(""), "Moda: Kadıköy, İstanbul");
 }
 
 #[test]

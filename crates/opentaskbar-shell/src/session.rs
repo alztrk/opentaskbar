@@ -508,7 +508,7 @@ pub fn reconcile_once(
 /// `token` is still the live session generation. The check repeats before
 /// every commit (state publish, AppBar register/clear, final hide) because
 /// the hook pump thread runs this synchronously and Explorer-busy sends can
-/// take seconds — a teardown/restore that completes mid-pass (journal
+/// take seconds, a teardown/restore that completes mid-pass (journal
 /// cleared, watchdog clean-exit signalled) must not be undone by the stale
 /// pass re-reserving the strip or re-applying `ABS_AUTOHIDE` afterwards,
 /// when no recovery path remains armed. A send already in flight can still
@@ -634,7 +634,7 @@ fn reconcile_once_with_generation(
 /// A failed reconcile keeps the replacement: the native taskbar stays hidden and
 /// the bounded degraded worker tries again instead of handing the taskbar back.
 /// A pass whose session ended while it was failing must not arm anything for
-/// the (possibly new) live session — its own begin paths own recovery.
+/// the (possibly new) live session, its own begin paths own recovery.
 fn retry_reconcile_later(reason: &str, start: std::time::Instant, token: u64) {
     if !session_token_still_current(token) {
         return;
@@ -1909,7 +1909,7 @@ pub(crate) fn replacement_workers_stopped() -> bool {
 
 /// Real-shutdown hook teardown: uninstalls the watcher, drops the app
 /// callback registration and waits (bounded) for the pump thread to leave.
-/// Intermediate session teardowns must not call this — they keep the hooks
+/// Intermediate session teardowns must not call this, they keep the hooks
 /// installed so a later `begin_replacement` resumes Explorer-restart
 /// reconcile without a process restart.
 pub(crate) fn shutdown_shell_hooks() {

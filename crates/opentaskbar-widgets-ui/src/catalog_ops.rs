@@ -1,4 +1,4 @@
-//! Widget catalog operations — `DockWidgetService` / `DockWidgetOption` parity.
+//! Widget catalog operations, `DockWidgetService` / `DockWidgetOption` parity.
 //!
 //! Metadata lives in [`super::registry`]; this module keeps persisted-settings
 //! access (the `extra` bridge) and the installed-widget view. JSON round-tripping
@@ -75,8 +75,8 @@ fn compact_ascii_key<'a>(key: &str, buf: &'a mut [u8; 64]) -> Option<&'a str> {
 /// `IgnoredWirelessDevices`, `WirelessBatteryListenOnly`) resolve from their typed field
 /// *before* `extra` is consulted: the typed field is the single authority for those keys,
 /// and a stale `extra` copy (retired on load by the core schema migration) must never
-/// shadow it. Every other key keeps the historical order below — `extra` first, then the
-/// remaining hot typed fields and known `extra`-only keys — falling back to full JSON
+/// shadow it. Every other key keeps the historical order below, `extra` first, then the
+/// remaining hot typed fields and known `extra`-only keys, falling back to full JSON
 /// serialization only for unlisted keys.
 pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::Value> {
     let mut buf = [0u8; 64];

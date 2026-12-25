@@ -132,7 +132,7 @@ fn glyph_tone_rejects_multicolour_pictorial_icons() {
     });
     assert_eq!(icon_glyph_tone(&folder, 8, 8), GlyphTone::None);
     // Recycle-bin imitation: semi-transparent blue/grey body, small bright
-    // highlight — bright on average, but no extreme cluster dominates.
+    // highlight, bright on average, but no extreme cluster dominates.
     let bin = pictorial(|x, y| {
         let shade = 120 + ((x * 7 + y * 13) % 5) as u8 * 18;
         if x == 6 && y == 2 {
@@ -152,7 +152,7 @@ fn glyph_tone_rejects_multicolour_pictorial_icons() {
         }
     });
     assert_eq!(icon_glyph_tone(&page, 8, 8), GlyphTone::None);
-    // Two-tone logo: half white, half black — neither cluster reaches 80%.
+    // Two-tone logo: half white, half black, neither cluster reaches 80%.
     let two_tone = pictorial(|x, _y| {
         if x < 4 {
             [255, 255, 255, 255]
@@ -408,7 +408,7 @@ fn normalize_pads_opaque_square_art_for_optical_consistency() {
 
     // Non-opaque artwork is untouched: a glyph reaching the canvas edge
     // midpoints keeps its full optical size. (A solid *square* glyph would
-    // measure as opaque tile art and be padded — a disc shape does not.)
+    // measure as opaque tile art and be padded, a disc shape does not.)
     let mut glyph_pixels = vec![0u8; 32 * 32 * 4];
     for y in 8..24 {
         for x in 8..24 {

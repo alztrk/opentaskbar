@@ -173,7 +173,7 @@ pub unsafe fn draw_chip_card(
     // (white mode + Solid + full opacity still rendered a nearly invisible
     // 6% white wash while the Quick Settings flyout, drawn through the
     // surface materials, was correctly opaque). The Solid branch below
-    // handles it. `Bare` (Dynamic Island) is exempt on purpose — island
+    // handles it. `Bare` (Dynamic Island) is exempt on purpose, island
     // widgets keep their own per-widget designs and backgrounds.
     let solid_surface = matches!(
         style.surface.background,

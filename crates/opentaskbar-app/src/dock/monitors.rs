@@ -376,7 +376,7 @@ pub fn select_anchor_for_owner(
 
 /// Picks the button rect of the dock on an *explicit* monitor handle, for one
 /// flyout kind. Used by the Win-key hook, which snapshots the foreground
-/// monitor at keydown — before any Start window exists to derive it from.
+/// monitor at keydown, before any Start window exists to derive it from.
 /// Falls back to the first valid dock of that kind. Pure like
 /// [`select_anchor_for`].
 #[cfg(test)]

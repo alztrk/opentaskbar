@@ -377,7 +377,7 @@ fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) -> bool {
             REGISTERED_APPBAR.store(dock_hwnd, Ordering::SeqCst);
         }
         // ABM_NEW can fail while Explorer still tracks this HWND as an
-        // AppBar — e.g. an ABM_REMOVE during ClearRegistration did not land,
+        // AppBar, e.g. an ABM_REMOVE during ClearRegistration did not land,
         // leaving a stale server-side registration that makes every later
         // ABM_NEW fail. Fall through to QUERYPOS/SETPOS instead of aborting:
         // they reassert the strip on the existing registration, and success
@@ -524,7 +524,7 @@ pub fn begin_replacement(
     let journal_state = journal::read_state_valid();
     // A parseable journal from a previous (crashed) session can still be
     // stale: `prev` already resolved it against the live taskbar state, so
-    // rewrite whenever the file does not hold exactly that resolved state —
+    // rewrite whenever the file does not hold exactly that resolved state;
     // otherwise this session's crash would restore the superseded bits.
     let journal_valid = journal_state == Some(prev & journal::SUPPORTED_STATE_MASK);
     if !session::replacement_active() {
@@ -616,7 +616,7 @@ pub fn begin_replacement(
         // hooks only add Explorer-restart reconcile, while crash recovery
         // (journal + watchdog) stays armed either way. Without them the
         // failure direction is a visible native taskbar after an Explorer
-        // restart — annoying, not stranded-hidden — and the next
+        // restart, annoying, not stranded-hidden, and the next
         // `begin_replacement` retries the bounded install. Log it so the
         // dead watcher is diagnosable instead of silently absent.
         opentaskbar_core::log::warn(
@@ -1021,7 +1021,7 @@ fn clear_detached_appbar(hwnd: usize) {
         opentaskbar_core::log::warn(format!(
             "AppBar ABM_REMOVE did not land for hwnd {hwnd:#x}; keeping local tracking so the next commit reasserts via QUERYPOS/SETPOS"
         ));
-        // The remove did not land (Explorer busy/recreating its tray — the
+        // The remove did not land (Explorer busy/recreating its tray, the
         // send gate also reports 0 without calling SHAppBarMessage when the
         // probe times out). Explorer therefore likely still tracks this
         // HWND, and every later ABM_NEW would fail against that stale
@@ -1066,8 +1066,8 @@ fn finish_replacement(wait_for_workers: bool, final_shutdown: bool) {
     // Always tear the replacement session down first (hide timers and
     // reconcile workers) before restoring: otherwise the SHOW event of the
     // restore re-arms the hide timer and the taskbar disappears again. The
-    // shell hooks may stay installed across an intermediate teardown — their
-    // handler no-ops while no session is active — and only a real shutdown
+    // shell hooks may stay installed across an intermediate teardown, their
+    // handler no-ops while no session is active, and only a real shutdown
     // uninstalls them, still before the restore so no late hook event can
     // race it.
     if final_shutdown {
@@ -1082,7 +1082,7 @@ fn finish_replacement(wait_for_workers: bool, final_shutdown: bool) {
         session::shutdown_shell_hooks();
     }
     // Idempotent: a second shutdown path (e.g. ContextAction::Exit followed by
-    // main() cleanup) must not run a redundant journal restore — unless an
+    // main() cleanup) must not run a redundant journal restore, unless an
     // earlier intermediate teardown left the restore unverified (journal
     // still pending), in which case a real shutdown gets one fresh attempt
     // instead of relying on the watchdog heartbeat timeout.

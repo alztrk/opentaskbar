@@ -1109,7 +1109,7 @@ pub struct SettingsView {
     pub custom_theme_name_selection: Range<usize>,
     pub custom_theme_name_focus: FocusHandle,
     /// Per-provider API key/token and widget input buffers & focus handles (secrets are masked
-    /// in UI and never persisted to settings.json — written only to Windows DPAPI and cleared).
+    /// in UI and never persisted to settings.json; written only to Windows DPAPI and cleared).
     pub widget_input_buffers: HashMap<&'static str, String>,
     pub widget_input_selections: HashMap<&'static str, Range<usize>>,
     pub widget_input_focus: HashMap<&'static str, FocusHandle>,

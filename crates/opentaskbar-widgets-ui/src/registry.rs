@@ -24,7 +24,7 @@ use opentaskbar_core::settings::DockSettings;
 
 use super::catalog_ops::setting_bool;
 
-/// `DockWidget.ShrinkPriority` — lower values shrink first when the dock overflows.
+/// `DockWidget.ShrinkPriority`, lower values shrink first when the dock overflows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ShrinkPriority {
     First = 0,

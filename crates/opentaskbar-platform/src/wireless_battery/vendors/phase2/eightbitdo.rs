@@ -6,7 +6,7 @@
 //! 3. Ultimate 2 Wireless XInput (`310B` rx, `FF7A:0001`, 64B `81 04 21 01 00 00 06`)
 //! 4. Ultimate 3C+ (`2069` rx, `FFA0:0001`, 64B `81 85 C0` with CRC-16/MODBUS)
 //! 5. Passive DInput / Bluetooth pads (`6012/6009/202E/202F/3012/3013/301A/301B/3106/6000/6100/6001/6101/6003/6006/6007`)
-//!    — strictly read-only, never writes `GetFeature(0x06)` and never opens `&IG_` XInput paths.
+//!    strictly read-only: never writes `GetFeature(0x06)` and never opens `&IG_` XInput paths.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;

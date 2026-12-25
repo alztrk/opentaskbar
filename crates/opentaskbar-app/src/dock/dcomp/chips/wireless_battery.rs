@@ -701,7 +701,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
     let charge_sheen = motion.and_then(|m| m.charge_sheen);
 
     // ------------------------------------------------------------------
-    // 1. CLASSIC (Klasik Çubuk) — Exact pre-redesign paint.rs rendering!
+    // 1. CLASSIC (Klasik Çubuk): Exact pre-redesign paint.rs rendering!
     // ------------------------------------------------------------------
     if resolved == WirelessBatteryAppearance::Classic {
         let shown: Vec<&BluetoothChipDevice> = devices
@@ -957,7 +957,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
         }
 
         // --------------------------------------------------------------
-        // 3. RING WITH PERCENT (Halka ve Yüzde) — 58/48 stacked, 40 inline
+        // 3. RING WITH PERCENT (Halka ve Yüzde): 58/48 stacked, 40 inline
         // --------------------------------------------------------------
         (WirelessBatteryAppearance::RingPercent, _) => {
             let inline = tier == WirelessBatterySizeTier::Small;
@@ -1483,7 +1483,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
         }
 
         // --------------------------------------------------------------
-        // 6. FILLED CAPSULE (Dolgulu Kapsül) — Correction #2: shine BEHIND text!
+        // 6. FILLED CAPSULE (Dolgulu Kapsül): Correction #2: shine BEHIND text!
         // --------------------------------------------------------------
         (WirelessBatteryAppearance::FilledCapsule, _) => {
             let pill_h = if tier == WirelessBatterySizeTier::Medium {

@@ -1,4 +1,4 @@
-//! Media widget extensions — `MediaWidget.xaml.cs` / `MediaTimeline.cs` / `LibreWolfMediaTimeline.cs` parity.
+//! Media widget extensions, `MediaWidget.xaml.cs` / `MediaTimeline.cs` / `LibreWolfMediaTimeline.cs` parity.
 //!
 //! Seek slider (`LiveEvent::Seek`), album cover (`FlyoutBlock::Image`) + tint, vertical volume
 //! popover, per-app audio sessions, dynamic-island expanded `GetDetails()` payload, the real UIA
@@ -159,7 +159,7 @@ pub fn url_host(address: &str) -> Option<&str> {
     Some(authority)
 }
 
-/// `LibreWolfMediaTimeline.MatchesDocument` — only the exact YouTube Music origin may use
+/// `LibreWolfMediaTimeline.MatchesDocument`, only the exact YouTube Music origin may use
 /// the named `progress-bar` control, and the tab title must contain the playing media title.
 pub fn matches_document(address: &str, document_title: &str, media_title: &str) -> Option<bool> {
     if media_title.trim().is_empty()
@@ -998,7 +998,7 @@ fn find_cover_art_uncached(title: &str, artist: &str) -> Option<String> {
     None
 }
 
-/// Deterministic accent extracted from a cover path — reference uses the dominant pixel, which requires
+/// Deterministic accent extracted from a cover path, reference uses the dominant pixel, which requires
 /// a decoder we cannot call here; hashing gives a stable, tinted fallback.
 pub fn tint_from_path(path: &str) -> Rgb {
     let mut h: u32 = 2166136261;

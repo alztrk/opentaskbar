@@ -11,7 +11,7 @@ use crate::telemetry::*;
 // ============================================================================================
 
 // ============================================================================================
-// Full AI detail (`AiUsageService.Parse` parity — used by The AI flyout).
+// Full AI detail (`AiUsageService.Parse` parity, used by The AI flyout).
 // ============================================================================================
 
 /// Pay-as-you-go spend block (`AiUsageSpend`).

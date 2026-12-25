@@ -577,8 +577,8 @@ fn win_tap_buffered_key_decision_table() {
 
 #[test]
 fn win_key_reveal_gate_decision_table() {
-    // Fullscreen apps suppress the dock in every AutoHideMode — including the
-    // default Disabled — so the Win-key reveal must stay available there too.
+    // Fullscreen apps suppress the dock in every AutoHideMode, including the
+    // default Disabled, so the Win-key reveal must stay available there too.
     assert!(win_key_reveal_enabled(true, AutoHideMode::Always));
     assert!(win_key_reveal_enabled(true, AutoHideMode::Smart));
     assert!(win_key_reveal_enabled(true, AutoHideMode::Disabled));

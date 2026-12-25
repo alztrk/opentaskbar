@@ -1878,9 +1878,9 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
             // left the centered panel visible for a few frames first (the
             // dock Start button never flashed because its press path moves
             // the cloaked canvas before sending the open). This mirrors that
-            // press path for the keyboard. Harmless when a combo follows —
+            // press path for the keyboard. Harmless when a combo follows:
             // the canvas only sits cloaked at its anchored spot, exactly as
-            // after any open — and independent of the reveal gate below.
+            // after any open, and independent of the reveal gate below.
             // `apply_cached_start_canvas` honors the flyout master switch
             // and no-ops without a validated cached canvas.
             let replacement_enabled = crate::taskbar_consent::replacement_enabled();

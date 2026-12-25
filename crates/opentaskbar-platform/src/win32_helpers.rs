@@ -55,7 +55,7 @@ pub(crate) fn current_user_sid() -> Option<String> {
     use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    // SAFETY: every call below is paired with its documented ownership rule —
+    // SAFETY: every call below is paired with its documented ownership rule:
     // the token is closed once, the SID string is LocalFree'd exactly once,
     // and the token buffer outlives the SID read.
     unsafe {

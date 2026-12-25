@@ -368,7 +368,7 @@ fn final_exit_hands_recovery_to_the_watchdog_after_process_exit() {
 #[test]
 fn dead_child_or_dead_pulse_is_not_armed() {
     // Regression: `is_armed()` used to be a bare `slot.is_some()`, so a slot
-    // whose C watchdog process had died (or whose pulse thread never ran —
+    // whose C watchdog process had died (or whose pulse thread never ran,
     // including the `pulse_thread: None` spawn-failure path) still passed the
     // fail-closed gate in `begin_replacement`, and the occupied slot stopped
     // `arm()` from ever respawning a watchdog.

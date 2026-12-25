@@ -1,4 +1,4 @@
-//! Focus / Break session engine — `FocusWidget.cs` parity.
+//! Focus / Break session engine, `FocusWidget.cs` parity.
 //!
 //! Adds the Break phase, Asterisk chime, session numbering and the
 //! `FocusMinutes` / `FocusBreakMinutes` / `FocusSessions` settings. `SharedFocusSession` lets the

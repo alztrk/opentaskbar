@@ -35,7 +35,7 @@ pub const ABM_GETSTATE: u32 = 4;
 pub const ABM_GETTASKBARPOS: u32 = 5;
 pub const ABM_SETSTATE: u32 = 10;
 
-/// `ABE_*` values are 0/1/2/3 — never the bogus 0x40/0x42 flags an older
+/// `ABE_*` values are 0/1/2/3, never the bogus 0x40/0x42 flags an older
 /// secondary-shelf caller used for side docks.
 pub const ABE_LEFT: u32 = 0;
 pub const ABE_TOP: u32 = 1;
@@ -292,7 +292,7 @@ pub fn send(message: u32, data: &mut APPBARDATA, reason: &str) -> usize {
 
 /// [`send`] variant that distinguishes "Explorer never answered" (`None`) from
 /// a delivered call whose legitimate result is 0. `ABM_GETSTATE` can return 3
-/// bits, and probe failure also yields 0 — collapsing the two made a failed
+/// bits, and probe failure also yields 0, collapsing the two made a failed
 /// probe look exactly like state 0 ("not auto-hidden") and verified a restore
 /// that never happened.
 fn send_inner(message: u32, data: &mut APPBARDATA, reason: &str) -> Option<usize> {

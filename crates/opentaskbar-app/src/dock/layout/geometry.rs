@@ -946,7 +946,7 @@ pub fn show_desktop_mode_change_needs_restore(
 
 /// Single decision table for the Win-key reveal and its grace window: a Win tap
 /// reveals the dock whenever the option is on. Fullscreen apps suppress the dock
-/// in *every* `AutoHideMode` — including the default `AutoHideMode::Disabled` —
+/// in *every* `AutoHideMode`, including the default `AutoHideMode::Disabled`,
 /// so the reveal must work there too. The mode stays in the signature so call
 /// sites stay explicit about the policy they gate.
 pub fn win_key_reveal_enabled(reveal_dock_on_win_key: bool, _auto_hide: AutoHideMode) -> bool {

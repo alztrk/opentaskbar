@@ -5143,7 +5143,7 @@ mod tests {
             CloseSettle::Destroyed
         );
         // Still alive at the limit: the close was refused (e.g. save
-        // prompt) — the animation must abort, never hide the window.
+        // prompt), the animation must abort, never hide the window.
         assert_eq!(
             close_settle_decision(false, CLOSE_SETTLE_LIMIT),
             CloseSettle::Refused
@@ -5204,7 +5204,7 @@ mod tests {
 
     #[test]
     fn restore_handoff_waits_for_unminimize_and_min_hold_with_safety_cap() {
-        // Case 1: 240 Hz screen (4 ms tick) — 1 VSync is not enough until min hold passes.
+        // Case 1: 240 Hz screen (4 ms tick), 1 VSync is not enough until min hold passes.
         assert_eq!(
             restore_handoff_decision(
                 true,

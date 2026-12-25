@@ -394,7 +394,7 @@ fn baseline_count(baseline: &[(&str, usize)], relative: &str) -> usize {
         .map_or(usize::MAX, |(_, count)| *count)
 }
 
-/// Feature Parity Gate: no new channel divergence may appear — including
+/// Feature Parity Gate: no new channel divergence may appear, including
 /// new sites inside already-allowlisted files (baseline counts above).
 /// Existing lifecycle gates and tracked PENDING_APPROVAL blockers are
 /// reported in the summary, never treated as approved.
@@ -492,7 +492,7 @@ fn check_feature_parity(
 /// Files whose (comment-level or real) mention of undocumented shell/audio
 /// APIs is inventoried for certification honesty. A new file joining this
 /// set must be registered here deliberately, with a certification-notes
-/// entry — never by accident.
+/// entry, never by accident.
 const UNDOCUMENTED_API_INVENTORY_FILES: &[&str] = &[
     "crates/opentaskbar-app/src/dock/layout/geometry.rs",
     "crates/opentaskbar-app/src/dock/run.rs",
@@ -693,7 +693,7 @@ fn check_store_compliance(root: &Path, sources: &[(PathBuf, String)], errors: &m
 /// may not be built from a tree that still contains tracked
 /// PENDING_APPROVAL blockers in the *submitted* configuration, unknown flag
 /// provenance, or a placeholder sparse-package Publisher. This gate prints
-/// blockers instead of failing packaging outright — run explicitly before a
+/// blockers instead of failing packaging outright, run explicitly before a
 /// submission build: `cargo xtask gate readiness`.
 fn readiness_blockers(root: &Path) -> Vec<String> {
     let mut blockers = Vec::new();

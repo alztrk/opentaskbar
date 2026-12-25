@@ -430,7 +430,7 @@ pub fn show_popup_menu_at_point_with_sections_and_icons(
 
 /// Displays a popup menu anchored to an explicit physical screen point. Unlike
 /// [`show_popup_menu_with_anchor`], monitor selection, DPI, work area and popup
-/// alignment all come from the same point — the icon that was actually clicked.
+/// alignment all come from the same point, the icon that was actually clicked.
 pub fn show_popup_menu_at_point(
     owner_hwnd: usize,
     is_dark: bool,

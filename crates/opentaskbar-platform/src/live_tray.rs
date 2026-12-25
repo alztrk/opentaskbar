@@ -702,7 +702,7 @@ pub fn primary_activation_messages(
 ///   `WM_RBUTTONUP`.
 /// - Modern (`NOTIFYICON_VERSION_4`, `version >= 4`): `wParam = MAKEWPARAM(x, y)`,
 ///   `lParam = MAKELPARAM(event, uID)` for `WM_RBUTTONDOWN`, `WM_RBUTTONUP`,
-///   and `WM_CONTEXTMENU`, in that order — the sequence Explorer delivers.
+///   and `WM_CONTEXTMENU`, in that order, the sequence Explorer delivers.
 ///   Apps key their tray menu on different events (Qt-family apps such as
 ///   Wallpaper Engine react to `WM_CONTEXTMENU`, others to `WM_RBUTTONUP`),
 ///   so sending only a subset leaves some apps' menus silently unopened

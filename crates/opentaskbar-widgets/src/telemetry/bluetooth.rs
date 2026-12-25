@@ -493,7 +493,7 @@ fn bluetooth_merge_key(id: &str) -> String {
 /// Unified Bluetooth battery snapshot for the Quick Settings flyout worker. Runs on a
 /// background worker only (WinRT + SetupAPI I/O, never the UI thread):
 ///
-/// * `live_cache` — the rows the Wireless Battery widget already filled (`bt_battery`),
+/// * `live_cache`, the rows the Wireless Battery widget already filled (`bt_battery`),
 ///   authoritative when present;
 /// * the last aggregate poll snapshot (`cached_aggregate_outcome`, covering HID++,
 ///   Razer, SteelSeries, vendor HID and GATT) so a warm widget still answers instantly;
@@ -643,7 +643,7 @@ mod tests {
         assert!(live.is_live());
         assert_eq!(live.kind, BluetoothDeviceKind::Headphones);
 
-        // Registry-fallback row: stale, not connected — present for kind matching but
+        // Registry-fallback row: stale, not connected, present for kind matching but
         // never presentable as a live battery.
         let stale = wireless_reading_to_battery_row(reading(
             "bt:112233445566",

@@ -1184,7 +1184,7 @@ fn ensure_watchdog_exe() -> Option<WatchdogImage> {
 
 /// Consecutive `SetEvent` failures after which the heartbeat gives up. The
 /// give-up ends this thread, which [`watchdog_state_is_live`] observes as a
-/// finished pulse thread — silently signalling a broken handle forever would
+/// finished pulse thread, silently signalling a broken handle forever would
 /// let the C watchdog restore the taskbar under a live dock while the Rust
 /// slot still claims to be armed.
 const HEARTBEAT_MAX_SIGNAL_FAILURES: u32 = 3;
@@ -1254,7 +1254,7 @@ fn stop_heartbeat_and_signal(state: &mut WatchdogState) -> bool {
 /// True only while *both* halves of the watchdog are alive: the C child
 /// process has not exited (`try_wait` still reports it running) and the
 /// heartbeat pulse thread has not finished. A missing/exited child, a
-/// `try_wait` error, or a dead pulse thread all fail closed — before this
+/// `try_wait` error, or a dead pulse thread all fail closed, before this
 /// check, `is_armed()` was a bare `slot.is_some()`, so a watchdog that had
 /// died (or whose heartbeat thread never spawned) kept the fail-closed
 /// `begin_replacement` gate open with no crash recovery behind it, and the

@@ -82,7 +82,7 @@ const fn device_svg_path(kind: BluetoothDeviceKind, is_earbuds: bool) -> &'stati
     }
 }
 
-/// Emerald charging color — used STRICTLY for `WirelessChipState::Charging`.
+/// Emerald charging color, used STRICTLY for `WirelessChipState::Charging`.
 #[inline]
 const fn charging_rgb(is_dark: bool) -> Rgb {
     if is_dark {

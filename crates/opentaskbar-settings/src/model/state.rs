@@ -1583,7 +1583,7 @@ impl SettingsView {
     /// `id` is the stable id shared with the search catalog: with `Some(id)` the row is a
     /// search target (element id + scroll anchor, accent highlight while it is the active
     /// target); `None` renders a plain row. `description` is always the caller's explicit
-    /// choice — `Some` wins as given, and only `None` together with `Some(id)` resolves the
+    /// choice, `Some` wins as given, and only `None` together with `Some(id)` resolves the
     /// catalog description for that id ([`setting_description_key`]) here, the single place
     /// that knows this policy. The retired plain / described / targeted wrappers differed
     /// only in these two arguments, so each migrated call site keeps its exact previous
