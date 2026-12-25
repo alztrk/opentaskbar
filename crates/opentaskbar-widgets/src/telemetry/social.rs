@@ -359,36 +359,11 @@ pub fn social_is_configured(widget_id: &str, target_id: &str) -> bool {
 }
 
 /// Formats a follower/subscriber/view count in compact chip form (e.g. `950`, `12.4K`, `1.2M`, `3.4B`).
+/// Compact social count in the active locale. YouTube subscriber/view counts
+/// used to bypass the locale-aware formatter and mix separators with the other
+/// social chips, so this now delegates to it instead of hardcoding `.`/K/M/B.
 pub fn format_social_compact_count(count: u64) -> String {
-    if count < 1_000 {
-        return count.to_string();
-    }
-    if count < 1_000_000 {
-        let tenths = count.saturating_add(50) / 100;
-        if tenths >= 10_000 {
-            return "1M".to_owned();
-        }
-        return format_tenths_with_suffix(tenths, 'K');
-    }
-    if count < 1_000_000_000 {
-        let tenths = count.saturating_add(50_000) / 100_000;
-        if tenths >= 10_000 {
-            return "1B".to_owned();
-        }
-        return format_tenths_with_suffix(tenths, 'M');
-    }
-    let tenths = count.saturating_add(50_000_000) / 100_000_000;
-    format_tenths_with_suffix(tenths, 'B')
-}
-
-fn format_tenths_with_suffix(tenths: u64, suffix: char) -> String {
-    let whole = tenths / 10;
-    let frac = tenths % 10;
-    if frac == 0 {
-        format!("{whole}{suffix}")
-    } else {
-        format!("{whole}.{frac}{suffix}")
-    }
+    format_social_compact_count_for_locale(count, loc::language())
 }
 
 /// Formats an integer count with ASCII comma thousands grouping (e.g. `12,450`, `1,234,567`).
