@@ -1710,26 +1710,38 @@ impl WidgetRuntime {
         use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
         let ignored = &settings.ignored_wireless_devices;
         let low_threshold = settings.wireless_battery_low_threshold.max(0) as u32;
-        let raw_visible: Vec<telemetry::BluetoothBatteryDevice> = self
+        let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
+            setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
+        );
+        let (revision, raw_visible): (u64, Vec<telemetry::BluetoothBatteryDevice>) = self
             .bt_battery
             .lock()
             .ok()
             .map(|g| {
-                g.devices
-                    .iter()
-                    .filter(|d| !bt_is_ignored(ignored, d))
-                    .cloned()
-                    .collect()
+                (
+                    g.revision,
+                    g.devices
+                        .iter()
+                        .filter(|d| !bt_is_ignored(ignored, d))
+                        .cloned()
+                        .collect(),
+                )
             })
             .unwrap_or_default();
         if raw_visible.is_empty() {
             return Vec::new();
         }
-        let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
-            setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
-        );
+        if let Ok(cached) = self.bt_chip_devices.lock()
+            && let Some(cached) = cached.as_ref()
+            && cached.revision == revision
+            && cached.low_threshold == low_threshold
+            && cached.ignored == *ignored
+            && cached.kind_overrides == kind_overrides
+        {
+            return cached.devices.clone();
+        }
         let grouped = opentaskbar_widgets::wireless_history::group_wireless_devices(&raw_visible);
-        grouped
+        let devices: Vec<BluetoothChipDevice> = grouped
             .into_iter()
             .map(|g| {
                 let probe = telemetry::BluetoothBatteryDevice {
@@ -1774,9 +1786,18 @@ impl WidgetRuntime {
                     coarse: g.coarse,
                 }
             })
-            .collect()
+            .collect();
+        if let Ok(mut cached) = self.bt_chip_devices.lock() {
+            *cached = Some(BluetoothChipDevicesCache {
+                revision,
+                low_threshold,
+                ignored: ignored.clone(),
+                kind_overrides,
+                devices: devices.clone(),
+            });
+        }
+        devices
     }
-
     /// Names of the devices the BluetoothBattery chip shows, in device order.
     pub fn shown_bluetooth_device_names(&self, settings: &DockSettings) -> Vec<String> {
         self.bluetooth_chip_devices(settings)

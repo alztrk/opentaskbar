@@ -960,6 +960,9 @@ impl WidgetRuntime {
             if let Ok(mut cached) = self.bt_summary_pairs.lock() {
                 *cached = None;
             }
+            if let Ok(mut cached) = self.bt_chip_devices.lock() {
+                *cached = None;
+            }
             self.notified_low_bt = HashSet::new();
             *self
                 .last_wb_poll

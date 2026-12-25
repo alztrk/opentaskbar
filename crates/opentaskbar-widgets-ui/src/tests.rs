@@ -6084,3 +6084,33 @@ fn stats_island_honours_the_cpu_meter_flag() {
     };
     assert_eq!(cpu_label, ram_label);
 }
+#[test]
+fn bluetooth_chip_devices_reuse_the_cached_rows_until_inputs_change() {
+    use opentaskbar_widgets::telemetry::{BluetoothBatteryDevice, BluetoothDeviceKind};
+    let runtime = WidgetRuntime::default();
+    {
+        let mut cache = runtime.bt_battery.lock().unwrap();
+        cache.devices.push(BluetoothBatteryDevice::new(
+            "hid:046D:C547:1".to_owned(),
+            "Mouse".to_owned(),
+            50,
+            BluetoothDeviceKind::Generic,
+        ));
+    }
+    let settings = DockSettings::default();
+    let first = runtime.bluetooth_chip_devices(&settings);
+    assert_eq!(first.len(), 1);
+    assert_eq!(runtime.bluetooth_chip_devices(&settings), first);
+    {
+        let mut cache = runtime.bt_battery.lock().unwrap();
+        cache.devices[0].name = "Renamed".to_owned();
+        cache.revision = cache.revision.wrapping_add(1);
+    }
+    let renamed = runtime.bluetooth_chip_devices(&settings);
+    assert_eq!(renamed[0].name, "Renamed");
+    let mut ignoring = DockSettings::default();
+    ignoring
+        .ignored_wireless_devices
+        .push("hid:046D:C547:1".to_owned());
+    assert!(runtime.bluetooth_chip_devices(&ignoring).is_empty());
+}

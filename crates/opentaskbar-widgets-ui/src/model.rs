@@ -280,6 +280,16 @@ pub enum StatsProcessSort {
 /// Cached `(telemetry_revision, rendered_rows)` snapshot for Dynamic Island Bluetooth HUDs.
 pub type BtSummaryPairsCache = (u64, Vec<(String, u8)>);
 
+/// Revision-gated cache of the grouped Bluetooth chip rows, keyed by the
+/// source cache revision and the settings that shape the rows.
+pub struct BluetoothChipDevicesCache {
+    pub(crate) revision: u64,
+    pub(crate) low_threshold: u32,
+    pub(crate) ignored: Vec<String>,
+    pub(crate) kind_overrides: std::collections::HashMap<String, telemetry::BluetoothDeviceKind>,
+    pub(crate) devices: Vec<opentaskbar_ui::chip_spec::BluetoothChipDevice>,
+}
+
 /// Host callback: open the settings window focused on a widget's card.
 pub type OpenSettingsCallback = Arc<dyn Fn(&str) + Send + Sync>;
 /// Host callback: route a Genie window action to the dock UI thread.
@@ -483,6 +493,7 @@ pub struct WidgetRuntime {
     /// 400 ms visibility tick clones the existing Vec instead of re-locking, re-labelling
     /// and re-allocating every row on every tick while readings are unchanged.
     pub bt_summary_pairs: Mutex<Option<BtSummaryPairsCache>>,
+    pub(crate) bt_chip_devices: Mutex<Option<BluetoothChipDevicesCache>>,
     /// Monotonic refresh generation; every worker result is tagged with the generation it
     /// started with so a late result never replaces a newer snapshot.
     pub wb_generation: Arc<AtomicU64>,
@@ -1289,6 +1300,7 @@ impl WidgetRuntime {
             markets_live_update: std::sync::LazyLock::new(Default::default),
             bt_battery: shared.map_or_else(Arc::default, |s| Arc::clone(&s.bt_battery)),
             bt_summary_pairs: Mutex::new(None),
+            bt_chip_devices: Mutex::new(None),
             wb_generation: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_generation)),
             wb_queue: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_queue)),
             last_wb_poll: shared.map_or_else(Arc::default, |s| Arc::clone(&s.last_wb_poll)),
