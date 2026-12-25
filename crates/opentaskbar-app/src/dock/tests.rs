@@ -7145,3 +7145,11 @@ fn clock_hand_motion_handles_wraparound_jumps_motion_off_and_reset() {
     assert!(!motion.observe(Some(4), true));
     assert!(!motion.active());
 }
+
+#[test]
+fn recycle_bin_drop_warns_before_destroying_unrecyclable_files() {
+    const FOF_NOERRORUI: u16 = 0x0400;
+    assert_ne!(RECYCLE_DROP_FLAGS & FOF_ALLOWUNDO, 0);
+    assert_ne!(RECYCLE_DROP_FLAGS & FOF_WANTNUKEWARNING, 0);
+    assert_eq!(RECYCLE_DROP_FLAGS & FOF_NOERRORUI, 0);
+}
