@@ -2536,6 +2536,57 @@ fn settings_reload_syncs_widget_and_stack_visuals_before_sizing() {
     assert!(sync < resize && resize < bounds);
 }
 
+#[test]
+fn chip_reuse_follows_ids_through_removal_reorder_and_addition() {
+    let chips = |ids: &[&str]| -> Vec<(String, usize)> {
+        ids.iter()
+            .enumerate()
+            .map(|(index, id)| ((*id).to_owned(), index))
+            .collect()
+    };
+    let reuse = |previous: Vec<(String, usize)>, next: &[&str]| -> Vec<Option<usize>> {
+        visual::reuse_by_id(previous, next, |chip| chip.0.as_str())
+            .into_iter()
+            .map(|chip| chip.map(|(_, index)| index))
+            .collect()
+    };
+    let previous = ["clock", "weather", "stats"];
+    assert_eq!(
+        reuse(chips(&previous), &["clock", "stats"]),
+        [Some(0), Some(2)]
+    );
+    assert_eq!(
+        reuse(chips(&previous), &["stats", "notes", "clock"]),
+        [Some(2), None, Some(0)]
+    );
+    // One item never serves two places.
+    assert_eq!(
+        reuse(chips(&previous), &["clock", "clock"]),
+        [Some(0), None]
+    );
+    assert_eq!(reuse(chips(&previous), &[]), []);
+}
+
+/// Repaints are refused while the menu guard is held, so the handler has to
+/// finish them after the guard is gone.
+#[test]
+fn menu_commands_repaint_the_chips_once_the_menu_guard_is_released() {
+    let code = dock_production_sources();
+    let handler = code
+        .find("fn handle_rbutton_up(&mut self, mx: f32, my: f32)")
+        .expect("right-click handler");
+    let body = &code[handler..];
+    let body = &body[..body.find("\n    fn ").expect("next function")];
+    let guarded = body
+        .find("this.handle_rbutton_up_at(mx, my);\n        });")
+        .expect("the guarded menu ends here");
+    let repaint = body
+        .find("self.refresh_widgets_interaction()")
+        .expect("pending chips repaint");
+    let commit = body.find("self.update_visuals()").expect("commit");
+    assert!(guarded < repaint && repaint < commit);
+}
+
 /// WIDGET-02/ALLOC-06: one refresh builds each widget's chip spec once and
 /// hands it to both the measured-width and the paint pass.
 #[test]

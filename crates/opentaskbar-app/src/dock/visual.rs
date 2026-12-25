@@ -1723,11 +1723,26 @@ impl DockState {
             self.adopt_rotation_places(&places);
             return false;
         }
-        self.widget_visuals.clear();
+        // Chips that stay keep their nodes, painted surface and motion: a reload
+        // under an open menu cannot repaint, so a rebuilt chip would show blank.
+        let ids: Vec<&str> = active.iter().map(|wd| wd.id.as_ref()).collect();
+        let kept = reuse_by_id(std::mem::take(&mut self.widget_visuals), &ids, |visual| {
+            visual.id.as_str()
+        });
         *self.tray_order_cache.get_mut() = None;
         self.effective.window.set(None);
         let places = places.into_iter().chain(std::iter::repeat(None));
-        for (wd, place) in active.into_iter().zip(places) {
+        for ((wd, kept), place) in active.iter().zip(kept).zip(places) {
+            let (rotation_group, order_token) = place.map_or_else(
+                || (None, personalize::widget_order_token(wd.id.as_ref())),
+                |(group, token)| (Some(group), token),
+            );
+            if let Some(mut visual) = kept {
+                visual.rotation_group = rotation_group;
+                visual.order_token = order_token;
+                self.widget_visuals.push(visual);
+                continue;
+            }
             if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
                 bg.hide();
                 let open = self.widget_open_width_for(wd.id.as_ref());
@@ -1764,10 +1779,6 @@ impl DockState {
                 } else {
                     None
                 };
-                let (rotation_group, order_token) = place.map_or_else(
-                    || (None, personalize::widget_order_token(wd.id.as_ref())),
-                    |(group, token)| (Some(group), token),
-                );
                 let tail_dips = self.expanded_tail_dips(wd.id.as_ref());
                 self.widget_visuals.push(WidgetVisual {
                     order_token,
@@ -2522,6 +2533,24 @@ impl DockState {
         self.last_widget_refresh = Some(now);
         self.refresh_widgets_interaction()
     }
+}
+
+/// Hands every id in `next` the item of `previous` that already carries it, in
+/// `next` order. New ids get `None`; items no id asks for are dropped.
+pub(super) fn reuse_by_id<T>(
+    previous: Vec<T>,
+    next: &[&str],
+    id_of: impl Fn(&T) -> &str,
+) -> Vec<Option<T>> {
+    let mut previous: Vec<Option<T>> = previous.into_iter().map(Some).collect();
+    next.iter()
+        .map(|id| {
+            previous
+                .iter_mut()
+                .find(|slot| slot.as_ref().is_some_and(|item| id_of(item) == *id))
+                .and_then(Option::take)
+        })
+        .collect()
 }
 
 /// Materializes every widget's chip spec once, in widget order, for one

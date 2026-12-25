@@ -535,16 +535,15 @@ pub(super) fn save_widget_order(settings: &mut DockSettings, order: &[String]) {
     settings.widget_order = ids;
 }
 
-fn remove_widget(settings: &mut DockSettings, id: &str) {
+/// Removes one chip from the settings. An instance chip drops only its own
+/// entry; any other chip turns its widget off.
+pub(super) fn remove_widget(settings: &mut DockSettings, id: &str) {
     if settings.remove_currency_instance(id)
+        || settings.remove_crypto_instance(id)
+        || settings.remove_stock_market_instance(id)
         || settings.remove_weather_instance(id)
         || settings.remove_prayer_instance(id)
     {
-        return;
-    }
-    // Removing an extra Git Status / GitHub Activity chip drops only that
-    // repository/username; the plain chip still toggles the whole widget.
-    if settings.remove_git_status_instance(id) || settings.remove_github_activity_instance(id) {
         return;
     }
     // Removing an extra Git Status / GitHub Activity chip drops only that

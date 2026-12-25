@@ -1971,6 +1971,16 @@ impl DockState {
             let _modal_guard = dynamic_island::ModalFlyoutGuard::enter();
             this.handle_rbutton_up_at(mx, my);
         });
+        // A menu command that reloaded the settings could not repaint while the
+        // menu guard was held; finish that now instead of at the next widget tick.
+        if self
+            .widget_visuals
+            .iter()
+            .any(|widget| widget.last_key.is_empty())
+        {
+            self.refresh_widgets_interaction();
+            self.update_visuals();
+        }
     }
 
     fn handle_rbutton_up_at(&mut self, mx: f32, my: f32) {
@@ -2196,13 +2206,7 @@ impl DockState {
                     }
                 }
                 WidgetContextAction::Remove => {
-                    // Removing an additional finance instance chip drops only its instrument.
-                    let removed_instance = self.settings.remove_currency_instance(wid.as_str())
-                        || self.settings.remove_crypto_instance(wid.as_str())
-                        || self.settings.remove_stock_market_instance(wid.as_str());
-                    if !removed_instance {
-                        self.settings.set_widget_enabled(wid.as_str(), false);
-                    }
+                    edit_mode::remove_widget(&mut self.settings, wid.as_str());
                     if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                         opentaskbar_core::log::error(format!(
                             "Could not remove widget {wid}: {error}"

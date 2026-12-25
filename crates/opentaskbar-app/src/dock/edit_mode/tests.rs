@@ -362,6 +362,38 @@ fn mixed_drag_and_removal_survive_a_settings_round_trip() -> std::io::Result<()>
     Ok(())
 }
 
+/// The dock menu and edit mode share this: removing an instance chip must not
+/// take its siblings off the dock.
+#[test]
+fn removing_an_instance_chip_keeps_its_siblings() {
+    let mut settings = DockSettings::default();
+    for id in ["crypto", "stockmarket", "weather", "gitstatus"] {
+        settings.set_widget_enabled(id, true);
+    }
+    settings.set_crypto_watchlist(vec!["BTC".to_owned(), "ETH".to_owned(), "SOL".to_owned()]);
+    settings.set_stock_market_extra_symbols(&["NVDA".to_owned(), "AAPL".to_owned()]);
+    settings.set_weather_extra_cities(&["Ankara".to_owned(), "Izmir".to_owned()]);
+    settings.set_git_status_extra_repo_paths(vec![r"C:\a".to_owned(), r"C:\b".to_owned()]);
+
+    for (widget, ids) in [
+        (
+            "crypto",
+            DockSettings::crypto_instance_ids as fn(&DockSettings) -> Vec<String>,
+        ),
+        ("stockmarket", DockSettings::stock_market_instance_ids),
+        ("weather", DockSettings::weather_instance_ids),
+        ("gitstatus", DockSettings::git_status_instance_ids),
+    ] {
+        let before = ids(&settings);
+        assert_eq!(before.len(), 3, "{widget}: {before:?}");
+        remove_widget(&mut settings, &before[1]);
+        assert_eq!(ids(&settings).len(), 2, "{widget}");
+        assert!(settings.is_widget_enabled(widget), "{widget}");
+    }
+    remove_widget(&mut settings, "weather");
+    assert!(!settings.is_widget_enabled("weather"));
+}
+
 #[test]
 fn settings_never_drive_edit_mode_and_edit_drags_keep_merge() {
     let chrome = include_str!("../../../../opentaskbar-settings/src/window_chrome.rs");
