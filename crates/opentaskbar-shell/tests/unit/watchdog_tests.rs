@@ -496,6 +496,50 @@ fn native_watchdog_restores_a_hidden_taskbar_without_a_journal() {
     assert!(restore.find("if (!journalLoaded)").unwrap() < show);
 }
 
+/// If Explorer hangs while the dock dies, the quick attempts all fail. The
+/// hidden taskbar must still come back once Explorer answers again.
+#[test]
+fn native_watchdog_outlasts_a_hung_explorer_without_blocking_a_new_dock() {
+    let source = include_str!("../../../../tools/watchdog/watchdog.c");
+    let recovery = source
+        .split("static void RecoverNativeTaskbars")
+        .nth(1)
+        .and_then(|rest| rest.split("\nstatic ").next())
+        .expect("RecoverNativeTaskbars must exist");
+    let (quick, slow) = recovery
+        .split_once("SLOW_RECOVERY_ATTEMPTS && PrimaryTrayIsHidden()")
+        .expect("a slow phase must run only while the taskbar is hidden");
+    // The quick phase gives its single-instance lease back before the wait.
+    let quick_attempt = quick.rfind("RestoreNativeTaskbars(").unwrap();
+    let released = quick.rfind("CloseHandle(recoveryLease);").unwrap();
+    assert!(quick_attempt < released);
+    // Every slow attempt waits without the lease, takes it, and releases it.
+    let steps = [
+        "Sleep(SLOW_RECOVERY_INTERVAL_MS);",
+        "recoveryLease = AcquireRecoveryLease();",
+        "if (!recoveryLease) return;",
+        "RestoreNativeTaskbars(",
+        "CloseHandle(recoveryLease);",
+        "if (restored) return;",
+    ];
+    let mut rest = slow;
+    for step in steps {
+        rest = rest
+            .split_once(step)
+            .unwrap_or_else(|| panic!("missing or misplaced step: {step}"))
+            .1;
+    }
+    let define = |name: &str| -> u64 {
+        source
+            .split_once(&format!("#define {name} "))
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("{name} must be a plain number"))
+    };
+    let total = define("SLOW_RECOVERY_ATTEMPTS") * define("SLOW_RECOVERY_INTERVAL_MS");
+    assert!((60_000..=600_000).contains(&total), "{total} ms");
+}
+
 /// A stand-in for a verified image: the preparation state machine only owns
 /// and hands the handle around, so an ordinary open file is enough.
 fn test_image(tag: &str) -> WatchdogImage {

@@ -20,6 +20,7 @@ use opentaskbar_core::{
     settings::{AltTabStyle, AltTabWindowScope, DockSettings},
     wide,
 };
+use opentaskbar_platform::mouse_hook::MouseHook;
 use opentaskbar_shell::tracker::{self, RunningWindow};
 use windows::core::{Error, Result};
 use windows_sys::Win32::{
@@ -923,7 +924,10 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     trace::event(owner, "gesture-begin", &fields);
                 }
                 if !active {
-                    if !claim_keyboard(owner)
+                    // A hung dock UI cannot show the switcher. The native one
+                    // must get the chord before the input window takes focus.
+                    if super::run::window_hangs(TARGET_HWND.load(Ordering::Acquire))
+                        || !claim_keyboard(owner)
                         || NEXT_GESTURE.load(Ordering::Acquire) != owner.wrapping_add(1)
                     {
                         clear_keyboard(INPUT_WINDOW.get(), owner);
@@ -1035,7 +1039,7 @@ struct Session {
     next_liveness: Instant,
     shown_at: Option<Instant>,
     fade_done: bool,
-    wheel: HHOOK,
+    wheel: Option<MouseHook>,
     accessible: accessible::Selection,
 }
 
@@ -1044,7 +1048,7 @@ impl Drop for Session {
         retire(self.gesture);
         release_keyboard(self.gesture);
         FRAME_NOTIFY_PENDING.store(false, Ordering::Release);
-        unhook(self.wheel);
+        self.wheel = None;
         // SAFETY: the owning popup is destroyed only after the session ends.
         unsafe {
             KillTimer(self.hwnd, FRAME);
@@ -1159,7 +1163,7 @@ impl Session {
             next_liveness: now,
             shown_at: None,
             fade_done: false,
-            wheel: null_mut(),
+            wheel: None,
             accessible: accessible::Selection::default(),
         };
         // A fast tap can commit straight from the snapshot, before allocating surfaces.
@@ -1269,13 +1273,11 @@ impl Session {
             fields.extend(trace::overlay_fields());
             trace::event(self.gesture, "overlay-reveal", &fields);
         }
-        // SAFETY: installs the session mouse-wheel hook on this UI thread and
-        // reveals the prepared popup without activating it.
+        self.wheel = MouseHook::start("alt-tab-wheel-hook", wheel)
+            .inspect_err(|error| log::warn(format!("Alt+Tab wheel hook: {error}")))
+            .ok();
+        // SAFETY: reveals the prepared popup without activating it.
         unsafe {
-            self.wheel = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel), GetModuleHandleW(null()), 0);
-            if self.wheel.is_null() {
-                log::warn(format!("Alt+Tab wheel hook: {}", Error::from_thread()));
-            }
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
         self.sync_accessible();
@@ -2110,7 +2112,7 @@ fn dispatch_command(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
                 // session rebinds to the same target.
                 session.scene = None;
                 session.revealed = false;
-                unhook(std::mem::replace(&mut session.wheel, null_mut()));
+                session.wheel = None;
                 // SAFETY: this popup belongs to the current UI thread.
                 unsafe {
                     KillTimer(hwnd, FRAME);

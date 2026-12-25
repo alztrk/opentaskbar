@@ -19,6 +19,8 @@
 #define HEARTBEAT_MISSES_REQUIRED 3
 #define HUNG_CHECKS_REQUIRED 12
 #define FINAL_EXIT_TIMEOUT_MS 12000
+#define SLOW_RECOVERY_ATTEMPTS 60
+#define SLOW_RECOVERY_INTERVAL_MS 5000
 #define TOKEN_CAPACITY 128
 
 // Journal write failures are logged by the Rust side; the watchdog only reads
@@ -568,22 +570,31 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
     return TRUE;
 }
 
+// The dock uses the existence of this named object as its single-instance
+// gate. While it is held, a new dock cannot take over a taskbar that this
+// watchdog is restoring for an older session.
+static HANDLE AcquireRecoveryLease(void) {
+    HANDLE lease = CreateMutexW(NULL, FALSE, L"Local\\OpenTaskbar.SingleInstance");
+    if (!lease) {
+        DebugLogW(L"Could not acquire the recovery lease.");
+    } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(lease);
+        lease = NULL;
+        DebugLogW(L"Another dock owns the session; leaving recovery to it.");
+    }
+    return lease;
+}
+
+static BOOL PrimaryTrayIsHidden(void) {
+    HWND tray = FindPrimaryTray();
+    return !tray || !IsWindowVisible(tray);
+}
+
 // Explorer may be absent while it restarts. Keep the journal and retry for a
 // bounded interval, rediscovering the shell on every attempt.
 static void RecoverNativeTaskbars(DWORD dockPid, int expectedSecondary) {
-    // The dock uses the existence of this named object as its single-instance
-    // gate. Keep it alive throughout recovery so a new dock cannot take over
-    // while this watchdog is restoring an older session.
-    HANDLE recoveryLease = CreateMutexW(NULL, FALSE, L"Local\\OpenTaskbar.SingleInstance");
-    if (!recoveryLease) {
-        DebugLogW(L"Could not acquire the recovery lease.");
-        return;
-    }
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        CloseHandle(recoveryLease);
-        DebugLogW(L"Another dock owns the session; leaving recovery to it.");
-        return;
-    }
+    HANDLE recoveryLease = AcquireRecoveryLease();
+    if (!recoveryLease) return;
     for (int attempt = 0; attempt < 20; attempt++) {
         if (RestoreNativeTaskbars(dockPid, expectedSecondary)) {
             CloseHandle(recoveryLease);
@@ -592,6 +603,18 @@ static void RecoverNativeTaskbars(DWORD dockPid, int expectedSecondary) {
         if (attempt < 19) Sleep(250);
     }
     CloseHandle(recoveryLease);
+
+    // A hung Explorer refuses every quick attempt, and nobody else would show
+    // the taskbar once it answers again. Keep trying at a slow pace, but only
+    // while the taskbar is hidden, and let a new dock start between attempts.
+    for (int attempt = 0; attempt < SLOW_RECOVERY_ATTEMPTS && PrimaryTrayIsHidden(); attempt++) {
+        Sleep(SLOW_RECOVERY_INTERVAL_MS);
+        recoveryLease = AcquireRecoveryLease();
+        if (!recoveryLease) return;
+        BOOL restored = RestoreNativeTaskbars(dockPid, expectedSecondary);
+        CloseHandle(recoveryLease);
+        if (restored) return;
+    }
     DebugLogW(L"Taskbar recovery was not verified; retaining the recovery journal.");
 }
 
