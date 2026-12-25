@@ -1382,7 +1382,7 @@ pub fn hkl_iso_code(hkl: isize) -> String {
 pub fn hkl_display_name(hkl: isize) -> String {
     let lcid = (hkl as u32) & 0xffff;
     let mut buf = [0u16; 96];
-    let len = unsafe {
+    let mut len = unsafe {
         GetLocaleInfoW(
             lcid,
             LOCALE_SLOCALIZEDDISPLAYNAME,
@@ -1391,6 +1391,19 @@ pub fn hkl_display_name(hkl: isize) -> String {
         )
     };
     if len > 1 {
+        if len as usize > buf.len() {
+            // The name needs more than the fixed buffer: GetLocaleInfoW returned
+            // the required size (including the NUL) instead of filling `buf`, so
+            // re-query into an exact buffer rather than slicing out of bounds.
+            let mut exact = vec![0u16; len as usize];
+            len = unsafe {
+                GetLocaleInfoW(lcid, LOCALE_SLOCALIZEDDISPLAYNAME, exact.as_mut_ptr(), len)
+            };
+            if len > 1 && (len as usize) <= exact.len() {
+                return String::from_utf16_lossy(&exact[..(len - 1) as usize]);
+            }
+            return hkl_iso_code(hkl);
+        }
         String::from_utf16_lossy(&buf[..(len - 1) as usize])
     } else {
         hkl_iso_code(hkl)
@@ -1635,5 +1648,44 @@ mod battery_presence_tests {
         let (has_battery, percent) = battery_presence(BATTERY_FLAG, 100);
         assert!(has_battery);
         assert_eq!(percent, 100);
+    }
+}
+
+#[cfg(test)]
+mod keyboard_locale_tests {
+    use super::{hkl_display_name, hkl_iso_code};
+
+    #[test]
+    fn locale_names_never_panic_across_the_lcid_range() {
+        // Regression: GetLocaleInfoW returns the required size (including the
+        // NUL) when the fixed buffer is too small, which used to slice `buf` out
+        // of bounds. Sweep LCIDs, including invalid ones, so no name can panic.
+        for lcid in [
+            0x0409u32,
+            0x041F,
+            0x0425,
+            0x001F,
+            0x10409,
+            0xFFFF,
+            0xDEAD,
+            u32::from(u16::MAX),
+        ] {
+            let hkl = lcid as isize;
+            let _ = hkl_display_name(hkl);
+            let _ = hkl_iso_code(hkl);
+        }
+    }
+
+    #[test]
+    fn a_known_locale_renders_its_iso_code_and_display_name() {
+        // en-US (0x0409): the ISO 639 code uppercased, plus a non-empty name.
+        assert_eq!(hkl_iso_code(0x0409), "EN");
+        assert_ne!(hkl_display_name(0x0409), "");
+    }
+
+    #[test]
+    fn an_unknown_locale_falls_back_to_the_hex_code() {
+        // An LCID with no locale info falls back to the zero-padded hex code.
+        assert_eq!(hkl_iso_code(0xDEAD), "DEAD");
     }
 }
