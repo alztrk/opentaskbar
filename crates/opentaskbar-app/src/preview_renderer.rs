@@ -318,6 +318,22 @@ mod tests {
         for (dark, scale) in [(true, 1.0), (false, 1.5)] {
             let samples = appearance_samples(&settings, dark);
             for looks in samples.chunk_by(|a, b| a.widget == b.widget) {
+                // Error/unconfigured previews deliberately show their reason instead of a sample look.
+                let looks: Vec<_> = looks
+                    .iter()
+                    .filter(|look| {
+                        !matches!(
+                            &look.live.spec,
+                            WidgetChipSpec::Styled {
+                                data: opentaskbar_ui::chip_look::ChipLookData::Waiting {
+                                    placeholder,
+                                    ..
+                                },
+                                ..
+                            } if placeholder == "–"
+                        )
+                    })
+                    .collect();
                 let outlines = looks
                     .iter()
                     .map(|look| {
