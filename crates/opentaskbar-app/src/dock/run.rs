@@ -2972,11 +2972,12 @@ pub fn run(
         .name("otb-pins".to_owned())
         .spawn(load_base_pins)
         .ok();
-    // Prefer WARP (software AVX2 rasterizer) when live glass and genie shaders
-    // are inactive: avoids loading ~200 MiB of GPU driver/compiler DLLs, dozens
-    // of driver worker threads, ~48 MiB private commit, and ~160 ms of startup.
-    let prefer_warp = runtime.safe_mode
-        || (settings.dock_background != SurfaceBackground::Glass && !settings.genie_effect);
+    // Prefer WARP (software AVX2 rasterizer) when live glass/backdrop or genie
+    // shaders are inactive: avoids loading ~200 MiB of GPU driver/compiler DLLs,
+    // dozens of driver worker threads, ~50 MiB private commit, and ~160 ms of startup.
+    let glass_needs_hw = settings.dock_background == SurfaceBackground::Glass
+        && design::windows_palette::live_backdrop_available();
+    let prefer_warp = runtime.safe_mode || (!glass_needs_hw && !settings.genie_effect);
     design::spatial_glass::set_prefer_warp(prefer_warp);
     // Warm the process-wide Direct3D/Direct2D device in parallel with monitor
     // enumeration and the rest of startup: its first creation is the single

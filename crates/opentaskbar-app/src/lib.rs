@@ -1017,9 +1017,10 @@ pub fn run() {
         platform::start_menu_state::on_foreground(dock::notify_external_foreground);
         // Safe Mode skips taskbar replacement, shell hooks, and read-only pin
         // watching so troubleshooting launches fewer threads, hooks and handles.
+        // In normal mode, pin watching and the update watcher start inside
+        // `apply_deferred_startup` once the first dock frame is on screen.
         if !launch.safe_mode {
             platform::start_menu_state::install_hook();
-            platform::taskbar_pin_monitor::start_watch();
         }
         // Only start the WinRT radio poll loop when widgets are active and the
         // Quick Settings widget can read it; `radio::set_monitor_enabled` toggles
@@ -1031,14 +1032,8 @@ pub fn run() {
         if !launch.safe_mode {
             opentaskbar_shell::session::install_shell_hooks(on_shell_change);
         }
-        // Non-blocking background update watcher: checks on startup and periodically,
-        // applying silently via the native updater when AutoUpdate is enabled or
-        // showing an Action Center toast otherwise. Safe Mode starts no updater
-        // so a troubleshooting session cannot be interrupted by an update.
         if launch.safe_mode {
             opentaskbar_core::log::info("Safe Mode: background update watcher not started.");
-        } else {
-            platform::update::start_background_watcher();
         }
         opentaskbar_core::log::info("Starting OpenTaskBar hybrid dock.");
         let runtime_options = startup_options::DockRuntimeOptions::from_launch(&launch);

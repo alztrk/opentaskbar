@@ -2891,6 +2891,16 @@ impl DockState {
                 let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
             });
         }
+        // Start background watchers only after the first dock frame is painted
+        // so their threads and I/O never compete with initial startup.
+        if !crate::runtime_mode::safe_mode() {
+            static BACKGROUND_WATCHERS_STARTED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !BACKGROUND_WATCHERS_STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                crate::platform::taskbar_pin_monitor::start_watch();
+                crate::platform::update::start_background_watcher();
+            }
+        }
     }
 
     /// Invalidates any cached hit-test frame. Call after changing state that
