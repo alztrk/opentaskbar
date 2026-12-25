@@ -180,6 +180,15 @@ impl DockRuntimeOptions {
             safe_mode: options.safe_mode,
         }
     }
+
+    /// Whether the dock installs the shell event-hook observers: the live tray
+    /// spy and the Explorer overlay icon tap. Safe Mode isolates the session
+    /// from those Explorer hooks; `--disable-hooks` only disables the
+    /// low-level input hooks and keeps them.
+    #[must_use]
+    pub const fn shell_event_hooks_enabled(&self) -> bool {
+        !self.safe_mode
+    }
 }
 
 #[cfg(test)]
@@ -334,5 +343,25 @@ mod tests {
                 safe_mode: false
             }
         );
+    }
+    #[test]
+    fn safe_mode_skips_shell_event_hooks_while_disable_hooks_keeps_them() {
+        let safe = DockRuntimeOptions::from_launch(&parse(&[SAFE_MODE_ARG]));
+        assert!(!safe.hooks);
+        assert!(!safe.shell_event_hooks_enabled());
+        let user_disabled = DockRuntimeOptions::from_launch(&parse(&[DISABLE_HOOKS_ARG]));
+        assert!(!user_disabled.hooks);
+        assert!(user_disabled.shell_event_hooks_enabled());
+        let normal = DockRuntimeOptions::from_launch(&parse(&[]));
+        assert!(normal.hooks);
+        assert!(normal.shell_event_hooks_enabled());
+
+        let mut settings = DockSettings::default();
+        settings.enable_3d_alt_tab = true;
+        settings.animations_enabled = true;
+        parse(&[SAFE_MODE_ARG]).apply_to_settings(&mut settings);
+        assert!(!settings.enable_3d_alt_tab);
+        assert!(!settings.animations_enabled);
+        assert!(!settings.replace_windows_taskbar);
     }
 }

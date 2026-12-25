@@ -3011,7 +3011,7 @@ pub fn run(
     // when `run` returns, before `end_replacement` brings the native taskbar back.
     // Safe Mode installs no shell event hooks; the overlay tap owns a WinEvent
     // hook on Explorer, so it is skipped there like the live tray spy.
-    let _overlay_tap = if runtime.safe_mode {
+    let _overlay_tap = if !runtime.shell_event_hooks_enabled() {
         None
     } else {
         crate::platform::taskbar_overlay::OverlayIconTap::start(post_overlay_icons_changed)
@@ -3080,7 +3080,7 @@ pub fn run(
         // and a forwarding window, so it is an indirect path around Safe Mode's
         // isolation even though it is not a low-level input hook.
         #[cfg(not(feature = "store"))]
-        if !runtime.safe_mode {
+        if runtime.shell_event_hooks_enabled() {
             crate::platform::live_tray::start();
         }
 
