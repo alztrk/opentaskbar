@@ -353,15 +353,60 @@ pub struct ClipboardHistoryView {
     /// Bounded per-flyout-session RAM-limited thumbnail cache; dropped on flyout close
     /// and cleared immediately on delete/clear/disable.
     thumb_cache: std::cell::RefCell<crate::clipboard_cache::ClipboardThumbnailCache>,
+    /// When set, cache misses are decoded on the shared worker pool instead of
+    /// blocking the UI thread during flyout spec construction.
+    async_notify: Option<opentaskbar_ui::flyout::LiveUpdateHandle>,
+    pending_decodes: std::cell::RefCell<std::collections::HashSet<u64>>,
+    failed_decodes: std::cell::RefCell<std::collections::HashSet<u64>>,
+    decoded_inbox: std::sync::Arc<
+        std::sync::Mutex<Vec<(u64, Option<crate::clipboard_cache::ClipboardThumbnail>)>>,
+    >,
 }
 
 impl ClipboardHistoryView {
+    pub fn enable_async_thumbnails(&mut self, handle: opentaskbar_ui::flyout::LiveUpdateHandle) {
+        self.async_notify = Some(handle);
+    }
+
     pub fn evict_cached_image(&self, entry_id: u64) {
         self.thumb_cache.borrow_mut().remove(entry_id);
+        self.pending_decodes.borrow_mut().remove(&entry_id);
+        self.failed_decodes.borrow_mut().remove(&entry_id);
     }
 
     pub fn clear_cache(&self) {
         self.thumb_cache.borrow_mut().clear();
+        self.pending_decodes.borrow_mut().clear();
+        self.failed_decodes.borrow_mut().clear();
+        if let Ok(mut inbox) = self.decoded_inbox.lock() {
+            inbox.clear();
+        }
+    }
+
+    fn drain_decoded_thumbnails(&self) {
+        let Ok(mut inbox) = self.decoded_inbox.lock() else {
+            return;
+        };
+        if inbox.is_empty() {
+            return;
+        }
+        let batch = std::mem::take(&mut *inbox);
+        drop(inbox);
+        let mut cache = self.thumb_cache.borrow_mut();
+        let mut pending = self.pending_decodes.borrow_mut();
+        let mut failed = self.failed_decodes.borrow_mut();
+        for (entry_id, decoded) in batch {
+            pending.remove(&entry_id);
+            match decoded {
+                Some(thumb) => {
+                    failed.remove(&entry_id);
+                    cache.insert(entry_id, thumb);
+                }
+                None => {
+                    failed.insert(entry_id);
+                }
+            }
+        }
     }
 
     #[must_use]
@@ -1007,7 +1052,14 @@ pub fn clipboard_history_spec(
                 ClipboardEntryContent::Text(_) => text_entries.push(entry),
             }
         }
+        view.drain_decoded_thumbnails();
         view.thumb_cache.borrow_mut().retain_ids(&live_image_ids);
+        view.pending_decodes
+            .borrow_mut()
+            .retain(|id| live_image_ids.contains(id));
+        view.failed_decodes
+            .borrow_mut()
+            .retain(|id| live_image_ids.contains(id));
 
         if image_entries.is_empty() && text_entries.is_empty() {
             if has_entries && !view.search.trim().is_empty() {
@@ -1030,7 +1082,42 @@ pub fn clipboard_history_spec(
                     .enumerate()
                     .map(|(index, (entry, b64))| {
                         let source = clean_source_app_label(entry.source_app.as_deref());
-                        let decoded = cache.get_or_decode(entry.id, b64);
+                        let decoded = if let Some(notify) = &view.async_notify {
+                            if let Some(cached) = cache.get_cached(entry.id) {
+                                Some(cached)
+                            } else {
+                                if !view.failed_decodes.borrow().contains(&entry.id)
+                                    && view.pending_decodes.borrow_mut().insert(entry.id)
+                                {
+                                    let entry_id = entry.id;
+                                    let owned_b64 = (*b64).to_owned();
+                                    let inbox = std::sync::Arc::clone(&view.decoded_inbox);
+                                    let notify = notify.clone();
+                                    let submitted =
+                                        opentaskbar_widgets::telemetry::worker_pool::submit(
+                                            Box::new(move || {
+                                                let thumb =
+                                                    crate::clipboard_cache::decode_clipboard_thumbnail_bounded(
+                                                        &owned_b64,
+                                                    );
+                                                if let Ok(mut guard) = inbox.lock() {
+                                                    guard.push((entry_id, thumb));
+                                                }
+                                                notify.notify();
+                                            }),
+                                        );
+                                    if let Err(err) = submitted {
+                                        view.pending_decodes.borrow_mut().remove(&entry.id);
+                                        opentaskbar_core::log::warn(format!(
+                                            "Clipboard thumbnail decode could not be scheduled: {err}"
+                                        ));
+                                    }
+                                }
+                                None
+                            }
+                        } else {
+                            cache.get_or_decode(entry.id, b64)
+                        };
                         let (label, thumbnail) = match decoded {
                             Some(thumb) => {
                                 if view.enlarged_image_id == Some(entry.id) {

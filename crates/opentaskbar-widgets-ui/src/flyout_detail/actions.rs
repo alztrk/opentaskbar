@@ -2222,7 +2222,10 @@ impl WidgetRuntime {
             }
             "clipboardhistory" => {
                 let mut settings_changed = false;
+                let update = flyout::LiveUpdateHandle::new();
+                flyout::set_next_live_update_handle(Some(update.clone()));
                 let mut view = local_widgets::ClipboardHistoryView::default();
+                view.enable_async_thumbnails(update.clone());
                 let unavailable = || FlyoutSpec {
                     atmosphere: None,
                     title: Cow::Borrowed(loc::t(loc::Key::WidgetClipboard)),
@@ -2243,8 +2246,6 @@ impl WidgetRuntime {
                 } else {
                     unavailable()
                 };
-                let update = flyout::LiveUpdateHandle::new();
-                flyout::set_next_live_update_handle(Some(update.clone()));
                 let mut feedback_until = None;
                 show_live!("clipboardhistory", init, |ev| match ev {
                     LiveEvent::Update => {
