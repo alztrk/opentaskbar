@@ -1470,8 +1470,8 @@ fn request_activation(hwnd: HWND, pid: u32) -> Activation {
         if hwnd.is_null() || IsWindow(hwnd) == 0 {
             return Activation::Stale;
         }
-        let restoring = if IsIconic(hwnd) != 0 {
-            match restore_minimized(
+        let restoring = IsIconic(hwnd) != 0
+            && match restore_minimized(
                 ShowWindowAsync(hwnd, SW_RESTORE) != 0,
                 || identity_matches(hwnd as usize, pid),
                 || {
@@ -1482,10 +1482,7 @@ fn request_activation(hwnd: HWND, pid: u32) -> Activation {
             ) {
                 Ok(requested) => requested,
                 Err(outcome) => return outcome,
-            }
-        } else {
-            false
-        };
+            };
         let accepted = SetForegroundWindow(hwnd) != 0;
         let foreground = GetForegroundWindow();
         if foreground == hwnd
