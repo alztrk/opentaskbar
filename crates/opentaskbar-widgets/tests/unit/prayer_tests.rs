@@ -568,6 +568,7 @@ fn a_dead_worker_never_releases_another_generation_slot() {
     });
     let guard = state.lock().unwrap();
     assert!(guard.in_flight, "the newer transaction keeps its slot");
+    drop(guard);
 }
 
 #[test]

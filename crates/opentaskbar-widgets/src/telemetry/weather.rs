@@ -1334,7 +1334,24 @@ pub fn refresh_weather_extra_batch(entries: &[(String, Arc<Mutex<WeatherCache>>)
     refresh_weather_extra_batch_with_spawner(entries, spawn_named);
 }
 
-fn refresh_weather_extra_batch_with_spawner<S>(
+/// Clears the loading flags a batch set when the worker leaves without
+/// finishing every city, so a panic cannot strand caches in `loading=true`
+/// and stop later refreshes from scheduling.
+pub(super) struct WeatherBatchLoadingGuard(pub(super) Vec<(Arc<Mutex<WeatherCache>>, String)>);
+
+impl Drop for WeatherBatchLoadingGuard {
+    fn drop(&mut self) {
+        for (cache, request_key) in &self.0 {
+            if let Ok(mut g) = cache.lock()
+                && is_current_weather_request(&mut g, request_key)
+            {
+                g.loading = false;
+            }
+        }
+    }
+}
+
+pub(crate) fn refresh_weather_extra_batch_with_spawner<S>(
     entries: &[(String, Arc<Mutex<WeatherCache>>)],
     spawn: S,
 ) where
@@ -1366,6 +1383,8 @@ fn refresh_weather_extra_batch_with_spawner<S>(
     if due.is_empty() {
         return;
     }
+    // Kept for the spawn-failure path below: once the worker owns `due`, only
+    // these clones remain to clear the loading flags.
     let fallback: Vec<Arc<Mutex<WeatherCache>>> =
         due.iter().map(|(_, cache, _)| Arc::clone(cache)).collect();
     let lang_prefix = loc::language()
@@ -1377,6 +1396,13 @@ fn refresh_weather_extra_batch_with_spawner<S>(
     let spawned = spawn(
         "opentaskbar-weather".into(),
         Box::new(move || {
+            // Lives inside the worker: a panic there must clear the loading
+            // flags, and a normal finish keeps them until every city is done.
+            let _loading_guard = WeatherBatchLoadingGuard(
+                due.iter()
+                    .map(|(_, cache, request_key)| (Arc::clone(cache), request_key.clone()))
+                    .collect(),
+            );
             let mut resolved = Vec::new();
             for (city, cache, request_key) in due {
                 let (geo_path, country_hint) = build_weather_geocode_path(&city, &lang_prefix);
@@ -1418,6 +1444,7 @@ fn refresh_weather_extra_batch_with_spawner<S>(
     )
     .is_ok();
     if !spawned {
+        // The worker never started, so nothing will clear the flags.
         for cache in fallback {
             if let Ok(mut g) = cache.lock() {
                 g.loading = false;
@@ -1425,7 +1452,6 @@ fn refresh_weather_extra_batch_with_spawner<S>(
         }
     }
 }
-
 // --- AI Provider Usage & Balance (exact `AiSecretStore.cs` DPAPI + `AiUsageService.cs`) ---
 
 /// One forecast day: `(day label, condition, high/low)`, matches `WeatherCache::forecast_days`.

@@ -570,6 +570,49 @@ fn weather_refresh_resets_loading_on_spawn_failure_and_keeps_loading_on_success(
 }
 
 #[test]
+fn a_panicking_batch_worker_clears_the_loading_flags() {
+    // Regression: a panic inside the batch worker used to leave every extra
+    // city stuck in `loading=true`, so later refreshes never rescheduled it.
+    // The guard lives inside the worker, so unwinding it clears the flags.
+    let cache = Arc::new(Mutex::new(WeatherCache::default()));
+    cache.lock().unwrap().loading = true;
+    cache.lock().unwrap().requested_city = "Ankara".to_owned();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = WeatherBatchLoadingGuard(vec![(Arc::clone(&cache), "Ankara".to_owned())]);
+        panic!("weather worker dies mid-batch");
+    }));
+    assert!(outcome.is_err());
+    assert!(
+        !cache.lock().unwrap().loading,
+        "a dead worker must not strand the loading flag"
+    );
+}
+
+#[test]
+fn a_batch_loading_guard_leaves_a_replaced_request_alone() {
+    // A selection change replaces the request key mid-flight; the guard must
+    // not clear a flag that now belongs to the newer request.
+    let cache = Arc::new(Mutex::new(WeatherCache::default()));
+    cache.lock().unwrap().loading = true;
+    cache.lock().unwrap().requested_city = "Istanbul".to_owned();
+    let _guard = WeatherBatchLoadingGuard(vec![(Arc::clone(&cache), "Ankara".to_owned())]);
+    assert!(
+        cache.lock().unwrap().loading,
+        "the newer request keeps its flag"
+    );
+}
+
+#[test]
+fn a_failed_batch_spawn_clears_the_loading_flags() {
+    let cache = Arc::new(Mutex::new(WeatherCache::default()));
+    let entries = [("Ankara".to_owned(), Arc::clone(&cache))];
+    refresh_weather_extra_batch_with_spawner(&entries, |_name, _work| {
+        Err(std::io::Error::other("simulated thread spawn failure"))
+    });
+    assert!(!cache.lock().unwrap().loading);
+}
+
+#[test]
 fn ai_provider_refresh_resets_loading_with_cooldown_on_spawn_failure() {
     let cache = Arc::new(Mutex::new(AiUsageCache::default()));
     let provider = "aiusage_claude";
