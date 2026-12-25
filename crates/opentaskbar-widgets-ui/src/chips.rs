@@ -2062,7 +2062,9 @@ impl WidgetRuntime {
                 },
             ),
             "audio" => {
-                let dev = telemetry::default_audio_device_name(false)
+                let dev = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None)
+                    .out_name
+                    .clone()
                     .unwrap_or_else(|| loc::t(loc::Key::AudioOutput).to_owned());
                 if self.audio_muted {
                     loc::t(loc::Key::AudioDeviceMuted.arg(&dev))
@@ -2892,7 +2894,7 @@ impl WidgetRuntime {
             }
             "audio" => {
                 toggle_audio_mute();
-                (self.audio_vol, self.audio_muted) = get_audio_state();
+                (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
                 self.tooltip_text = None;
                 true
             }

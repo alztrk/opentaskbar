@@ -2307,6 +2307,20 @@ pub const MAX_ISLAND_ALERTS: usize = 16;
 const MAX_NOTIFICATION_COUNTS: usize = 256;
 const MAX_NOTIFICATION_ALERTS: usize = 64;
 
+/// Tracks how many oldest entries were evicted across the hook-thread
+/// notification queues so overflow stays observable without spamming logs.
+static NOTIFICATION_QUEUE_DROPS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn record_notification_queue_drop(queue_name: &str) {
+    let total = NOTIFICATION_QUEUE_DROPS.fetch_add(1, Ordering::Relaxed) + 1;
+    if total == 1 || total.is_power_of_two() {
+        opentaskbar_core::log::warn(format!(
+            "Notification queue {queue_name} reached its cap; evicted oldest entry (total drops: {total})."
+        ));
+    }
+}
+
 /// Adds one badge count for `path`, matching an existing entry regardless of
 /// case and capping the number of distinct executables.
 fn push_notification_count(counts: &mut Vec<(String, u32)>, path: &str) {
@@ -2318,6 +2332,7 @@ fn push_notification_count(counts: &mut Vec<(String, u32)>, path: &str) {
     } else {
         if counts.len() >= MAX_NOTIFICATION_COUNTS {
             counts.remove(0);
+            record_notification_queue_drop("counts");
         }
         counts.push((path.to_owned(), 1));
     }
@@ -2327,6 +2342,12 @@ fn push_notification_count(counts: &mut Vec<(String, u32)>, path: &str) {
 fn push_alert<T>(queue: &mut Vec<(String, T)>, cap: usize, path: &str, value: T) {
     if queue.len() >= cap {
         queue.remove(0);
+        let name = if cap == MAX_ISLAND_ALERTS {
+            "island_alerts"
+        } else {
+            "alerts"
+        };
+        record_notification_queue_drop(name);
     }
     queue.push((path.to_owned(), value));
 }

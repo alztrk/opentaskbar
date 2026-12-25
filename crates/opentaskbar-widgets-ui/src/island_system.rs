@@ -906,12 +906,13 @@ impl WidgetRuntime {
     /// Forgets the cached default output device name after the device changed.
     pub fn invalidate_audio_detail(&mut self) {
         self.audio_detail_cache = None;
+        telemetry::invalidate_audio_cache();
     }
 
     /// Sets the master volume from an island slider (`0..=100`).
     pub fn set_island_volume(&mut self, percent: u32) {
         telemetry::set_audio_volume_preserving_mute(percent.min(100), true);
-        (self.audio_vol, self.audio_muted) = get_audio_state();
+        (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
         self.tooltip_text = None;
     }
 

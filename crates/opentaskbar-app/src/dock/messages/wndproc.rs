@@ -3347,7 +3347,9 @@ impl DockState {
             VOLUME_KEY_MUTE => widgets::toggle_audio_mute(),
             _ => return,
         }
-        let (vol, muted) = widgets::get_audio_state();
+        // The write helpers already updated the shared snapshot from the same
+        // endpoint handle, so reading it avoids a second COM activation on the UI thread.
+        let (vol, muted) = widgets::audio_snapshot_peek().audio;
         self.show_volume_change(vol, muted);
     }
 

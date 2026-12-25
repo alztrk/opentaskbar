@@ -81,6 +81,7 @@ mod ai_key_format;
 mod analytics;
 mod app_traffic;
 mod audio;
+mod audio_cache;
 mod bluetooth;
 /// Shared lifecycle status for live-fetched widget symbol catalogs (zero hardcoded fallbacks).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -124,6 +125,7 @@ pub use self::ai_key_format::*;
 pub use self::analytics::*;
 pub use self::app_traffic::*;
 pub use self::audio::*;
+pub use self::audio_cache::*;
 pub use self::bluetooth::*;
 pub use self::crypto::*;
 pub use self::currency::*;

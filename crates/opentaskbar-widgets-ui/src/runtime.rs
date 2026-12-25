@@ -1763,7 +1763,8 @@ impl WidgetRuntime {
                 || settings.is_widget_enabled("media")
                 || settings.is_widget_enabled("quicksettings"))
         {
-            (self.audio_vol, self.audio_muted) = get_audio_state();
+            let audio = telemetry::audio_snapshot(telemetry::AudioFetch::State, None);
+            (self.audio_vol, self.audio_muted) = audio.audio;
         }
         if due.contains(PollSource::Brightness) && settings.is_widget_enabled("brightness") {
             let mut last_poll = self
@@ -3040,7 +3041,8 @@ impl WidgetRuntime {
     /// across events. Refreshes live audio state first, preserves mute when scrolling down,
     /// auto-unmutes when scrolling up, and invalidates the cached tooltip immediately.
     pub fn adjust_volume_wheel(&mut self, delta: i32, step_pct: u32) -> u32 {
-        (self.audio_vol, self.audio_muted) = get_audio_state();
+        (self.audio_vol, self.audio_muted) =
+            telemetry::audio_snapshot(telemetry::AudioFetch::State, None).audio;
         let next = media_ext::volume_from_wheel_step(
             self.audio_vol,
             delta,
@@ -3048,7 +3050,7 @@ impl WidgetRuntime {
             i32::try_from(step_pct).unwrap_or(1),
         );
         telemetry::set_audio_volume_preserving_mute(next, delta > 0);
-        (self.audio_vol, self.audio_muted) = get_audio_state();
+        (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
         self.tooltip_text = None;
         self.audio_vol
     }

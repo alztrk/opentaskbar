@@ -180,10 +180,11 @@ pub use resource_styles::{
     storage_opt_in_tone, storage_width_dips_for_appearance,
 };
 pub use telemetry::{
-    WeatherKind, active_keyboard_code, active_keyboard_hkl, adjust_audio_volume, day_progress_for,
-    day_progress_metrics, empty_recycle_bin, get_audio_state, is_recycle_bin_non_empty,
-    sample_battery, sample_drives, set_audio_volume, set_audio_volume_preserving_mute,
-    toggle_audio_mute, weekday_short_name,
+    AudioFetch, WeatherKind, active_keyboard_code, active_keyboard_hkl, adjust_audio_volume,
+    audio_snapshot, audio_snapshot_peek, day_progress_for, day_progress_metrics, empty_recycle_bin,
+    get_audio_state, invalidate_audio_cache, is_recycle_bin_non_empty, sample_battery,
+    sample_drives, set_audio_volume, set_audio_volume_preserving_mute, toggle_audio_mute,
+    weekday_short_name,
 };
 pub use widget_snapshot::{POLL_TTL, SNAPSHOT_TTL, WidgetPollSnapshot};
 

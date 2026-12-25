@@ -1418,7 +1418,8 @@ impl WidgetRuntime {
         is_dark: bool,
         picker: Option<bool>,
     ) -> FlyoutSpec {
-        self.build_audio_mixer_spec_with_sessions(is_dark, picker, &media_ext::list_app_sessions())
+        let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Full, None);
+        self.build_audio_mixer_spec_with_sessions(is_dark, picker, &audio.sessions)
     }
 
     /// Builds the mixer from an already enumerated session list so a slider
@@ -1430,12 +1431,17 @@ impl WidgetRuntime {
         sessions: &[media_ext::AudioAppSession],
     ) -> FlyoutSpec {
         let tones = gallery_tones(is_dark);
-        let (out_vol, out_muted) = get_audio_state();
-        let out_name = telemetry::default_audio_device_name(false)
+        let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None);
+        let (out_vol, out_muted) = audio.audio;
+        let out_name = audio
+            .out_name
+            .clone()
             .unwrap_or_else(|| loc::t(loc::Key::Speakers).to_owned());
-        let mic = telemetry::get_mic_state();
+        let mic = audio.mic;
         let (in_vol, in_muted) = mic.unwrap_or((0, true));
-        let in_name = telemetry::default_audio_device_name(true)
+        let in_name = audio
+            .in_name
+            .clone()
             .unwrap_or_else(|| loc::t(loc::Key::NoMicDevice).to_owned());
 
         let mut blocks = vec![

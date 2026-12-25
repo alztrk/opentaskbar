@@ -458,19 +458,15 @@ impl WidgetRuntime {
     }
 
     pub fn cached_audio_detail(&mut self) -> (Option<String>, Option<(u32, bool)>) {
-        if let Some(ref cache) = self.audio_detail_cache
-            && cache.checked.elapsed() < POLL_TTL
-        {
-            return (cache.out_name.clone(), cache.mic);
-        }
-        let out_name = telemetry::default_audio_device_name(false);
-        let mic = telemetry::get_mic_state();
+        // Claim a background Detail fetch without activating COM on the UI thread;
+        // serve the last published snapshot immediately.
+        let snap = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None);
         self.audio_detail_cache = Some(AudioDetailCache {
             checked: Instant::now(),
-            out_name: out_name.clone(),
-            mic,
+            out_name: snap.out_name.clone(),
+            mic: snap.mic,
         });
-        (out_name, mic)
+        (snap.out_name.clone(), snap.mic)
     }
 
     pub fn cached_keyboard_layouts(&mut self) -> Vec<(isize, String, String)> {
@@ -3446,19 +3442,19 @@ impl WidgetRuntime {
             }
             ("audio", "mute") => {
                 toggle_audio_mute();
-                (self.audio_vol, self.audio_muted) = get_audio_state();
+                (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
                 self.tooltip_text = None;
                 true
             }
             ("audio", "vol_down") => {
                 adjust_audio_volume(-5);
-                (self.audio_vol, self.audio_muted) = get_audio_state();
+                (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
                 self.tooltip_text = None;
                 true
             }
             ("audio", "vol_up") => {
                 adjust_audio_volume(5);
-                (self.audio_vol, self.audio_muted) = get_audio_state();
+                (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
                 self.tooltip_text = None;
                 true
             }

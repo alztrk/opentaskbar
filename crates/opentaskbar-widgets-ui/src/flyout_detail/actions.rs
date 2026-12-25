@@ -3201,13 +3201,17 @@ impl WidgetRuntime {
                 let mut picker = None;
                 let update = flyout::LiveUpdateHandle::new();
                 flyout::set_next_live_update_handle(Some(update.clone()));
-                load_mixer_icons(update);
-                // Session rows drive both the rendered mixer and the slider
-                // writes. A drag reuses this list (patching the dragged row),
-                // and only a release, a panel refresh or an explicit
-                // notification re-enumerates, so moving a slider never walks
-                // every audio endpoint and session.
-                let mut sessions = media_ext::list_app_sessions();
+                load_mixer_icons(update.clone());
+                let notify_update = update.clone();
+                let audio_notify: telemetry::AudioNotify =
+                    Arc::new(move || notify_update.notify());
+                // Serve the last background snapshot immediately and claim a
+                // worker refresh so opening or refreshing the mixer never walks
+                // WASAPI endpoints and sessions on the UI thread.
+                let mut sessions =
+                    telemetry::audio_snapshot(telemetry::AudioFetch::Full, Some(audio_notify.clone()))
+                        .sessions
+                        .clone();
                 let init = self.build_audio_mixer_spec_with_sessions(is_dark, None, &sessions);
                 let audio_options = options.with_wheel_any_slider(0.05).with_background_events();
                 flyout::show_flyout_live_with_options(
@@ -3229,7 +3233,12 @@ impl WidgetRuntime {
                         }
                         macro_rules! refresh_mixer {
                             () => {{
-                                sessions = media_ext::list_app_sessions();
+                                sessions = telemetry::audio_snapshot(
+                                    telemetry::AudioFetch::Full,
+                                    Some(audio_notify.clone()),
+                                )
+                                .sessions
+                                .clone();
                                 LiveOutcome::Update(mixer!())
                             }};
                         }
@@ -3246,7 +3255,8 @@ impl WidgetRuntime {
                             }
                             LiveEvent::Click(1) => {
                                 toggle_audio_mute();
-                                (self.audio_vol, self.audio_muted) = get_audio_state();
+                                (self.audio_vol, self.audio_muted) =
+                                    telemetry::audio_snapshot_peek().audio;
                                 LiveOutcome::Update(mixer!())
                             }
                             LiveEvent::Slider { id: 2, ratio } => {
@@ -3269,17 +3279,18 @@ impl WidgetRuntime {
                             }
                             LiveEvent::Wheel { id, step, delta } => {
                                 if id == 2 {
-                                    let (volume, _) = get_audio_state();
+                                    let (volume, _) = telemetry::audio_snapshot_peek().audio;
                                     if let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
                                         volume as f32 / 100.0,
                                         step,
                                         delta,
                                     ) {
                                         set_audio_volume((next * 100.0).round() as u32);
-                                        (self.audio_vol, self.audio_muted) = get_audio_state();
+                                        (self.audio_vol, self.audio_muted) =
+                                            telemetry::audio_snapshot_peek().audio;
                                     }
                                 } else if id == 4 {
-                                    if let Some((volume, _)) = telemetry::get_mic_state()
+                                    if let Some((volume, _)) = telemetry::audio_snapshot_peek().mic
                                         && let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
                                             volume as f32 / 100.0,
                                             step,
@@ -3338,9 +3349,15 @@ impl WidgetRuntime {
                             LiveEvent::SliderEnd { id }
                                 if id == 4 || is_app_slider(id, 101..200) =>
                             {
-                                // Re-read the mixer once the drag is over so the
-                                // rows settle on the exact written values.
-                                sessions = media_ext::list_app_sessions();
+                                // Schedule a background refresh once the drag ends
+                                // so the rows settle on the exact written values.
+                                telemetry::invalidate_audio_cache();
+                                sessions = telemetry::audio_snapshot(
+                                    telemetry::AudioFetch::Full,
+                                    Some(audio_notify.clone()),
+                                )
+                                .sessions
+                                .clone();
                                 LiveOutcome::KeepOpen
                             }
                             // C4 `platform::core_audio::set_default_device`, output (200..=299) & input (300..=399).
@@ -3352,6 +3369,7 @@ impl WidgetRuntime {
                                 };
                                 if let Some((device_id, _)) = devices.get((id - base) as usize) {
                                     opentaskbar_platform::core_audio::set_default_device(device_id);
+                                    telemetry::invalidate_audio_cache();
                                 }
                                 picker = None;
                                 refresh_mixer!()
@@ -3360,7 +3378,7 @@ impl WidgetRuntime {
                         }
                     },
                 );
-                (self.audio_vol, self.audio_muted) = get_audio_state();
+                (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
             }
             // Tokenless Twitch Live: live and offline channel rows open the channel in the browser.
             "twitch" => {
