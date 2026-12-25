@@ -494,7 +494,7 @@ impl DockState {
         if self.drag_physics_in_motion() || self.reflow_in_motion() {
             return true;
         }
-        if self.has_pending_hover_effect(now) {
+        if self.has_pending_hover_effect(now) || self.badge_motion.active() {
             return true;
         }
         if self.stack_visuals.iter().any(|stack| {

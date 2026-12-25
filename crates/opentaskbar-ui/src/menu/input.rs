@@ -7,6 +7,9 @@
     clippy::single_match_else,
     clippy::verbose_bit_mask
 )]
+use super::transition::{
+    TIMER_MENU_FADE, closing_reply, fade_out_and_destroy, finish_closing_menu, on_fade_timer,
+};
 use crate::menu::*;
 
 /// Pure `WM_KEYDOWN` classification (Enter **and** Space confirm, arrows navigate).
@@ -141,6 +144,9 @@ pub fn create_pane_window(
         return None;
     }
 
+    let resting_opacity = border
+        .glass_config
+        .frosted_opacity(opentaskbar_platform::win32_helpers::is_remote_session());
     let (acrylic, d2d, spatial_glass, dcomp_fg, glass_formats) = if use_spatial_glass {
         configure_host_backdrop_window(hwnd as usize, is_dark, true);
         // Apply Windows 11 native rounded corners (with DWM border disabled so only
@@ -150,11 +156,7 @@ pub fn create_pane_window(
         set_dwm_u32(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
         let mut host = SpatialGlassHost::attach(hwnd as usize, false, border.glass_config);
         if let Some(ref mut g) = host {
-            g.set_opacity(
-                border
-                    .glass_config
-                    .frosted_opacity(opentaskbar_platform::win32_helpers::is_remote_session()),
-            );
+            g.set_opacity(resting_opacity);
             g.sync_rect(
                 0.0,
                 0.0,
@@ -253,8 +255,11 @@ pub fn create_pane_window(
         border,
         session,
         accessible: super::accessible::AccessibleRows::default(),
+        resting_opacity,
+        fade: None,
     });
     pane.paint_glass_surface();
+    pane.fade_in();
     let ptr = (&mut *pane) as *mut MenuPane as isize;
     unsafe {
         set_window_long_ptr(hwnd, GWLP_USERDATA, ptr);
@@ -333,6 +338,8 @@ pub fn show_popup_menu_at_point_with_sections_and_icons(
     if top_entries.is_empty() && footer_entries.is_empty() {
         return None;
     }
+    // Two live backdrops never overlap, however fast menus follow each other.
+    finish_closing_menu();
     let class_name = wide("OpenTaskBarContextMenu");
     let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
     register_popup_class("OpenTaskBarContextMenu", menu_wnd_proc, hinstance, 0);
@@ -417,7 +424,7 @@ pub fn show_popup_menu_at_point_with_sections_and_icons(
     while let Some(mut sub) = session.submenus.pop() {
         destroy_pane(&mut sub.pane);
     }
-    destroy_pane(&mut root);
+    fade_out_and_destroy(root, selected.is_some());
     selected
 }
 
@@ -520,6 +527,15 @@ unsafe extern "system" fn menu_wnd_proc(
     let pane_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut MenuPane };
     if pane_ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    // SAFETY: the pane is live while the window points at it.
+    if unsafe { (*pane_ptr).is_closing() } {
+        if msg == WM_TIMER && wparam == TIMER_MENU_FADE {
+            on_fade_timer(pane_ptr);
+            return 0;
+        }
+        return closing_reply(msg)
+            .unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) });
     }
     // `session.root` aliases the root `MenuPane`, so `&mut *pane_ptr` and
     // `&mut *session_ptr` must never be alive at the same time. Keep raw
@@ -932,6 +948,10 @@ unsafe extern "system" fn menu_wnd_proc(
                     InvalidateRect(active_hwnd, std::ptr::null(), 0);
                 }
             }
+            0
+        }
+        WM_TIMER if wparam == TIMER_MENU_FADE => {
+            on_fade_timer(pane_ptr);
             0
         }
         WM_TIMER if wparam == TIMER_CAPTURE_RECHECK => {

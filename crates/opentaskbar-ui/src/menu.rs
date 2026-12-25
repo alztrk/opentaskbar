@@ -515,6 +515,10 @@ pub struct MenuPane {
     session: *mut MenuSession,
     /// MSAA/UIA child buttons mirroring the visible rows.
     accessible: accessible::AccessibleRows,
+    /// Glass opacity of the fully open menu.
+    resting_opacity: f32,
+    /// Running open or close transition.
+    fade: Option<transition::MenuFade>,
 }
 
 impl MenuPane {
@@ -1179,11 +1183,13 @@ mod input;
 mod layout;
 mod model;
 mod paint;
+mod transition;
 
 pub use self::input::*;
 pub use self::layout::*;
 pub use self::model::*;
 pub use self::paint::*;
+pub use self::transition::{finish_closing_menu, set_transitions_enabled};
 
 #[cfg(test)]
 mod tests;

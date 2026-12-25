@@ -379,6 +379,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("alt_tab_3d/mod.rs"),
         include_str!("alt_tab_3d/scene.rs"),
         include_str!("metrics.rs"),
+        include_str!("badge_motion.rs"),
         include_str!("app_volume.rs"),
         include_str!("clipboard_history.rs"),
         include_str!("stacks.rs"),
@@ -1315,6 +1316,7 @@ fn dock_run_releases_thread_com_and_d2d_caches_before_ole_uninitialize() {
         .find("OleUninitialize()")
         .expect("DockUiComGuard::drop must call OleUninitialize()");
     for required in [
+        "ui::menu::finish_closing_menu()",
         "design::d2d::release_thread_resources()",
         "widgets::media_ext::release_audio_meter_cache()",
         "tracker::release_thread_resources()",
@@ -2244,6 +2246,7 @@ fn profile_widget_ids_match_canonically() {
 fn dock_production_sources() -> String {
     [
         include_str!("app_volume.rs"),
+        include_str!("badge_motion.rs"),
         include_str!("personalize.rs"),
         include_str!("widget_overflow.rs"),
         include_str!("alt_tab_3d/cache.rs"),
@@ -5494,6 +5497,17 @@ fn animation_edits_apply_live_and_survive_the_settings_file() {
     let mut mixed = next.clone();
     mixed.dock_scale = 0.7;
     assert!(!is_animation_only_change(&current, &mixed));
+
+    let mut micro = current.clone();
+    assert!(!micro_animations_effective(&micro), "opt-in");
+    micro.micro_animations = true;
+    assert!(is_animation_only_change(&current, &micro));
+    assert!(micro_animations_effective(&micro));
+    micro.focus_mode = true;
+    assert!(!micro_animations_effective(&micro));
+    micro.focus_mode = false;
+    micro.animations_enabled = false;
+    assert!(!micro_animations_effective(&micro));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

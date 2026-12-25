@@ -511,6 +511,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "Magnification" => "MagnificationDescription",
         "FisheyeIntensity" => "SettingDescFisheyeIntensity",
         "AnimationFps" => "SettingDescAnimationFps",
+        "MicroAnimations" => "SettingDescMicroAnimations",
         "WidgetDensityOverrideClock"
         | "WidgetDensityOverrideWeather"
         | "WidgetDensityOverrideStats" => "SettingDescWidgetDensity",

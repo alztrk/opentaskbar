@@ -2066,6 +2066,10 @@ pub struct DockSettings {
     pub animations_enabled: bool,
     #[serde(default)]
     pub genie_effect: bool,
+    /// Short badge and menu transitions (default off). Follows `animations_enabled` and the
+    /// system animation preference.
+    #[serde(default)]
+    pub micro_animations: bool,
     /// Target animation frame rate (`None` = monitor VSync/Hz, `Some(fps)` = `15..=monitor_hz`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_fps: Option<u32>,
@@ -2583,6 +2587,7 @@ impl Default for DockSettings {
             icon_animations: IconAnimationSettings::default(),
             animations_enabled: true,
             genie_effect: false,
+            micro_animations: false,
             animation_fps: None,
             magnification_enabled: true,
             magnification_expands_dock: true,

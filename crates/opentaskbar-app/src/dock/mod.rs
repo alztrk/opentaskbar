@@ -146,6 +146,7 @@ use opentaskbar_core::wide;
 
 mod app_volume;
 mod autohide;
+mod badge_motion;
 pub(crate) mod clipboard_history;
 mod drag_hover;
 pub(crate) mod drag_input;

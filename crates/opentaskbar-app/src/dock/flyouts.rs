@@ -7,6 +7,7 @@
     clippy::redundant_closure_for_method_calls
 )]
 use crate::design::spatial_glass::GlassRect;
+use crate::dock::badge_motion::BadgePose;
 use crate::dock::dcomp::color_rgba;
 use crate::dock::*;
 use crate::ui::flyout::FlyoutButton;
@@ -123,6 +124,19 @@ impl WidgetVisual {
     }
 }
 
+/// Places a count or dot badge at its corner (physical px), scaled about its center.
+fn place_badge(badge: &VisualNode, corner: (f32, f32), size_px: f32, small: f32, pose: BadgePose) {
+    let scale = small * pose.scale;
+    let inset = size_px * (1.0 - pose.scale) * 0.5;
+    badge.set_rect_and_opacity(
+        scale,
+        scale,
+        corner.0.round() + inset,
+        corner.1.round() + inset,
+        pose.opacity,
+    );
+}
+
 impl DockState {
     /// Whether the glass hover light exists for this dock: the spatial glass
     /// host must be attached with its pointer light turned on. Without it the
@@ -180,6 +194,7 @@ impl DockState {
             self.ensure_animation();
         }
         let animations = self.icon_animations;
+        let badge_motion_on = micro_animations_effective(&self.settings);
         let dpi = self.dpi;
         let profile = self.size_profile();
         let base = profile.cell;
@@ -1076,6 +1091,8 @@ impl DockState {
                             badge.set_content(Some(&surface));
                             visuals.badge_overlay = bound;
                         }
+                        // An interrupted count transition must not leave the overlay faded.
+                        badge.set_opacity(1.0);
                         if visuals.badge_overlay == bound {
                             // Same corner as the numbered pill, which is also 18 DIPs tall.
                             let badge_px = OVERLAY_BADGE_DIPS * small;
@@ -1134,6 +1151,14 @@ impl DockState {
                 } else {
                     0
                 };
+                let (badge_count, badge_pose) = if badge_motion_on {
+                    self.badge_motion
+                        .observe(&self.slots[idx].key, badge_count, now, || {
+                            crate::platform::win32_helpers::client_area_animations_enabled()
+                        })
+                } else {
+                    (badge_count, BadgePose::REST)
+                };
                 let badge_surface = if badge_count > 0
                     && badge_count != UNREAD_DOT_BADGE
                     && self.slot_visuals[idx].badge_count != badge_count
@@ -1158,12 +1183,11 @@ impl DockState {
                                 icon_cross_center
                                     + bounce_direction(edge) * (height * 0.5 - badge_px * 0.5),
                             );
-                            badge.set_transform(
-                                small,
-                                small,
-                                (center.0 * dpi - badge_px * dpi * 0.5).round(),
-                                (center.1 * dpi - badge_px * dpi * 0.5).round(),
+                            let corner = (
+                                center.0 * dpi - badge_px * dpi * 0.5,
+                                center.1 * dpi - badge_px * dpi * 0.5,
                             );
+                            place_badge(badge, corner, badge_px * dpi, small, badge_pose);
                         } else {
                             let bx = if rtl_horiz {
                                 ix - 7.0 * small
@@ -1171,12 +1195,8 @@ impl DockState {
                                 pri_cx + width * 0.5 - 7.0 * small
                             };
                             let by = iy - 2.0 * small;
-                            badge.set_transform(
-                                small,
-                                small,
-                                (bx * dpi).round(),
-                                (by * dpi).round(),
-                            );
+                            let corner = (bx * dpi, by * dpi);
+                            place_badge(badge, corner, 14.0 * small * dpi, small, badge_pose);
                         }
                     } else {
                         if let Some(ref surface) = badge_surface {
@@ -1189,12 +1209,11 @@ impl DockState {
                                 icon_cross_center
                                     + bounce_direction(edge) * (height * 0.5 - badge_px * 0.5),
                             );
-                            badge.set_transform(
-                                small,
-                                small,
-                                (center.0 * dpi - badge_px * dpi * 0.5).round(),
-                                (center.1 * dpi - badge_px * dpi * 0.5).round(),
+                            let corner = (
+                                center.0 * dpi - badge_px * dpi * 0.5,
+                                center.1 * dpi - badge_px * dpi * 0.5,
                             );
+                            place_badge(badge, corner, badge_px * dpi, small, badge_pose);
                         } else {
                             let bx = if rtl_horiz {
                                 ix + badge_px * 0.6 - badge_px
@@ -1202,17 +1221,17 @@ impl DockState {
                                 pri_cx + width * 0.5 - badge_px * 0.6
                             };
                             let by = iy - 4.0 * small;
-                            badge.set_transform(
-                                small,
-                                small,
-                                (bx * dpi).round(),
-                                (by * dpi).round(),
-                            );
+                            let corner = (bx * dpi, by * dpi);
+                            place_badge(badge, corner, badge_px * dpi, small, badge_pose);
                         }
                     }
                 }
                 self.slot_visuals[idx].badge_count = badge_count;
             }
+        }
+        if badge_motion_on {
+            self.badge_motion
+                .prune(self.slots.iter().map(|slot| slot.key.as_str()));
         }
 
         self.update_stack_visuals(stack_rects, pill_rect, pill_h, icon_size);
@@ -2131,6 +2150,10 @@ impl DockState {
         }
 
         self.frame_scratch = scratch;
+        // A badge that changed during this frame needs the next ones.
+        if badge_motion_on && self.badge_motion.active() {
+            self.ensure_animation();
+        }
         self.dcomp.commit_if_dirty();
         if let Some(glass) = self.spatial_glass.as_ref() {
             glass.commit_if_dirty();

@@ -157,6 +157,7 @@ impl DockState {
             self.glass_light.snap();
             // Reflow and indicator slide end on the computed layout.
             self.snap_reflow();
+            self.badge_motion.snap();
             self.sync_window_input_and_visibility();
             self.scroll_offset = self
                 .scroll_target
@@ -705,6 +706,7 @@ impl DockState {
             layout_moving = true;
         }
         moving |= self.has_pending_hover_effect(now);
+        moving |= self.badge_motion.step(now);
         if dcomp::flip_clock_anim_active(now) {
             for index in 0..self.widget_visuals.len() {
                 if crate::widgets::registry::canonical_widget_id(

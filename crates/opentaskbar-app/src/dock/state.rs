@@ -2023,6 +2023,8 @@ pub struct DockState {
     pub(crate) pill_reflow: PillReflow,
     /// Active indicator sliding to a sibling slot (`Snappy`).
     pub(crate) indicator_slide: IndicatorSlide,
+    /// Badge transitions of the dock icons (`MicroAnimations`).
+    pub(crate) badge_motion: badge_motion::BadgeMotion,
     /// Tooltip and wheel remainder of the per-app volume gesture.
     pub(crate) app_volume: app_volume::AppVolumeState,
     pub(crate) hide_opacity_applied: f32,
@@ -2506,6 +2508,7 @@ impl DockState {
             effective_animations_enabled(settings.animations_enabled, settings.focus_mode),
             initial_fps,
         );
+        crate::ui::menu::set_transitions_enabled(micro_animations_effective(&settings));
         let target_fps = Arc::new(AtomicU32::new(initial_fps));
         let monitor_key = monitor.settings_id().to_owned();
         let restored_show_desktop = super::genie::take_show_desktop_restore_state(
@@ -2815,6 +2818,7 @@ impl DockState {
             hide_native: false,
             pill_reflow: PillReflow::resting(),
             indicator_slide: IndicatorSlide::resting(),
+            badge_motion: badge_motion::BadgeMotion::default(),
             app_volume: app_volume::AppVolumeState::default(),
             hide_opacity_applied: 1.0,
             target_hidden: false,

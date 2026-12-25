@@ -254,6 +254,11 @@ pub fn catalog(
                 "genie window minimize restore transition",
             ),
             (
+                "MicroAnimations",
+                "",
+                "micro animations menu open close fade notification badge",
+            ),
+            (
                 "AnimResetAll",
                 "",
                 "animation effect mouse-over launch bounce restore attention press close reset",
