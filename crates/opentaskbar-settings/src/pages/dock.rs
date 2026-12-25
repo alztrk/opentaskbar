@@ -794,6 +794,23 @@ impl SettingsView {
                         SettingRowLayout::Inline,
                     ),
                     self.setting_row(
+                        Some("AppVolumeControl"),
+                        t,
+                        Some("\u{E767}"),
+                        loc::t(loc::Key::AppVolumeControl),
+                        None,
+                        self.bool_switch(
+                            "sw-app-volume",
+                            t,
+                            BoolSwitchBinding::Field {
+                                checked: self.settings.app_volume_control,
+                                field: |s| &mut s.app_volume_control,
+                            },
+                            cx,
+                        ),
+                        SettingRowLayout::Inline,
+                    ),
+                    self.setting_row(
                         Some("MiddleClickAction"),
                         t,
                         Some("\u{E962}"),

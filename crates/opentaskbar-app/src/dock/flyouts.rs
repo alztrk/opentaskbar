@@ -1886,6 +1886,12 @@ impl DockState {
                 axis.phys_main_x(pill_span, center),
                 pill_top - 8.0,
             ))
+        } else if let Some((idx, text)) = self.app_volume.tip_in(&self.slots) {
+            let slot = &self.slots[idx];
+            let lift = self.slot_lift(slot.scale, pill_top, pill_h);
+            let icon_top = icon_base_bottom - lift - icon_size * slot.scale;
+            let center_x = app_centers.get(idx).copied().unwrap_or(sm.apps_start_x) + slot.slide_x;
+            Some((Cow::Borrowed(text), center_x, icon_top.min(pill_top) - 8.0))
         } else if let Some(is_next) = self.hovered_scroll {
             let cx = if is_next {
                 sm.vp_right - SCROLL_EDGE_W_DIPS * 0.5

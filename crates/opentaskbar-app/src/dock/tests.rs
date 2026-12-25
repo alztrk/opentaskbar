@@ -379,6 +379,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("alt_tab_3d/mod.rs"),
         include_str!("alt_tab_3d/scene.rs"),
         include_str!("metrics.rs"),
+        include_str!("app_volume.rs"),
         include_str!("clipboard_history.rs"),
         include_str!("stacks.rs"),
         include_str!("monitors.rs"),
@@ -2242,6 +2243,7 @@ fn profile_widget_ids_match_canonically() {
 /// must not truncate every file that follows it in the concatenation.
 fn dock_production_sources() -> String {
     [
+        include_str!("app_volume.rs"),
         include_str!("personalize.rs"),
         include_str!("widget_overflow.rs"),
         include_str!("alt_tab_3d/cache.rs"),

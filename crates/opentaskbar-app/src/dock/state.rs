@@ -2023,6 +2023,8 @@ pub struct DockState {
     pub(crate) pill_reflow: PillReflow,
     /// Active indicator sliding to a sibling slot (`Snappy`).
     pub(crate) indicator_slide: IndicatorSlide,
+    /// Tooltip and wheel remainder of the per-app volume gesture.
+    pub(crate) app_volume: app_volume::AppVolumeState,
     pub(crate) hide_opacity_applied: f32,
     pub(crate) target_hidden: bool,
     /// Smoothed motion of the glass hover light (pointer follow + intensity
@@ -2813,6 +2815,7 @@ impl DockState {
             hide_native: false,
             pill_reflow: PillReflow::resting(),
             indicator_slide: IndicatorSlide::resting(),
+            app_volume: app_volume::AppVolumeState::default(),
             hide_opacity_applied: 1.0,
             target_hidden: false,
             glass_light: crate::dock::dcomp::GlassHoverLight::new(),

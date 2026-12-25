@@ -2078,6 +2078,10 @@ pub struct DockSettings {
     pub fisheye_intensity: FisheyeIntensity,
     #[serde(default)]
     pub middle_click_action: MiddleClickAction,
+    /// Ctrl + wheel, Ctrl + middle click and the matching keys change the volume of the app
+    /// under a dock icon (default off). The plain gestures are never affected.
+    #[serde(default)]
+    pub app_volume_control: bool,
     #[serde(alias = "FocusModeEnabled")]
     pub focus_mode: bool,
     pub show_recycle_bin: bool,
@@ -2584,6 +2588,7 @@ impl Default for DockSettings {
             magnification_expands_dock: true,
             fisheye_intensity: FisheyeIntensity::Normal,
             middle_click_action: MiddleClickAction::NewWindow,
+            app_volume_control: false,
             focus_mode: false,
             show_recycle_bin: true,
             show_tray_button: true,

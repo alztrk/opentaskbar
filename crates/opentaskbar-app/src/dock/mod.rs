@@ -144,6 +144,7 @@ use opentaskbar_core::wide;
 
 // Imported names above are shared with the submodules via `use crate::dock::*`.
 
+mod app_volume;
 mod autohide;
 pub(crate) mod clipboard_history;
 mod drag_hover;
@@ -258,6 +259,8 @@ const TIMER_MOTION_SETTLE: usize = 19;
 /// One-shot retry after the graphics recovery backoff.
 const TIMER_GRAPHICS_RECOVERY: usize = 20;
 const TIMER_DRAG_HOVER: usize = 22;
+/// One-shot end of the app volume tooltip.
+const TIMER_APP_VOLUME_TIP: usize = 23;
 /// Cadence of the dock poll (shell state, slots, tray) driven by the coalesced
 /// scheduler.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(800);
@@ -342,6 +345,8 @@ const WM_APP_TRAY_ACTIVATE: u32 = WM_APP + 0x2E;
 const WM_APP_SYSTEM_THEME_CHANGED: u32 = WM_APP + 0x2F;
 /// Dismiss any active flyout or context menu (e.g. when 3D Alt+Tab opens).
 const WM_APP_DISMISS_POPUPS: u32 = WM_APP + 0x34;
+/// The app volume worker answered; see `app_volume`.
+const WM_APP_APP_VOLUME: u32 = WM_APP + 0x40;
 /// Folder snapshot cache TTL for stack hover tooltips and instant stack flyout opens.
 const FOLDER_SNAPSHOT_TTL: Duration = Duration::from_secs(15);
 /// Maximum retries after an initial icon extraction miss (`1.5s -> 5s -> 15s -> 45s`).

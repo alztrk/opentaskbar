@@ -8,6 +8,7 @@ gated against it by `cargo xtask gate version`.
 
 ### Motion, app volume, look files and smart glass
 
+- Change the volume of one app from its dock icon with Ctrl + wheel, or mute it with Ctrl + middle click. With the icon focused, Ctrl + Up, Ctrl + Down and Ctrl + M do the same. Only audio sessions that certainly belong to that app are touched; when one process serves several apps, nothing changes.
 - Smart glass adjusts the original glass to the brightness behind each pixel so text stays readable. High contrast and turned-off transparency keep their existing look.
 - Icons, badges and tray images are scaled several times faster with an identical result, and scaling no longer needs a temporary copy of the whole image.
 

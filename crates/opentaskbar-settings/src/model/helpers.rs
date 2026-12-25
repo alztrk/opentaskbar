@@ -486,6 +486,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "RecycleBin" => "SettingDescRecycleBin",
         "WidgetShowDesktop" => "WidgetShowDesktopDescription",
         "MiddleClickAction" => "SettingDescMiddleClickAction",
+        "AppVolumeControl" => "SettingDescAppVolumeControl",
         "Theme" => "SettingDescTheme",
         "DockCornerRadius" => "DockCornerRadiusDescription",
         "GlassBlurLabel" => "SettingDescGlassBlur",

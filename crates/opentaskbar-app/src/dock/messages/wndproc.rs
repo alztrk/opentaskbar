@@ -1206,6 +1206,10 @@ unsafe extern "system" fn dock_wnd_proc(
             state.handle_volume_key(wparam);
             0
         }
+        WM_APP_APP_VOLUME => {
+            state.handle_app_volume_answer();
+            0
+        }
         WM_APP_VOLUME_CHANGED => {
             state.handle_volume_notification();
             0
@@ -1422,7 +1426,8 @@ unsafe extern "system" fn dock_wnd_proc(
             0
         }
         WM_KEYDOWN => {
-            state.handle_key_down(wparam as u16);
+            // Bit 30: the key was already down, so this is the key repeat.
+            state.handle_key_down(wparam as u16, lparam & (1 << 30) != 0);
             0
         }
         windows_sys::Win32::UI::WindowsAndMessaging::WM_DISPLAYCHANGE
@@ -1551,6 +1556,10 @@ unsafe extern "system" fn dock_wnd_proc(
                 // clear any missed display-off state so timers always resume.
                 state.update_suspension_state(false, false);
             }
+            0
+        }
+        WM_TIMER if wparam == TIMER_APP_VOLUME_TIP => {
+            state.clear_app_volume_tip();
             0
         }
         WM_TIMER if wparam == TIMER_EDIT_HOLD => {
@@ -2958,7 +2967,7 @@ impl DockState {
         cells.get(index).cloned()
     }
 
-    fn current_keyboard_focus_cell(&self) -> Option<layout::ContentCell> {
+    pub(crate) fn current_keyboard_focus_cell(&self) -> Option<layout::ContentCell> {
         let token = self.keyboard_focus.as_deref()?;
         self.movable_content_cells()
             .into_iter()
@@ -3422,11 +3431,11 @@ impl DockState {
 
     /// Keyboard navigation over dock items: Tab/arrows move focus, Escape closes any
     /// transient island/flyout/stack and returns focus to the originating dock item.
-    pub(crate) fn handle_key_down(&mut self, vk: u16) {
+    pub(crate) fn handle_key_down(&mut self, vk: u16, repeated: bool) {
         if vk == VK_ESCAPE && self.dismiss_edit_mode() {
             return;
         }
-        if self.handle_tray_keyboard(vk) {
+        if self.handle_tray_keyboard(vk) || self.handle_app_volume_key(vk, repeated) {
             return;
         }
         match vk {

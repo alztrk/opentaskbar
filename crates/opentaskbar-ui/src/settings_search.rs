@@ -631,6 +631,11 @@ pub fn catalog(
                 "show desktop all screens monitors this screen only",
             ),
             (
+                "AppVolumeControl",
+                "",
+                "app volume mute sound audio dock icon ctrl wheel",
+            ),
+            (
                 "MiddleClickAction",
                 "",
                 "middle click close new window mouse wheel",
