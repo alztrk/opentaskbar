@@ -6,7 +6,7 @@
 //! - In-place live interactive updates (`show_flyout_live`) for Calendar month/year navigation,
 //!   Audio Output/Input continuous slider drag & mute, and Focus/Stopwatch/Countdown timers
 //! - Full reference widget blocks: `CalendarGrid`, `Slider`, `Sparkline`, `MetricTiles`, `BadgeRow`,
-//!   `StatusHeader`, `Hero`, `ToggleGrid`, `ProgressBar`, `StatRow`, `ActionRow`, `AppRow`, `ButtonBar`
+//!   `StatusHeader`, `Hero`, `ToggleGrid`, `ProgressBar`, `StatRow`, `ActionRow`, `ButtonBar`
 //! - Mouse-wheel vertical scrolling + thin scrollbar thumb + toggle-close suppression.
 
 use opentaskbar_core::i18n as loc;

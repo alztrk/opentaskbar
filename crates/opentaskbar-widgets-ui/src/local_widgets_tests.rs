@@ -425,7 +425,7 @@ fn clipboard_history_requires_consent_and_filters_saved_entries() {
         !paused
             .blocks
             .iter()
-            .any(|block| matches!(block, FlyoutBlock::AppRow { .. }))
+            .any(|block| matches!(block, FlyoutBlock::ClipboardItemRow { .. }))
     );
 
     store

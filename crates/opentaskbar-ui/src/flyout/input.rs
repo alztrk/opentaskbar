@@ -2,7 +2,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_untyped)]
 #![allow(clippy::cast_lossless, clippy::verbose_bit_mask)]
-use super::model::{is_tray_manage_view, remap_flyout_target};
+use super::model::remap_flyout_target;
 use crate::flyout::*;
 use crate::touch::win32::DecodedTouch;
 use crate::touch::{TouchEvent, TouchGesture};
@@ -357,18 +357,13 @@ pub fn secondary_anchor_point() -> (i32, i32) {
 }
 
 /// Keyboard focus in a tray flyout after its spec changed from `previous` to
-/// `next`: the same icon or button wherever it moved, nothing when it is gone,
-/// and the first target of the other view after a keyboard-driven view switch.
+/// `next`: the same icon wherever it moved, nothing when it is gone.
 pub(crate) fn tray_focus_after_update(
     previous: &FlyoutSpec,
     next: &FlyoutSpec,
     focused: Option<u32>,
     targets: &[HitTarget],
-    keyboard: bool,
 ) -> Option<usize> {
-    if is_tray_manage_view(previous) != is_tray_manage_view(next) {
-        return (keyboard && !targets.is_empty()).then_some(0);
-    }
     let id = remap_flyout_target(previous, next, focused?)?;
     targets.iter().position(|target| target.id == id)
 }
@@ -1095,14 +1090,6 @@ impl FlyoutState<'_> {
 
     pub(crate) fn apply_live_spec(&mut self, next: FlyoutSpec) {
         self.tray_click.remap_rows(&self.spec, &next);
-        let view_switched = is_tray_manage_view(&self.spec) != is_tray_manage_view(&next);
-        if view_switched {
-            // A view switch puts other targets under the same ids.
-            self.hovered_id = None;
-            self.scroll_y = 0;
-            self.scroll_pos_y = 0.0;
-            self.scroll_target_y = 0.0;
-        }
         if let Some((editing, _)) = &self.editing {
             for block in &next.blocks {
                 let next_value = match block {
@@ -1181,13 +1168,7 @@ impl FlyoutState<'_> {
         );
         let new_height_px = panel_height_px(&next, ct + ch + pad, self.dpi).min(available_h);
         let keyboard_index = if self.tag == "tray" {
-            tray_focus_after_update(
-                &self.spec,
-                &next,
-                focused.map(|target| target.id),
-                &targets,
-                self.tray_ui.is_keyboard(),
-            )
+            tray_focus_after_update(&self.spec, &next, focused.map(|target| target.id), &targets)
         } else {
             focused.and_then(|old| matching_target_index(&targets, old))
         };
@@ -1296,9 +1277,6 @@ impl FlyoutState<'_> {
             // Elements must match the new targets before focus is announced.
             self.accessible
                 .sync(self.hwnd, &self.spec, &self.targets, self.scroll_y);
-            if view_switched {
-                self.focus_target(self.keyboard_index);
-            }
         }
         if self.tick_enabled {
             // A running stopwatch switches the live cadence to 100 ms so its
@@ -1909,7 +1887,6 @@ impl FlyoutState<'_> {
         (self.tag == "tray"
             && self.on_live.is_some()
             && self.spec.blocks.iter().any(|block| match block {
-                FlyoutBlock::AppRow { id, .. } => *id == hit.id,
                 FlyoutBlock::TrayIconGrid(cells) => cells.iter().any(|c| c.id == hit.id),
                 _ => false,
             }))
@@ -2270,7 +2247,7 @@ impl FlyoutState<'_> {
             }
             return;
         }
-        if let Some(id) = hit.map(|target| target.menu_id) {
+        if let Some(id) = hit.map(|target| target.id) {
             if let Some(cb) = self.on_secondary.as_deref_mut() {
                 self.suppress_blur = true;
                 // SAFETY: KillTimer on this thread's flyout HWND.
@@ -2408,18 +2385,7 @@ impl FlyoutState<'_> {
         };
         let content_w = self.width_px - 2 * (flyout_pad_dips(&self.spec) * self.dpi).round() as i32;
         let cols = tray_grid_metrics_px(cells, content_w, self.dpi).cols;
-        let stacked = matches!(
-            self.targets.get(cells..),
-            Some([first, second]) if first.rect.top != second.rect.top
-        );
-        let Some(index) = tray_grid_key_target(
-            key,
-            self.keyboard_index,
-            cells,
-            cols,
-            self.targets.len(),
-            stacked,
-        ) else {
+        let Some(index) = tray_grid_key_target(key, self.keyboard_index, cells, cols) else {
             return false;
         };
         self.focus_target(Some(index));

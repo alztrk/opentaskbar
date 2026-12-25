@@ -6,13 +6,13 @@ use super::{
     FLYOUT_CLASS_STYLE, FlyoutBlock, FlyoutButton, FlyoutEdge, FlyoutOptions, FlyoutSpec, Instant,
     LiveEvent, LiveOutcome, MENU_CLASS_CACHE_TTL, MENU_CLASS_PROBE, MenuClassProbe, MetricTab,
     POINT, RECT, REOPEN_SUPPRESSION_WINDOW, TrafficColumn, WM_APP_MENU_CANDIDATE, WmCloseAction,
-    anim_interval_for_fps, app_row_targets, blend_rgb, block_height_px_for_width,
-    calendar_weekday_order, draw_gdi_text, flyout_available_height, flyout_origin, format_clock,
-    is_native_menu_class, layout_flyout, live_tick_allowed, live_tick_tag, pack_point,
-    point_in_interactive_plot, post_menu_candidate, preserve_calendar_navigation, pt_in_rect,
-    record_closed, render_spec_to_bgra, resolve_live_outcome, should_suppress_reopen,
-    stays_open_for_external_menu, suppression_window_hit, text_area_height_px, unpack_point,
-    weekday_short_label, wm_close_action,
+    anim_interval_for_fps, blend_rgb, block_height_px_for_width, calendar_weekday_order,
+    draw_gdi_text, flyout_available_height, flyout_origin, format_clock, is_native_menu_class,
+    layout_flyout, live_tick_allowed, live_tick_tag, pack_point, point_in_interactive_plot,
+    post_menu_candidate, preserve_calendar_navigation, record_closed, render_spec_to_bgra,
+    resolve_live_outcome, should_suppress_reopen, stays_open_for_external_menu,
+    suppression_window_hit, text_area_height_px, unpack_point, weekday_short_label,
+    wm_close_action,
 };
 use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CLOSE, WM_KEYDOWN, WM_PAINT};
@@ -172,24 +172,6 @@ fn draw_gdi_text_ignores_empty_strings_without_crashing() {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         DeleteDC(hdc);
-    }
-}
-
-#[test]
-fn background_app_targets_do_not_overlap_at_supported_scales() {
-    for dpi in [1.0, 1.25, 1.5, 2.0] {
-        let right = (300.0 * dpi) as i32;
-        let [app, pin, stop, close] = app_row_targets(12, right, 40, dpi);
-
-        assert!(pt_in_rect(&app, pin.left - 1, 40));
-        assert!(!pt_in_rect(&app, pin.left, 40));
-        assert!(pt_in_rect(&pin, pin.left, 40));
-        assert!(!pt_in_rect(&pin, stop.left, 40));
-        assert!(pt_in_rect(&stop, stop.left, 40));
-        assert!(!pt_in_rect(&stop, close.left, 40));
-        assert!(pt_in_rect(&close, close.left, 40));
-        assert!(!pt_in_rect(&close, right, 40));
-        assert!(!pt_in_rect(&close, close.left, close.bottom));
     }
 }
 
@@ -1205,20 +1187,6 @@ fn flyout_width_keeps_requested_440_and_small_widths_within_work_area() {
 }
 
 #[test]
-fn app_row_targets_reserve_only_present_actions_and_stay_disjoint() {
-    use super::app_row_targets_for;
-    let full = app_row_targets_for(10, 410, 0, 1.0, true, true);
-    let pin_only = app_row_targets_for(10, 410, 0, 1.0, false, false);
-    // Without stop/close the main target grows by 70 DIP and the pin sits at the edge.
-    assert_eq!(pin_only[1].right, 410);
-    assert_eq!(pin_only[0].right - full[0].right, 70);
-    assert_eq!(pin_only[2].right - pin_only[2].left, 0);
-    for rects in [full, pin_only] {
-        assert!(rects[0].right <= rects[1].left);
-    }
-}
-
-#[test]
 fn shared_bar_widths_never_overflow_content_width() {
     use super::{button_bar_item_width, icon_bar_item_width};
     for content_w in [60, 120, 300] {
@@ -2069,9 +2037,7 @@ fn clipboard_list_caps_only_the_text_rows_at_each_scale() {
 mod tray_grid {
     use super::super::accessible::accessible_name;
     use super::super::input::{resolve_hit_target, tray_grid_cells};
-    use super::super::layout::{
-        TRAY_GRID_MAX_COLS, header_action_rect, tray_grid_key_target, tray_grid_metrics_px,
-    };
+    use super::super::layout::{TRAY_GRID_MAX_COLS, tray_grid_key_target, tray_grid_metrics_px};
     use super::super::model::{TrayClickState, TrayIconCell};
     use super::super::{VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_TAB, VK_UP};
     use super::*;
@@ -2093,14 +2059,7 @@ mod tray_grid {
             title: std::borrow::Cow::Borrowed(""),
             subtitle: None,
             width_dips: 336.0,
-            blocks: vec![
-                FlyoutBlock::TrayIconGrid(cells(count)),
-                FlyoutBlock::Separator,
-                FlyoutBlock::ButtonBar(vec![
-                    FlyoutButton::new(3, "Manage apps", false),
-                    FlyoutButton::new(2, "System tray", false),
-                ]),
-            ],
+            blocks: vec![FlyoutBlock::TrayIconGrid(cells(count))],
         }
     }
 
@@ -2174,15 +2133,14 @@ mod tray_grid {
     }
 
     #[test]
-    fn layout_emits_one_target_per_icon_then_the_two_actions() {
+    fn layout_emits_exactly_one_target_per_icon() {
         for dpi in [1.0_f32, 1.5, 2.0] {
             for count in [1_u32, 5, 24] {
                 let spec = grid(count);
                 let width = (336.0 * dpi).round() as i32;
                 let (top, height, targets) = layout_flyout(&spec, width, dpi);
                 let ids: Vec<_> = targets.iter().map(|target| target.id).collect();
-                let mut expected: Vec<_> = (0..count).map(|index| 100 + index * 4).collect();
-                expected.extend([3, 2]);
+                let expected: Vec<_> = (0..count).map(|index| 100 + index * 4).collect();
                 assert_eq!(ids, expected);
                 let summed: i32 = spec
                     .blocks
@@ -2195,7 +2153,7 @@ mod tray_grid {
                         )
                     })
                     .sum();
-                // A trailing button bar gives back its bottom gap.
+                // A trailing grid gives back its bottom gap.
                 assert_eq!(height, summed - (6.0 * dpi).round() as i32);
                 assert!(
                     targets
@@ -2230,53 +2188,8 @@ mod tray_grid {
     }
 
     #[test]
-    fn header_action_is_clickable_above_the_scrolled_content() {
-        let spec = FlyoutSpec {
-            atmosphere: None,
-            title: std::borrow::Cow::Borrowed("Background Apps"),
-            subtitle: Some("2 running".to_owned()),
-            width_dips: 336.0,
-            blocks: vec![
-                FlyoutBlock::HeaderAction {
-                    id: 4,
-                    glyph: 0xF0E2,
-                    label: "Show icon grid".to_owned(),
-                },
-                FlyoutBlock::Note(std::borrow::Cow::Borrowed("row")),
-            ],
-        };
-        let (top, height, targets) = layout_flyout(&spec, 336, 1.0);
-        let rect = header_action_rect(336, 16, 1.0);
-        assert_eq!(targets.len(), 1);
-        assert!(targets[0].in_header());
-        assert!(rect.bottom <= top + 8);
-        for scroll in [0, 500] {
-            let hit = resolve_hit_target(
-                &targets,
-                None,
-                top,
-                height,
-                scroll,
-                0,
-                (rect.left + 4, rect.top + 4),
-            );
-            assert_eq!(hit.map(|target| target.id), Some(4));
-        }
-    }
-
-    #[test]
-    fn header_action_adds_no_height_to_the_list() {
-        let block = FlyoutBlock::HeaderAction {
-            id: 4,
-            glyph: 0xF0E2,
-            label: String::new(),
-        };
-        assert_eq!(block_height_px_for_width(&block, 1.0, 304), 0);
-    }
-
-    #[test]
     fn arrows_move_by_column_and_row() {
-        let key = |key, current| tray_grid_key_target(key, Some(current), 24, 6, 26, false);
+        let key = |key, current| tray_grid_key_target(key, Some(current), 24, 6);
         assert_eq!(key(VK_RIGHT, 0), Some(1));
         assert_eq!(key(VK_RIGHT, 5), Some(6));
         assert_eq!(key(VK_LEFT, 6), Some(5));
@@ -2289,52 +2202,42 @@ mod tray_grid {
     }
 
     #[test]
-    fn arrows_cross_between_the_icons_and_the_actions() {
-        let key = |key, current| tray_grid_key_target(key, Some(current), 24, 6, 26, false);
-        assert_eq!(key(VK_DOWN, 20), Some(24));
-        assert_eq!(key(VK_RIGHT, 23), Some(24));
-        assert_eq!(key(VK_RIGHT, 24), Some(25));
-        assert_eq!(key(VK_RIGHT, 25), Some(25));
-        assert_eq!(key(VK_DOWN, 24), Some(24));
-        assert_eq!(key(VK_UP, 25), Some(23));
+    fn arrows_stop_at_the_edges_of_the_grid() {
+        let key = |key, current| tray_grid_key_target(key, Some(current), 24, 6);
+        assert_eq!(key(VK_DOWN, 20), Some(20));
+        assert_eq!(key(VK_RIGHT, 23), Some(23));
+        assert_eq!(key(VK_END, 23), Some(23));
     }
 
     #[test]
     fn down_reaches_a_shorter_last_row() {
-        let key = |current| tray_grid_key_target(VK_DOWN, Some(current), 8, 6, 10, false);
+        let key = |current| tray_grid_key_target(VK_DOWN, Some(current), 8, 6);
         assert_eq!(key(0), Some(6));
         assert_eq!(key(1), Some(7));
         assert_eq!(key(5), Some(7));
-        assert_eq!(key(7), Some(8));
+        assert_eq!(key(7), Some(7));
     }
 
     #[test]
     fn keyboard_entry_and_non_navigation_keys() {
-        assert_eq!(tray_grid_key_target(VK_DOWN, None, 5, 6, 7, false), Some(0));
-        assert_eq!(
-            tray_grid_key_target(VK_RIGHT, None, 5, 6, 7, false),
-            Some(0)
-        );
-        assert_eq!(tray_grid_key_target(VK_UP, None, 5, 6, 7, false), Some(4));
-        assert_eq!(
-            tray_grid_key_target(VK_DOWN, Some(99), 5, 6, 7, false),
-            Some(0)
-        );
-        assert_eq!(tray_grid_key_target(VK_DOWN, None, 0, 6, 2, false), Some(0));
-        assert_eq!(tray_grid_key_target(VK_TAB, Some(0), 5, 6, 7, false), None);
-        assert_eq!(tray_grid_key_target(VK_DOWN, None, 0, 6, 0, false), None);
+        assert_eq!(tray_grid_key_target(VK_DOWN, None, 5, 6), Some(0));
+        assert_eq!(tray_grid_key_target(VK_RIGHT, None, 5, 6), Some(0));
+        assert_eq!(tray_grid_key_target(VK_UP, None, 5, 6), Some(4));
+        assert_eq!(tray_grid_key_target(VK_DOWN, Some(99), 5, 6), Some(0));
+        assert_eq!(tray_grid_key_target(VK_TAB, Some(0), 5, 6), None);
+        assert_eq!(tray_grid_key_target(VK_DOWN, None, 0, 6), None);
     }
 
     #[test]
     fn only_a_leading_grid_block_is_grid_mode() {
         assert_eq!(tray_grid_cells(&grid(5)), Some(5));
-        let mut list = grid(5);
-        list.blocks.remove(0);
-        assert_eq!(tray_grid_cells(&list), None);
+        let mut note = grid(5);
+        note.blocks[0] = FlyoutBlock::Note(std::borrow::Cow::Borrowed("empty"));
+        assert_eq!(tray_grid_cells(&note), None);
     }
 
     #[test]
-    fn every_icon_and_action_has_an_accessible_name() {
+    fn every_icon_has_an_accessible_name() {
         let spec = grid(24);
         let (_, _, targets) = layout_flyout(&spec, 336, 1.0);
         for target in &targets {
@@ -2342,39 +2245,10 @@ mod tray_grid {
         }
     }
 
-    #[test]
-    fn header_action_is_named_and_list_rows_are_left_alone() {
-        let list = FlyoutSpec {
-            atmosphere: None,
-            title: std::borrow::Cow::Borrowed(""),
-            subtitle: None,
-            width_dips: 336.0,
-            blocks: vec![
-                FlyoutBlock::HeaderAction {
-                    id: 4,
-                    glyph: 0xF0E2,
-                    label: "Show icon grid".to_owned(),
-                },
-                FlyoutBlock::AppRow {
-                    id: 100,
-                    identity: None,
-                    title: "Sync".to_owned(),
-                    icon: None,
-                    pin_id: 101,
-                    pinned: false,
-                    stop_id: None,
-                    close_id: None,
-                },
-            ],
-        };
-        assert_eq!(accessible_name(&list, 4), Some("Show icon grid"));
-        assert_eq!(accessible_name(&list, 100), None);
-    }
-
     // ---- State that must survive a refresh by identity, not by position ----
 
     use super::super::input::flyout_wnd_proc;
-    use super::super::layout::{button_pair_fits, tray_tooltip_top};
+    use super::super::layout::tray_tooltip_top;
     use super::super::model::{TooltipFit, TrayGridUi};
     use super::super::render::{FlyoutState, offscreen_state};
     use std::{cell::RefCell, rc::Rc};
@@ -2396,31 +2270,6 @@ mod tray_grid {
                 .collect(),
         );
         spec
-    }
-
-    fn list_of(apps: &[&str]) -> FlyoutSpec {
-        let mut blocks = vec![FlyoutBlock::HeaderAction {
-            id: 4,
-            glyph: 0xF0E2,
-            label: "Show icon grid".to_owned(),
-        }];
-        blocks.extend((0_u32..).zip(apps).map(|(index, app)| FlyoutBlock::AppRow {
-            id: 100 + index * 4,
-            identity: Some((*app).to_owned()),
-            title: (*app).to_owned(),
-            icon: None,
-            pin_id: 101 + index * 4,
-            pinned: false,
-            stop_id: Some(102 + index * 4),
-            close_id: None,
-        }));
-        FlyoutSpec {
-            atmosphere: None,
-            title: std::borrow::Cow::Borrowed("Background Apps"),
-            subtitle: None,
-            width_dips: 336.0,
-            blocks,
-        }
     }
 
     fn tray_state(spec: &FlyoutSpec) -> (Box<FlyoutState<'static>>, Clicks) {
@@ -2472,44 +2321,6 @@ mod tray_grid {
         focus(&mut state, 104);
         state.apply_live_spec(grid_of(&["mail", "sync"]));
         assert_eq!(focused_id(&state), None);
-    }
-
-    #[test]
-    fn keyboard_focus_on_an_action_survives_icon_changes() {
-        let (mut state, _) = tray_state(&grid_of(&["mail", "chat"]));
-        focus(&mut state, 3);
-        state.apply_live_spec(grid_of(&["chat"]));
-        assert_eq!(focused_id(&state), Some(3));
-    }
-
-    #[test]
-    fn keyboard_focus_on_a_row_action_follows_the_row() {
-        let (mut state, _) = tray_state(&list_of(&["mail", "chat"]));
-        focus(&mut state, 106);
-        state.apply_live_spec(list_of(&["chat"]));
-        assert_eq!(focused_id(&state), Some(102));
-    }
-
-    #[test]
-    fn a_keyboard_view_switch_focuses_the_first_target_of_the_other_view() {
-        let (mut state, _) = tray_state(&grid_of(&["mail", "chat"]));
-        focus(&mut state, 104);
-        state.apply_live_spec(list_of(&["mail", "chat"]));
-        assert_eq!(state.keyboard_index, Some(0));
-        assert_eq!(focused_id(&state), Some(4));
-        state.apply_live_spec(grid_of(&["mail", "chat"]));
-        assert_eq!(state.keyboard_index, Some(0));
-        assert_eq!(focused_id(&state), Some(100));
-    }
-
-    #[test]
-    fn a_pointer_view_switch_shows_no_keyboard_focus() {
-        let (mut state, _) = tray_state(&grid_of(&["mail", "chat"]));
-        focus(&mut state, 104);
-        let (x, y) = center(&state, 3);
-        state.handle_lbutton_down(x, y);
-        state.apply_live_spec(list_of(&["mail", "chat"]));
-        assert_eq!(state.keyboard_index, None);
     }
 
     // ---- Press and release ----
@@ -2570,16 +2381,6 @@ mod tray_grid {
         let at = center(&state, 104);
         let first = state.targets[0].rect;
         press(&mut state, (first.right + 3, at.1));
-        release(&mut state, at);
-        assert_eq!(clicks.borrow().len(), 0);
-    }
-
-    #[test]
-    fn release_over_the_end_task_button_of_another_row_activates_nothing() {
-        let (mut state, clicks) = tray_state(&list_of(&["mail", "chat"]));
-        let at = center(&state, 102);
-        press(&mut state, at);
-        state.apply_live_spec(list_of(&["chat"]));
         release(&mut state, at);
         assert_eq!(clicks.borrow().len(), 0);
     }
@@ -2697,16 +2498,6 @@ mod tray_grid {
         });
     }
 
-    #[test]
-    fn a_queued_accessible_invocation_does_not_cross_a_view_switch() {
-        with_element_window(&grid_of(&["mail"]), |state, clicks| {
-            let token = invoke_element(state.hwnd, 100);
-            state.apply_live_spec(list_of(&["mail"]));
-            deliver(state, token);
-            assert_eq!(clicks.borrow().len(), 0);
-        });
-    }
-
     // ---- Tooltip ----
 
     #[test]
@@ -2728,7 +2519,7 @@ mod tray_grid {
         ui.pointer_moved((10, 10));
         ui.keyboard_used();
         assert!(!ui.pointer_moved((10, 10)));
-        assert!(ui.is_keyboard());
+        assert_eq!(ui.active_id(Some(104), Some(100)), Some(100));
     }
 
     #[test]
@@ -2773,35 +2564,6 @@ mod tray_grid {
         let measure = |text: &str| text.chars().count() as f32 * 10.0;
         assert_eq!(fit.fit("çğışöü çğışöü", 50.0, measure), "çğış\u{2026}");
         assert_eq!(fit.fit("日本語のアプリ", 5.0, measure), "\u{2026}");
-    }
-
-    // ---- Long labels ----
-
-    #[test]
-    fn long_action_labels_do_not_fit_side_by_side() {
-        assert!(button_pair_fits(["Manage apps", "Windows tray"], 304.0));
-        assert!(!button_pair_fits(
-            ["管理應用程式", "Windows 通知區域"],
-            304.0
-        ));
-        assert!(!button_pair_fits(
-            ["Gérer les apps", "Zone de notification Windows"],
-            304.0
-        ));
-        assert!(!button_pair_fits(
-            ["Gerenciar apps", "Área de notificação do Windows"],
-            304.0
-        ));
-    }
-
-    #[test]
-    fn up_and_down_move_between_stacked_actions() {
-        let key = |key, current| tray_grid_key_target(key, Some(current), 6, 6, 8, true);
-        assert_eq!(key(VK_DOWN, 0), Some(6));
-        assert_eq!(key(VK_DOWN, 6), Some(7));
-        assert_eq!(key(VK_DOWN, 7), Some(7));
-        assert_eq!(key(VK_UP, 7), Some(6));
-        assert_eq!(key(VK_UP, 6), Some(5));
     }
 
     #[test]

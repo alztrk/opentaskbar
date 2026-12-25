@@ -386,50 +386,14 @@ impl FlyoutState<'_> {
             // Header title + optional subtitle. Reserve a right-hand pocket only for
             // Prayer motifs (Clock and Weather render beside the hero).
             let has_header_motif = matches!(spec.atmosphere, Some(SurfaceAtmosphere::Prayer(_)));
-            let header_action = spec.blocks.iter().find_map(|block| match block {
-                FlyoutBlock::HeaderAction { id, glyph, label } => Some((*id, *glyph, label)),
-                _ => None,
-            });
             let dir = crate::direction::direction();
             let header_right = if has_header_motif {
                 wf - sf(54.0)
-            } else if header_action.is_some() {
-                wf - pad_f - sf(30.0)
             } else {
                 wf - pad_f - cell_width
             };
             let (header_l, header_r) =
                 crate::direction::mirror_span(dir, 0.0, wf, pad_f, header_right);
-            if let Some((id, glyph, _)) = header_action {
-                let rect = header_action_rect(w, pad, dpi);
-                let active = hovered_id.or(focused_id) == Some(id);
-                // A resting chip keeps the header action (e.g. the grid/list
-                // switch) visible as a control instead of appearing only on
-                // hover; hovering or focusing deepens it.
-                d2d.fill_rrect_bordered(
-                    rect.left as f32,
-                    rect.top as f32,
-                    rect.right as f32,
-                    rect.bottom as f32,
-                    sf(7.0),
-                    if active { hover_bg } else { card_bg },
-                    if active { subtle_border } else { border_col },
-                    sf(1.0),
-                );
-                if let Some(glyph) = char::from_u32(u32::from(glyph)) {
-                    d2d.draw_glyph(
-                        glyph,
-                        d2d_rect(
-                            rect.left as f32,
-                            rect.top as f32,
-                            rect.right as f32,
-                            rect.bottom as f32,
-                        ),
-                        sf(14.0),
-                        if active { text_fg } else { muted_fg },
-                    );
-                }
-            }
             if !spec.title.is_empty() {
                 d2d.draw_text(
                     &spec.title,
@@ -442,33 +406,6 @@ impl FlyoutState<'_> {
                 );
                 let action_label: Option<std::borrow::Cow<'_, str>> =
                     spec.blocks.iter().find_map(|block| match block {
-                        FlyoutBlock::AppRow {
-                            identity,
-                            pin_id,
-                            stop_id,
-                            close_id,
-                            pinned,
-                            ..
-                        } => {
-                            let active = hovered_id.or(focused_id);
-                            let is_tray_row = identity.is_some() || stop_id.is_some();
-                            if active == Some(*pin_id) && is_tray_row {
-                                Some(std::borrow::Cow::Borrowed(loc::t(if *pinned {
-                                    "UnpinTrayIcon"
-                                } else {
-                                    "PinTrayIcon"
-                                })))
-                            } else if active.is_some() && active == *stop_id {
-                                Some(std::borrow::Cow::Borrowed(loc::t(loc::Key::Terminate)))
-                            } else if is_tray_row && active.is_some() && active == *close_id {
-                                Some(std::borrow::Cow::Borrowed(loc::t(loc::Key::CloseWindow)))
-                            } else {
-                                None
-                            }
-                        }
-                        FlyoutBlock::HeaderAction { id, label, .. } => (hovered_id.or(focused_id)
-                            == Some(*id))
-                        .then_some(std::borrow::Cow::Borrowed(label.as_str())),
                         FlyoutBlock::QuoteRow { pin_id, pinned, .. } => {
                             let active = hovered_id.or(focused_id);
                             (active == Some(*pin_id)).then(|| {
@@ -4095,159 +4032,6 @@ impl FlyoutState<'_> {
                         }
                         y += h + s(4.0);
                     }
-                    FlyoutBlock::AppRow {
-                        id,
-                        identity,
-                        title,
-                        icon,
-                        pin_id,
-                        pinned,
-                        stop_id,
-                        close_id,
-                    } => {
-                        let [app, pin, stop, close] = app_row_targets_for(
-                            pad,
-                            pad + content_w,
-                            y,
-                            dpi,
-                            stop_id.is_some(),
-                            close_id.is_some(),
-                        );
-                        let row_hovered = hovered_id == Some(*id)
-                            || focused_id == Some(*id)
-                            || hovered_id == Some(*pin_id)
-                            || (*stop_id).is_some_and(|sid| hovered_id == Some(sid))
-                            || (*close_id).is_some_and(|cid| hovered_id == Some(cid));
-                        if row_hovered {
-                            // The hover pill bleeds 4 DIP into the side margins so the
-                            // icon and the action pills stay aligned with the header.
-                            d2d.fill_rrect(
-                                app.left as f32 - sf(4.0),
-                                yf,
-                                close.right as f32 + sf(4.0),
-                                app.bottom as f32,
-                                pill_r,
-                                hover_bg,
-                            );
-                        }
-                        let is_text_only_row =
-                            identity.is_none() && stop_id.is_none() && icon.is_none();
-                        let icon_size = sf(22.0);
-                        let icon_x = app.left as f32;
-                        let icon_y = yf + ((app.bottom - y) as f32 - icon_size) * 0.5;
-                        if let Some(icon) = icon {
-                            icon_bitmaps.draw_revision_icon(
-                                d2d,
-                                icon.width,
-                                icon.height,
-                                &icon.bgra,
-                                d2d_rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size),
-                            );
-                        } else if !is_text_only_row {
-                            d2d.draw_glyph(
-                                '\u{E81E}',
-                                d2d_rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size),
-                                sf(15.0),
-                                muted_fg,
-                            );
-                        }
-                        let text_left = if is_text_only_row {
-                            app.left as f32 + sf(4.0)
-                        } else {
-                            app.left as f32 + sf(32.0)
-                        };
-                        let text_right = if is_text_only_row && !row_hovered {
-                            if *pinned {
-                                pin.left as f32 - sf(6.0)
-                            } else {
-                                close.right as f32 - sf(4.0)
-                            }
-                        } else {
-                            app.right as f32 - sf(6.0)
-                        };
-                        d2d.draw_text(
-                            title,
-                            d2d_rect(text_left, yf, text_right, app.bottom as f32),
-                            sf(12.5),
-                            // NORMAL (400), not MEDIUM: the 500-weight Inter
-                            // face is the one that resolves to symbol-like
-                            // glyphs on Windows 10 (issue #424); 400 is the
-                            // face that renders correctly there.
-                            DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Start,
-                            text_fg,
-                            false,
-                        );
-
-                        for (btn_id, rect, glyph, selected, fill, ink) in [
-                            (
-                                Some(*pin_id),
-                                pin,
-                                if *pinned { '\u{E718}' } else { '\u{E840}' },
-                                *pinned,
-                                sel_fill,
-                                sel_fg,
-                            ),
-                            // Stop is the explicit force-terminate action. It uses the
-                            // Power glyph (same as the "Terminate" context-menu icon)
-                            // on a danger (red) fill so it reads as destructive at a
-                            // glance, distinct from the graceful-close X beside it.
-                            (*stop_id, stop, '\u{E7E8}', false, danger_bg, danger_fg),
-                            (
-                                *close_id,
-                                close,
-                                '\u{E711}',
-                                false,
-                                if identity.is_none() && stop_id.is_none() {
-                                    danger_bg
-                                } else {
-                                    hover_bg
-                                },
-                                if identity.is_none() && stop_id.is_none() {
-                                    danger_fg
-                                } else {
-                                    text_fg
-                                },
-                            ),
-                        ] {
-                            let Some(btn_id) = btn_id else { continue };
-                            if is_text_only_row && !row_hovered && !selected {
-                                continue;
-                            }
-                            let active = hovered_id == Some(btn_id) || focused_id == Some(btn_id);
-                            // 30x30 DIP pill: full target width, 6 DIP vertical inset
-                            // inside the 42 DIP row. Stop uses the danger (red) fill;
-                            // graceful close stays neutral.
-                            let inset = sf(6.0);
-                            if active || selected {
-                                d2d.fill_rrect(
-                                    rect.left as f32,
-                                    yf + inset,
-                                    rect.right as f32,
-                                    rect.bottom as f32 - inset,
-                                    sf(7.0),
-                                    fill,
-                                );
-                            }
-                            d2d.draw_glyph(
-                                glyph,
-                                d2d_rect(
-                                    rect.left as f32,
-                                    yf,
-                                    rect.right as f32,
-                                    rect.bottom as f32,
-                                ),
-                                if *stop_id == Some(btn_id) {
-                                    sf(13.0)
-                                } else {
-                                    sf(12.0)
-                                },
-                                if active || selected { ink } else { muted_fg },
-                            );
-                        }
-                        y = app.bottom + s(3.0);
-                    }
-                    FlyoutBlock::HeaderAction { .. } => {}
                     FlyoutBlock::TrayIconGrid(cells) => {
                         let grid = tray_grid_metrics_px(cells.len(), content_w, dpi);
                         for (index, cell) in cells.iter().enumerate() {
