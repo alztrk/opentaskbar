@@ -61,24 +61,25 @@ pub(crate) fn dispatch_background_flush(
     mono: std::time::Instant,
 ) {
     let slot_for_cb = Arc::clone(&slot);
-    if let Err(err) = opentaskbar_widgets::screen_time::schedule_background_flush(
-        pending,
-        move |result| match result {
-            Ok(true) => {}
-            Ok(false) => {
-                // An external clear bumped `reset_seq`; reload on next sync.
-            }
-            Err(err) => {
-                opentaskbar_core::log::warn(format!("Screen time: batched save failed: {err}"));
-                let mut guard = slot_for_cb
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(tracker) = guard.as_mut() {
-                    tracker.note_flush_failed(mono);
+    if let Err(err) =
+        opentaskbar_widgets::screen_time::schedule_background_flush(pending, move |result| {
+            match result {
+                Ok(true) => {}
+                Ok(false) => {
+                    // An external clear bumped `reset_seq`; reload on next sync.
+                }
+                Err(err) => {
+                    opentaskbar_core::log::warn(format!("Screen time: batched save failed: {err}"));
+                    let mut guard = slot_for_cb
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(tracker) = guard.as_mut() {
+                        tracker.note_flush_failed(mono);
+                    }
                 }
             }
-        },
-    ) {
+        })
+    {
         opentaskbar_core::log::warn(format!("Screen time: flush scheduling failed: {err}"));
         let mut guard = slot
             .lock()

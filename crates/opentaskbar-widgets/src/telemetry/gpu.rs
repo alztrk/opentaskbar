@@ -356,7 +356,10 @@ impl PdhSlot {
     fn new() -> Self {
         let query = PdhGpu::new();
         let last_failure = query.is_none().then(Instant::now);
-        Self { query, last_failure }
+        Self {
+            query,
+            last_failure,
+        }
     }
 
     fn ensure(&mut self, now: Instant) -> Option<&mut PdhGpu> {

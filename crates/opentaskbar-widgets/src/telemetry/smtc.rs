@@ -3965,16 +3965,18 @@ mod smtc_policy_tests {
             },
         )
         .expect("spawn flaky worker");
-        worker
-            .shared
-            .enqueue_job(WorkerInFlightGuard::new(Arc::clone(&cache)), MediaSessionSnapshot::default());
+        worker.shared.enqueue_job(
+            WorkerInFlightGuard::new(Arc::clone(&cache)),
+            MediaSessionSnapshot::default(),
+        );
         let deadline = Instant::now() + Duration::from_secs(2);
         while state.lock().unwrap().0 < 1 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
         }
-        worker
-            .shared
-            .enqueue_job(WorkerInFlightGuard::new(Arc::clone(&cache)), MediaSessionSnapshot::default());
+        worker.shared.enqueue_job(
+            WorkerInFlightGuard::new(Arc::clone(&cache)),
+            MediaSessionSnapshot::default(),
+        );
         while !state.lock().unwrap().1 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
         }
