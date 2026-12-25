@@ -1665,6 +1665,11 @@ pub fn catalog(
                 "glass readability contrast text bright backdrop okunurluk kontrast",
             ),
             (
+                "SmartGlass",
+                "",
+                "smart glass adaptive readability contrast text background akilli cam",
+            ),
+            (
                 "GlassPointerLightLabel",
                 "",
                 "glass pointer cursor reflection imlec yansima clear crystal",

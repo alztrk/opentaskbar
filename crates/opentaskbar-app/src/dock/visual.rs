@@ -2932,7 +2932,8 @@ pub(crate) fn glass_config(
         opacity,
         is_dark,
         false,
-    );
+    )
+    .adaptive_when(appearance.transparency && appearance.system_colors.is_none());
     if dock_background != SurfaceBackground::TrueBlack {
         let (tint, rim) = design::theme::theme_surface_tint("DockMaterial", "DockBorderMaterial");
         let frosty = settings.active_shell_preset.as_deref() == Some("frosty_glass");

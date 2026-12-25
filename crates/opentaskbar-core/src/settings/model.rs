@@ -2546,6 +2546,10 @@ pub struct DockSettings {
     /// limit (default `0.5`). Backdrops darker than the limit are left untouched.
     #[serde(default = "default_glass_readability")]
     pub glass_readability: f64,
+    /// The original glass adapts every pixel to the luminance behind it (default off).
+    /// Replaces `glass_readability` while on; clear and frosted looks are not affected.
+    #[serde(default)]
+    pub smart_glass: bool,
     /// Gallery preset currently applied (`None` = fully custom look). Tracked so the
     /// Settings theme gallery can highlight the active card; not a rendering input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2776,6 +2780,7 @@ impl Default for DockSettings {
             dock_glass_material: DockGlassMaterial::Original,
             glass_noise: 0.0,
             glass_readability: default_glass_readability(),
+            smart_glass: false,
             active_shell_preset: None,
 
             extra: Map::new(),

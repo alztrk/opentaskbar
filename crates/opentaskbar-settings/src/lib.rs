@@ -280,7 +280,10 @@ pub(crate) fn settings_glass_config(settings: &DockSettings, is_dark: bool) -> S
         false,
     );
     let clear = settings.uses_clear_glass();
-    if clear && opentaskbar_platform::win32_helpers::forced_colors_enabled() {
+    let forced_colors =
+        (clear || config.adaptive) && opentaskbar_platform::win32_helpers::forced_colors_enabled();
+    config = config.adaptive_when(!forced_colors);
+    if clear && forced_colors {
         config.enabled = false;
         return config;
     }

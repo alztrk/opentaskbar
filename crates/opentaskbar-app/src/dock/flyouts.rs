@@ -2369,7 +2369,8 @@ impl DockState {
                     self.settings.dock_opacity,
                     self.is_dark,
                     false,
-                ),
+                )
+                .adaptive_when(self.system_colors.is_none()),
             );
             preview.show_anchored(&key, &items, anchor, self.is_dark);
             // DWM Aero Peek is user-controlled: HKCU\...\DWM\EnableAeroPeek = 0

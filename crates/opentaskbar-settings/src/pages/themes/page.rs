@@ -599,6 +599,27 @@ impl SettingsView {
                         SettingRowLayout::Inline,
                     ),
                     self.setting_row(
+                        Some("SmartGlass"),
+                        t,
+                        None,
+                        loc::t(loc::Key::SmartGlass),
+                        None,
+                        self.bool_switch(
+                            "sw-smart-glass",
+                            t,
+                            BoolSwitchBinding::Custom {
+                                checked: self.settings.smart_glass,
+                                on_toggle: std::rc::Rc::new(|this, win, cx| {
+                                    this.settings.smart_glass = !this.settings.smart_glass;
+                                    this.sync_settings_glass(win);
+                                    this.auto_save(cx);
+                                }),
+                            },
+                            cx,
+                        ),
+                        SettingRowLayout::Inline,
+                    ),
+                    self.setting_row(
                         Some("GlassReadabilityLabel"),
                         t,
                         None,

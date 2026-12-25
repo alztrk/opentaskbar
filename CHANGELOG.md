@@ -8,6 +8,7 @@ gated against it by `cargo xtask gate version`.
 
 ### Motion, app volume, look files and smart glass
 
+- Smart glass adjusts the original glass to the brightness behind each pixel so text stays readable. High contrast and turned-off transparency keep their existing look.
 - Icons, badges and tray images are scaled several times faster with an identical result, and scaling no longer needs a temporary copy of the whole image.
 
 ### App icon looks
