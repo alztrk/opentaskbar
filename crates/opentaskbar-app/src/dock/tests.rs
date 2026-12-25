@@ -3760,6 +3760,43 @@ fn end_task_and_drop_target_resolve_real_non_host_exe_for_packaged_apps() {
         real_exe
     );
 
+    // A File Explorer window belongs to the process that owns the desktop and
+    // the native taskbar: "End task" must never reach it, pinned or not.
+    let explorer_exe = r"C:\Windows\explorer.exe";
+    let explorer_win = RunningWindow {
+        hwnd: 403,
+        pid: 8003,
+        title: "Documents".into(),
+        exe_path: explorer_exe.into(),
+        aumid: "Microsoft.Windows.Explorer".into(),
+        is_foreground: false,
+    };
+    let explorer_pin = PinnedApp {
+        name: "File Explorer".into(),
+        launch_path: explorer_exe.into(),
+        target_exe: Some(explorer_exe.into()),
+        aumid: Some("Microsoft.Windows.Explorer".into()),
+        icon_source: explorer_exe.into(),
+    };
+    for pins in [&[][..], std::slice::from_ref(&explorer_pin)] {
+        let slots = build_slots_for(
+            pins,
+            std::slice::from_ref(&explorer_win),
+            &[],
+            &DockSettings::default(),
+        );
+        let slot = slots
+            .iter()
+            .find(|slot| !slot.windows.is_empty())
+            .expect("a slot shows the File Explorer window");
+        assert_eq!(
+            resolve_terminate_exe(slot, &slot.windows[0], std::slice::from_ref(&explorer_win)),
+            None
+        );
+        // The snapshot may already have dropped the window.
+        assert_eq!(resolve_terminate_exe(slot, &slot.windows[0], &[]), None);
+    }
+
     // Hosted UWP under ApplicationFrameHost.exe: never terminate host, fall back to AppsFolder on drop.
     let calc_aumid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
     let calc_win = RunningWindow {

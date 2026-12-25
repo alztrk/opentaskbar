@@ -1330,6 +1330,13 @@ pub(crate) fn build_app_context_menu_sections(
     (top, bottom)
 }
 
+/// Drops "End task" for a window whose process must not be ended, such as a
+/// File Explorer window: it lives in the process that draws the desktop.
+fn remove_terminate_entry(entries: &mut Vec<MenuEntry>) {
+    entries
+        .retain(|entry| !matches!(entry, MenuEntry::Item { id, .. } if *id == APP_MENU_TERMINATE));
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn show_app_context_menu(
     hwnd: usize,
@@ -1338,6 +1345,7 @@ pub fn show_app_context_menu(
     app_launch_path: &str,
     pinned: bool,
     running: bool,
+    can_terminate: bool,
     is_group: bool,
     settings: &DockSettings,
     anchor: Option<crate::menu::MenuAnchor>,
@@ -1455,7 +1463,7 @@ pub fn show_app_context_menu(
         // SAFETY: `IsIconic` safely inspects any HWND value.
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(w as HWND) != 0 }
     });
-    let (top_entries, bottom_entries) = build_app_context_menu_sections(
+    let (top_entries, mut bottom_entries) = build_app_context_menu_sections(
         jump_entries,
         native_entries,
         pinned,
@@ -1465,6 +1473,9 @@ pub fn show_app_context_menu(
         &settings.app_groups,
         icon_style,
     );
+    if !can_terminate {
+        remove_terminate_entry(&mut bottom_entries);
+    }
 
     let icon_loader: Option<menu::MenuIconLoader> = if pending_jump_icons.is_empty() {
         None

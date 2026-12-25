@@ -2324,6 +2324,7 @@ impl DockState {
                 &slot.launch_path,
                 slot.pinned,
                 running,
+                terminate_exe.is_some(),
                 slot.group_index.is_some(),
                 &self.settings,
                 self.dock_menu_anchor(),

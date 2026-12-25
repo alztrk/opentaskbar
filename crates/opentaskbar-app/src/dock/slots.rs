@@ -993,7 +993,9 @@ pub(crate) fn chrome_profile_overlay_rect(
 /// Resolves the real non-host executable path to verify before terminating a window
 /// process ("End task"). Uses the target running window's actual `exe_path` rather
 /// than `slot.launch_path` (which may be `shell:AppsFolder\...` or a `.lnk`), and
-/// always refuses to terminate `ApplicationFrameHost.exe`.
+/// always refuses to terminate `ApplicationFrameHost.exe` and the system processes the
+/// tray menu protects. File Explorer windows normally live in the shell process: ending
+/// it takes down the desktop and the native taskbar for the whole session.
 pub fn resolve_terminate_exe<'a>(
     slot: &'a DockSlot,
     target: &PreviewItem,
@@ -1008,7 +1010,7 @@ pub fn resolve_terminate_exe<'a>(
             let launch = slot.launch_path.trim();
             (apps_folder_aumid_from_spec(launch).is_none() && !launch.is_empty()).then_some(launch)
         })?;
-    (!is_frame_host_exe(exe)).then_some(exe)
+    (!is_frame_host_exe(exe) && !tray::is_protected_process_name(exe)).then_some(exe)
 }
 
 pub fn slot_real_exe_path<'a>(

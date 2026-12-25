@@ -757,6 +757,11 @@ fn is_protected_system_process(pid: u32, exe_path: &str) -> bool {
     if process_session_id(pid) == Some(0) {
         return true;
     }
+    is_protected_process_name(exe_path)
+}
+
+/// Executables the session depends on, matched by file name.
+pub(super) fn is_protected_process_name(exe_path: &str) -> bool {
     let file = file_lower(exe_path);
     const PROTECTED: &[&str] = &[
         "system",
