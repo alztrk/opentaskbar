@@ -1040,12 +1040,7 @@ impl SettingsView {
                         self.enum_dropdown(
                             "bt-low-threshold",
                             t,
-                            vec![
-                                (loc::t(loc::Key::WirelessBatteryAlertOff), 0),
-                                ("10%", 10),
-                                ("20%", 20),
-                                ("30%", 30),
-                            ],
+                            low_threshold_options(),
                             self.settings.wireless_battery_low_threshold,
                             |this, threshold, cx| {
                                 this.settings.wireless_battery_low_threshold = threshold;
@@ -3485,5 +3480,59 @@ impl SettingsView {
         }
 
         rows
+    }
+}
+
+fn low_threshold_options() -> Vec<(String, i32)> {
+    vec![
+        (loc::t(loc::Key::WirelessBatteryAlertOff).to_owned(), 0),
+        (widgets::format_percent(10), 10),
+        (widgets::format_percent(20), 20),
+        (widgets::format_percent(30), 30),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_threshold_options_follow_the_locale_percent_pattern() {
+        let previous = loc::language().to_owned();
+
+        loc::set_language("en-US");
+        let english_off = loc::t(loc::Key::WirelessBatteryAlertOff);
+        let english = low_threshold_options();
+        loc::set_language("tr-TR");
+        let turkish_off = loc::t(loc::Key::WirelessBatteryAlertOff);
+        let turkish = low_threshold_options();
+        loc::set_language(&previous);
+
+        assert_eq!(english[0], (english_off.to_owned(), 0));
+        assert_eq!(
+            english
+                .iter()
+                .skip(1)
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            ["10%", "20%", "30%"]
+        );
+        assert_eq!(turkish[0], (turkish_off.to_owned(), 0));
+        assert_eq!(
+            turkish
+                .iter()
+                .skip(1)
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            ["%10", "%20", "%30"]
+        );
+        assert_eq!(
+            turkish
+                .iter()
+                .skip(1)
+                .map(|(_, value)| *value)
+                .collect::<Vec<_>>(),
+            [10, 20, 30]
+        );
     }
 }
