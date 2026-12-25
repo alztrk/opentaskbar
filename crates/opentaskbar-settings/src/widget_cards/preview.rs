@@ -369,7 +369,6 @@ fn expanded_settings(source: &DockSettings) -> DockSettings {
     ] {
         settings.extra.remove(key);
     }
-    settings.set_brightness_show_percent(true);
     settings
 }
 
@@ -576,12 +575,11 @@ impl WidgetPreviews {
                     ..
                 },
             ) => {
-                use opentaskbar_core::settings::NetSpeedAppearance as Look;
                 *appearance = *choice;
-                // Match the prototype's mini-card density: keep icon on Stacked/SingleFocus
-                // when enabled, hide it on wider 2-column mini cards so they fit crisply.
-                *show_icon = settings.net_speed_show_icon
-                    && matches!(choice.resolved(), Look::Stacked | Look::SingleFocus);
+                // The real chip passes the user's icon preference to the painter
+                // for every appearance, so the preview must not hide the icon on
+                // wider looks either.
+                *show_icon = settings.net_speed_show_icon;
             }
             (
                 PreviewKey::OpenCodeAppearance(choice),
@@ -2483,6 +2481,83 @@ mod tests {
                 ..
             } if down.ends_with("Mbps") && !down.contains('.') && up.ends_with("Mbps") && !up.contains('.')
         ));
+    }
+
+    #[test]
+    fn brightness_preview_follows_the_user_show_percent_setting() {
+        // Regression: expanded_settings used to force show_percent on, so the
+        // toggle appeared broken: turning it off left the preview unchanged.
+        let mut off = DockSettings::default();
+        off.set_brightness_show_percent(false);
+        let runtime = preview_runtime(&off);
+        let spec = preview_spec(&runtime, "brightness", &off, true).0;
+        assert!(matches!(
+            spec,
+            WidgetChipSpec::Brightness {
+                show_percent: false,
+                ..
+            }
+        ));
+
+        let mut on = DockSettings::default();
+        on.set_brightness_show_percent(true);
+        let runtime = preview_runtime(&on);
+        let spec = preview_spec(&runtime, "brightness", &on, true).0;
+        assert!(matches!(
+            spec,
+            WidgetChipSpec::Brightness {
+                show_percent: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn netspeed_preview_keeps_the_icon_for_every_appearance() {
+        // Regression: the appearance preview used to hide the icon on every
+        // look except Stacked/SingleFocus while the dock chip draws it for
+        // all appearances, so the preview misrepresents the result.
+        use opentaskbar_core::settings::NetSpeedAppearance;
+        let settings = DockSettings::default();
+        assert!(settings.net_speed_show_icon);
+        let runtime = preview_runtime(&settings);
+        let cache = WidgetPreviews::new(&settings, false, 0, 1.0, Arc::default());
+        for choice in NetSpeedAppearance::ALL {
+            let spec = cache
+                .build_chip(&runtime, &PreviewKey::NetSpeedAppearance(choice))
+                .spec;
+            assert!(
+                matches!(
+                    spec,
+                    WidgetChipSpec::NetSpeed {
+                        show_icon: true,
+                        ..
+                    }
+                ),
+                "icon must stay visible with the user setting on"
+            );
+        }
+
+        // With the icon disabled the preview hides it everywhere too.
+        let mut no_icon = settings.clone();
+        no_icon.net_speed_show_icon = false;
+        let runtime = preview_runtime(&no_icon);
+        let cache = WidgetPreviews::new(&no_icon, false, 0, 1.0, Arc::default());
+        for choice in NetSpeedAppearance::ALL {
+            let spec = cache
+                .build_chip(&runtime, &PreviewKey::NetSpeedAppearance(choice))
+                .spec;
+            assert!(
+                matches!(
+                    spec,
+                    WidgetChipSpec::NetSpeed {
+                        show_icon: false,
+                        ..
+                    }
+                ),
+                "icon must stay hidden with the user setting off"
+            );
+        }
     }
 
     #[test]
