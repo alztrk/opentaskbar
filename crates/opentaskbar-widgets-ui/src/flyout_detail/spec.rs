@@ -1034,6 +1034,13 @@ impl WidgetRuntime {
                     value: following_text,
                 });
             }
+            // A 24h gain or loss; a zero delta shows nothing.
+            if let Some(delta_text) = stats.delta_24h.and_then(telemetry::format_social_delta) {
+                blocks.push(FlyoutBlock::StatRow {
+                    label: Cow::Borrowed(loc::t(loc::Key::SocialDelta24h)),
+                    value: delta_text,
+                });
+            }
         } else {
             let status_key = if !configured {
                 if handle.is_empty() {

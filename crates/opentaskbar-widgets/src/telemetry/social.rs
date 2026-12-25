@@ -262,10 +262,13 @@ pub fn avatar_initials_from_handle(raw: &str) -> String {
 /// Formats a positive follower delta (e.g. `124` -> `Some("+124")`). Returns `None` for `<= 0`.
 #[must_use]
 pub fn format_social_delta(delta: i64) -> Option<String> {
-    if delta > 0 {
-        Some(format!("+{}", format_grouped_count(delta as u64)))
-    } else {
-        None
+    match delta {
+        0 => None,
+        delta => Some(format!(
+            "{}{}",
+            if delta > 0 { "+" } else { "-" },
+            format_grouped_count(delta.unsigned_abs())
+        )),
     }
 }
 
@@ -1031,9 +1034,15 @@ fn apply_follower_result(
         if stats.delta_24h.is_none()
             && let Some(prev) = prev_followers
         {
-            let diff = stats.followers.saturating_sub(prev);
-            if diff > 0 {
-                stats.delta_24h = i64::try_from(diff).ok();
+            // A signed difference so a loss is recorded too, not just a gain;
+            // `saturating_sub` on the raw u64 would silently drop every drop.
+            let diff = i64::try_from(stats.followers).ok().and_then(|now| {
+                i64::try_from(prev)
+                    .ok()
+                    .map(|before| now.saturating_sub(before))
+            });
+            if diff.is_some_and(|d| d != 0) {
+                stats.delta_24h = diff;
             }
         }
         stats
