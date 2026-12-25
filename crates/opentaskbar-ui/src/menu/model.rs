@@ -23,6 +23,12 @@ pub fn to_app_icon(icon: MenuIcon) -> Option<AppIcon> {
         MenuIcon::ChevronLeft => AppIcon::ChevronLeft,
         MenuIcon::ChevronRight => AppIcon::ChevronRight,
         MenuIcon::Layers => AppIcon::Layers,
+        MenuIcon::Profile => AppIcon::Profile,
+        MenuIcon::Group => AppIcon::Group,
+        MenuIcon::EditDock => AppIcon::NavDock,
+        MenuIcon::Tray => AppIcon::TrayChevron,
+        MenuIcon::Drive => AppIcon::Drive,
+        MenuIcon::SignOut => AppIcon::SignOut,
         MenuIcon::Bell => AppIcon::Bell,
         MenuIcon::Focus => AppIcon::Moon,
     })

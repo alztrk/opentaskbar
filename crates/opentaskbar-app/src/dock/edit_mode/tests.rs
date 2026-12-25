@@ -319,7 +319,7 @@ fn edit_entry_is_localized_in_the_dock_menu() {
     let compact: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         compact.contains("dock_edit_enter: loc::Key::DockEditEnter")
-            && compact.contains("MENU_EDIT_DOCK, MenuIcon::Layers, s.dock_edit_enter")
+            && compact.contains("MENU_EDIT_DOCK, MenuIcon::EditDock, s.dock_edit_enter")
     );
     assert!(compact.contains("MENU_EDIT_DOCK => ContextAction::EditDock"));
 }

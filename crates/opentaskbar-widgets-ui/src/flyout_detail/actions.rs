@@ -860,7 +860,29 @@ fn start_quick_wifi_disconnect(update: flyout::LiveUpdateHandle, radios: (bool, 
         .ok();
 }
 
+const WIFI_REFRESH: u32 = 306;
+
 impl WidgetRuntime {
+    fn retry_empty_wifi_scan(&self, update: &flyout::LiveUpdateHandle) {
+        {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !self.wifi_on || state.loading || state.wifi_access_denied || !state.wifi.is_empty()
+            {
+                return;
+            }
+            state.refreshed = None;
+        }
+        let battery = self
+            .bt_battery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .devices
+            .clone();
+        start_quick_network_scan(update.clone(), self.wifi_on, self.bluetooth_on, battery);
+    }
+
     fn build_quick_network_spec(
         &self,
         is_dark: bool,
@@ -870,16 +892,22 @@ impl WidgetRuntime {
         let state = quick_network_snapshot()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.network_picker_spec(&state, is_dark, focus, show_back)
+    }
+
+    fn network_picker_spec(
+        &self,
+        state: &QuickNetworkSnapshot,
+        is_dark: bool,
+        focus: NetworkPickerFocus,
+        show_back: bool,
+    ) -> FlyoutSpec {
         let wifi_focus = focus == NetworkPickerFocus::Wifi;
         let password_target = state.wifi_password_target.clone();
         let expanded_wifi = state.expanded_wifi.clone();
         let expanded_bt = state.expanded_bluetooth.clone();
         let pal = opentaskbar_design::active_palette(is_dark);
-        let tone_rgb = if wifi_focus {
-            pal.success
-        } else {
-            pal.widget_blue
-        };
+        let tone_rgb = pal.accent;
         let mut blocks = vec![FlyoutBlock::RadioHeader {
             back_id: show_back.then_some(10),
             glyph: if wifi_focus { 0xE701 } else { 0xE702 },
@@ -929,6 +957,11 @@ impl WidgetRuntime {
                         glyph: 0xE701,
                         label: Cow::Borrowed(loc::t(loc::Key::QuickNoNetworks)),
                         detail: None,
+                    });
+                    blocks.push(FlyoutBlock::FullWidthButton {
+                        id: WIFI_REFRESH,
+                        label: Cow::Borrowed(loc::t(loc::Key::AiUsageRefresh)),
+                        primary: false,
                     });
                 }
             } else {
@@ -1019,7 +1052,7 @@ impl WidgetRuntime {
                             blocks.push(FlyoutBlock::ButtonBar(vec![
                                 FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
                                 FlyoutButton::new(303, loc::t(loc::Key::QuickWiFiConnect), true)
-                                    .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
+                                    .with_tone(super::team_a_panels::gallery_tones(is_dark).accent),
                             ]));
                         }
                     }
@@ -1075,7 +1108,7 @@ impl WidgetRuntime {
                         blocks.push(FlyoutBlock::ButtonBar(vec![
                             FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
                             FlyoutButton::new(302, loc::t(loc::Key::QuickBluetoothSettings), true)
-                                .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
+                                .with_tone(super::team_a_panels::gallery_tones(is_dark).accent),
                         ]));
                     }
                 }
@@ -1104,7 +1137,7 @@ impl WidgetRuntime {
                         blocks.push(FlyoutBlock::ButtonBar(vec![
                             FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
                             FlyoutButton::new(302, loc::t(loc::Key::QuickBluetoothSettings), true)
-                                .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
+                                .with_tone(super::team_a_panels::gallery_tones(is_dark).accent),
                         ]));
                     }
                 }
@@ -1116,7 +1149,6 @@ impl WidgetRuntime {
         if let Some(message) = &state.message {
             blocks.push(FlyoutBlock::Note(Cow::Owned(message.clone())));
         }
-        drop(state);
         if location_button {
             blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
@@ -1410,8 +1442,10 @@ impl WidgetRuntime {
 
         let raw_id = id;
         let id = canonical_widget_id(id);
-        if matches!(id, "quicknotes" | "todo" | "filedrop" | "clipboardhistory")
-            && let Ok(mut store) = self.local_widget_store.lock()
+        if matches!(
+            id,
+            "quicknotes" | sticky_notes::WIDGET_ID | "todo" | "filedrop" | "clipboardhistory"
+        ) && let Ok(mut store) = self.local_widget_store.lock()
         {
             store.ensure_loaded();
         }
@@ -1470,7 +1504,10 @@ impl WidgetRuntime {
         }
 
         match id {
-            "quicknotes" => {
+            "quicknotes" | sticky_notes::WIDGET_ID => {
+                // Existing pinned checklist chips retain their initial view and backing store.
+                let mut checklist = id == sticky_notes::WIDGET_ID;
+                let mut panel = sticky_notes::NotesPanel::default();
                 let mut view = local_widgets::QuickNotesView::default();
                 let init = if let Ok(store) = self.local_widget_store.lock() {
                     local_widgets::restore_note_draft(&store, &mut view);
@@ -1490,7 +1527,41 @@ impl WidgetRuntime {
                 // debounce writes on a pause instead, with a bounded maximum
                 // delay and a forced flush when the flyout closes.
                 let mut draft_save = local_widgets::NoteDraftSave::default();
-                show_live!("quicknotes", init.clone(), |ev| match ev {
+                let initial = if checklist {
+                    panel.spec(self.sticky_notes.book(), is_dark)
+                } else {
+                    init.clone()
+                };
+                show_live!(id, initial, |ev| match ev {
+                    LiveEvent::Click(local_widgets::TEXT_NOTES_TAB) => {
+                        checklist = false;
+                        LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
+                            local_widgets::quick_notes_spec(&store, &view, is_dark)
+                        } else {
+                            init.clone()
+                        })
+                    }
+                    LiveEvent::Click(local_widgets::CHECKLIST_TAB) => {
+                        if view.dirty && !checklist {
+                            let Ok(mut store) = self.local_widget_store.lock() else {
+                                return LiveOutcome::Update(init.clone());
+                            };
+                            if let Err(error) = local_widgets::persist_note_draft(&mut store, &view)
+                            {
+                                view.message_key = Some(local_widgets::error_key(&error));
+                                return LiveOutcome::Update(local_widgets::quick_notes_spec(
+                                    &store, &view, is_dark,
+                                ));
+                            }
+                            draft_save.saved();
+                        }
+                        checklist = true;
+                        LiveOutcome::Update(panel.spec(self.sticky_notes.book(), is_dark))
+                    }
+                    event if checklist => {
+                        panel.handle_event(event, &mut self.sticky_notes);
+                        LiveOutcome::Update(panel.spec(self.sticky_notes.book(), is_dark))
+                    }
                     LiveEvent::TextChange { id, text } => {
                         match id {
                             local_widgets::NOTE_TITLE_ID => {
@@ -1952,51 +2023,19 @@ impl WidgetRuntime {
                             init.clone()
                         })
                     }
-                    LiveEvent::TextCommit {
+                    event @ (LiveEvent::TextCommit {
                         id: local_widgets::TASK_ADD_ID,
-                        text,
-                    } => {
-                        let result = self
-                            .local_widget_store
-                            .lock()
-                            .map_err(|_| std::io::Error::other("local widget data lock poisoned"))
-                            .and_then(|mut store| {
-                                store.transact(|data| {
-                                    data.add_task(text, local_widgets::current_unix_millis())
-                                })
-                            });
-                        match result {
-                            Ok(task_id) => {
-                                view.selected_id = Some(task_id);
-                                view.draft_text.clear();
-                                view.message_key = None;
-                            }
-                            Err(error) => view.message_key = Some(local_widgets::error_key(&error)),
-                        }
-                        LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
-                            local_widgets::todo_spec(&store, &view, is_dark)
-                        } else {
-                            init.clone()
-                        })
+                        ..
                     }
-                    LiveEvent::Click(local_widgets::TASK_ADD_BTN_ID) => {
-                        let text = view.draft_text.clone();
-                        let result = self
-                            .local_widget_store
-                            .lock()
-                            .map_err(|_| std::io::Error::other("local widget data lock poisoned"))
-                            .and_then(|mut store| {
-                                store.transact(|data| {
-                                    data.add_task(text, local_widgets::current_unix_millis())
-                                })
-                            });
-                        match result {
-                            Ok(task_id) => {
-                                view.selected_id = Some(task_id);
-                                view.draft_text.clear();
-                                view.message_key = None;
+                    | LiveEvent::Click(local_widgets::TASK_ADD_BTN_ID)) => {
+                        if let LiveEvent::TextCommit { text, .. } = event {
+                            view.draft_text = text;
+                        }
+                        if !view.draft_text.trim().is_empty() {
+                            match self.local_widget_store.lock() {
+                                Ok(mut store) => view.submit(&mut store),
+                                Err(_) => view.message_key = Some("LocalWidgetDataSaveError"),
                             }
-                            Err(error) => view.message_key = Some(local_widgets::error_key(&error)),
                         }
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
                             local_widgets::todo_spec(&store, &view, is_dark)
@@ -3022,23 +3061,6 @@ impl WidgetRuntime {
                     });
                 }
             }
-            sticky_notes::WIDGET_ID => {
-                let mut panel = sticky_notes::NotesPanel::default();
-                let init = panel.spec(self.sticky_notes.book(), is_dark);
-                show_live!(sticky_notes::WIDGET_ID, init, |ev| {
-                    match ev {
-                        LiveEvent::Click(id) => panel.click(id, &mut self.sticky_notes),
-                        LiveEvent::TextCommit { text, .. } => {
-                            panel.commit(&text, &mut self.sticky_notes);
-                        }
-                        LiveEvent::Reorder { group, from, to } => {
-                            panel.reorder(group, from, to, &mut self.sticky_notes);
-                        }
-                        _ => {}
-                    }
-                    LiveOutcome::Update(panel.spec(self.sticky_notes.book(), is_dark))
-                });
-            }
             // Vertical navigation and the note selection are independent.
             "clock" => {
                 telemetry::holidays::poll(settings.calendar, true, || false);
@@ -3873,7 +3895,7 @@ impl WidgetRuntime {
             }
             // `NetSpeedWidget`: live 2-column download/upload area sparklines and connection row.
             "netspeed" => {
-                let build = |runtime: &Self| runtime.build_netspeed_gallery_spec(is_dark);
+                let build = |runtime: &Self| runtime.build_netspeed_gallery_spec(settings, is_dark);
                 let init = build(self);
                 show_live!("netspeed", init, |ev| match ev {
                     LiveEvent::Update => {
@@ -4560,6 +4582,10 @@ impl WidgetRuntime {
                         drop(state);
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
+                    LiveEvent::Click(WIFI_REFRESH) if focus == NetworkPickerFocus::Wifi => {
+                        self.retry_empty_wifi_scan(&connect_update);
+                        LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
+                    }
                     LiveEvent::Click(300) => {
                         pins::launch("ms-settings:network".to_owned());
                         LiveOutcome::Close
@@ -4989,6 +5015,10 @@ impl WidgetRuntime {
                             drop(state);
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
+                        (QsView::Wifi, LiveEvent::Click(WIFI_REFRESH)) => {
+                            self.retry_empty_wifi_scan(&connect_update);
+                            LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
+                        }
                         (QsView::Wifi | QsView::Bluetooth, LiveEvent::Click(300)) => {
                             pins::launch("ms-settings:network".to_owned());
                             LiveOutcome::Close
@@ -5147,6 +5177,39 @@ mod quick_wifi_tests {
             wifi: networks,
             ..QuickNetworkSnapshot::default()
         }
+    }
+
+    #[test]
+    fn refresh_is_available_only_for_an_empty_permitted_wifi_scan() {
+        let mut runtime = WidgetRuntime {
+            wifi_on: true,
+            ..Default::default()
+        };
+        let has_refresh = |runtime: &WidgetRuntime, state: &QuickNetworkSnapshot| {
+            runtime
+                .network_picker_spec(state, true, NetworkPickerFocus::Wifi, false)
+                .blocks
+                .iter()
+                .any(|block| {
+                    matches!(
+                        block,
+                        FlyoutBlock::FullWidthButton {
+                            id: WIFI_REFRESH,
+                            ..
+                        }
+                    )
+                })
+        };
+        let mut state = snapshot(vec![]);
+        assert!(has_refresh(&runtime, &state));
+        state.loading = true;
+        assert!(!has_refresh(&runtime, &state));
+        state.loading = false;
+        state.wifi_access_denied = true;
+        assert!(!has_refresh(&runtime, &state));
+        state.wifi_access_denied = false;
+        runtime.wifi_on = false;
+        assert!(!has_refresh(&runtime, &state));
     }
 
     #[test]

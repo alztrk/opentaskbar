@@ -1449,17 +1449,16 @@ impl SettingsView {
                 .rounded(px(search_radius))
                 .bg(rgba(search_bg))
                 .border_1()
-                .border_color(rgba(if search_focused {
-                    t.focus_indicator
-                } else {
-                    t.border
-                }))
+                .border_color(rgba(if search_focused { t.accent } else { t.border }))
                 .when(
                     render_search_in_animated_layer && search_progress > 0.2,
                     |el| el.shadow_lg(),
                 )
                 .cursor_text(),
-            &t,
+            &UiTheme {
+                focus_indicator: t.accent,
+                ..t
+            },
             FocusPolicy::Always,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -1646,7 +1645,7 @@ impl SettingsView {
                                 .cursor_pointer()
                                 .rounded(px(6.0))
                                 .border_1()
-                                .border_color(rgba(if selected { t.line_strong } else { 0 }))
+                                .border_color(rgba(if selected { t.accent } else { 0 }))
                                 .px(px(12.0))
                                 .h(px(32.0))
                                 .flex()
@@ -1656,10 +1655,12 @@ impl SettingsView {
                                 .text_color(rgba(fg))
                                 .when(selected, |item| item.bg(rgba(t.surface_hover)))
                                 .hover(move |s| {
-                                    s.bg(rgba(t.surface_hover))
-                                        .border_color(rgba(t.line_strong))
+                                    s.bg(rgba(t.surface_hover)).border_color(rgba(t.accent))
                                 }),
-                            &t,
+                            &UiTheme {
+                                focus_indicator: t.accent,
+                                ..t
+                            },
                             FocusPolicy::FocusVisible,
                         )
                         .child(icon_glyph(glyph, 15.0, fg))

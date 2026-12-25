@@ -334,6 +334,14 @@ impl SettingsView {
         let focus = enabled.then(|| self.switch_focus_handle(&id, cx));
         crate::a11y::labelled(id.clone(), move |name, _, _| {
             let mut switch = plainui::components::Switch::new(id, checked).disabled(!enabled);
+            if enabled
+                && !checked
+                && let Some(mut theme) = plainui::theme::global_theme()
+            {
+                // PlainUI uses input_border as the entire off track, including on glass.
+                theme.colors.input_border = theme.colors.muted_foreground;
+                switch = switch.theme(theme);
+            }
             if let Some(focus) = focus {
                 switch = switch.focus_handle(focus);
             }

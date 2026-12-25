@@ -706,7 +706,7 @@ impl DcompEngine {
                         &primary(0.98)?,
                     )?;
                 }
-                ProductivityChip::Clipboard { latest } => {
+                ProductivityChip::Clipboard { count } => {
                     let dir = opentaskbar_ui::direction::direction();
                     let flip = |l: f32, r: f32| {
                         opentaskbar_ui::direction::mirror_span(dir, 0.0, width, l, r)
@@ -722,8 +722,8 @@ impl DcompEngine {
                     let text_l = pad + 22.0;
                     let (tl, tr) = flip(text_l, (width - pad).max(text_l + 12.0));
                     p.text(
-                        latest,
-                        &p.mono_format(11.5)?,
+                        &count.map_or_else(|| "–".to_owned(), |n| n.to_string()),
+                        &p.format(12.5, true, 1)?,
                         (tl, 0.0, tr, height),
                         &primary(0.98)?,
                     )?;

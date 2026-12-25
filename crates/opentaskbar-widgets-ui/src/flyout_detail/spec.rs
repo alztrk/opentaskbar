@@ -1776,11 +1776,11 @@ impl WidgetRuntime {
         is_dark: bool,
     ) -> FlyoutSpec {
         let lang = loc::language();
-        let tones = gallery_tones(is_dark);
+        let accent = gallery_tones(is_dark).accent;
         let elapsed_mins = hour * 60 + minute;
         let day_ratio = (elapsed_mins as f32 / 1440.0).clamp(0.0, 1.0);
         let fmt_days = |n: u32| loc::t("PeriodDaysValue".count(i64::from(n)));
-        let fmt_pct = |r: f32| format_percent((r.clamp(0.0, 1.0) * 100.0).floor() as u32);
+        let fmt_pct = day_progress_percent_text;
         // Monday-based weekday index (0 = Mon .. 6 = Sun), matching the gallery HTML.
         let mon_idx = (telemetry::weekday_of(year, month, day) + 6) % 7;
         let monday_order: [u32; 7] = [1, 2, 3, 4, 5, 6, 0];
@@ -1791,7 +1791,6 @@ impl WidgetRuntime {
 
         match canonical_id {
             "weekprogress" => {
-                let mint = tones.mint;
                 let today_num =
                     opentaskbar_core::days_from_civil(year.into(), month.into(), day.into());
                 let monday_num = today_num - i64::from(mon_idx);
@@ -1819,7 +1818,7 @@ impl WidgetRuntime {
                     blocks: vec![
                         FlyoutBlock::HeaderBar {
                             glyph: 0xE8C0,
-                            glyph_color: mint,
+                            glyph_color: accent,
                             title: Cow::Borrowed(loc::t(loc::Key::WidgetWeekProgress)),
                             right_text: None,
                             right_text_color: None,
@@ -1830,7 +1829,7 @@ impl WidgetRuntime {
                             range_label,
                             percent_text: fmt_pct(week_ratio),
                             days,
-                            accent: mint,
+                            accent,
                         }),
                         FlyoutBlock::PeriodFooter {
                             left_label: Cow::Borrowed(loc::t(loc::Key::PeriodDayOfWeek)),
@@ -1842,7 +1841,6 @@ impl WidgetRuntime {
                 }
             }
             "monthprogress" => {
-                let amber = tones.amber;
                 let last = telemetry::days_in_month(year, month);
                 let leading_blanks = ((telemetry::weekday_of(year, month, 1) + 6) % 7) as u8;
                 let mut weekdays_left = 0u32;
@@ -1863,7 +1861,7 @@ impl WidgetRuntime {
                     blocks: vec![
                         FlyoutBlock::HeaderBar {
                             glyph: 0xE787,
-                            glyph_color: amber,
+                            glyph_color: accent,
                             title: Cow::Borrowed(loc::t(loc::Key::WidgetMonthProgress)),
                             right_text: None,
                             right_text_color: None,
@@ -1877,7 +1875,7 @@ impl WidgetRuntime {
                             leading_blanks,
                             days_in_month: last as u8,
                             today_day: day as u8,
-                            accent: amber,
+                            accent,
                         }),
                         FlyoutBlock::PeriodFooter {
                             left_label: Cow::Borrowed(loc::t(loc::Key::PeriodWeekdaysLeft)),
@@ -1889,7 +1887,6 @@ impl WidgetRuntime {
                 }
             }
             "yearprogress" => {
-                let violet = tones.blue;
                 let jan1 = opentaskbar_core::days_from_civil(year.into(), 1, 1);
                 let next_jan1 = opentaskbar_core::days_from_civil((year + 1).into(), 1, 1);
                 let today_num =
@@ -1907,7 +1904,7 @@ impl WidgetRuntime {
                     blocks: vec![
                         FlyoutBlock::HeaderBar {
                             glyph: 0xE81C,
-                            glyph_color: violet,
+                            glyph_color: accent,
                             title: Cow::Borrowed(loc::t(loc::Key::WidgetYearProgress)),
                             right_text: None,
                             right_text_color: None,
@@ -1919,7 +1916,7 @@ impl WidgetRuntime {
                             percent_text: fmt_pct(year_ratio),
                             day_of_year: ordinal,
                             days_in_year: total,
-                            accent: violet,
+                            accent,
                         }),
                         FlyoutBlock::PeriodFooter {
                             left_label: Cow::Borrowed(loc::t(loc::Key::PeriodDayOfYear)),
@@ -1931,7 +1928,6 @@ impl WidgetRuntime {
                 }
             }
             _ => {
-                let amber = tones.amber;
                 let is_night = !(6..20).contains(&hour);
                 let rem_mins = 1440u32.saturating_sub(elapsed_mins);
                 let fmt_hm = |m: u32| format_period_hm(lang, m / 60, m % 60);
@@ -1953,7 +1949,7 @@ impl WidgetRuntime {
                     blocks: vec![
                         FlyoutBlock::HeaderBar {
                             glyph: 0xE706,
-                            glyph_color: amber,
+                            glyph_color: accent,
                             title: Cow::Borrowed(loc::t(loc::Key::WidgetDayProgress)),
                             right_text: None,
                             right_text_color: None,
@@ -2190,21 +2186,14 @@ impl WidgetRuntime {
     ) -> FlyoutSpec {
         let snap = self.brightness.snapshot();
         let supported_count = snap.monitors.iter().filter(|m| m.is_supported()).count();
-        let mut blocks = vec![FlyoutBlock::HeroHeader {
+        let mut blocks = vec![FlyoutBlock::PanelHeader {
             glyph: 0xE706,
-            glyph_color: design::active_palette(is_dark).widget_accent,
+            glyph_color: design::active_palette(is_dark).accent,
             title: Cow::Borrowed(loc::t(loc::Key::WidgetBrightness)),
-            subtitle: match snap.monitors.as_slice() {
-                [] => None,
-                [only] => Some(only.name.clone()),
-                many => Some(loc::t(
-                    loc::Key::BrightnessDisplayCount.arg(&many.len().to_string()),
-                )),
-            },
-            right_value: Some(
-                Self::brightness_primary_percent(&snap)
-                    .map_or_else(|| "–".to_owned(), |level| format_percent(u32::from(level))),
-            ),
+            subtitle: None,
+            action_id: None,
+            action_glyph: None,
+            action_active: false,
         }];
 
         if !snap.initialized && snap.loading {
@@ -2249,29 +2238,24 @@ impl WidgetRuntime {
             }
         }
 
-        let mut tools = Vec::new();
         if supported_count >= 2 {
-            tools.push(FlyoutButton::new(
+            blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
                 1,
                 loc::t(loc::Key::BrightnessLinkAll),
                 settings.brightness_unison(),
-            ));
+            )]));
         }
-        tools
-            .push(FlyoutButton::new(2, loc::t(loc::Key::AiUsageRefresh), false).with_glyph(0xE72C));
-        blocks.push(FlyoutBlock::ButtonBar(tools));
-        blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
-            3,
-            loc::t(loc::Key::DisplayOpenSettings),
-            false,
-        )]));
+        blocks.push(FlyoutBlock::ButtonBar(vec![
+            FlyoutButton::new(2, loc::t(loc::Key::AiUsageRefresh), false).with_glyph(0xE72C),
+            FlyoutButton::new(3, loc::t(loc::Key::DisplayOpenSettings), false),
+        ]));
 
         FlyoutSpec {
             atmosphere: None,
-            // The hero carries the title; a header strip would repeat it.
+
             title: Cow::Borrowed(""),
             subtitle: None,
-            width_dips: 320.0,
+            width_dips: 360.0,
             blocks,
         }
     }

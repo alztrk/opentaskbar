@@ -1481,7 +1481,7 @@ fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
     else {
         panic!("expected AiOpenCode");
     };
-    assert_eq!(highest_cols[0].0, "30d");
+    assert_eq!(highest_cols[0].0, ai_period_label("30d"));
     let left: Vec<_> = highest_cols.iter().map(|column| column.1.clone()).collect();
     assert_eq!(left[0], format_percent(10));
     // The island keeps the same card, so both show what is left of every quota.
@@ -3649,13 +3649,16 @@ fn brightness_chip_widths_tooltips_flyout_and_wheel_work_deterministically() {
     // Flyout: 320 DIP, one hero, 3 monitor cards and the tools below them. No step buttons.
     let mut session = BrightnessSession::default();
     let flyout_spec = runtime.build_brightness_spec(&settings, true, &mut session.slots);
-    assert_eq!(flyout_spec.width_dips, 320.0);
+    assert_eq!(flyout_spec.width_dips, 360.0);
     assert_eq!(flyout_spec.title, "");
     assert!(matches!(
         &flyout_spec.blocks[0],
-        FlyoutBlock::HeroHeader { right_value: Some(value), .. }
-            if *value == format_percent(65)
+        FlyoutBlock::PanelHeader { subtitle: None, .. }
     ));
+    assert!(flyout_spec.blocks.iter().any(|b| matches!(b, FlyoutBlock::BrightnessSlider { value_text, .. } if *value_text == format_percent(65))));
+    assert!(
+        matches!(flyout_spec.blocks.last(), Some(FlyoutBlock::ButtonBar(buttons)) if buttons.len() == 2 && buttons[0].id == 2 && buttons[1].id == 3)
+    );
     assert_eq!(slider_ids(&flyout_spec), [100, 101, 102]);
     let tools: Vec<u32> = flyout_spec
         .blocks
@@ -4351,6 +4354,39 @@ fn timer_toggle_books_running_time_and_ignores_paused_time() {
 }
 
 #[test]
+fn compact_clipboard_exposes_only_the_count_or_unavailable_state() {
+    use crate::island_productivity::ProductivityChip;
+    use opentaskbar_core::local_widget_data::{ClipboardEntryContent, LocalWidgetData};
+    let runtime = WidgetRuntime::default();
+    let mut settings = DockSettings::default();
+    let mut data = LocalWidgetData::default();
+    data.add_clipboard_entry(ClipboardEntryContent::Text("private".into()), None, 1, 50)
+        .unwrap();
+    runtime
+        .local_widget_store
+        .lock()
+        .unwrap()
+        .publish_load(Ok((data, None)));
+    for (enabled, count) in [(true, Some(1)), (false, None)] {
+        settings.set_clipboard_history_enabled(enabled);
+        assert_eq!(
+            runtime.productivity_chip("clipboardhistory", &settings),
+            Some(ProductivityChip::Clipboard { count })
+        );
+    }
+}
+
+#[test]
+fn month_panel_rounds_like_the_dock() {
+    let spec =
+        WidgetRuntime::build_period_progress_spec_at("monthprogress", 2026, 12, 26, 0, 0, true);
+    assert!(spec.blocks.iter().any(|block| matches!(block,
+        FlyoutBlock::PeriodVisual(opentaskbar_ui::flyout::PeriodVisual::MonthGrid { percent_text, .. })
+        if percent_text == &day_progress_percent_text(25.0/31.0) && percent_text == &format_percent(81)
+    )));
+}
+
+#[test]
 fn unconfigured_and_paused_cards_offer_a_setup_action() {
     let mut runtime = WidgetRuntime::default();
     let mut settings = DockSettings::default();
@@ -4498,9 +4534,9 @@ fn period_progress_display_modes_reach_dock_chips_and_island_pills() {
 
     for (id, unit_key) in cases {
         for (mode, expected_w) in [
-            (PeriodProgressChipMode::Both, 112.0),
-            (PeriodProgressChipMode::Bar, 76.0),
-            (PeriodProgressChipMode::Percent, 52.0),
+            (PeriodProgressChipMode::Both, 152.0),
+            (PeriodProgressChipMode::Bar, 116.0),
+            (PeriodProgressChipMode::Percent, 92.0),
         ] {
             settings.set_period_progress_chip_mode(id, mode);
             assert!(

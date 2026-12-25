@@ -253,6 +253,98 @@ impl<'a> TeamBPaintCtx<'a> {
         d2d_rgba((fg.r, fg.g, fg.b), 1.0)
     }
 
+    pub(crate) fn draw_flyout_header(
+        &self,
+        d2d: &mut DcD2d,
+        glyph: u16,
+        title: &str,
+        subtitle: Option<&str>,
+        bounds: (f32, f32, f32, f32),
+    ) {
+        let (left, top, right, bottom) = bounds;
+        let icon = self.sf(16.0);
+        let title_bottom = if subtitle.is_some() {
+            top + self.sf(22.0)
+        } else {
+            bottom
+        };
+        if let Some(ch) = char::from_u32(u32::from(glyph)) {
+            d2d.draw_glyph(
+                ch,
+                d2d_rect(left, top, left + icon, title_bottom),
+                icon,
+                self.text_fg,
+            );
+        }
+        let start = left + icon + self.sf(8.0);
+        d2d.draw_text(
+            title,
+            d2d_rect(start, top, right, title_bottom),
+            self.sf(14.0),
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Start,
+            self.text_fg,
+            false,
+        );
+        if let Some(sub) = subtitle {
+            d2d.draw_text(
+                sub,
+                d2d_rect(start, title_bottom, right, bottom),
+                self.sf(11.5),
+                DWRITE_FONT_WEIGHT_NORMAL,
+                TextAlign::Start,
+                self.sub_fg,
+                false,
+            );
+        }
+    }
+
+    pub(crate) fn draw_primary_button(
+        &self,
+        d2d: &mut DcD2d,
+        bounds: (f32, f32, f32, f32),
+        tone: Option<Rgb>,
+        disabled: bool,
+        hovered: bool,
+    ) -> D2D1_COLOR_F {
+        let base = tone.unwrap_or(self.palette.accent);
+        let fill = if hovered && !disabled {
+            let mix = |a: u8, b: u8| ((u16::from(a) * 9 + u16::from(b)) / 10) as u8;
+            let ink = self.palette.text_primary;
+            (mix(base.0, ink.0), mix(base.1, ink.1), mix(base.2, ink.2))
+        } else {
+            base
+        };
+        let alpha = if disabled { 0.45 } else { 1.0 };
+        let bg = self.accent_color(fill, alpha);
+        let (left, top, right, bottom) = bounds;
+        d2d.fill_rrect(left, top, right, bottom, self.pill_r, bg);
+        D2D1_COLOR_F {
+            a: alpha,
+            ..self.on_fill_fg(fill)
+        }
+    }
+
+    pub(crate) fn draw_selected_row(
+        &self,
+        d2d: &mut DcD2d,
+        bounds: (f32, f32, f32, f32),
+        alpha: f32,
+    ) {
+        let (left, top, right, bottom) = bounds;
+        d2d.fill_rrect(
+            left,
+            top,
+            right,
+            bottom,
+            self.pill_r,
+            self.accent_color(
+                self.palette.accent,
+                alpha * if self.is_dark { 0.16 } else { 0.10 },
+            ),
+        );
+    }
+
     fn create_stroke_style(&self, d2d: &DcD2d, round: bool) -> Option<ID2D1StrokeStyle> {
         let cap = if round {
             D2D1_CAP_STYLE_ROUND
@@ -331,25 +423,15 @@ pub(crate) fn paint_team_b_button_bar(
         let hovered = !button.disabled && ctx.is_hot(button.id);
         let alpha_mul = if button.disabled { 0.55 } else { 1.0 };
 
-        let (fill, bd, fg, weight) = if button.primary {
-            let base_rgb = button.accent_override.unwrap_or(ctx.blue);
-            let fill_rgb = if hovered && ctx.is_dark {
-                (
-                    (f32::from(base_rgb.0) * 1.06).min(255.0) as u8,
-                    (f32::from(base_rgb.1) * 1.06).min(255.0) as u8,
-                    (f32::from(base_rgb.2) * 1.06).min(255.0) as u8,
-                )
-            } else {
-                base_rgb
-            };
-            let fill_col = ctx.accent_color(fill_rgb, alpha_mul);
-            let bd_col = ctx.accent_color(base_rgb, 0.25 * alpha_mul);
-            let fg_base = ctx.on_fill_fg(fill_rgb);
-            let fg_col = D2D1_COLOR_F {
-                a: fg_base.a * alpha_mul,
-                ..fg_base
-            };
-            (fill_col, bd_col, fg_col, DWRITE_FONT_WEIGHT_SEMI_BOLD)
+        let (fg, weight) = if button.primary {
+            let fg = ctx.draw_primary_button(
+                d2d,
+                (left, yf, left + bwf, yf + hf),
+                button.accent_override.or(button.tone),
+                button.disabled,
+                hovered,
+            );
+            (fg, DWRITE_FONT_WEIGHT_SEMI_BOLD)
         } else {
             let bg = if hovered {
                 ctx.btn_hover_bg
@@ -368,19 +450,18 @@ pub(crate) fn paint_team_b_button_bar(
                 a: ctx.text_fg.a * alpha_mul,
                 ..ctx.text_fg
             };
-            (fill_col, bd_col, fg_col, DWRITE_FONT_WEIGHT_MEDIUM)
+            d2d.fill_rrect_bordered(
+                left,
+                yf,
+                left + bwf,
+                yf + hf,
+                ctx.pill_r,
+                fill_col,
+                bd_col,
+                ctx.sf(1.0).max(1.0),
+            );
+            (fg_col, DWRITE_FONT_WEIGHT_MEDIUM)
         };
-
-        d2d.fill_rrect_bordered(
-            left,
-            yf,
-            left + bwf,
-            yf + hf,
-            ctx.pill_r,
-            fill,
-            bd,
-            ctx.sf(1.0).max(1.0),
-        );
 
         if let Some(glyph) = button.glyph.and_then(|g| char::from_u32(u32::from(g))) {
             let icon_w = ctx.sf(14.0);
@@ -849,7 +930,7 @@ pub(crate) fn paint_team_b_block(
         }
         FlyoutBlock::HeaderBar {
             glyph,
-            glyph_color,
+            glyph_color: _,
             title,
             right_text,
             right_text_color,
@@ -858,15 +939,6 @@ pub(crate) fn paint_team_b_block(
         } => {
             let row_h = ctx.s(if action_id.is_some() { 34.0 } else { 24.0 });
             let row_hf = row_h as f32;
-            let icon_sz = ctx.sf(22.0);
-            let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E823}');
-            // Bare 20 DIP Segoe Fluent glyph, matching HTML `header .row>i{color:var(--tone);font-size:20px}`
-            d2d.draw_glyph(
-                ch,
-                d2d_rect(pad_f, yf, pad_f + icon_sz, yf + row_hf),
-                ctx.sf(20.0),
-                ctx.accent_color(*glyph_color, 1.0),
-            );
             let mut title_right = right_f;
             if let (Some(aid), Some(ag)) = (*action_id, *action_glyph) {
                 let sz = ctx.sf(34.0);
@@ -899,14 +971,12 @@ pub(crate) fn paint_team_b_block(
                 );
                 title_right = right_f - rt_w - ctx.sf(10.0);
             }
-            d2d.draw_text(
+            ctx.draw_flyout_header(
+                d2d,
+                *glyph,
                 title,
-                d2d_rect(pad_f + icon_sz + ctx.sf(10.0), yf, title_right, yf + row_hf),
-                ctx.sf(15.8),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                TextAlign::Start,
-                ctx.text_fg,
-                false,
+                None,
+                (pad_f, yf, title_right, yf + row_hf),
             );
             *y += header_bar_height_px(action_id.is_some(), ctx.dpi);
             true
@@ -1251,41 +1321,13 @@ pub(crate) fn paint_team_b_block(
                     };
                     let hot = !*disabled && ctx.is_hot(*id);
                     if *active {
-                        let active_bg = if ctx.is_dark {
-                            d2d_rgba((0x3b, 0x44, 0x51), alpha_mul)
-                        } else {
-                            d2d_rgba((0xff, 0xff, 0xff), alpha_mul)
-                        };
-                        d2d.fill_rrect_bordered(
-                            il,
-                            tab_t,
-                            ir,
-                            tab_b,
-                            ctx.pill_r,
-                            active_bg,
-                            D2D1_COLOR_F {
-                                a: ctx.line_col.a * alpha_mul,
-                                ..ctx.line_col
-                            },
-                            1.0,
-                        );
+                        ctx.draw_selected_row(d2d, (il, tab_t, ir, tab_b), alpha_mul);
                     } else if hot {
                         d2d.fill_rrect(il, tab_t, ir, tab_b, ctx.pill_r, ctx.btn_hover_bg);
                     }
-                    let fg = if *active {
-                        if ctx.is_dark {
-                            d2d_rgba((0xff, 0xff, 0xff), alpha_mul)
-                        } else {
-                            D2D1_COLOR_F {
-                                a: ctx.text_fg.a * alpha_mul,
-                                ..ctx.text_fg
-                            }
-                        }
-                    } else {
-                        D2D1_COLOR_F {
-                            a: ctx.text_fg.a * alpha_mul,
-                            ..ctx.text_fg
-                        }
+                    let fg = D2D1_COLOR_F {
+                        a: ctx.text_fg.a * alpha_mul,
+                        ..ctx.text_fg
                     };
                     d2d.draw_text(
                         label,
@@ -1784,7 +1826,18 @@ pub(crate) fn paint_team_b_block(
             );
 
             let name_l = pad_f + pin_sz + ctx.sf(6.0);
-            if ctx.is_hot(*id) {
+            if *active {
+                ctx.draw_selected_row(
+                    d2d,
+                    (
+                        name_l - ctx.sf(4.0),
+                        yf + ctx.sf(4.0),
+                        right_f,
+                        yf + hf - ctx.sf(4.0),
+                    ),
+                    1.0,
+                );
+            } else if ctx.is_hot(*id) {
                 d2d.fill_rrect(
                     name_l - ctx.sf(4.0),
                     yf + ctx.sf(4.0),
@@ -1801,7 +1854,7 @@ pub(crate) fn paint_team_b_block(
                 DWRITE_FONT_WEIGHT_MEDIUM,
                 TextAlign::Start,
                 if *active {
-                    ctx.accent_color(ctx.amber, 1.0)
+                    ctx.accent_color(ctx.blue, 1.0)
                 } else {
                     ctx.text_fg
                 },

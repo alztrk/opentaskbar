@@ -78,13 +78,13 @@ type Fingerprint = (&'static str, u64, (u32, u32), &'static [(u8, u8, u8)]);
 const GOLDEN: &[Fingerprint] = &[
     (
         "01-quicksettings-dark",
-        0xd546_3932_9a26_6835,
+        0x20a1_e80f_99b0_002f,
         (570, 650),
-        &[(1, 1, 1), (1, 1, 2), (3, 4, 6)],
+        &[(1, 1, 1), (1, 1, 2), (1, 3, 3)],
     ),
     (
         "01-quicksettings-light",
-        0x3e90_6804_9081_091b,
+        0xdcaa_7b41_d11e_84bf,
         (570, 650),
         &[(15, 15, 15), (13, 14, 15)],
     ),
@@ -96,7 +96,7 @@ const GOLDEN: &[Fingerprint] = &[
     ),
     (
         "02-quicknetworkwifi-expanded-dark",
-        0xedb5_839d_0ff3_937f,
+        0x3472_4fbb_2438_d70c,
         (570, 779),
         &[(1, 1, 1), (2, 2, 2)],
     ),
@@ -108,31 +108,31 @@ const GOLDEN: &[Fingerprint] = &[
     ),
     (
         "04-audio-dark",
-        0x7d27_150e_8eae_aa07,
+        0x7f86_2907_f3a6_57dc,
         (570, 810),
         &[(1, 1, 1)],
     ),
     (
         "05-clipboardhistory-dark",
-        0xe34b_f0a9_9178_429d,
+        0x7b08_8444_4280_94ad,
         (570, 812),
         &[(1, 1, 1)],
     ),
     (
         "05-clipboardhistory-preview-dark",
-        0x872e_73e0_58c9_53d4,
+        0x7cdc_0c19_3c46_4464,
         (570, 1191),
         &[(1, 1, 1)],
     ),
     (
         "06-filedrop-empty-dark",
-        0xfc52_4859_f575_855c,
+        0xdf18_cbfc_3eaa_9ac9,
         (570, 306),
         &[(1, 1, 2), (1, 1, 1)],
     ),
     (
         "06-filedrop-dark",
-        0xe806_6f03_13fa_f146,
+        0xdf20_7a0a_948b_57ab,
         (570, 472),
         &[(1, 1, 1), (1, 1, 2)],
     ),

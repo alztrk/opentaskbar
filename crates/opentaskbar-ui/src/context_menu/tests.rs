@@ -10,6 +10,51 @@ use super::{
 use opentaskbar_core::settings::DockSettings;
 
 #[test]
+fn profile_removal_is_direct_and_preserves_the_original_inactive_index() {
+    use opentaskbar_core::settings::DockProfile;
+    let settings = DockSettings {
+        active_profile: Some("WORK".into()),
+        profiles: ["work", "home"]
+            .map(|name| DockProfile {
+                name: name.into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    let entries = build_dock_menu_entries(&settings, vec![]);
+    let items = entries
+        .iter()
+        .find_map(|entry| match entry {
+            MenuEntry::Submenu {
+                icon: MenuIcon::Profile,
+                items,
+                ..
+            } => Some(items),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !items
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::Submenu { .. }))
+    );
+    let deletions: Vec<_> = items
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item {
+                id,
+                label,
+                destructive: true,
+                ..
+            } => Some((*id, label.as_ref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deletions, [(MENU_PROFILE_DELETE_BASE + 1, "home")]);
+}
+
+#[test]
 fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
     let settings = DockSettings::default();
     let extra_one_id = 9001;
@@ -54,7 +99,7 @@ fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
             matches!(
                 e,
                 MenuEntry::Submenu {
-                    icon: MenuIcon::Layers,
+                    icon: MenuIcon::Profile,
                     label,
                     ..
                 } if *label == loc::t(loc::Key::Profiles)
@@ -148,7 +193,7 @@ fn dock_menu_assigns_distinct_icons_to_notifications_taskmgr_focus_and_profiles(
     assert_eq!(notif_icon, MenuIcon::Bell);
     assert_eq!(taskmgr_icon, MenuIcon::Activity);
     assert_eq!(focus_icon, MenuIcon::Focus);
-    assert_eq!(profiles_icon, MenuIcon::Layers);
+    assert_eq!(profiles_icon, MenuIcon::Profile);
 
     let icons = [notif_icon, taskmgr_icon, focus_icon, profiles_icon];
     for i in 0..icons.len() {
@@ -182,23 +227,12 @@ fn dock_menu_assigns_distinct_icons_to_notifications_taskmgr_focus_and_profiles(
     assert_eq!(map_context_action(MENU_EDIT_DOCK), ContextAction::EditDock);
     assert_eq!(map_context_action(MENU_NEW_GROUP), ContextAction::NewGroup);
 
-    let group_tools = entries
-        .iter()
-        .find_map(|entry| match entry {
-            MenuEntry::Submenu { label, items, .. } if *label == loc::t(loc::Key::AppGroups) => {
-                Some(items)
-            }
-            _ => None,
-        })
-        .expect("group tools submenu");
-    let group_tool_ids: Vec<u32> = group_tools
-        .iter()
-        .filter_map(|entry| match entry {
-            MenuEntry::Item { id, .. } => Some(*id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(group_tool_ids, [MENU_NEW_GROUP]);
+    assert!(entries.iter().any(|entry| matches!(entry,
+        MenuEntry::Item { id, icon: MenuIcon::Plus, .. } if *id == MENU_NEW_GROUP
+    )));
+    assert!(!entries.iter().any(|entry| matches!(entry,
+        MenuEntry::Submenu { label, .. } if *label == loc::t(loc::Key::AppGroups)
+    )));
     assert!(entries.iter().any(|entry| matches!(
         entry,
         MenuEntry::Submenu { label, .. } if *label == loc::t(loc::Key::FolderStacks)
@@ -220,6 +254,7 @@ fn dock_menu_assigns_distinct_icons_to_notifications_taskmgr_focus_and_profiles(
         ordered_ids,
         vec![
             MENU_FOCUS_MODE,
+            MENU_NEW_GROUP,
             MENU_EDIT_DOCK,
             MENU_SETTINGS,
             MENU_SEARCH,

@@ -234,7 +234,7 @@ pub fn build_opencode_chip_spec_at(
                 let used = w.used.clamp(0.0, 1.0);
                 let (text, col) = opencode_readout(appearance, used, threshold, pal);
                 (
-                    lbl.to_owned(),
+                    crate::ai_period_label(lbl),
                     text,
                     Some(used),
                     col,
@@ -242,7 +242,7 @@ pub fn build_opencode_chip_spec_at(
                 )
             } else {
                 (
-                    lbl.to_owned(),
+                    crate::ai_period_label(lbl),
                     "–".to_owned(),
                     None,
                     pal.text_secondary,
@@ -271,10 +271,10 @@ pub fn sample_opencode_columns(
     threshold: u8,
     pal: &Palette,
 ) -> Vec<OpenCodeColumn> {
-    const SAMPLES: [(&str, f32, &str); 3] = [
-        ("5h", 0.82, "1h 42m"),
-        ("7d", 0.54, "4d 11h"),
-        ("30d", 0.31, "18d"),
+    const SAMPLES: [(&str, f32, i64); 3] = [
+        ("5h", 0.82, 102 * 60),
+        ("7d", 0.54, 107 * 3600),
+        ("30d", 0.31, 18 * 86400),
     ];
     let order_labels = order_labels_for_focus(focus);
     let mut cols: Vec<OpenCodeColumn> = order_labels
@@ -286,7 +286,13 @@ pub fn sample_opencode_columns(
                 .find(|(id, _, _)| *id == lbl)
                 .unwrap_or(SAMPLES[0]);
             let (text, color) = opencode_readout(appearance, used, threshold, pal);
-            (lbl.to_owned(), text, Some(used), color, reset.to_owned())
+            (
+                crate::ai_period_label(lbl),
+                text,
+                Some(used),
+                color,
+                telemetry::countdown_from_unix(reset, 0).unwrap_or_default(),
+            )
         })
         .collect();
     sort_columns_for_focus(&mut cols, focus);
@@ -342,7 +348,7 @@ mod tests {
         assert!(show_reset);
         assert!(!compact);
         assert_eq!(columns.len(), 3);
-        assert_eq!(columns[0].0, "5h");
+        assert_eq!(columns[0].0, crate::ai_period_label("5h"));
         assert_eq!(opencode_width_dips(appearance, compact, show_reset), 216.0);
     }
 
@@ -399,7 +405,11 @@ mod tests {
             else {
                 panic!("expected AiOpenCode");
             };
-            assert_eq!(columns[0].0, expected_first, "focus={focus:?}");
+            assert_eq!(
+                columns[0].0,
+                crate::ai_period_label(expected_first),
+                "focus={focus:?}"
+            );
         }
     }
 
@@ -427,10 +437,16 @@ mod tests {
         else {
             panic!("expected AiOpenCode");
         };
-        let session = columns.iter().find(|c| c.0 == "5h").expect("5h column");
+        let session = columns
+            .iter()
+            .find(|c| c.0 == crate::ai_period_label("5h"))
+            .expect("5h column");
         assert_eq!(session.4, snap.windows[0].live_reset_text(now_secs));
         assert_ne!(session.4, "stale");
-        let weekly = columns.iter().find(|c| c.0 == "7d").expect("7d column");
+        let weekly = columns
+            .iter()
+            .find(|c| c.0 == crate::ai_period_label("7d"))
+            .expect("7d column");
         assert_eq!(weekly.4, "4d 11h");
     }
 
@@ -445,9 +461,9 @@ mod tests {
             panic!("expected AiOpenCode");
         };
         assert_eq!(columns.len(), 3);
-        assert_eq!(columns[0].0, "7d");
+        assert_eq!(columns[0].0, crate::ai_period_label("7d"));
         let missing = columns.last().expect("missing column");
-        assert_eq!(missing.0, "5h");
+        assert_eq!(missing.0, crate::ai_period_label("5h"));
         assert!(missing.2.is_none());
         assert_eq!(missing.1, "–");
         assert_eq!(missing.4, "–");

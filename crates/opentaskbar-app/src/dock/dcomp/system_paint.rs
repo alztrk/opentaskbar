@@ -632,6 +632,7 @@ impl DcompEngine {
     pub(crate) unsafe fn draw_period_progress_chip(
         &self,
         dc: &ID2D1RenderTarget,
+        period: &str,
         percent: &str,
         ratio: f32,
         mode: PeriodProgressChipMode,
@@ -641,7 +642,7 @@ impl DcompEngine {
     ) -> Result<()> {
         let ink = Ink::new(self, dc, (0.0, 0.0), is_dark)?;
         let fg = ink.pal.text_primary;
-        let accent = ink.pal.widget_accent;
+        let accent = ink.pal.accent;
         let compact = height_dips <= 42.0;
         let pad = if compact { 9.0 } else { 10.0 };
         let cy = height_dips * 0.5;
@@ -650,17 +651,32 @@ impl DcompEngine {
         let lit = (ratio.clamp(0.0, 1.0) * 10.0).round() as usize;
 
         let dir = opentaskbar_ui::direction::direction();
-        let m = |l: f32, r: f32| opentaskbar_ui::direction::mirror_span(dir, 0.0, width_dips, l, r);
+        let chip_w = width_dips;
+        let label_w = 40.0;
+        let width_dips = (chip_w - label_w).max(1.0);
+        let span = |l, r| opentaskbar_ui::direction::mirror_span(dir, 0.0, chip_w, l, r);
+        let m = |l: f32, r: f32| span(l + label_w, r + label_w);
         // SAFETY: caller guarantees `dc` is live between BeginDraw and EndDraw.
         unsafe {
+            let (l, r) = span(4.0, label_w + 4.0);
+            ink.text(
+                period,
+                10.5,
+                true,
+                0,
+                (l, 0.0, r, height_dips),
+                ink.pal.text_secondary,
+                1.0,
+            )?;
             match mode {
                 PeriodProgressChipMode::Percent => {
+                    let (left, right) = m(4.0, (width_dips - 4.0).max(8.0));
                     ink.text(
                         percent,
                         12.5,
                         true,
                         0,
-                        (4.0, 0.0, (width_dips - 4.0).max(8.0), height_dips),
+                        (left, 0.0, right, height_dips),
                         fg,
                         0.98,
                     )?;

@@ -420,7 +420,7 @@ impl WidgetRuntime {
                     StatsProcessSort::Memory => ProcessTableSort::Memory,
                 },
                 ascending,
-                accent: Some(tones.mint),
+                accent: Some(tones.accent),
                 rows: sorted_top
                     .into_iter()
                     .map(|row| ProcessTableRow {
@@ -453,29 +453,21 @@ impl WidgetRuntime {
     /// Builds the redesigned Network Traffic (`#netspeed`) flyout matching the
     /// gallery 1:1: header, 2-column unboxed area-filled download/upload
     /// sparklines with session totals, and the active connection row.
-    pub fn build_netspeed_gallery_spec(&self, is_dark: bool) -> FlyoutSpec {
+    pub fn build_netspeed_gallery_spec(
+        &self,
+        settings: &DockSettings,
+        is_dark: bool,
+    ) -> FlyoutSpec {
         let tones = gallery_tones(is_dark);
         let net = &self.net;
-        let down_series: Vec<f32> = if self.net_down_history.is_empty() {
-            vec![net.rx_bps.unwrap_or(0) as f32; 2]
-        } else {
-            self.net_down_history.iter().map(|&v| v as f32).collect()
-        };
-        let up_series: Vec<f32> = if self.net_up_history.is_empty() {
-            vec![net.tx_bps.unwrap_or(0) as f32; 2]
-        } else {
-            self.net_up_history.iter().map(|&v| v as f32).collect()
-        };
+        let down_series = self.net_down_history.iter().map(|&v| v as f32).collect();
+        let up_series = self.net_up_history.iter().map(|&v| v as f32).collect();
         let traffic_rate = |rate| {
-            let speed = network_speed_text(rate);
-            if let Some(amount) = speed.strip_suffix("/s") {
-                format!(
-                    "{amount}/{}",
-                    loc::t(loc::Key::StatsAxisSecondsShort.arg("")).trim()
-                )
-            } else {
-                speed
-            }
+            network_speed_text_with(
+                rate,
+                settings.net_speed_unit,
+                settings.net_speed_show_decimals,
+            )
         };
         let received_total = network_total_text(net.session_rx, net.rx_bps.is_some());
         let sent_total = network_total_text(net.session_tx, net.tx_bps.is_some());
@@ -511,7 +503,7 @@ impl WidgetRuntime {
                         speed: traffic_rate(net.rx_bps),
                         total: loc::t(loc::Key::NetworkReceivedTotal.arg(&received_total)),
                         samples: down_series,
-                        accent: tones.blue,
+                        accent: tones.accent,
                     },
                     right: TrafficColumn {
                         label: upload_label.to_owned(),
@@ -1190,7 +1182,16 @@ mod tests {
         runtime.net.session_rx = Some(545 * 1024);
         runtime.net.session_tx = Some(6_186_598);
         runtime.net.adapter_name = "Ethernet 2".to_owned();
-        let spec = runtime.build_netspeed_gallery_spec(true);
+        let settings = DockSettings::default();
+        let spec = runtime.build_netspeed_gallery_spec(&settings, true);
+        let WidgetChipSpec::NetSpeed { down, up, .. } =
+            runtime.chip_spec("netspeed", &settings, true)
+        else {
+            panic!()
+        };
+        assert!(
+            matches!(&spec.blocks[1], FlyoutBlock::TrafficSplit {left,right} if left.speed == down && right.speed == up && left.samples.is_empty() && right.samples.is_empty())
+        );
         assert_eq!(spec.width_dips, TEAM_A_FLYOUT_WIDTH_DIPS);
         assert_eq!(spec.blocks.len(), 4);
         assert!(matches!(spec.blocks[0], FlyoutBlock::PanelHeader { .. }));
@@ -1436,7 +1437,7 @@ mod tests {
         runtime.net.adapter_name = "Ethernet 2".to_owned();
         runtime.net_down_history = [8, 42, 59, 5, 16, 5, 15, 6, 6, 5].into_iter().collect();
         runtime.net_up_history = [7, 42, 59, 5, 5, 5, 5, 5, 5, 5].into_iter().collect();
-        let net_spec = runtime.build_netspeed_gallery_spec(true);
+        let net_spec = runtime.build_netspeed_gallery_spec(&DockSettings::default(), true);
         let _ = opentaskbar_ui::flyout::render_spec_to_png_file(
             &net_spec,
             true,

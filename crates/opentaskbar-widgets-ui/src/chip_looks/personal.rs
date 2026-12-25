@@ -410,10 +410,10 @@ pub(super) fn fill_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSe
         (
             ChipLookFamily::Clips,
             WidgetChipSpec::IslandProductivity(island_productivity::ProductivityChip::Clipboard {
-                latest,
+                count,
             }),
         ) => {
-            "opentaskbar".clone_into(latest);
+            *count = Some(SAMPLE_COUNT);
             clips(Some(loc::t(loc::Key::ClipboardLink).to_owned()), some)
         }
         (
@@ -679,9 +679,7 @@ mod tests {
             (
                 "clipboardhistory",
                 WidgetChipSpec::IslandProductivity(
-                    island_productivity::ProductivityChip::Clipboard {
-                        latest: "private".into(),
-                    },
+                    island_productivity::ProductivityChip::Clipboard { count: Some(41) },
                 ),
             ),
         ];

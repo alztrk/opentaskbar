@@ -613,14 +613,14 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             if active {
                 MenuEntry::with_shortcut(
                     MENU_PROFILE_APPLY_BASE + i as u32,
-                    MenuIcon::Layers,
+                    MenuIcon::Profile,
                     p.name.clone(),
                     loc::t(loc::Key::Active),
                 )
             } else {
                 MenuEntry::item(
                     MENU_PROFILE_APPLY_BASE + i as u32,
-                    MenuIcon::Layers,
+                    MenuIcon::Profile,
                     p.name.clone(),
                 )
             }
@@ -634,32 +634,30 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         MenuIcon::Plus,
         s.profile_new,
     ));
-    if !settings.profiles.is_empty() {
-        let delete_items = settings
-            .profiles
-            .iter()
-            .take(MENU_PROFILE_LIMIT)
-            .enumerate()
-            .map(|(i, p)| {
-                let active = settings
-                    .active_profile
-                    .as_deref()
-                    .is_some_and(|a| a.eq_ignore_ascii_case(&p.name));
-                MenuEntry::Item {
-                    id: MENU_PROFILE_DELETE_BASE + i as u32,
-                    icon: MenuIcon::Trash,
-                    image: None,
-                    label: Cow::Owned(p.name.clone()),
-                    shortcut: active.then(|| Cow::Borrowed(loc::t(loc::Key::Active))),
-                    destructive: true,
-                }
-            })
-            .collect();
-        profile_items.push(MenuEntry::submenu(
-            MenuIcon::Trash,
-            loc::t(loc::Key::ProfileDelete),
-            delete_items,
-        ));
+    let mut removable = settings
+        .profiles
+        .iter()
+        .take(MENU_PROFILE_LIMIT)
+        .enumerate()
+        .filter(|(_, profile)| {
+            !settings
+                .active_profile
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&profile.name))
+        })
+        .peekable();
+    if removable.peek().is_some() {
+        profile_items.push(MenuEntry::Separator);
+        for (index, profile) in removable {
+            profile_items.push(MenuEntry::Item {
+                id: MENU_PROFILE_DELETE_BASE + index as u32,
+                icon: MenuIcon::Trash,
+                image: None,
+                label: Cow::Owned(profile.name.clone()),
+                shortcut: Some(Cow::Borrowed(loc::t(loc::Key::ProfileDelete))),
+                destructive: true,
+            });
+        }
     }
 
     let mut stack_items: Vec<MenuEntry> = settings
@@ -711,7 +709,7 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         entries.push(MenuEntry::Separator);
     }
     entries.extend([
-        MenuEntry::submenu(MenuIcon::Layers, s.profiles, profile_items),
+        MenuEntry::submenu(MenuIcon::Profile, s.profiles, profile_items),
         MenuEntry::submenu(MenuIcon::Folder, s.folder_stacks, stack_items),
         MenuEntry::item(
             MENU_FOCUS_MODE,
@@ -722,32 +720,32 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
                 Cow::Borrowed(s.focus_mode)
             },
         ),
-        MenuEntry::submenu(MenuIcon::Layers, s.app_groups, {
-            let group_capacity = (MENU_GROUP_EDIT_MAX - MENU_GROUP_EDIT_BASE + 1) as usize;
-            let mut items: Vec<_> = settings
-                .app_groups
-                .iter()
-                .take(group_capacity)
-                .enumerate()
-                .map(|(index, group)| {
-                    MenuEntry::item(
-                        MENU_GROUP_EDIT_BASE + index as u32,
-                        MenuIcon::Layers,
-                        group.name.clone(),
-                    )
-                })
-                .collect();
-            if !items.is_empty() {
-                items.push(MenuEntry::Separator);
-            }
-            items.push(MenuEntry::item(
-                MENU_NEW_GROUP,
-                MenuIcon::Layers,
-                s.new_group,
-            ));
-            items
-        }),
-        MenuEntry::item(MENU_EDIT_DOCK, MenuIcon::Layers, s.dock_edit_enter),
+        if settings.app_groups.is_empty() {
+            MenuEntry::item(MENU_NEW_GROUP, MenuIcon::Plus, s.new_group)
+        } else {
+            MenuEntry::submenu(MenuIcon::Group, s.app_groups, {
+                let group_capacity = (MENU_GROUP_EDIT_MAX - MENU_GROUP_EDIT_BASE + 1) as usize;
+                let mut items: Vec<_> = settings
+                    .app_groups
+                    .iter()
+                    .take(group_capacity)
+                    .enumerate()
+                    .map(|(index, group)| {
+                        MenuEntry::item(
+                            MENU_GROUP_EDIT_BASE + index as u32,
+                            MenuIcon::Group,
+                            group.name.clone(),
+                        )
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    items.push(MenuEntry::Separator);
+                }
+                items.push(MenuEntry::item(MENU_NEW_GROUP, MenuIcon::Plus, s.new_group));
+                items
+            })
+        },
+        MenuEntry::item(MENU_EDIT_DOCK, MenuIcon::EditDock, s.dock_edit_enter),
         MenuEntry::item(MENU_SETTINGS, MenuIcon::Settings, s.settings),
     ]);
 
@@ -767,7 +765,7 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             s.notification_center,
             "Win+N",
         ),
-        MenuEntry::item(MENU_TRAY_OVERFLOW, MenuIcon::Layers, s.windows_tray),
+        MenuEntry::item(MENU_TRAY_OVERFLOW, MenuIcon::Tray, s.windows_tray),
     ]);
 
     // Group 3: Windows Tools
@@ -838,7 +836,7 @@ pub fn show_start_context_menu(
         MenuEntry::item(MENU_TERMINAL_ADMIN, MenuIcon::Shield, s.open_terminal_admin),
         MenuEntry::Separator,
         MenuEntry::item(MENU_DEV_MGMT, MenuIcon::Settings, s.open_device_manager),
-        MenuEntry::item(MENU_DISK_MGMT, MenuIcon::Layers, s.open_disk_management),
+        MenuEntry::item(MENU_DISK_MGMT, MenuIcon::Drive, s.open_disk_management),
         MenuEntry::item(
             MENU_COMP_MGMT,
             MenuIcon::Monitor,
@@ -855,7 +853,7 @@ pub fn show_start_context_menu(
         ),
         MenuEntry::Separator,
         MenuEntry::with_shortcut(MENU_LOCK_PC, MenuIcon::Shield, s.lock_workstation, "Win+L"),
-        MenuEntry::item(MENU_SIGN_OUT, MenuIcon::ChevronRight, s.sign_out),
+        MenuEntry::item(MENU_SIGN_OUT, MenuIcon::SignOut, s.sign_out),
         MenuEntry::item(MENU_SLEEP_PC, MenuIcon::Power, s.sleep_computer),
         MenuEntry::item(MENU_RESTART_PC, MenuIcon::Refresh, s.restart_computer),
     ];
@@ -899,7 +897,7 @@ pub fn show_dock_context_menu_with_entries(
 ) -> (u32, ContextAction) {
     let entries = build_dock_menu_entries(settings, extra);
     // The modal menu pumps messages, so a reload can change `settings.profiles`
-    // before it returns. Snapshot the names the delete submenu displays first.
+    // before it returns. Snapshot the names the menu displays first.
     let delete_names: Vec<String> = settings
         .profiles
         .iter()
@@ -919,7 +917,7 @@ pub fn show_dock_context_menu_with_entries(
     (chosen, action)
 }
 
-/// Resolves a profile-delete menu id against the names the delete submenu displayed
+/// Resolves a profile-delete menu id against the names the menu displayed
 /// (snapshotted before the modal). A reload during the menu can therefore only make the
 /// action fail safely as `NotFound`, never delete a shifted neighbour; the confirmation
 /// dialog's reload is covered by `remove_profile`'s name re-resolution.
@@ -1428,7 +1426,7 @@ pub fn show_app_context_menu(
                 jump_entries.extend(items);
             } else {
                 jump_entries.push(MenuEntry::submenu(
-                    MenuIcon::Layers,
+                    MenuIcon::Folder,
                     group.title.clone(),
                     items,
                 ));

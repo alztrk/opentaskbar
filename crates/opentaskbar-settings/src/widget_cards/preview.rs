@@ -561,6 +561,32 @@ impl WidgetPreviews {
         };
         let profile = opentaskbar_ui::layout::size_profile(settings);
         let (mut spec, data) = preview_spec(runtime, id, settings, self.dark);
+        // Keep the actual reading in the gallery without running the liquid animation.
+        if matches!(key, PreviewKey::Widget(_, _))
+            && let WidgetChipSpec::BatteryLiquid {
+                present: true,
+                percent,
+                charging,
+                ..
+            } = &spec
+        {
+            let palette = opentaskbar_design::active_palette(self.dark);
+            spec = WidgetChipSpec::Simple {
+                icon: opentaskbar_ui::chip_spec::WidgetIcon::Glyph(if *charging {
+                    0xE945
+                } else {
+                    0xE83F
+                }),
+                icon_color: palette.text_secondary,
+                top: widgets::format_percent(*percent),
+                bottom: loc::t(if *charging {
+                    loc::Key::Charging
+                } else {
+                    loc::Key::WidgetDetailOnBattery
+                })
+                .to_owned(),
+            };
+        }
         match (key, &mut spec) {
             // The original card compares with samples, not with a loading text.
             (PreviewKey::ChipLook(_, _), spec) => {
@@ -1405,7 +1431,7 @@ fn preview_spec(
     (spec.body().clone(), data)
 }
 
-/// Sample of an idle timer, an idle Keep Awake session, a missing battery or display, or
+/// Sample of an idle timer, an idle Keep Awake session, a missing display, or
 /// of prayer times without a location. Anything with a live value, including a finished
 /// countdown at zero, is shown as reported.
 fn chip_look_sample(
@@ -1467,7 +1493,7 @@ fn chip_look_sample(
                 sessions: sessions.map(|(done, all)| (done.max(1).min(all), all)),
             }
         }
-        // The fixtures already filled a missing battery or display into `base`.
+        // The fixtures already filled a missing display into `base`.
         (data, base) => match widgets::control_look_data(base) {
             Some(ChipLookData::Awake { active: false, .. }) => ChipLookData::Awake {
                 active: true,
@@ -1548,7 +1574,10 @@ fn with_preview_fixtures(
             if needs_sample {
                 match id {
                     "dev_github_activity" => {
-                        "14d".clone_into(primary);
+                        *primary = loc::t(opentaskbar_core::i18n::StrTranslationExt::count(
+                            "PeriodDaysValue",
+                            14,
+                        ));
                         *heatmap_strip =
                             Some(opentaskbar_widgets_ui::developer::sample_heatmap_cells(
                                 "dev_github_activity",
@@ -1648,16 +1677,7 @@ fn with_preview_fixtures(
                 false,
             );
         }
-        WidgetChipSpec::BatteryLiquid {
-            present,
-            percent,
-            charging,
-            ..
-        } if !*present => {
-            *present = true;
-            *percent = 78;
-            *charging = true;
-        }
+
         WidgetChipSpec::Bluetooth { devices, .. } if devices.is_empty() => {
             use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
             devices.push(BluetoothChipDevice::simple(
@@ -1784,7 +1804,7 @@ fn with_preview_fixtures(
                 if used.is_none() {
                     *used = Some(if index == 0 { 0.36 } else { 0.62 });
                     *color = pal.accent;
-                    "2h".clone_into(reset);
+                    *reset = widgets::awake::duration_label(120);
                 }
             }
         }
@@ -1811,7 +1831,7 @@ fn with_preview_fixtures(
             ..
         } if used.is_none() => {
             *value_text = widgets::format_percent(58);
-            "2h".clone_into(meta_text);
+            *meta_text = widgets::awake::duration_label(120);
             *used = Some(0.42);
         }
         WidgetChipSpec::AiBalance { value_text, .. }
@@ -1826,14 +1846,14 @@ fn with_preview_fixtures(
             trend_positive,
             ..
         } if value_text == "-" || value_text == "–" || value_text == "…" => {
-            let (val, trend) = match *provider_id {
-                "dev_plausible" => ("8.2K", "+16%"),
-                "dev_datafast" => ("4.0K", "+32%"),
-                "dev_dub" => ("3.9K", "+9%"),
-                _ => ("1.2K", "+12%"),
+            let (count, trend) = match *provider_id {
+                "dev_plausible" => (8200, 16),
+                "dev_datafast" => (4000, 32),
+                "dev_dub" => (3900, 9),
+                _ => (1200, 12),
             };
-            val.clone_into(value_text);
-            *trend_text = Some(trend.to_owned());
+            *value_text = widgets::compact_count(count);
+            *trend_text = Some(format!("+{}", widgets::format_percent(trend)));
             *trend_positive = Some(true);
         }
         WidgetChipSpec::Twitch {
@@ -2061,7 +2081,7 @@ mod tests {
         ));
         assert!(matches!(
             spec("battery"),
-            WidgetChipSpec::BatteryLiquid { present: true, .. }
+            WidgetChipSpec::BatteryLiquid { present, .. } if present == matches!(runtime.chip_spec("battery", &settings, true), WidgetChipSpec::BatteryLiquid {present: true, ..})
         ));
         assert!(
             matches!(spec("stats"), WidgetChipSpec::SystemStats { columns, .. } if columns.iter().any(|c| c.ratio > 0.0))
@@ -2075,7 +2095,7 @@ mod tests {
     }
 
     #[test]
-    fn battery_preview_only_fills_in_for_missing_hardware() {
+    fn battery_preview_preserves_absent_hardware_and_zero_charge() {
         let settings = DockSettings::default();
         let runtime = preview_runtime(&settings);
         let battery = |present| {
@@ -2090,9 +2110,9 @@ mod tests {
         assert!(matches!(
             battery(false),
             WidgetChipSpec::BatteryLiquid {
-                present: true,
-                percent: 78,
-                charging: true,
+                present: false,
+                percent: 0,
+                charging: false,
                 ..
             }
         ));
@@ -2339,7 +2359,7 @@ mod tests {
                 ref primary,
                 heatmap_strip: Some(cells),
                 ..
-            } if primary == "14d" && cells.len() == 30 && cells.iter().any(|&cell| cell > 0)
+            } if primary == &loc::t(opentaskbar_core::i18n::StrTranslationExt::count("PeriodDaysValue", 14)) && cells.len() == 30 && cells.iter().any(|&cell| cell > 0)
         ));
     }
 
@@ -2407,9 +2427,9 @@ mod tests {
             "yearprogress",
         ] {
             for (mode, expected_w) in [
-                (PeriodProgressChipMode::Both, 112.0),
-                (PeriodProgressChipMode::Bar, 76.0),
-                (PeriodProgressChipMode::Percent, 52.0),
+                (PeriodProgressChipMode::Both, 152.0),
+                (PeriodProgressChipMode::Bar, 116.0),
+                (PeriodProgressChipMode::Percent, 92.0),
             ] {
                 settings.set_period_progress_chip_mode(id, mode);
                 let (spec, _) = preview_spec(&runtime, id, &settings, true);
@@ -2642,7 +2662,7 @@ mod tests {
         else {
             panic!("expected AiOpenCode preview spec");
         };
-        assert_eq!(columns[0].0, "30d");
+        assert_eq!(columns[0].0, widgets::ai_period_label("30d"));
         assert_eq!(warning_threshold, 90);
         assert!(!show_reset);
         assert!(compact);
@@ -2774,6 +2794,16 @@ mod tests {
                         assert_eq!(laps.is_empty(), *kind != TimerKind::Stopwatch, "{id}");
                         let round = sessions.is_some_and(|(done, all)| done > 0 && done < all);
                         assert_eq!(round, *kind == TimerKind::Focus, "{id}");
+                    }
+                    ChipLookData::Level {
+                        value,
+                        share,
+                        caption,
+                        ..
+                    } if id == "battery" && share.is_none() => {
+                        assert_eq!(value, loc::t(loc::Key::BatteryAc));
+                        assert_eq!(caption, loc::t(loc::Key::WidgetDetailNoBattery));
+                        assert!(share.is_none());
                     }
                     ChipLookData::Level { value, share, .. } => {
                         assert!(share.is_some() && !value.is_empty(), "{id}: {data:?}");

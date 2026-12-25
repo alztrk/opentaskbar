@@ -1694,7 +1694,7 @@ fn process_table_caps_its_row_window_and_scrolls_internally() {
 }
 
 #[test]
-fn button_bar_uses_31_dip_height_and_proportional_single_button_width() {
+fn button_bar_defaults_to_full_width_and_supports_explicit_compact_buttons() {
     use super::layout::{BUTTON_BAR_HEIGHT_DIPS, button_bar_button_width};
     use super::{FLYOUT_PAD_DIPS, FlyoutButton};
     assert!((BUTTON_BAR_HEIGHT_DIPS - 31.0).abs() < 0.01);
@@ -1714,15 +1714,12 @@ fn button_bar_uses_31_dip_height_and_proportional_single_button_width() {
     assert_eq!(single_targets.len(), 1);
     let r = single_targets[0].rect;
     let content_w = 440 - 2 * FLYOUT_PAD_DIPS as i32;
-    assert_eq!(r.bottom - r.top, 31);
-    assert_eq!(r.right - r.left, 124);
-    assert!(r.right - r.left < content_w);
+    assert_eq!(r.bottom - r.top, 38);
+    assert_eq!(r.right - r.left, content_w);
 
-    let long_btn = vec![FlyoutButton::new(
-        2,
-        "Open repository settings".to_owned(),
-        true,
-    )];
+    let long_btn = vec![
+        FlyoutButton::new(2, "Open repository settings".to_owned(), true).with_full_width(false),
+    ];
     let long_w = button_bar_button_width(&long_btn, content_w, 6, 1.0);
     assert!(long_w > 124 && long_w < content_w, "long_w={long_w}");
 

@@ -501,6 +501,10 @@ impl SettingsView {
             }
             let mut items: Vec<widgets::WidgetDescriptorHandle> = widgets::catalog_widgets()
                 .filter(|w| w.category == cat)
+                // Keep existing checklist pins editable while new users get one Notes card.
+                .filter(|w| {
+                    w.id.as_ref() != "stickynotes" || self.settings.is_widget_enabled("stickynotes")
+                })
                 .filter(|w| entries.is_none() || matches.contains(w.id.as_ref()))
                 .filter(|w| {
                     self.widget_category != "Active"

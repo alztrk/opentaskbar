@@ -137,7 +137,7 @@ pub enum ProductivityChip {
     /// Note icon, latest note and note count.
     Notes { latest: String, count: usize },
     /// Clipboard icon and the latest clip in a monospace face.
-    Clipboard { latest: String },
+    Clipboard { count: Option<usize> },
     /// Cup icon, countdown/label and session mood (`Off` shows the toggle switch;
     /// active moods show only the icon and remaining duration or `∞`).
     Awake {
@@ -2557,7 +2557,10 @@ impl ProductivityChip {
                 tooltip,
             } => (format!("{hours}:{minutes}"), tooltip.clone()),
             Self::Notes { latest, count } => (latest.clone(), count.to_string()),
-            Self::Clipboard { latest } => (latest.clone(), String::new()),
+            Self::Clipboard { count } => (
+                count.map_or_else(|| "–".to_owned(), |n| n.to_string()),
+                String::new(),
+            ),
             Self::Awake { countdown, .. } => (countdown.clone(), String::new()),
         }
     }

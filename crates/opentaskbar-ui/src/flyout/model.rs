@@ -720,7 +720,7 @@ pub enum ProcessTableSort {
 /// Column widths (DIPs) shared by `ProcessTable` paint and hit-testing so the
 /// clickable headers always line up with the drawn columns.
 pub const PROCESS_TABLE_CPU_WIDTH_DIPS: f32 = 64.0;
-pub const PROCESS_TABLE_GPU_WIDTH_DIPS: f32 = 52.0;
+pub const PROCESS_TABLE_GPU_WIDTH_DIPS: f32 = PROCESS_TABLE_CPU_WIDTH_DIPS;
 pub const PROCESS_TABLE_MEMORY_WIDTH_DIPS: f32 = 80.0;
 pub const PROCESS_TABLE_HEADER_HEIGHT_DIPS: f32 = 36.0;
 pub const PROCESS_TABLE_ROW_HEIGHT_DIPS: f32 = 44.0;
@@ -1374,7 +1374,7 @@ impl FlyoutButton {
             glyph: None,
             disabled: false,
             tone: None,
-            full_width: false,
+            full_width: true,
             accent_override: None,
         }
     }

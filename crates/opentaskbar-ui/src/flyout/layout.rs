@@ -671,29 +671,6 @@ pub fn button_bar_item_width(content_w: i32, count: usize, gap: i32) -> i32 {
     ((content_w - gap * (count - 1)) / count).max(1)
 }
 
-/// Radio picker actions are right-aligned and size to their captions.
-pub(crate) fn peer_button_bounds(
-    buttons: &[FlyoutButton],
-    index: usize,
-    content_w: i32,
-    dpi: f32,
-) -> (i32, i32) {
-    let gap = (8.0 * dpi).round() as i32;
-    let limit = (content_w - gap) / 2;
-    let width = |button: &FlyoutButton| {
-        ((estimate_button_label_width_dips(&button.label, false) * 1.09 + 24.0) * dpi).round()
-            as i32
-    };
-    let right_width = width(&buttons[1]).min(limit);
-    let right = if index == 0 {
-        content_w - right_width - gap
-    } else {
-        content_w
-    };
-    let w = width(&buttons[index]).min(limit);
-    (right - w, w)
-}
-
 fn estimate_button_label_width_dips(label: &str, has_glyph: bool) -> f32 {
     let em: f32 = label
         .chars()
@@ -2893,14 +2870,7 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     if *disabled {
                         continue;
                     }
-                    let (offset, bw) = if buttons.len() == 2
-                        && matches!(spec.blocks.first(), Some(FlyoutBlock::RadioHeader { .. }))
-                    {
-                        peer_button_bounds(buttons, i, content_w, dpi)
-                    } else {
-                        (i as i32 * (bw + gap), bw)
-                    };
-                    let left = pad + offset;
+                    let left = pad + i as i32 * (bw + gap);
                     targets.push(HitTarget::click(*id, rect_i32(left, y, left + bw, y + h)));
                 }
                 y += h + s(6.0);

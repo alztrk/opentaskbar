@@ -434,8 +434,8 @@ pub fn build_awake_flyout(snapshot: &AwakeSnapshot, menu_open: bool, is_dark: bo
     let mut spec = gallery_spec(GallerySurface::Neutral, 360.0);
     spec.blocks.push(gallery(
         GalleryItem::Head {
-            glyph: 0xe7e8,
-            tone: crate::flyout_detail::gallery_tones(is_dark).blue,
+            glyph: AWAKE_GLYPH,
+            tone: crate::flyout_detail::gallery_tones(is_dark).accent,
             title: loc::t(loc::Key::WidgetAwake).to_owned(),
             right: None,
             select: None,

@@ -110,7 +110,6 @@ pub struct PowerModePanelSpec {
     pub empty_plans_label: String,
     pub more_settings_id: u32,
     pub more_settings_label: String,
-    pub in_use_label: String,
 }
 
 impl PowerModePanelSpec {
@@ -1266,7 +1265,6 @@ pub fn paint_power_mode_panel(
         &panel.modes,
         &anim.mode_active_t,
         anim.mode_highlight,
-        &panel.in_use_label,
         left_f,
         right_f,
         layout.modes_top as f32,
@@ -1331,7 +1329,6 @@ pub fn paint_power_mode_panel(
             &panel.plans,
             &anim.plan_active_t,
             anim.plan_highlight,
-            &panel.in_use_label,
             left_f,
             right_f,
             layout.plans_top as f32,
@@ -1435,7 +1432,7 @@ fn paint_row_section(
     rows: &[PowerModeRow],
     active_blends: &[f32],
     highlight_spring: Option<Spring1D>,
-    in_use_label: &str,
+
     left_f: f32,
     right_f: f32,
     section_top: f32,
@@ -1493,7 +1490,7 @@ fn paint_row_section(
         }
     }
 
-    // Gliding active selection highlight capsule + sleek left accent bar.
+    // Keep the selection wash separate from the keyboard focus ring.
     if let Some(spring) = highlight_spring
         && !rows.is_empty()
     {
@@ -1510,37 +1507,16 @@ fn paint_row_section(
             accent_rgb,
             (if is_dark { 0.15 } else { 0.11 } + active_press * 0.04) * hl_alpha,
         );
-        let stroke_col = d2d_rgba(accent_rgb, (if is_dark { 0.40 } else { 0.32 }) * hl_alpha);
-        d2d.fill_rrect_bordered(
+        d2d.fill_rrect(
             left_f + hl_inset,
             hl_y,
             right_f - hl_inset,
             hl_y + row_h,
             row_r,
             fill_col,
-            stroke_col,
-            sf(1.0),
-        );
-
-        // Crisp 3 DIP vertical accent indicator pill anchored to the gliding highlight.
-        let bar_h = row_h * 0.46;
-        let bar_y = hl_y + (row_h - bar_h) * 0.5;
-        d2d.fill_rrect(
-            left_f + hl_inset + sf(2.0),
-            bar_y,
-            left_f + hl_inset + sf(5.0),
-            bar_y + bar_h,
-            sf(1.5),
-            d2d_rgba(accent_rgb, 0.95 * hl_alpha),
         );
     }
 
-    // Reserve measured width for the right-aligned `"In use"` tag so long plan names ellipsize cleanly.
-    let tag_text_w =
-        d2d.measure_text_width(in_use_label, sf(11.0), DWRITE_FONT_WEIGHT_SEMI_BOLD, false);
-    let tag_pill_w = tag_text_w.max(sf(30.0)) + sf(16.0);
-
-    // Paint each row's gauge icon, title, focus ring, and cross-fading `"In use"` tag.
     for (i, row) in rows.iter().enumerate() {
         let (alpha, slide) = anim.entrance_for(stagger_offset + i);
         if alpha <= 0.01 {
@@ -1652,44 +1628,22 @@ fn paint_row_section(
             0.0
         };
         let tag_right = right_f - sf(10.0) - press_shift - pin_space;
-        let tag_left = tag_right - tag_pill_w;
-        if active_t > 0.02 {
-            let tag_h = sf(20.0);
-            let tag_top = mid_y - tag_h * 0.5;
-            let slide_x = (1.0 - active_t) * sf(4.0);
-            let t_alpha = active_t * row_alpha;
-            d2d.fill_rrect(
-                tag_left + slide_x,
-                tag_top,
-                tag_right + slide_x,
-                tag_top + tag_h,
-                sf(6.0),
-                d2d_rgba(accent_rgb, (if is_dark { 0.16 } else { 0.12 }) * t_alpha),
-            );
-            d2d.draw_text(
-                in_use_label,
-                d2d_rect(
-                    tag_left + slide_x,
-                    tag_top,
-                    tag_right + slide_x,
-                    tag_top + tag_h,
-                ),
-                sf(10.5),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                TextAlign::Center,
-                d2d_rgba(accent_rgb, t_alpha),
-                false,
+        let tag_left = tag_right - sf(16.0);
+        if row.active {
+            d2d.draw_glyph(
+                '\u{E73E}',
+                d2d_rect(tag_left, ry, tag_right, ry + row_h),
+                sf(14.0),
+                d2d_rgba(accent_rgb, row_alpha),
             );
         }
-
-        // Row label: bold + accent-colored when active, smoothly blending during transitions.
         let label_left = icon_cx + icon_r + sf(11.0);
-        let label_right = if active_t > 0.02 {
-            (tag_left - sf(8.0)).max(label_left + sf(40.0))
+        let label_right = if row.active {
+            tag_left - sf(6.0)
         } else {
-            right_f - sf(12.0) - pin_space
+            tag_right
         };
-        let text_rgb = lerp_rgb(primary_rgb, accent_rgb, active_t);
+        let text_rgb = primary_rgb;
         let weight = if active_t >= 0.45 {
             DWRITE_FONT_WEIGHT_BOLD
         } else {
@@ -1783,7 +1737,6 @@ mod tests {
             empty_plans_label: "No power plans available".into(),
             more_settings_id: 900,
             more_settings_label: "More power settings".into(),
-            in_use_label: "In use".into(),
         }
     }
 

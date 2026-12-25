@@ -220,6 +220,12 @@ pub enum MenuIcon {
     ChevronLeft,
     ChevronRight,
     Layers,
+    Profile,
+    Group,
+    EditDock,
+    Tray,
+    Drive,
+    SignOut,
     Bell,
     Focus,
 }

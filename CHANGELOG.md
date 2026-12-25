@@ -6,6 +6,13 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Widget and menu updates
+
+- The clipboard chip shows a count without copied text. Task checkboxes reflect pending work, and period percentages use the same rounding on the dock and in details.
+- Notes now opens both text notes and checklists. Existing sticky note pins and files remain available without migration.
+- Brightness and power controls use simpler layouts. The battery preview respects missing hardware and network history starts with real samples.
+- Profiles can be removed from the profile menu after confirmation. The active profile is excluded. Empty app groups open the creation dialog directly.
+
 ### Glass crash guard
 
 - If the desktop compositor restarts unexpectedly while glass is on screen, the dock, island, flyouts, previews and Settings switch to plain surfaces instead of showing the same glass again. A new glass look that never ran safely also stays off at the next start.

@@ -670,7 +670,7 @@ impl WidgetRuntime {
                         provider_id: ai.id,
                         brand_color: Some(ai_provider_color_for_theme(ai.id, is_dark)),
                         rows: vec![(
-                            win.map_or_else(|| default_lbl.to_owned(), |w| w.label.clone()),
+                            ai_period_label(win.map_or(default_lbl, |w| w.label.as_str())),
                             used,
                             used.map_or(pal.text_secondary, bar_accent),
                             win.map_or_else(|| "–".to_owned(), |w| w.reset_text.clone()),
@@ -720,7 +720,12 @@ impl WidgetRuntime {
                 _ => WidgetChipSpec::AiDual {
                     provider_id: ai.id,
                     brand_color: Some(ai_provider_color_for_theme(ai.id, is_dark)),
-                    rows: vec![("5h".to_owned(), None, pal.text_secondary, "–".to_owned())],
+                    rows: vec![(
+                        ai_period_label("5h"),
+                        None,
+                        pal.text_secondary,
+                        "–".to_owned(),
+                    )],
                     session_row: 0,
                     percent: telemetry::AiPercentMode::Off,
                 },
@@ -1441,9 +1446,7 @@ impl WidgetRuntime {
                     WidgetChipSpec::IslandProductivity(chip)
                 } else {
                     WidgetChipSpec::IslandProductivity(
-                        island_productivity::ProductivityChip::Clipboard {
-                            latest: loc::t(loc::Key::DetailClipboardNoHistory).to_owned(),
-                        },
+                        island_productivity::ProductivityChip::Clipboard { count: None },
                     )
                 }
             }

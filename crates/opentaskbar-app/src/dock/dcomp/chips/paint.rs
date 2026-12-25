@@ -3692,11 +3692,12 @@ impl DcompEngine {
                     ratio,
                     percent,
                     mode,
-                    ..
+                    unit,
                 } => {
                     draw_card(border_rgb)?;
                     self.draw_period_progress_chip(
                         dc,
+                        unit.split_once(" · ").map_or(unit.as_str(), |(period, _)| period),
                         percent,
                         *ratio,
                         *mode,
@@ -3880,10 +3881,8 @@ impl DcompEngine {
                 } => {
                     draw_card(border_rgb)?;
                     if appearance.resolved().is_original() {
-                        // Pre-redesign default: emerald green Download (bottom lane) and pink Upload (top lane)
-                        // with sparkline lanes when non-compact.
-                        let down_col: (u8, u8, u8) = (0x22, 0xc5, 0x5e);
-                        let up_col: (u8, u8, u8) = (0xec, 0x48, 0x99);
+                        let down_col = pal.accent;
+                        let up_col = pal.success;
                         let rx = if !*compact {
                             let sx = 8.0_f32;
                             let sw = (width_dips * 0.30).clamp(32.0, 44.0);
@@ -3905,11 +3904,11 @@ impl DcompEngine {
                                 )?;
                                 dc.FillRoundedRectangle(&lane_rr, &lane_bg);
 
-                                if samples.is_empty() {
+                                if samples.len() < 3 {
                                     return Ok(());
                                 }
 
-                                let pts: Vec<Vector2> = if samples.len() >= 2 {
+                                let pts: Vec<Vector2> = {
                                     let n = samples.len();
                                     samples
                                         .iter()
@@ -3919,12 +3918,6 @@ impl DcompEngine {
                                             Y: (ly + lh - 1.5) - v.clamp(0.0, 1.0) * (lh - 3.5),
                                         })
                                         .collect()
-                                } else {
-                                    let y = (ly + lh - 1.5) - samples[0].clamp(0.0, 1.0) * (lh - 3.5);
-                                    vec![
-                                        Vector2 { X: sx + 1.5, Y: y },
-                                        Vector2 { X: sx + sw - 1.5, Y: y },
-                                    ]
                                 };
                                 let build_path = |closed: bool| -> Result<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
                                     let path = self.d2d_factory.CreatePathGeometry()?;
@@ -5981,7 +5974,7 @@ impl DcompEngine {
                         self,
                         &self.d2d_factory,
                         dc,
-                        &WidgetIcon::Glyph(0xE73A),
+                        &WidgetIcon::Glyph(if *has_remaining { 0xE739 } else { 0xE73A }),
                         icon_x,
                         cy,
                         13.5,
