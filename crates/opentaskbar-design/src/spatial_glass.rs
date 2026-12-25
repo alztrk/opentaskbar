@@ -704,19 +704,6 @@ mod imp {
         GRAPHICS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// [`graphics_generation`], or `None` while the shared device is lost.
-    pub(crate) fn live_device_generation() -> Option<u64> {
-        let lost = RENDERING_RESOURCES
-            .get()
-            .and_then(|slot| slot.try_lock().ok())
-            .is_some_and(|guard| {
-                guard.as_ref().is_some_and(|resources| {
-                    unsafe { resources.d3d.GetDeviceRemovedReason() }.is_err()
-                })
-            });
-        (!lost).then(graphics_generation)
-    }
-
     fn ensure_dispatcher_queue() -> WinResult<()> {
         THREAD_DISPATCHER.with(|slot| {
             let mut guard = slot.borrow_mut();
@@ -1493,8 +1480,6 @@ mod imp {
         last_opacity: f32,
         /// Pending visual mutations that should be committed synchronously with the foreground tree.
         dirty: Cell<bool>,
-        /// Lets the glass guard detach this tree if the compositor dies.
-        _ticket: Option<crate::glass_guard::Ticket>,
     }
 
     impl Drop for SpatialGlassHost {
@@ -1539,7 +1524,7 @@ mod imp {
         /// Pass `is_topmost = false` when an existing `IDCompositionDevice` (`topmost = true`)
         /// renders foreground content on the same HWND (Dock, Dynamic Island).
         pub fn attach(hwnd: usize, is_topmost: bool, config: SpatialGlassConfig) -> Option<Self> {
-            if hwnd == 0 || !crate::glass_guard::admit(&config) {
+            if hwnd == 0 {
                 return None;
             }
             match Self::try_attach(hwnd, is_topmost, config) {
@@ -1609,7 +1594,6 @@ mod imp {
             })?;
             let mut primary = GlassSegment::new(&compositor, config)?;
             primary.attach_to(&root, &point_light)?;
-            let ticket = crate::glass_guard::track(&target, &compositor)?;
             target.SetRoot(&root)?;
 
             gfx_guard.disarm();
@@ -1644,7 +1628,6 @@ mod imp {
                 last_light_intensity: 1.0,
                 last_opacity: 1.0,
                 dirty: Cell::new(true),
-                _ticket: ticket,
             })
         }
 
@@ -1684,7 +1667,7 @@ mod imp {
         }
 
         pub fn apply_config(&mut self, config: SpatialGlassConfig) {
-            if self.config == config || (config.enabled && !crate::glass_guard::admit(&config)) {
+            if self.config == config {
                 return;
             }
             let graph_key = super::effect_graph_key(
@@ -3557,8 +3540,6 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
-pub(crate) use imp::live_device_generation;
 pub use imp::{DCompForeground, SpatialGlassHost, configure_host_backdrop_window};
 #[cfg(windows)]
 pub use imp::{

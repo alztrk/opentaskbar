@@ -685,25 +685,6 @@ pub fn is_default_token(key: &str, is_dark: bool, value: &TokenValue) -> bool {
     map.get(key) == Some(value)
 }
 
-/// Opacity a surface is painted with. While the glass guard holds glass back, a
-/// glass surface is painted like one at full opacity: plain and readable.
-pub fn surface_opacity(requested: SurfaceBackground, opacity: f64) -> f64 {
-    guarded_opacity(requested, opacity, crate::glass_guard::held())
-}
-
-fn guarded_opacity(requested: SurfaceBackground, opacity: f64, glass_held: bool) -> f64 {
-    let opacity = clamp_opacity(opacity);
-    let glass = matches!(
-        requested,
-        SurfaceBackground::Glass | SurfaceBackground::Unknown
-    );
-    if glass_held && glass && opacity > 0.0 {
-        1.0
-    } else {
-        opacity
-    }
-}
-
 /// Decides Glass / Solid / None / TrueBlack from the effective per-surface opacity.
 /// An explicit `Solid`, `TrueBlack` or `None` request is honoured; `Glass` becomes
 /// `None` at zero opacity and `Solid` at full opacity.
@@ -713,7 +694,7 @@ pub fn background_for_opacity(requested: SurfaceBackground, opacity: f64) -> Sur
         SurfaceBackground::Solid => SurfaceBackground::Solid,
         SurfaceBackground::TrueBlack => SurfaceBackground::TrueBlack,
         SurfaceBackground::Glass | SurfaceBackground::Unknown => {
-            let opacity = surface_opacity(requested, opacity);
+            let opacity = clamp_opacity(opacity);
             if opacity <= 0.0 {
                 SurfaceBackground::None
             } else if opacity >= 1.0 {
@@ -737,9 +718,9 @@ fn apply_fill(source: TokenValue, style: SurfaceStyle) -> TokenValue {
             TokenValue::Solid(Rgba::new(0, 0, 0, scaled_alpha(style.opacity)))
         }
         SurfaceBackground::Solid => source.with_alpha(scaled_alpha(style.opacity)),
-        SurfaceBackground::Glass | SurfaceBackground::Unknown => source.with_alpha(scaled_alpha(
-            surface_opacity(style.background, style.opacity),
-        )),
+        SurfaceBackground::Glass | SurfaceBackground::Unknown => {
+            source.with_alpha(scaled_alpha(style.opacity))
+        }
     }
 }
 

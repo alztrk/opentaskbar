@@ -304,7 +304,6 @@ pub(crate) fn end_replacement_for_shutdown() {
     // A prepared-but-unused watchdog image holds file handles; release them
     // with the session that requested them.
     opentaskbar_shell::watchdog::cancel_preparation();
-    design::glass_guard::shutdown();
     hide_dock_windows_for_shutdown();
     opentaskbar_shell::taskbar::end_replacement();
     if !opentaskbar_shell::journal::has_pending() {
@@ -953,17 +952,6 @@ pub(crate) fn notify_shell_restarted() {
 /// Posts `WM_APP_DISMISS_POPUPS` to every live dock window so any open flyout
 /// or context menu closes immediately (for example, when 3D Alt+Tab opens).
 pub(crate) fn dismiss_active_popups() {
-    post_to_docks(WM_APP_DISMISS_POPUPS);
-}
-
-/// Repaints every surface after the glass guard detached the live glass. Runs
-/// on the guard's own thread.
-pub(crate) fn notify_glass_stopped() {
-    post_to_docks(WM_APP_GLASS_STOPPED);
-    settings_ui::notify_glass_stopped();
-}
-
-fn post_to_docks(message: u32) {
     let hwnds = {
         let guard = ACTIVE_DOCK_HWNDS
             .lock()
@@ -974,7 +962,7 @@ fn post_to_docks(message: u32) {
         // SAFETY: HWNDs were published by live dock windows on their UI thread;
         // `PostMessageW` is thread-safe and safely fails if a window already closed.
         unsafe {
-            let _ = PostMessageW(hwnd as HWND, message, 0, 0);
+            let _ = PostMessageW(hwnd as HWND, WM_APP_DISMISS_POPUPS, 0, 0);
         }
     }
 }

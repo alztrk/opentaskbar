@@ -337,12 +337,6 @@ impl DockState {
     }
 
     pub(crate) fn reload_settings_live(&mut self) {
-        if design::glass_guard::refresh() {
-            // The popup may still own a detached glass tree. The next hover
-            // creates it again.
-            self.hide_preview_now();
-            self.preview = None;
-        }
         // Display/DPI changes rebuild the docks with a fresh monitor snapshot.
         // Ordinary live edits can arrive every 33 ms; reuse that snapshot here.
         let path = settings::settings_path();
@@ -412,9 +406,7 @@ impl DockState {
         // A dragged slider reloads many times a second. Redraw only what depends
         // on size, and ignore a queued broadcast for a value already applied.
         let appearance = SystemAppearance::read(next.theme);
-        let glass_stopped = design::glass_guard::held();
-        let theme_changed =
-            self.applied_appearance() != appearance || self.glass_stopped != glass_stopped;
+        let theme_changed = self.applied_appearance() != appearance;
         if !theme_changed && is_animation_only_change(&self.settings, &next) {
             self.apply_animations_live(next);
             return;
@@ -477,7 +469,6 @@ impl DockState {
         self.is_dark = appearance.is_dark;
         self.system_colors = appearance.system_colors;
         self.system_transparency = appearance.transparency;
-        self.glass_stopped = glass_stopped;
         if let Some(ref mut island) = self.dynamic_island {
             island.apply(&self.settings, &self.all_monitors, self.is_dark);
         }

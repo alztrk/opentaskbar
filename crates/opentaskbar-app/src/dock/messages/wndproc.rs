@@ -458,12 +458,6 @@ unsafe extern "system" fn dock_wnd_proc(
             crate::ui::menu::dismiss_active_menu();
             return 0;
         }
-        if msg == WM_APP_GLASS_STOPPED {
-            crate::ui::flyout::dismiss_active_flyout();
-            crate::ui::menu::dismiss_active_menu();
-            defer_dock_message(hwnd as usize, WM_APP_GLASS_STOPPED, 0);
-            return 0;
-        }
         if msg == WM_APP_GENIE_WINDOW_ACTION {
             // Dismiss any modal flyout or context menu holding `DockWndProcGuard`
             // and re-post the Genie action once the guard unwinds so queued
@@ -1344,10 +1338,6 @@ unsafe extern "system" fn dock_wnd_proc(
         }
         WM_APP_GRAPHICS_FAULT => {
             state.handle_graphics_fault();
-            0
-        }
-        WM_APP_GLASS_STOPPED => {
-            state.reload_settings_live();
             0
         }
         WM_APP_WHEEL_ROUTE => {

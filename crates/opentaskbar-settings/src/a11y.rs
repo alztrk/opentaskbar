@@ -458,39 +458,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn stopped_glass_offers_retry_only_while_a_surface_uses_glass(cx: &mut TestAppContext) {
-        use opentaskbar_core::settings::SurfaceBackground;
-
-        let _window_guard = crate::window_chrome::settings_view_test_guard();
-        let (view, cx) = open(cx);
-        let mut offers_retry = |glass_stopped, background| {
-            cx.update(|_, app| {
-                view.update(app, |view, cx| {
-                    view.glass_stopped = glass_stopped;
-                    view.settings.dock_background = background;
-                    view.settings.dynamic_island_background = SurfaceBackground::Solid;
-                    view.settings.menu_background = SurfaceBackground::Solid;
-                    view.settings.widget_background = SurfaceBackground::Solid;
-                    view.settings.settings_background = SurfaceBackground::Solid;
-                    cx.notify();
-                });
-            });
-            redraw(cx);
-            tree(cx).iter().any(|node| {
-                node.info.role == SemanticRole::Button
-                    && node.info.name.as_deref() == Some(loc::t(loc::Key::FlyoutRetry))
-            })
-        };
-        // The registry keeps nodes of the previous frame for a while, so the frames
-        // without the button come first.
-        assert!(!offers_retry(false, SurfaceBackground::Glass));
-        assert!(!offers_retry(true, SurfaceBackground::Solid));
-        assert!(offers_retry(true, SurfaceBackground::Glass));
-
-        crate::window_chrome::reset_window_change_signal();
-    }
-
-    #[gpui::test]
     fn settings_controls_expose_roles_names_and_values(cx: &mut TestAppContext) {
         let _window_guard = crate::window_chrome::settings_view_test_guard();
         let (_view, cx) = open(cx);

@@ -1870,21 +1870,6 @@ impl SettingsView {
                     )),
                 )
             })
-            .when(self.glass_stopped && self.uses_glass(), |panel| {
-                let retry = button(
-                    "btn-glass-retry",
-                    &t,
-                    SharedString::new_static(loc::t(loc::Key::FlyoutRetry)),
-                    ButtonVariant::Secondary,
-                    cx.listener(|this, _, _, cx| this.retry_glass(cx)),
-                );
-                panel.child(div().w_full().px(inset).py(px(8.0)).child(status_banner(
-                    &t,
-                    StatusBannerKind::Warn,
-                    loc::t(loc::Key::GlassStoppedNotice),
-                    Some(retry.into_any_element()),
-                )))
-            })
             .child(scroll_wrap)
             .relative()
             .when_some(
