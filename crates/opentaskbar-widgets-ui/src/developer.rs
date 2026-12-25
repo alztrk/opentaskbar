@@ -129,44 +129,106 @@ fn github_repositories(settings: &DockSettings) -> Vec<String> {
 /// Called from the dock tick and after a settings reload. Only a reload or an account
 /// change probes the credential file, so idle ticks need no disk access.
 pub fn poll(settings: &DockSettings, reloaded: bool) {
+    poll_with(settings, reloaded, credential_file_stamp);
+}
+
+/// Modification time of `group`'s saved DPAPI secret (or the legacy GitHub
+/// activity token), or `None` when neither file exists. Reads file metadata,
+/// so callers must not hold `FEEDS`.
+fn credential_file_stamp(group: Widget) -> Option<SystemTime> {
+    let secret_stamp = group.secret_key().and_then(|key| {
+        telemetry::secret_file_path(key)
+            .and_then(|path| std::fs::metadata(path).ok())
+            .and_then(|metadata| metadata.modified().ok())
+    });
+    secret_stamp.or_else(|| {
+        (group == telemetry::DeveloperWidget::GitHubNotifications)
+            .then(|| telemetry::secret_file_path(telemetry::LEGACY_GITHUB_ACTIVITY_TOKEN_SECRET))
+            .flatten()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .and_then(|metadata| metadata.modified().ok())
+    })
+}
+
+/// Whether a poll re-reads `group`'s credential file: a settings reload, or a
+/// membership, account or saved-secret change since the last poll. A group
+/// with no saved feed and no enabled widgets is skipped entirely.
+fn credential_probe_needed(
+    reloaded: bool,
+    feed: Option<&Feed>,
+    enabled: &[Widget],
+    identity: &str,
+) -> bool {
+    match feed {
+        Some(feed) => {
+            reloaded
+                || !enabled.iter().copied().eq(feed.widgets.iter().copied())
+                || feed.account != identity
+        }
+        None => !enabled.is_empty(),
+    }
+}
+
+/// Enabled widgets of `group` in settings order.
+fn enabled_widgets(group: Widget, settings: &DockSettings) -> Vec<Widget> {
+    Widget::ALL
+        .into_iter()
+        .filter(|widget| widget.group() == group && settings.is_widget_enabled(widget.id()))
+        .collect()
+}
+
+/// Poll with an injectable credential-file stamp probe. The probe runs outside
+/// the `FEEDS` lock so slow file metadata I/O cannot block snapshots.
+fn poll_with(
+    settings: &DockSettings,
+    reloaded: bool,
+    mut probe: impl FnMut(Widget) -> Option<SystemTime>,
+) {
+    let probe_groups: Vec<Widget> = {
+        let Ok(feeds) = FEEDS.lock() else { return };
+        GROUPS
+            .into_iter()
+            .filter(|&group| {
+                let enabled = enabled_widgets(group, settings);
+                credential_probe_needed(
+                    reloaded,
+                    feeds.get(&group),
+                    &enabled,
+                    account(group, settings),
+                )
+            })
+            .collect()
+    };
+    let probes: Vec<(Widget, Option<SystemTime>)> = probe_groups
+        .into_iter()
+        .map(|group| (group, probe(group)))
+        .collect();
     let Ok(mut feeds) = FEEDS.lock() else { return };
     let now = Instant::now();
     let mut repositories = None;
     let offline = std::cell::LazyCell::new(opentaskbar_platform::connectivity::is_offline);
     for group in GROUPS {
-        let enabled = Widget::ALL
-            .into_iter()
-            .filter(|widget| widget.group() == group && settings.is_widget_enabled(widget.id()));
-        if enabled.clone().next().is_none() && !feeds.contains_key(&group) {
+        let enabled = enabled_widgets(group, settings);
+        if enabled.is_empty() && !feeds.contains_key(&group) {
             continue;
         }
         let identity = account(group, settings);
         let repositories = repositories.get_or_insert_with(|| github_repositories(settings));
         let feed = feeds.entry(group).or_default();
-        let membership_changed = !enabled.clone().eq(feed.widgets.iter().copied());
+        let membership_changed = !enabled.iter().copied().eq(feed.widgets.iter().copied());
         let identity_changed = feed.account != identity;
         let repositories_changed = feed.repositories != *repositories;
         let credential_stamp = if reloaded || membership_changed || identity_changed {
-            let secret_stamp = group.secret_key().and_then(|key| {
-                telemetry::secret_file_path(key)
-                    .and_then(|path| std::fs::metadata(path).ok())
-                    .and_then(|metadata| metadata.modified().ok())
-            });
-            secret_stamp.or_else(|| {
-                (group == telemetry::DeveloperWidget::GitHubNotifications)
-                    .then(|| {
-                        telemetry::secret_file_path(telemetry::LEGACY_GITHUB_ACTIVITY_TOKEN_SECRET)
-                    })
-                    .flatten()
-                    .and_then(|path| std::fs::metadata(path).ok())
-                    .and_then(|metadata| metadata.modified().ok())
-            })
+            probes
+                .iter()
+                .find(|(probed, _)| *probed == group)
+                .map_or(feed.credential_stamp, |(_, stamp)| *stamp)
         } else {
             feed.credential_stamp
         };
         let credentials_changed = credential_stamp != feed.credential_stamp;
         if membership_changed || identity_changed || repositories_changed || credentials_changed {
-            feed.widgets = enabled.collect();
+            feed.widgets = enabled;
             identity.clone_into(&mut feed.account);
             feed.repositories.clone_from(repositories);
             feed.credential_stamp = credential_stamp;
@@ -1891,6 +1953,15 @@ mod tests {
         GitHubItem, HEATMAP_FLYOUT_DAYS, HEATMAP_ISLAND_DAYS, StarredRepo,
     };
 
+    /// Serializes tests that drive the process-wide developer feed table.
+    static FEEDS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_feeds() -> std::sync::MutexGuard<'static, HashMap<Widget, Feed>> {
+        FEEDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn activity(today: u64) -> Data {
         Data::GitHubActivity {
             login: "octocat".to_owned(),
@@ -1909,6 +1980,9 @@ mod tests {
 
     #[test]
     fn credential_rotation_clears_the_rate_limit_cooldown() {
+        let _feeds_lock = FEEDS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Regression (W-05): a rotated credential must not inherit the
         // previous token's rate-limit cooldown. `busy` is seeded so the poll
         // exercises the credential-change branch and returns before any
@@ -1955,6 +2029,99 @@ mod tests {
         }
         assert_eq!(cooldown, None, "rotated credential starts un-cooled-down");
         assert_eq!(generation, 8);
+    }
+
+    #[test]
+    fn credential_probes_run_only_on_reload_membership_or_account_changes() {
+        let feed = Feed {
+            widgets: vec![Widget::Resend],
+            account: "ada".to_owned(),
+            credential_stamp: Some(SystemTime::UNIX_EPOCH),
+            ..Default::default()
+        };
+        // Idle poll: nothing changed, so no disk probe.
+        assert!(!credential_probe_needed(
+            false,
+            Some(&feed),
+            &[Widget::Resend],
+            "ada"
+        ));
+        // A settings reload always re-reads the credential files.
+        assert!(credential_probe_needed(
+            true,
+            Some(&feed),
+            &[Widget::Resend],
+            "ada"
+        ));
+        // Enabling or disabling a member widget invalidates the probe.
+        assert!(credential_probe_needed(false, Some(&feed), &[], "ada"));
+        assert!(credential_probe_needed(
+            false,
+            Some(&feed),
+            &[Widget::Resend, Widget::Linear],
+            "ada"
+        ));
+        // Changing the account does too.
+        assert!(credential_probe_needed(
+            false,
+            Some(&feed),
+            &[Widget::Resend],
+            "grace"
+        ));
+        // A group with no saved feed is skipped until it has enabled widgets.
+        assert!(!credential_probe_needed(false, None, &[], ""));
+        assert!(!credential_probe_needed(true, None, &[], ""));
+        assert!(credential_probe_needed(false, None, &[Widget::Resend], ""));
+    }
+
+    #[test]
+    fn poll_probes_credential_metadata_without_holding_the_feed_lock() {
+        let _feeds_lock = FEEDS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let group = Widget::Resend;
+        let stale = SystemTime::UNIX_EPOCH + Duration::from_hours(24);
+        let fresh = SystemTime::UNIX_EPOCH + Duration::from_hours(72);
+        lock_feeds().insert(
+            group,
+            Feed {
+                widgets: vec![group],
+                credential_stamp: Some(stale),
+                generation: 3,
+                busy: true,
+                cooldown: Some(Instant::now() + Duration::from_hours(1)),
+                ..Default::default()
+            },
+        );
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled(group.id(), true);
+
+        let mut probed = Vec::new();
+        poll_with(&settings, true, |probed_group| {
+            assert!(
+                FEEDS.try_lock().is_ok(),
+                "the credential probe must run outside the FEEDS lock"
+            );
+            probed.push(probed_group);
+            (probed_group == group).then_some(fresh)
+        });
+
+        let (credential_stamp, generation, cooldown) = {
+            let feeds = lock_feeds();
+            let feed = &feeds[&group];
+            let values = (feed.credential_stamp, feed.generation, feed.cooldown);
+            drop(feeds);
+            values
+        };
+        lock_feeds().remove(&group);
+
+        assert!(probed.contains(&group));
+        assert_eq!(credential_stamp, Some(fresh));
+        assert_eq!(generation, 4);
+        assert_eq!(
+            cooldown, None,
+            "a rotated credential clears the previous cooldown"
+        );
     }
 
     #[test]
