@@ -1999,13 +1999,34 @@ impl DynamicIslandWindow {
             self.height_dips(),
             bottom_inset,
         );
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let digest = {
+            use std::hash::{Hash, Hasher};
+            // Hash into a fixed-width key instead of formatting the whole card
+            // and layout structs into a large heap string on every repaint.
+            let debug_hash =
+                |value: &dyn std::fmt::Debug, h: &mut std::collections::hash_map::DefaultHasher| {
+                    struct HashWriter<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+                    impl std::fmt::Write for HashWriter<'_> {
+                        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                            self.0.write(s.as_bytes());
+                            Ok(())
+                        }
+                    }
+                    let _ = write!(HashWriter(h), "{value:?}");
+                };
+            debug_hash(card, &mut hasher);
+            debug_hash(&spec.actions, &mut hasher);
+            debug_hash(&layout, &mut hasher);
+            dpi.to_bits().hash(&mut hasher);
+            self.is_dark.hash(&mut hasher);
+            self.hovered_action.hash(&mut hasher);
+            self.pressed_action.hash(&mut hasher);
+            hasher.finish()
+        };
         let mut key = std::mem::take(&mut self.render_scratch.detail_key);
         key.clear();
-        let _ = write!(
-            key,
-            "system|{id}|{card:?}|{:?}|{layout:?}|{dpi}|{}|{:?}|{:?}",
-            spec.actions, self.is_dark, self.hovered_action, self.pressed_action,
-        );
+        let _ = write!(key, "system|{id}|{digest:016x}");
         let mut dirty = false;
         if key != self.detail_key {
             let state = SystemCardState {

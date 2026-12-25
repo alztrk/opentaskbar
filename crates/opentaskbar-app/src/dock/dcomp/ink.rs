@@ -181,19 +181,28 @@ impl<'a> Ink<'a> {
             return Ok(());
         }
         let fmt = self.format(size, bold, align)?;
-        let wide: Vec<u16> = text.encode_utf16().collect();
+        let layout = match self.engine.cached_chip_layout(text, &fmt) {
+            Some(cached) => cached,
+            None => {
+                let wide: Vec<u16> = text.encode_utf16().collect();
+                unsafe {
+                    self.engine.dwrite_factory.CreateTextLayout(
+                        &wide,
+                        &fmt,
+                        r.2 - r.0,
+                        (r.3 - r.1).max(1.0),
+                    )?
+                }
+            }
+        };
         unsafe {
-            let layout = self.engine.dwrite_factory.CreateTextLayout(
-                &wide,
-                &fmt,
-                r.2 - r.0,
-                (r.3 - r.1).max(1.0),
-            )?;
+            let _ = layout.SetMaxWidth(r.2 - r.0);
+            let _ = layout.SetMaxHeight((r.3 - r.1).max(1.0));
             let _ = layout.SetTypography(
                 &self.engine.tnum_typo,
                 windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
                     startPosition: 0,
-                    length: wide.len() as u32,
+                    length: text.encode_utf16().count() as u32,
                 },
             );
             let brush = self.brush(color, alpha);

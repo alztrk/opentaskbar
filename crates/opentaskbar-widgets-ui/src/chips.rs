@@ -1993,7 +1993,7 @@ impl WidgetRuntime {
         match id {
             "clock" => telemetry::local_clock_info().full_date,
             "media" => {
-                let has_media = !self.media_snapshot().title.is_empty();
+                let has_media = self.has_media_title();
                 if !has_media {
                     match sub {
                         Some(2 | 3) => loc::t(loc::Key::MediaPlay).to_owned(),
@@ -2731,7 +2731,7 @@ impl WidgetRuntime {
         height_dips: f32,
         settings: &DockSettings,
     ) -> DirectClickOutcome {
-        let has_media = !self.media_snapshot().title.is_empty();
+        let has_media = self.has_media_title();
         if let Some((_, action)) =
             media_button_at(settings, width_dips, height_dips, has_media, rel_x_dips)
         {
@@ -2746,7 +2746,7 @@ impl WidgetRuntime {
         rel_x_dips: f32,
         width_dips: f32,
     ) -> DirectClickOutcome {
-        let has_media = !self.media_snapshot().title.is_empty();
+        let has_media = self.has_media_title();
         if let Some(vk) = vertical_media_command(width_dips, has_media, rel_x_dips) {
             self.dispatch_media_command(vk);
         }

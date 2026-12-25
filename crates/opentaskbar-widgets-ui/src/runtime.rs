@@ -440,6 +440,13 @@ impl WidgetRuntime {
         playing
     }
 
+    /// Cheap title-presence check without cloning the full media snapshot.
+    pub fn has_media_title(&self) -> bool {
+        self.media_session
+            .lock()
+            .is_ok_and(|guard| !guard.title.is_empty())
+    }
+
     /// SMTC snapshot with the extrapolated fractional and integer playback positions applied.
     /// While the user drags the media timeline the pointer-owned position wins, so a 1 Hz
     /// provider refresh can never move the thumb away from the pointer.
@@ -2478,7 +2485,7 @@ impl WidgetRuntime {
             "media" => opentaskbar_ui::media_style::media_chip_width_dips(
                 settings.media_chip_style(),
                 settings.media_title_width(),
-                !self.media_snapshot().title.is_empty(),
+                self.has_media_title(),
             ),
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 period_progress_width_dips(settings.period_progress_chip_mode(canonical))
@@ -3092,6 +3099,7 @@ impl WidgetRuntime {
         self.ensure_screen_time_loaded();
         let (today, secs_since_midnight) = opentaskbar_widgets::screen_time::local_now();
         let mut pill_changed = false;
+        let mut pending_flush = None;
         // The tracker accounts across idle gaps itself: even while it is paused for
         // idleness this check is what notices the user's return, so it must run.
         if let Ok(mut guard) = self.screen_time.lock()
@@ -3100,6 +3108,10 @@ impl WidgetRuntime {
         {
             let idle_ms = opentaskbar_platform::screen_time::idle_millis().unwrap_or(0);
             pill_changed = tracker.observe_activity(now, today, secs_since_midnight, idle_ms);
+            pending_flush = tracker.take_due_flush(now);
+        }
+        if let Some(pending) = pending_flush {
+            screen_time::dispatch_background_flush(Arc::clone(&self.screen_time), pending, now);
         }
         if pill_changed {
             self.prefetch_screen_time_icons(today, 3);
@@ -3112,12 +3124,17 @@ impl WidgetRuntime {
     pub fn observe_screen_time_now(&self) {
         let now = Instant::now();
         let (today, secs_since_midnight) = opentaskbar_widgets::screen_time::local_now();
+        let mut pending_flush = None;
         if let Ok(mut guard) = self.screen_time.lock()
             && let Some(tracker) = guard.as_mut()
             && tracker.session_started()
         {
             let idle_ms = opentaskbar_platform::screen_time::idle_millis().unwrap_or(0);
             let _ = tracker.observe_activity(now, today, secs_since_midnight, idle_ms);
+            pending_flush = tracker.take_due_flush(now);
+        }
+        if let Some(pending) = pending_flush {
+            screen_time::dispatch_background_flush(Arc::clone(&self.screen_time), pending, now);
         }
     }
 

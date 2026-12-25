@@ -685,39 +685,47 @@ impl DcompEngine {
         if text.is_empty() {
             return;
         }
-        let wtxt: Vec<u16> = text.encode_utf16().collect();
         let max_w = (bounds.right - bounds.left).max(1.0);
         let max_h = (bounds.bottom - bounds.top).max(1.0);
-        unsafe {
-            if let Ok(layout) = self
-                .dwrite_factory
-                .CreateTextLayout(&wtxt, fmt, max_w, max_h)
-            {
-                let trimming = DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
+        let layout = match self.cached_chip_layout(text, fmt) {
+            Some(cached) => cached,
+            None => {
+                let wtxt: Vec<u16> = text.encode_utf16().collect();
+                let Ok(created) =
+                    (unsafe { self.dwrite_factory.CreateTextLayout(&wtxt, fmt, max_w, max_h) })
+                else {
+                    return;
                 };
-                if let Ok(sign) = self.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
-                    let _ = layout.SetTrimming(&trimming, Some(&sign));
-                }
-                let _ = layout.SetTypography(
-                    tnum_typo,
-                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
-                        startPosition: 0,
-                        length: wtxt.len() as u32,
-                    },
-                );
-                dc.DrawTextLayout(
-                    Vector2 {
-                        X: bounds.left,
-                        Y: bounds.top,
-                    },
-                    &layout,
-                    brush,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
+                created
             }
+        };
+        unsafe {
+            let _ = layout.SetMaxWidth(max_w);
+            let _ = layout.SetMaxHeight(max_h);
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            if let Ok(sign) = self.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
+                let _ = layout.SetTrimming(&trimming, Some(&sign));
+            }
+            let _ = layout.SetTypography(
+                tnum_typo,
+                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: text.encode_utf16().count() as u32,
+                },
+            );
+            dc.DrawTextLayout(
+                Vector2 {
+                    X: bounds.left,
+                    Y: bounds.top,
+                },
+                &layout,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
         }
     }
 }
