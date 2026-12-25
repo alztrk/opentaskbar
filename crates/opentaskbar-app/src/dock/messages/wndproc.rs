@@ -3611,7 +3611,15 @@ impl DockState {
 
         let now = Instant::now();
         match recovery::poll(now) {
-            Action::None => {}
+            Action::None => {
+                if recovery::plain_surface() && self.spatial_glass.is_some() {
+                    opentaskbar_core::log::warn(
+                        "Live glass keeps failing; using the plain dock surface until restart.",
+                    );
+                    self.rebuild_theme_surfaces();
+                    self.update_visuals();
+                }
+            }
             Action::Rebuild => {
                 let current = design::spatial_glass::graphics_generation();
                 opentaskbar_core::log::warn(format!(

@@ -3,7 +3,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::single_match_else)]
-use crate::dock::dcomp::SystemCardState;
+use crate::dock::dcomp::{SystemCardState, recovery};
 use crate::dock::dynamic_island::*;
 use opentaskbar_core::settings::{
     ClockDateLayout, SurfaceBackground, WidgetDensityMode, resolve_widget_density,
@@ -164,7 +164,7 @@ impl DynamicIslandWindow {
         let top_flush = settings.dynamic_island_style() == DynamicIslandStyle::Notch;
         let system_colors = win32::forced_window_colors();
         let glass_cfg = island_glass_config(settings, is_dark, top_flush, system_colors.is_some());
-        let spatial_glass = if glass_cfg.enabled {
+        let spatial_glass = if glass_cfg.enabled && !recovery::plain_surface() {
             design::spatial_glass::SpatialGlassHost::attach(hwnd_val, false, glass_cfg)
         } else {
             None
@@ -541,7 +541,7 @@ impl DynamicIslandWindow {
 
     pub(crate) fn apply_glass_config(&mut self) {
         let cfg = self.glass_config();
-        if cfg.enabled {
+        if cfg.enabled && !recovery::plain_surface() {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(cfg);
             } else {
