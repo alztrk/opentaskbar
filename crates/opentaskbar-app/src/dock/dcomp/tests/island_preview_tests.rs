@@ -1151,7 +1151,7 @@ fn rtl_and_cjk_island_render_matrix_produces_distinct_non_empty_surfaces() {
                 }
             }
         }
-        (count > 0).then(|| sum as f32 / count as f32)
+        (count > 0).then_some(sum as f32 / count as f32)
     };
     let en_bar_x = bar_center_x(&en_clock).expect("LTR progress bar pixels");
     let ar_bar_x = bar_center_x(&ar_clock).expect("RTL progress bar pixels");
