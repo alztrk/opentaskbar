@@ -277,6 +277,30 @@ fn ollama_credit_and_legacy_plans_preserve_quotas() {
 }
 
 #[test]
+fn ollama_uses_the_next_valid_reset_within_each_plan() {
+    for json in [
+        r#"{"included":{"balance_usd":10,"reset_at":"","renews_at":"2030-05-01T12:00:00Z"},
+            "reset_at":"2030-05-12T12:00:00Z"}"#,
+        r#"{"included":{"balance_usd":10,"reset_at":"unknown","renews_at":"",
+            "period":{"until":"2030-05-01T12:00:00Z"}}}"#,
+        r#"{"included":{"balance_usd":10,"reset_at":"unknown"},
+            "renews_at":"2030-05-01T12:00:00Z"}"#,
+        r#"{"included":{"balance_usd":10,"reset_at":"2030-05-01T12:00:00Z",
+            "renews_at":"2030-05-12T12:00:00Z"}}"#,
+    ] {
+        let detail = parse_full_detail(json, "ollama").unwrap();
+        assert_eq!(detail.reset_unix_ms, Some(1_903_867_200_000), "{json}");
+    }
+    let legacy = parse_full_detail(
+        r#"{"session":{"remaining":75,"reset_at":"invalid","resets_at":"2030-05-01T12:00:00Z"}}"#,
+        "ollama",
+    )
+    .unwrap();
+    assert_eq!(legacy.windows[0].reset_unix_ms, Some(1_903_867_200_000));
+    assert_eq!(legacy.reset_unix_ms, legacy.windows[0].reset_unix_ms);
+}
+
+#[test]
 fn kimi_requires_success_and_preserves_balance_components() {
     let body = r#"{"code":0,"status":true,"data":{"available_balance":123.45,"cash_balance":103.45,"voucher_balance":20}}"#;
     let detail = parse_full_detail(body, "kimi").unwrap();

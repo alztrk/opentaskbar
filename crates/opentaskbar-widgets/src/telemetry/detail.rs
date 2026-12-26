@@ -126,6 +126,11 @@ pub fn full_unix_ms(v: &serde_json::Value, keys: &[&str]) -> Option<i64> {
     None
 }
 
+fn first_reset_ms(obj: &serde_json::Value, keys: &[&str]) -> Option<i64> {
+    keys.iter()
+        .find_map(|key| parse_reset_ms(obj.get(*key)?.as_str()).filter(|&ms| ms > 0))
+}
+
 pub fn full_reset_from_ms(ms: Option<i64>) -> String {
     ms.map(|_| {
         // Keep a compact, locale-neutral string: the flyout only needs the date/time hint.
@@ -378,12 +383,8 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
                     .map(|v| (balance / v).clamp(0.0, 1.0) as f32);
                 out.used = out.credit_ratio.map_or(0.0, |v| 1.0 - v);
                 out.reset_unix_ms = [included, &root].into_iter().find_map(|obj| {
-                    parse_reset_ms(
-                        obj["reset_at"]
-                            .as_str()
-                            .or(obj["renews_at"].as_str())
-                            .or(obj["period"]["until"].as_str()),
-                    )
+                    first_reset_ms(obj, &["reset_at", "renews_at"])
+                        .or_else(|| first_reset_ms(&obj["period"], &["until"]))
                 });
                 out.reset_text = full_reset_from_ms(out.reset_unix_ms);
                 out.limit_reached = balance <= 0.0 && purchased.unwrap_or_default() <= 0.0;
@@ -400,9 +401,7 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
                     .find_map(|key| full_num(window, key))
                     {
                         let used = (1.0 - percent / 100.0).clamp(0.0, 1.0) as f32;
-                        let ms = parse_reset_ms(
-                            window["reset_at"].as_str().or(window["resets_at"].as_str()),
-                        );
+                        let ms = first_reset_ms(window, &["reset_at", "resets_at"]);
                         if out.windows.is_empty() || used > out.used {
                             out.label = label.to_owned();
                             out.used = used;
