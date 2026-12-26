@@ -587,7 +587,21 @@ static HANDLE AcquireRecoveryLease(void) {
 
 static BOOL PrimaryTrayIsHidden(void) {
     HWND tray = FindPrimaryTray();
-    return !tray || !IsWindowVisible(tray);
+    if (!tray || !IsWindowVisible(tray)) return TRUE;
+    if (IsTaskbarPresented(tray)) return FALSE;
+
+    // A WS_VISIBLE tray can be cloaked or parked outside every monitor. Auto-hide
+    // can do that intentionally. Extend recovery only for the exact single-byte
+    // states written by journal.rs with auto-hide off (0 or ABS_ALWAYSONTOP).
+    WCHAR path[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"taskbar-state.txt", path, WATCHDOG_PATH_CAPACITY)) return FALSE;
+    FILE *journal = _wfopen(path, L"rb");
+    if (!journal) return FALSE;
+    int state = fgetc(journal);
+    BOOL retry = (state == '0' || state == '0' + ABS_ALWAYSONTOP) &&
+        fgetc(journal) == EOF && !ferror(journal);
+    fclose(journal);
+    return retry;
 }
 
 // Explorer may be absent while it restarts. Keep the journal and retry for a
@@ -611,6 +625,11 @@ static void RecoverNativeTaskbars(DWORD dockPid, int expectedSecondary) {
         Sleep(SLOW_RECOVERY_INTERVAL_MS);
         recoveryLease = AcquireRecoveryLease();
         if (!recoveryLease) return;
+        // Explorer may have recovered while the lease was released.
+        if (!PrimaryTrayIsHidden()) {
+            CloseHandle(recoveryLease);
+            break;
+        }
         BOOL restored = RestoreNativeTaskbars(dockPid, expectedSecondary);
         CloseHandle(recoveryLease);
         if (restored) return;
