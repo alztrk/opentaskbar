@@ -281,10 +281,7 @@
         "SettingDescWidgetGlass": "俾呢個小工具喺 Dock 用自己嘅玻璃顏色。",
         "SettingDescWidgetGroups": "群組入面嘅小工具會喺同一個位置輪流出現。Page Up 同 Page Down 會轉目前群組。",
         "SettingDescWidgetPresets": "改邊啲小工具顯示同埋樣式。唔會掂帳戶同佢哋嘅資料。",
-        "SettingDescGlassMaterial": "揀選 Dock 嘅玻璃外觀。通透外觀保留各自預設值，同時亦會回應玻璃滑桿、顆粒、智能玻璃同不透明度。開啟高對比度時會使用原始外觀。玻璃選單同設定視窗會切換做相配嘅磨砂玻璃。",
-        "GlassControlsDockNotGlass": "Dock 背景未設做玻璃，所以呢啲控制只會影響其他玻璃表面。",
-        "GlassControlsDockBare": "Dock 樣式係簡約，所以呢啲控制只會影響其他玻璃表面。",
-        "GlassControlsDockFullOpacity": "Dock 不透明度係 100%，會變成實色。調低過 100% 先可以喺 Dock 用玻璃。"
+        "SettingDescGlassMaterial": "揀選 Dock 嘅玻璃外觀。通透外觀保留各自預設值，同時亦會回應玻璃滑桿、顆粒、智能玻璃同不透明度。開啟高對比度時會使用原始外觀。玻璃選單同設定視窗會切換做相配嘅磨砂玻璃。"
     },
     "other": {
         "DiagnosticArchiveFilter": "診斷套件 (*.zip)",
@@ -628,6 +625,9 @@
         "ContentAlignCenter": "置中",
         "ContentAlignEnd": "結尾",
         "ContentAlignSplit": "分開",
+        "GlassControlsDockNotGlass": "Dock 背景未設做玻璃，所以呢啲控制只會影響其他玻璃表面。",
+        "GlassControlsDockBare": "Dock 樣式係簡約，所以呢啲控制只會影響其他玻璃表面。",
+        "GlassControlsDockFullOpacity": "Dock 不透明度係 100%，會變成實色。調低過 100% 先可以喺 Dock 用玻璃。",
         "GlassBlurLabel": "玻璃模糊",
         "GlassSaturationLabel": "玻璃鮮艷度",
         "GlassEdgeGlowLabel": "玻璃邊緣光",

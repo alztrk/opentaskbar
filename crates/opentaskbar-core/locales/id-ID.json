@@ -281,10 +281,7 @@
         "SettingDescWidgetGlass": "Memberi widget ini warna kaca sendiri di dock.",
         "SettingDescWidgetGroups": "Widget dalam grup bergiliran di satu tempat. Page Up dan Page Down mengganti grup yang fokus.",
         "SettingDescWidgetPresets": "Mengubah widget yang ditampilkan dan tampilannya. Akun dan datanya tidak disentuh.",
-        "SettingDescGlassMaterial": "Pilih tampilan kaca dock. Tampilan bening mempertahankan bawaan masing-masing dan tetap merespons penggeser kaca, butiran, kaca pintar, serta opasitas. Asli digunakan saat kontras tinggi aktif. Menu kaca dan jendela pengaturan kaca beralih ke kaca buram yang serasi.",
-        "GlassControlsDockNotGlass": "Latar belakang dock tidak diatur ke Kaca, jadi kontrol ini hanya memengaruhi permukaan kaca lain.",
-        "GlassControlsDockBare": "Gaya dock adalah Polos, jadi kontrol ini hanya memengaruhi permukaan kaca lain.",
-        "GlassControlsDockFullOpacity": "Opasitas dock 100%, sehingga dock menjadi padat. Turunkan di bawah 100% untuk memakai kaca pada dock."
+        "SettingDescGlassMaterial": "Pilih tampilan kaca dock. Tampilan bening mempertahankan bawaan masing-masing dan tetap merespons penggeser kaca, butiran, kaca pintar, serta opasitas. Asli digunakan saat kontras tinggi aktif. Menu kaca dan jendela pengaturan kaca beralih ke kaca buram yang serasi."
     },
     "other": {
         "DiagnosticArchiveFilter": "Paket diagnostik (*.zip)",
@@ -628,6 +625,9 @@
         "ContentAlignCenter": "Tengah",
         "ContentAlignEnd": "Akhir",
         "ContentAlignSplit": "Terbagi",
+        "GlassControlsDockNotGlass": "Latar belakang dock tidak diatur ke Kaca, jadi kontrol ini hanya memengaruhi permukaan kaca lain.",
+        "GlassControlsDockBare": "Gaya dock adalah Polos, jadi kontrol ini hanya memengaruhi permukaan kaca lain.",
+        "GlassControlsDockFullOpacity": "Opasitas dock 100%, sehingga dock menjadi padat. Turunkan di bawah 100% untuk memakai kaca pada dock.",
         "GlassBlurLabel": "Buram kaca",
         "GlassSaturationLabel": "Kemeriahan kaca",
         "GlassEdgeGlowLabel": "Cahaya tepi kaca",

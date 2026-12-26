@@ -851,6 +851,12 @@ fn check_language_mix(
                         "settings.SettingDescChipParts",
                         "Escolha o que este widget mostra no dock e em que ordem."
                     )
+                    // Correct Polish; `ikona` and `doku` are spelled the same in Serbian Latin.
+                    | (
+                        "pl-PL",
+                        "dock.AppGroupEditorPreviewLabel",
+                        "Ikona doku"
+                    )
             ) {
                 continue;
             }

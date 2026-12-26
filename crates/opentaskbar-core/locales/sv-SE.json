@@ -281,10 +281,7 @@
         "SettingDescWidgetGlass": "Ger den här widgeten en egen glasfärg på dockan.",
         "SettingDescWidgetGroups": "Widgetar i en grupp turas om på samma plats. Page Up och Page Down byter den fokuserade gruppen.",
         "SettingDescWidgetPresets": "Ändrar vilka widgetar som visas och hur de ser ut. Konton och deras data rörs inte.",
-        "SettingDescGlassMaterial": "Välj dockans glasutseende. Klara stilar behåller sina egna standardvärden och svarar ändå på glasreglagen, kornighet, smart glas och opacitet. Original används när hög kontrast är på. Glasmenyer och glasfönstret för inställningar byter till matchande frostat glas.",
-        "GlassControlsDockNotGlass": "Dockans bakgrund är inte satt till Glas, så dessa kontroller påverkar bara andra glasytor.",
-        "GlassControlsDockBare": "Dockans stil är Avskalad, så dessa kontroller påverkar bara andra glasytor.",
-        "GlassControlsDockFullOpacity": "Dockans opacitet är 100%, vilket gör den solid. Sänk den under 100% för att använda glas på dockan."
+        "SettingDescGlassMaterial": "Välj dockans glasutseende. Klara stilar behåller sina egna standardvärden och svarar ändå på glasreglagen, kornighet, smart glas och opacitet. Original används när hög kontrast är på. Glasmenyer och glasfönstret för inställningar byter till matchande frostat glas."
     },
     "other": {
         "DiagnosticArchiveFilter": "Diagnostikpaket (*.zip)",
@@ -628,6 +625,9 @@
         "ContentAlignCenter": "Mitten",
         "ContentAlignEnd": "Slutet",
         "ContentAlignSplit": "Delad",
+        "GlassControlsDockNotGlass": "Dockans bakgrund är inte satt till Glas, så dessa kontroller påverkar bara andra glasytor.",
+        "GlassControlsDockBare": "Dockans stil är Avskalad, så dessa kontroller påverkar bara andra glasytor.",
+        "GlassControlsDockFullOpacity": "Dockans opacitet är 100%, vilket gör den solid. Sänk den under 100% för att använda glas på dockan.",
         "GlassBlurLabel": "Glasoskärpa",
         "GlassSaturationLabel": "Glaslivfullhet",
         "GlassEdgeGlowLabel": "Glaskantens ljus",

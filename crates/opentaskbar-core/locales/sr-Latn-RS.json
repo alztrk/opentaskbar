@@ -281,10 +281,7 @@
         "SettingDescWidgetGlass": "Daje ovom vidžetu sopstvenu boju stakla na doku.",
         "SettingDescWidgetGroups": "Vidžeti u grupi smenjuju se na jednom mestu. Page Up i Page Down menjaju grupu u fokusu.",
         "SettingDescWidgetPresets": "Menja koji se vidžeti prikazuju i kako izgledaju. Nalozi i njihovi podaci se ne diraju.",
-        "SettingDescGlassMaterial": "Izaberite izgled stakla za dok. Čisti izgledi čuvaju svoje podrazumevane vrednosti i reaguju na klizače za staklo, zrno, pametno staklo i neprozirnost. Kada je visok kontrast uključen koristi se Original. Stakleni meniji i prozor podešavanja prelaze na odgovarajuće matirano staklo.",
-        "GlassControlsDockNotGlass": "Pozadina doka nije podešena na Staklo, pa ove kontrole utiču samo na druge staklene površine.",
-        "GlassControlsDockBare": "Stil doka je Minimalan, pa ove kontrole utiču samo na druge staklene površine.",
-        "GlassControlsDockFullOpacity": "Neprozirnost doka je 100%, što ga čini punim. Smanjite je ispod 100% da biste koristili staklo na doku."
+        "SettingDescGlassMaterial": "Izaberite izgled stakla za dok. Čisti izgledi čuvaju svoje podrazumevane vrednosti i reaguju na klizače za staklo, zrno, pametno staklo i neprozirnost. Kada je visok kontrast uključen koristi se Original. Stakleni meniji i prozor podešavanja prelaze na odgovarajuće matirano staklo."
     },
     "other": {
         "DiagnosticArchiveFilter": "Dijagnostički paket (*.zip)",
@@ -628,6 +625,9 @@
         "ContentAlignCenter": "Centar",
         "ContentAlignEnd": "Kraj",
         "ContentAlignSplit": "Podeljeno",
+        "GlassControlsDockNotGlass": "Pozadina doka nije podešena na Staklo, pa ove kontrole utiču samo na druge staklene površine.",
+        "GlassControlsDockBare": "Stil doka je Minimalan, pa ove kontrole utiču samo na druge staklene površine.",
+        "GlassControlsDockFullOpacity": "Neprozirnost doka je 100%, što ga čini punim. Smanjite je ispod 100% da biste koristili staklo na doku.",
         "GlassBlurLabel": "Zamućenje stakla",
         "GlassSaturationLabel": "Živost stakla",
         "GlassEdgeGlowLabel": "Svetlo ivice stakla",
