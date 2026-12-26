@@ -1346,7 +1346,7 @@ impl DcompEngine {
         let icon = crate::widgets::widget_icons::resolve_widget_icon(id, settings, default_icon);
         let w_px = surface_px(width_dips, dpi);
         let h_px = surface_px(height_dips, dpi);
-        let card_style = ChipCardStyle::resolve_vertical(chrome);
+        let card_style = ChipCardStyle::resolve_vertical_for_polarity(chrome, is_dark);
         let clock_font = match spec.unstyled() {
             WidgetChipSpec::Clock { font, .. } => font.as_deref(),
             _ => None,
@@ -1624,7 +1624,7 @@ impl DcompEngine {
             .as_ref()
             .map_or(width_dips, |tail| width_dips - tail.width);
         let pal = design::active_palette_with_border(is_dark, border_rgb);
-        let card_style = ChipCardStyle::resolve(chrome);
+        let card_style = ChipCardStyle::resolve_for_polarity(chrome, is_dark);
         // A frameless island chip never paints the per-widget card border.
         let border_rgb = if chrome == ChipChrome::Bare {
             None

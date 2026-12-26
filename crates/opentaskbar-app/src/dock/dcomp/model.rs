@@ -193,17 +193,36 @@ pub(crate) enum ChipCardOrientation {
 
 impl ChipCardStyle {
     pub(crate) fn resolve(chrome: ChipChrome) -> Self {
-        Self::resolve_for(chrome, ChipCardOrientation::Horizontal)
+        Self::resolve_for(chrome, ChipCardOrientation::Horizontal, None)
     }
 
     pub(crate) fn resolve_vertical(chrome: ChipChrome) -> Self {
-        Self::resolve_for(chrome, ChipCardOrientation::Vertical)
+        Self::resolve_for(chrome, ChipCardOrientation::Vertical, None)
     }
 
-    fn resolve_for(chrome: ChipChrome, orientation: ChipCardOrientation) -> Self {
+    pub(crate) fn resolve_for_polarity(chrome: ChipChrome, is_dark: bool) -> Self {
+        Self::resolve_for(chrome, ChipCardOrientation::Horizontal, Some(is_dark))
+    }
+
+    pub(crate) fn resolve_vertical_for_polarity(chrome: ChipChrome, is_dark: bool) -> Self {
+        Self::resolve_for(chrome, ChipCardOrientation::Vertical, Some(is_dark))
+    }
+
+    fn resolve_for(
+        chrome: ChipChrome,
+        orientation: ChipCardOrientation,
+        polarity: Option<bool>,
+    ) -> Self {
         // One locked snapshot for every role this style needs (fill/hover/pressed/
         // stroke/radius/surface) instead of one lock per lookup.
         let (themed, surface) = design::theme::read(|reader| {
+            // Skip custom fills/styles authored for the opposite polarity so a
+            // dark theme pack never paints dark cards on a Light preview surface.
+            if polarity
+                .is_some_and(|is_dark| reader.is_initialized() && !reader.matches_polarity(is_dark))
+            {
+                return (None, design::theme::SurfaceStyle::default());
+            }
             let themed = if reader.has_customization() {
                 let card = ThemedChipCard {
                     fill: reader

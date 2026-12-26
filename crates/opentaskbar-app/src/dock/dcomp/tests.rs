@@ -34,6 +34,27 @@ fn widget_card_radius_respects_surface_and_custom_geometry() {
 }
 
 #[test]
+fn chip_card_style_ignores_opposite_polarity_customization() {
+    let _guard = design::theme::theme_test_guard();
+    let mut settings = opentaskbar_core::settings::DockSettings::default();
+    settings.theme = opentaskbar_core::settings::AppTheme::Dark;
+    design::theme::sync_from_settings(&settings);
+    let mut overrides = design::tokens::TokenMap::new();
+    overrides.insert(
+        "WidgetCard".to_owned(),
+        design::tokens::TokenValue::Solid(design::tokens::Rgba::from_rgb(8, 8, 12)),
+    );
+    design::theme::apply_token_overrides(overrides);
+
+    let dark = ChipCardStyle::resolve_for_polarity(ChipChrome::Card, true);
+    let light = ChipCardStyle::resolve_for_polarity(ChipChrome::Card, false);
+    assert!(dark.themed.and_then(|t| t.fill).is_some());
+    assert!(light.themed.is_none());
+
+    design::theme::apply_token_overrides(design::tokens::TokenMap::new());
+}
+
+#[test]
 fn battery_fill_preserves_zero_and_low_percentages() {
     let mut previous = 0.0;
     for percent in 0..=100 {
