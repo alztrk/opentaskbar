@@ -480,6 +480,9 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
     WCHAR contentPath[WATCHDOG_PATH_CAPACITY] = {0};
     BOOL hasContent = GetJournalPath(L"taskbar-content.txt", contentPath, WATCHDOG_PATH_CAPACITY);
     BOOL contentLoaded = hasContent && ReadTaskbarValue(contentPath, 15, &content);
+    // A damaged state file is still a pending recovery. As in taskbar.rs,
+    // require the saved content mask before confirming any pending restore.
+    BOOL pending = journalLoaded || (hasJournal && GetFileAttributesW(journalPath) != INVALID_FILE_ATTRIBUTES);
 
     // 2. Locate primary taskbar
     HWND hPrimary = FindPrimaryTray();
@@ -498,7 +501,8 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
                 DebugLogW(L"Could not delete flyout position recovery journal.");
             }
             DWORD visibleContent = PrimaryContent(hPrimary, content);
-            if (flyoutStatus == FLYOUT_JOURNAL_CLEAN && bandRestored && IsTaskbarPresented(hPrimary) && trays.presented && trays.count >= expectedSecondary &&
+            if ((!pending || contentLoaded) && flyoutStatus == FLYOUT_JOURNAL_CLEAN && bandRestored &&
+                IsTaskbarPresented(hPrimary) && trays.presented && trays.count >= expectedSecondary &&
                 ContentIsRestored(content, visibleContent))
                 return TRUE;
             return FALSE;
@@ -563,7 +567,7 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
         }
         if (attempt < 2) Sleep(60);
     }
-    if (cleanPasses < 2 || flyoutStatus != FLYOUT_JOURNAL_CLEAN || (journalLoaded && !contentLoaded)) return FALSE;
+    if (cleanPasses < 2 || flyoutStatus != FLYOUT_JOURNAL_CLEAN || (pending && !contentLoaded)) return FALSE;
 
     if (hasJournal && DeleteFileW(journalPath) == 0 && GetLastError() != ERROR_FILE_NOT_FOUND) {
         DebugLogW(L"Could not delete taskbar-state recovery journal.");

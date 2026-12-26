@@ -31,6 +31,7 @@ static LPCWSTR test_class(HWND hwnd) {
 }
 
 static void test_show(HWND hwnd) {
+    if (hwnd == testTray) testVisible = TRUE;
     if (hwnd == testStart) startVisible = TRUE;
 }
 
@@ -152,6 +153,29 @@ static void check_missing_content(const char *mask, BOOL expectStart, const char
     if (!DeleteFileW(state) || (mask && !DeleteFileW(content))) exit(2);
 }
 
+static void check_default_recovery(BOOL damaged, BOOL visible) {
+    WCHAR state[WATCHDOG_PATH_CAPACITY], content[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"taskbar-state.txt", state, WATCHDOG_PATH_CAPACITY) ||
+        !GetJournalPath(L"taskbar-content.txt", content, WATCHDOG_PATH_CAPACITY)) exit(2);
+    if (damaged) {
+        save_state(state, "5");
+        save_state(content, "16");
+    }
+    testVisible = visible;
+    startVisible = visible;
+    stateWrites = 0;
+    BOOL restored = RestoreNativeTaskbars(42, 0);
+    BOOL hasState = GetFileAttributesW(state) != INVALID_FILE_ATTRIBUTES;
+    BOOL hasContent = GetFileAttributesW(content) != INVALID_FILE_ATTRIBUTES;
+    if (restored != !damaged || !testVisible || !startVisible || hasState != damaged ||
+        hasContent != damaged || (visible && stateWrites)) {
+        fprintf(stderr, "FAIL: default recovery (damaged=%d visible=%d restored=%d state=%d content=%d)\n",
+            damaged, visible, restored, hasState, hasContent);
+        failures++;
+    }
+    if ((hasState && !DeleteFileW(state)) || (hasContent && !DeleteFileW(content))) exit(2);
+}
+
 int main(void) {
     WCHAR temp[MAX_PATH], directory[MAX_PATH], path[WATCHDOG_PATH_CAPACITY];
     DWORD length = GetTempPathW(MAX_PATH, temp);
@@ -212,6 +236,11 @@ int main(void) {
     check_missing_content(NULL, TRUE, "legacy journal without a content mask");
     check_missing_content("16", TRUE, "unsupported content bits");
     check_missing_content("0", FALSE, "explicit empty mask");
+
+    check_default_recovery(FALSE, FALSE);
+    check_default_recovery(FALSE, TRUE);
+    check_default_recovery(TRUE, FALSE);
+    check_default_recovery(TRUE, TRUE);
 
     DWORD value = 0;
     save_state(path, " \t015\r\n");
