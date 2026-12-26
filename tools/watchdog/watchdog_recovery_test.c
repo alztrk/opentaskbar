@@ -27,6 +27,15 @@ static unsigned rehideChecks;
 static int checks;
 static int stateWrites;
 static HWND hideDuringWait;
+static BOOL xamlStart;
+static int xamlQueries;
+
+// Keep the test off the live UI Automation tree. Model a failed worker start.
+static HANDLE test_query_thread(LPTHREAD_START_ROUTINE proc) {
+    if (!proc) exit(2);
+    xamlQueries++;
+    return NULL;
+}
 
 static void test_sleep(DWORD ms) {
     if (!hideDuringWait || !ms) return;
@@ -37,7 +46,8 @@ static void test_sleep(DWORD ms) {
 
 static LPCWSTR test_class(HWND hwnd) {
     if (hwnd == testSecondary) return L"Shell_SecondaryTrayWnd";
-    if (hwnd == testStart) return L"Start";
+    if (hwnd == testStart)
+        return xamlStart ? L"Windows.UI.Composition.DesktopWindowContentBridge" : L"Start";
     if (hwnd == testList) return L"MSTaskListWClass";
     return L"Shell_TrayWnd";
 }
@@ -81,6 +91,7 @@ static UINT_PTR test_appbar_message(DWORD message, const APPBARDATA *data) {
 #define GetSystemMetrics(index) testDisplays
 #define RegisterWindowMessageW(name) 0
 #define Sleep(ms) test_sleep(ms)
+#define CreateThread(attrs, stack, proc, arg, flags, id) test_query_thread(proc)
 #define GetWindowRect(hwnd, rect) (*(rect) = testBar, TRUE)
 #define DwmGetWindowAttribute(hwnd, attr, out, size) \
     (*(DWORD *)(out) = (hwnd) == testSecondary ? secondaryCloaked : testCloaked, S_OK)
@@ -283,6 +294,20 @@ int main(void) {
     check_visible_fallback(FALSE, testTray, "primary cloaks without state");
     check_visible_fallback(TRUE, testSecondary, "secondary cloaks with damaged state");
     testSecondary = NULL;
+
+    xamlStart = TRUE;
+    startVisible = FALSE;
+    PrimaryContent(testTray, 8);
+    if (!startVisible || xamlQueries) {
+        fprintf(stderr, "FAIL: revealing the XAML host must not start an unused query\n");
+        failures++;
+    }
+    xamlQueries = 0;
+    if (TaskbarsPresented(testTray, 0, 8) || xamlQueries != 1) {
+        fprintf(stderr, "FAIL: a visible XAML host without a verified Start is insufficient\n");
+        failures++;
+    }
+    xamlStart = FALSE;
 
     check_damaged_journal("5", "3", TRUE, "unknown state bits");
     check_damaged_journal("0bad", "3", TRUE, "trailing state data");

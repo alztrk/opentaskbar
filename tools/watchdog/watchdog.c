@@ -300,7 +300,8 @@ static DWORD PrimaryContent(HWND primary, DWORD reveal) {
     TrayContent content = {primary, ShellProcessId(), reveal, 0, FALSE};
     if (!IsShellTray(primary, L"Shell_TrayWnd", content.pid)) return 0;
     EnumChildWindows(primary, ObserveTrayContent, (LPARAM)&content);
-    if (content.xamlHost && !(content.visible & 1) && (content.visible & (2 | 4)) &&
+    // Only a read-only sample uses the result of the bounded UIA query.
+    if (!reveal && content.xamlHost && !(content.visible & 1) && (content.visible & (2 | 4)) &&
         XamlStartPresent(primary, content.pid)) content.visible |= 8;
     return IsShellTray(primary, L"Shell_TrayWnd", content.pid) ? content.visible : 0;
 }
@@ -549,7 +550,7 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
 
         ObserveSecondaryTrays(hPrimary, TRUE);
-        PrimaryContent(hPrimary, reveal);
+        if (reveal) PrimaryContent(hPrimary, reveal);
 
         if (attempt < 2) Sleep(60);
     }
@@ -575,7 +576,7 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
             if (hPrimary != FindPrimaryTray()) return FALSE;
             ShowWindow(hPrimary, SW_SHOW);
             ObserveSecondaryTrays(hPrimary, TRUE);
-            PrimaryContent(hPrimary, reveal);
+            if (reveal) PrimaryContent(hPrimary, reveal);
         }
         if (attempt < 2) Sleep(60);
     }
