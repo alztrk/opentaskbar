@@ -198,7 +198,11 @@ pub fn active_palette_in(reader: &theme::ThemeReader<'_>, is_dark: bool) -> Pale
         p.widget_accent = (widget_accent.r, widget_accent.g, widget_accent.b);
     }
 
-    if !reader.has_customization() {
+    // Do not apply custom overrides authored for the opposite polarity (for
+    // example, white `TextPrimary` from a dark theme pack) onto a stock
+    // opposite-polarity preview palette.
+    if !reader.has_customization() || (reader.is_initialized() && !reader.matches_polarity(is_dark))
+    {
         return p;
     }
 

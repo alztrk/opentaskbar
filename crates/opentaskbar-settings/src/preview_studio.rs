@@ -45,8 +45,9 @@ const SIDEBAR_W: f32 = 228.0;
 const ISLAND_PILL_H: f32 = 38.0;
 const ISLAND_CARD_W: f32 = 420.0;
 const ISLAND_CARD_H: f32 = 320.0;
-const MAX_CACHE_ENTRIES: usize = 384;
-const FRAME_RASTER_BUDGET: usize = 4;
+const MAX_CACHE_ENTRIES: usize = 2048;
+const WIDGET_FRAME_RASTER_BUDGET: usize = 12;
+const LARGE_FRAME_RASTER_BUDGET: usize = 4;
 const PREVIEW_LOCALES: [&str; 5] = ["en-US", "tr-TR", "ar", "ja-JP", "de-DE"];
 const PREVIEW_SCALES: [f32; 3] = [1.0, 1.5, 2.0];
 
@@ -1173,7 +1174,7 @@ impl PreviewStudioView {
         theme: &UiTheme,
     ) -> AnyElement {
         if let Some(existing) = cache.get(&key) {
-            return surface_image_element(existing, 252.0, 74.0, theme);
+            return surface_image_element(existing, 252.0, 64.0, theme);
         }
         if *raster_remaining == 0 {
             *needs_more = true;
@@ -1205,7 +1206,7 @@ impl PreviewStudioView {
             },
         );
         match cache.get(&key) {
-            Some(surface) => surface_image_element(surface, 252.0, 74.0, theme),
+            Some(surface) => surface_image_element(surface, 252.0, 64.0, theme),
             None => loading_surface_element(120.0, 32.0, is_dark),
         }
     }
@@ -1219,7 +1220,7 @@ impl PreviewStudioView {
             .and_then(opentaskbar_design::parse_hex_rgb);
         let border_thickness = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
         let renderer = crate::chip_preview_renderer();
-        let mut raster_remaining = FRAME_RASTER_BUDGET;
+        let mut raster_remaining = WIDGET_FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut category_counts = [0_usize; WidgetCategory::ALL.len()];
         let mut grouped_cards: Vec<Vec<AnyElement>> =
@@ -1397,7 +1398,7 @@ impl PreviewStudioView {
                                         .child(effective_interaction.label()),
                                 ),
                         )
-                        .child(dual_stage_pair(dark_el, light_el, 88.0, 10.0))
+                        .child(dual_stage_pair(dark_el, light_el, 96.0, 10.0))
                         .into_any_element(),
                 );
             }
@@ -1555,7 +1556,7 @@ impl PreviewStudioView {
 
     fn render_flyouts_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_flyout_catalog();
-        let mut raster_remaining = FRAME_RASTER_BUDGET;
+        let mut raster_remaining = LARGE_FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut cards = Vec::new();
         let flyout_bundle = self.flyout_catalog_cache.take();
@@ -1754,7 +1755,7 @@ impl PreviewStudioView {
 
     fn render_island_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         let renderer = crate::preview_studio_renderer();
-        let mut raster_remaining = FRAME_RASTER_BUDGET;
+        let mut raster_remaining = LARGE_FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut cards = Vec::new();
         for id in ISLAND_PREVIEW_IDS {
@@ -2711,6 +2712,7 @@ fn stage_pane(
         .min_h(px(min_h))
         .p(px(pad))
         .rounded(px(10.0))
+        .overflow_hidden()
         .bg(rgba(bg))
         .border_1()
         .border_color(rgba(border))
