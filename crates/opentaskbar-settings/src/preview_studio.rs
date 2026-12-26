@@ -1085,13 +1085,12 @@ impl PreviewStudioView {
             });
             view
         });
-        let page_title = page.title();
         let owner = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = opened.await;
             let _ = owner.update(cx, |this, cx| {
                 match result {
-                    Ok(_) => this.status = format!("{page_title} (read-only)"),
+                    Ok(_) => this.status.clear(),
                     Err(error) => {
                         this.status = format!("Failed: {error}");
                         opentaskbar_core::log::error(format!(
@@ -1129,8 +1128,6 @@ impl PreviewStudioView {
         let border = BorderStyle::from_widget_settings(is_dark, &settings);
         let options = FlyoutOptions::default().with_edge(FlyoutEdge::Bottom);
         let (anchor_x, anchor_y) = active_monitor_anchor();
-        let title = item.title.clone();
-        let theme_name = if is_dark { "dark" } else { "light" };
         let spawned = std::thread::Builder::new()
             .name("otb-preview-flyout".to_owned())
             .spawn(move || {
@@ -1139,7 +1136,7 @@ impl PreviewStudioView {
                 );
             });
         match spawned {
-            Ok(_) => self.status = format!("Live flyout ({theme_name}): {title}"),
+            Ok(_) => self.status.clear(),
             Err(error) => {
                 self.status = format!("Failed: {error}");
                 opentaskbar_core::log::error(format!(
@@ -1159,15 +1156,13 @@ impl PreviewStudioView {
             return;
         };
         let border = BorderStyle::from_menu_settings(is_dark, &settings);
-        let title = menu.title.clone();
-        let theme_name = if is_dark { "dark" } else { "light" };
         let spawned = std::thread::Builder::new()
             .name("otb-preview-menu".to_owned())
             .spawn(move || {
                 let _ = show_popup_menu_with_anchor(0, is_dark, &menu.entries, border, None);
             });
         match spawned {
-            Ok(_) => self.status = format!("Live menu ({theme_name}): {title}"),
+            Ok(_) => self.status.clear(),
             Err(error) => {
                 self.status = format!("Failed: {error}");
                 opentaskbar_core::log::error(format!(
@@ -1184,11 +1179,10 @@ impl PreviewStudioView {
             cx.notify();
             return;
         };
-        let theme_name = if is_dark { "dark" } else { "light" };
         match renderer.open_live_island(id, &self.settings, is_dark) {
             Ok(()) => {
                 self.live_island_active = Some(id.to_owned());
-                self.status = format!("Live island ({theme_name}): {id}");
+                self.status.clear();
             }
             Err(error) => {
                 self.status = format!("Failed: {error}");
@@ -2117,13 +2111,7 @@ impl PreviewStudioView {
                             .border_color(rgba(theme.separator))
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child("Read-only"),
-                            )
+                            .justify_end()
                             .child(open_btn),
                     )
                     .into_any_element(),
@@ -2605,14 +2593,7 @@ impl gpui::Render for PreviewStudioView {
             PreviewTab::Settings => self.render_settings_tab(&theme, cx),
             PreviewTab::ContextMenus => self.render_menus_tab(&theme, cx),
         };
-
-        let context_summary = format!(
-            "{} + {}  |  {:.1}x  |  {}",
-            loc::t("Dark"),
-            loc::t("Light"),
-            self.scale,
-            self.locale,
-        );
+        let rtl = loc::direction().is_rtl();
 
         div()
             .size_full()
@@ -2651,60 +2632,28 @@ impl gpui::Render for PreviewStudioView {
                             )
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(1.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(14.0))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgba(theme.text_primary))
-                                            .child("Preview Studio"),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(11.0))
-                                            .text_color(rgba(theme.text_secondary))
-                                            .child(loc::t("WidgetPreviewSampleData")),
-                                    ),
+                                    .text_size(px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgba(theme.text_primary))
+                                    .child("Preview Studio"),
                             ),
                     )
                     .child(div().h(px(1.0)).my(px(4.0)).bg(rgba(theme.separator)))
                     .child(div().flex().flex_col().gap(px(3.0)).children(nav_items))
-                    .child(
-                        div()
-                            .mt_auto()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .when(!self.status.is_empty(), |footer| {
-                                footer.child(
-                                    div()
-                                        .p(px(9.0))
-                                        .rounded(px(9.0))
-                                        .bg(rgba(theme.accent_soft))
-                                        .border_1()
-                                        .border_color(rgba(theme.border))
-                                        .text_size(px(11.0))
-                                        .text_color(rgba(theme.text_primary))
-                                        .child(self.status.clone()),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .px(px(10.0))
-                                    .py(px(8.0))
-                                    .rounded(px(9.0))
-                                    .bg(rgba(theme.surface))
-                                    .border_1()
-                                    .border_color(rgba(theme.border))
-                                    .text_size(px(11.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child(context_summary),
-                            ),
-                    ),
+                    .when(!self.status.is_empty(), |side| {
+                        side.child(
+                            div()
+                                .mt_auto()
+                                .p(px(9.0))
+                                .rounded(px(9.0))
+                                .bg(rgba(theme.destructive_soft))
+                                .border_1()
+                                .border_color(rgba(theme.destructive))
+                                .text_size(px(11.0))
+                                .text_color(rgba(theme.destructive))
+                                .child(self.status.clone()),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -2772,22 +2721,51 @@ impl gpui::Render for PreviewStudioView {
                     )
                     .child(
                         div()
-                            .id("preview-studio-scroll")
+                            .relative()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .on_scroll(cx.listener(|this, _, _, cx| {
-                                this.schedule_scroll_sync(cx);
-                            }))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.schedule_scroll_sync(cx);
-                                }),
+                            .child(
+                                div()
+                                    .id("preview-studio-scroll")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .on_scroll(cx.listener(|this, _, _, cx| {
+                                        this.schedule_scroll_sync(cx);
+                                    }))
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.schedule_scroll_sync(cx);
+                                        }),
+                                    )
+                                    .p(px(22.0))
+                                    .pr(px(30.0))
+                                    .child(body),
                             )
-                            .p(px(22.0))
-                            .child(body),
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(4.0))
+                                    .bottom(px(4.0))
+                                    .when(!rtl, gpui::Styled::right_0)
+                                    .when(rtl, gpui::Styled::left_0)
+                                    .child(
+                                        plainui::components::Scrollbar::vertical(
+                                            SharedString::from("preview-studio-scrollbar"),
+                                            self.scroll.clone(),
+                                        )
+                                        .visibility(
+                                            plainui::components::ScrollbarVisibility::Always,
+                                        )
+                                        .thickness(px(10.0))
+                                        .thumb_color(
+                                            crate::plainui_theme::rgba_u32_to_hsla(
+                                                theme.scrollbar_thumb,
+                                            ),
+                                        ),
+                                    ),
+                            ),
                     ),
             )
     }
