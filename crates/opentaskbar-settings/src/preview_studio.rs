@@ -6,8 +6,7 @@
 //! without starting the dock, acquiring its mutex, hiding Explorer's taskbar,
 //! registering global hooks, starting telemetry workers, or saving settings.
 
-use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use gpui::{
@@ -40,10 +39,12 @@ const STUDIO_MIN_W: f32 = 920.0;
 const STUDIO_MIN_H: f32 = 640.0;
 const STUDIO_DEFAULT_W: f32 = 1280.0;
 const STUDIO_DEFAULT_H: f32 = 820.0;
-const SIDEBAR_W: f32 = 216.0;
+const SIDEBAR_W: f32 = 232.0;
 const ISLAND_PILL_H: f32 = 38.0;
 const ISLAND_CARD_W: f32 = 420.0;
 const ISLAND_CARD_H: f32 = 320.0;
+const MAX_CACHE_ENTRIES: usize = 192;
+const FRAME_RASTER_BUDGET: usize = 2;
 const PREVIEW_LOCALES: [&str; 5] = ["en-US", "tr-TR", "ar", "ja-JP", "de-DE"];
 const PREVIEW_SCALES: [f32; 3] = [1.0, 1.5, 2.0];
 const ISLAND_PREVIEW_IDS: [&str; 16] = [
@@ -542,6 +543,111 @@ fn context_menu_catalog() -> Vec<ContextMenuPreviewItem> {
     ]
 }
 
+fn format_display_label(raw: &str) -> String {
+    match raw {
+        "quicksettings" => "Quick Settings".to_owned(),
+        "screentime" => "Screen Time".to_owned(),
+        "bluetoothbattery" => "Bluetooth Battery".to_owned(),
+        "powermode" => "Power Mode".to_owned(),
+        "dayprogress" => "Day Progress".to_owned(),
+        "netspeed" => "Net Speed".to_owned(),
+        "systemstats" => "System Stats".to_owned(),
+        _ => raw
+            .split(['_', '-', ' '])
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => {
+                        let mut out = first.to_uppercase().to_string();
+                        out.push_str(chars.as_str());
+                        out
+                    }
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum StageBackdrop {
+    Auto,
+    Dark,
+    Light,
+}
+
+impl StageBackdrop {
+    const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => loc::t("Automatic"),
+            Self::Dark => loc::t("Dark"),
+            Self::Light => loc::t("Light"),
+        }
+    }
+
+    fn bg(self, theme: &UiTheme) -> u32 {
+        match self {
+            Self::Auto => theme.surface_muted,
+            Self::Dark => 0x1012_18ff,
+            Self::Light => 0xecee_f3ff,
+        }
+    }
+
+    fn border(self, theme: &UiTheme) -> u32 {
+        match self {
+            Self::Auto => theme.separator,
+            Self::Dark => 0x2a2f_3cff,
+            Self::Light => 0xd1d6_e0ff,
+        }
+    }
+}
+
+struct SurfaceCache {
+    entries: HashMap<RenderCacheKey, CachedSurface>,
+    order: VecDeque<RenderCacheKey>,
+    capacity: usize,
+}
+
+impl SurfaceCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn get(&self, key: &RenderCacheKey) -> Option<&CachedSurface> {
+        self.entries.get(key)
+    }
+
+    fn insert(&mut self, key: RenderCacheKey, value: CachedSurface) {
+        if let std::collections::hash_map::Entry::Occupied(mut occupied) =
+            self.entries.entry(key.clone())
+        {
+            occupied.insert(value);
+            return;
+        }
+        while self.entries.len() >= self.capacity {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 struct PreviewStudioView {
     tab: PreviewTab,
     settings: DockSettings,
@@ -550,14 +656,20 @@ struct PreviewStudioView {
     locale: String,
     chrome: ChipChrome,
     interaction: PreviewStateKind,
+    stage_backdrop: StageBackdrop,
     filter: String,
     filter_focus: FocusHandle,
     theme_focus: FocusHandle,
     scale_focus: FocusHandle,
+    stage_focus: FocusHandle,
     chrome_focus: FocusHandle,
     state_focus: FocusHandle,
     scroll: ScrollHandle,
-    cache: HashMap<RenderCacheKey, CachedSurface>,
+    cache: SurfaceCache,
+    widget_samples_cache: Option<(bool, String, Vec<crate::AppearanceSample>)>,
+    flyout_catalog_cache: Option<(bool, String, Vec<FlyoutPreviewItem>)>,
+    menu_catalog_cache: Option<(String, Vec<ContextMenuPreviewItem>)>,
+    raster_scheduled: bool,
     status: String,
     hovered_menu_row: Option<(&'static str, usize)>,
     hovered_widget_card: Option<String>,
@@ -604,14 +716,20 @@ impl PreviewStudioView {
             locale,
             chrome: ChipChrome::Card,
             interaction: PreviewStateKind::Idle,
+            stage_backdrop: StageBackdrop::Auto,
             filter,
             filter_focus: cx.focus_handle(),
             theme_focus: cx.focus_handle(),
             scale_focus: cx.focus_handle(),
+            stage_focus: cx.focus_handle(),
             chrome_focus: cx.focus_handle(),
             state_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            cache: HashMap::new(),
+            cache: SurfaceCache::new(MAX_CACHE_ENTRIES),
+            widget_samples_cache: None,
+            flyout_catalog_cache: None,
+            menu_catalog_cache: None,
+            raster_scheduled: false,
             status: String::new(),
             hovered_menu_row: None,
             hovered_widget_card: None,
@@ -620,8 +738,55 @@ impl PreviewStudioView {
         }
     }
 
-    fn invalidate_cache(&mut self) {
-        self.cache.clear();
+    fn ensure_widget_samples(&mut self) {
+        let stale = !matches!(
+            &self.widget_samples_cache,
+            Some((dark, loc_code, _)) if *dark == self.is_dark && *loc_code == self.locale
+        );
+        if stale {
+            let samples = crate::appearance_samples(&self.settings, self.is_dark);
+            self.widget_samples_cache = Some((self.is_dark, self.locale.clone(), samples));
+        }
+    }
+
+    fn ensure_flyout_catalog(&mut self) {
+        let stale = !matches!(
+            &self.flyout_catalog_cache,
+            Some((dark, loc_code, _)) if *dark == self.is_dark && *loc_code == self.locale
+        );
+        if stale {
+            let items = deterministic_flyout_catalog(&self.settings, self.is_dark);
+            self.flyout_catalog_cache = Some((self.is_dark, self.locale.clone(), items));
+        }
+    }
+
+    fn ensure_menu_catalog(&mut self) {
+        let stale = !matches!(
+            &self.menu_catalog_cache,
+            Some((loc_code, _)) if *loc_code == self.locale
+        );
+        if stale {
+            let menus = context_menu_catalog();
+            self.menu_catalog_cache = Some((self.locale.clone(), menus));
+        }
+    }
+
+    fn schedule_next_raster(&mut self, cx: &mut Context<Self>) {
+        if self.raster_scheduled {
+            return;
+        }
+        self.raster_scheduled = true;
+        let owner = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                this.raster_scheduled = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn set_dark(&mut self, is_dark: bool, cx: &mut Context<Self>) {
@@ -629,7 +794,6 @@ impl PreviewStudioView {
             self.is_dark = is_dark;
             let theme = UiTheme::new(is_dark);
             crate::plainui_theme::sync_global_theme(&theme, is_dark);
-            self.invalidate_cache();
             cx.notify();
         }
     }
@@ -637,7 +801,6 @@ impl PreviewStudioView {
     fn set_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
         if (self.scale - scale).abs() > f32::EPSILON {
             self.scale = scale;
-            self.invalidate_cache();
             cx.notify();
         }
     }
@@ -646,7 +809,6 @@ impl PreviewStudioView {
         if self.locale != locale {
             locale.clone_into(&mut self.locale);
             loc::init(Some(locale));
-            self.invalidate_cache();
             cx.notify();
         }
     }
@@ -654,7 +816,6 @@ impl PreviewStudioView {
     fn set_chrome(&mut self, chrome: ChipChrome, cx: &mut Context<Self>) {
         if self.chrome != chrome {
             self.chrome = chrome;
-            self.invalidate_cache();
             cx.notify();
         }
     }
@@ -662,8 +823,68 @@ impl PreviewStudioView {
     fn set_interaction(&mut self, interaction: PreviewStateKind, cx: &mut Context<Self>) {
         if self.interaction != interaction {
             self.interaction = interaction;
-            self.invalidate_cache();
             cx.notify();
+        }
+    }
+
+    fn set_stage_backdrop(&mut self, stage: StageBackdrop, cx: &mut Context<Self>) {
+        if self.stage_backdrop != stage {
+            self.stage_backdrop = stage;
+            cx.notify();
+        }
+    }
+
+    fn tab_count(&mut self, tab: PreviewTab) -> usize {
+        match tab {
+            PreviewTab::Widgets => {
+                self.ensure_widget_samples();
+                self.widget_samples_cache
+                    .as_ref()
+                    .map_or(0, |(_, _, samples)| {
+                        samples
+                            .iter()
+                            .filter(|sample| {
+                                let look_title = loc::t(sample.look);
+                                matches_filter(
+                                    &self.filter,
+                                    &[&sample.widget, sample.look, look_title],
+                                )
+                            })
+                            .count()
+                    })
+            }
+            PreviewTab::Flyouts => {
+                self.ensure_flyout_catalog();
+                self.flyout_catalog_cache
+                    .as_ref()
+                    .map_or(0, |(_, _, items)| {
+                        items
+                            .iter()
+                            .filter(|item| matches_filter(&self.filter, &[item.id, &item.title]))
+                            .count()
+                    })
+            }
+            PreviewTab::DynamicIsland => ISLAND_PREVIEW_IDS
+                .iter()
+                .filter(|id| {
+                    let display = format_display_label(id);
+                    matches_filter(&self.filter, &[id, &display])
+                })
+                .count(),
+            PreviewTab::Settings => SettingsPage::TOP
+                .into_iter()
+                .chain(SettingsPage::BOTTOM)
+                .filter(|page| matches_filter(&self.filter, &[&page.title(), &page.description()]))
+                .count(),
+            PreviewTab::ContextMenus => {
+                self.ensure_menu_catalog();
+                self.menu_catalog_cache.as_ref().map_or(0, |(_, menus)| {
+                    menus
+                        .iter()
+                        .filter(|menu| matches_filter(&self.filter, &[menu.id, &menu.title]))
+                        .count()
+                })
+            }
         }
     }
 
@@ -847,271 +1068,226 @@ impl PreviewStudioView {
     }
 
     fn render_widgets_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
-        let samples = crate::appearance_samples(&self.settings, self.is_dark);
-        let renderer = crate::chip_preview_renderer();
+        self.ensure_widget_samples();
         let border_color = self
             .settings
             .widget_border_color
             .as_deref()
             .and_then(opentaskbar_design::parse_hex_rgb);
         let border_thickness = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
+        let renderer = crate::chip_preview_renderer();
+        let stage_bg = self.stage_backdrop.bg(theme);
+        let stage_border = self.stage_backdrop.border(theme);
+        let mut raster_remaining = FRAME_RASTER_BUDGET;
+        let mut needs_more = false;
         let mut cards = Vec::new();
-        for sample in samples {
-            let look_title = loc::t(sample.look);
-            if !matches_filter(&self.filter, &[&sample.widget, sample.look, look_title]) {
-                continue;
-            }
-            let card_token = format!("{}:{}", sample.widget, sample.look);
-            let effective_interaction =
-                if self.pressed_widget_card.as_deref() == Some(card_token.as_str()) {
+        let samples_bundle = self.widget_samples_cache.take();
+        if let Some((_, _, ref samples)) = samples_bundle {
+            for sample in samples {
+                let look_title = loc::t(sample.look);
+                let display_title = format_display_label(&sample.widget);
+                if !matches_filter(
+                    &self.filter,
+                    &[&sample.widget, &display_title, sample.look, look_title],
+                ) {
+                    continue;
+                }
+                let card_token = format!("{}:{}", sample.widget, sample.look);
+                let is_pressed = self.pressed_widget_card.as_deref() == Some(card_token.as_str());
+                let is_hovered = self.hovered_widget_card.as_deref() == Some(card_token.as_str());
+                let effective_interaction = if is_pressed {
                     PreviewStateKind::Pressed
-                } else if self.hovered_widget_card.as_deref() == Some(card_token.as_str()) {
+                } else if is_hovered {
                     PreviewStateKind::Hovered
                 } else {
                     self.interaction
                 };
-            let key = RenderCacheKey {
-                surface: self.tab,
-                id: sample.widget.clone(),
-                variant: sample.look.to_owned(),
-                is_dark: self.is_dark,
-                scale_bits: self.scale.to_bits(),
-                locale: self.locale.clone(),
-                chrome: chrome_index(self.chrome) as u8,
-                interaction: effective_interaction as u8,
-            };
-            let cached = self.cache.entry(key).or_insert_with(|| {
-                let chip = &sample.live;
-                let image = renderer.as_ref().and_then(|renderer| {
-                    renderer
-                        .paint_widget_chip_with_state(
-                            &chip.spec,
-                            &chip.data,
-                            chip.width,
-                            chip.height,
-                            self.scale,
-                            self.is_dark,
-                            effective_interaction.to_interaction(),
-                            border_color,
-                            border_thickness,
-                            self.chrome,
-                        )
-                        .ok()
-                        .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-                });
-                CachedSurface {
-                    width: chip.width * self.scale,
-                    height: chip.height * self.scale,
-                    image,
-                }
-            });
-            let preview = surface_image_element(cached, 320.0, 96.0, theme);
-            let hover_token = card_token.clone();
-            let press_token = card_token.clone();
-            let release_token = card_token.clone();
-            let is_hovered = self.hovered_widget_card.as_deref() == Some(card_token.as_str());
-            cards.push(
-                div()
-                    .id(SharedString::from(format!("widget-card-{card_token}")))
-                    .w(px(340.0))
-                    .p(px(12.0))
-                    .rounded(px(10.0))
-                    .bg(rgba(theme.surface))
-                    .border_1()
-                    .border_color(rgba(if is_hovered {
-                        theme.accent
-                    } else {
-                        theme.border
-                    }))
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered {
-                            this.hovered_widget_card = Some(hover_token.clone());
-                        } else {
-                            if this.hovered_widget_card.as_deref() == Some(hover_token.as_str()) {
-                                this.hovered_widget_card = None;
-                            }
-                            if this.pressed_widget_card.as_deref() == Some(hover_token.as_str()) {
-                                this.pressed_widget_card = None;
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.pressed_widget_card = Some(press_token.clone());
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            if this.pressed_widget_card.as_deref() == Some(release_token.as_str()) {
-                                this.pressed_widget_card = None;
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(theme.text_primary))
-                                    .child(sample.widget.clone()),
+                let key = RenderCacheKey {
+                    surface: self.tab,
+                    id: sample.widget.clone(),
+                    variant: sample.look.to_owned(),
+                    is_dark: self.is_dark,
+                    scale_bits: self.scale.to_bits(),
+                    locale: self.locale.clone(),
+                    chrome: chrome_index(self.chrome) as u8,
+                    interaction: effective_interaction as u8,
+                };
+                let cached = if let Some(existing) = self.cache.get(&key) {
+                    Some(existing)
+                } else if raster_remaining > 0 {
+                    raster_remaining -= 1;
+                    let chip = &sample.live;
+                    let image = renderer.as_ref().and_then(|renderer| {
+                        renderer
+                            .paint_widget_chip_with_state(
+                                &chip.spec,
+                                &chip.data,
+                                chip.width,
+                                chip.height,
+                                self.scale,
+                                self.is_dark,
+                                effective_interaction.to_interaction(),
+                                border_color,
+                                border_thickness,
+                                self.chrome,
                             )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child(look_title.to_owned()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_h(px(64.0))
-                            .px(px(8.0))
-                            .py(px(10.0))
-                            .rounded(px(8.0))
-                            .bg(rgba(theme.surface_muted))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(preview),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if cards.is_empty() {
-            return div()
-                .text_size(px(13.0))
-                .text_color(rgba(theme.text_secondary))
-                .child(loc::t("SettingsSearchEmpty"))
-                .into_any_element();
-        }
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(12.0))
-            .children(cards)
-            .into_any_element()
-    }
-
-    fn render_flyouts_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
-        let items = deterministic_flyout_catalog(&self.settings, self.is_dark);
-        let mut cards = Vec::new();
-        for item in items {
-            if !matches_filter(&self.filter, &[item.id, &item.title]) {
-                continue;
-            }
-            let item_id = item.id;
-            let key = self.cache_key(item.id, "flyout");
-            let cached = self.cache.entry(key).or_insert_with(|| {
-                let rendered = render_flyout_spec_offscreen(&item.spec, self.is_dark, self.scale)
-                    .and_then(|(w, h, bgra)| {
-                        let image = unpremultiply_bgra(w, h, bgra)?;
-                        Some((
-                            w as f32,
-                            h as f32,
-                            Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
-                        ))
+                            .ok()
+                            .map(|pixels| {
+                                Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+                            })
                     });
-                match rendered {
-                    Some((width, height, image)) => CachedSurface {
-                        width,
-                        height,
-                        image: Some(image),
-                    },
-                    None => CachedSurface {
-                        width: 240.0,
-                        height: 80.0,
-                        image: None,
-                    },
-                }
-            });
-            let preview = surface_image_element(cached, 360.0, 320.0, theme);
-            let open_btn = button(
-                SharedString::from(format!("open-flyout-{item_id}")),
-                theme,
-                loc::t("Open"),
-                ButtonVariant::Primary,
-                cx.listener(move |this, _, _, cx| this.open_live_flyout(item_id, cx)),
-            );
-            cards.push(
-                div()
-                    .p(px(14.0))
-                    .rounded(px(12.0))
-                    .bg(rgba(theme.surface))
-                    .border_1()
-                    .border_color(rgba(theme.border))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgba(theme.text_primary))
-                                            .child(item.title),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(rgba(theme.text_secondary))
-                                            .child(format!(
-                                                "{}x{}px",
-                                                cached.width as u32, cached.height as u32
-                                            )),
-                                    ),
-                            )
-                            .child(open_btn),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("flyout-preview-{item_id}")))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.open_live_flyout(item_id, cx);
-                                }),
-                            )
-                            .p(px(10.0))
-                            .rounded(px(10.0))
-                            .bg(rgba(theme.surface_muted))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(preview),
-                    )
-                    .into_any_element(),
-            );
+                    self.cache.insert(
+                        key.clone(),
+                        CachedSurface {
+                            width: chip.width * self.scale,
+                            height: chip.height * self.scale,
+                            image,
+                        },
+                    );
+                    self.cache.get(&key)
+                } else {
+                    needs_more = true;
+                    None
+                };
+                let preview = match cached {
+                    Some(surface) => surface_image_element(surface, 304.0, 92.0, theme),
+                    None => loading_surface_element(120.0, 36.0, theme),
+                };
+                let hover_token = card_token.clone();
+                let press_token = card_token.clone();
+                let release_token = card_token.clone();
+                let active_border = if is_pressed {
+                    theme.line_strong
+                } else if is_hovered {
+                    theme.accent
+                } else {
+                    theme.border
+                };
+                cards.push(
+                    div()
+                        .id(SharedString::from(format!("widget-card-{card_token}")))
+                        .w(px(336.0))
+                        .p(px(14.0))
+                        .rounded(px(12.0))
+                        .bg(rgba(theme.surface))
+                        .border_1()
+                        .border_color(rgba(active_border))
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.hovered_widget_card = Some(hover_token.clone());
+                            } else {
+                                if this.hovered_widget_card.as_deref() == Some(hover_token.as_str())
+                                {
+                                    this.hovered_widget_card = None;
+                                }
+                                if this.pressed_widget_card.as_deref() == Some(hover_token.as_str())
+                                {
+                                    this.pressed_widget_card = None;
+                                }
+                            }
+                            cx.notify();
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.pressed_widget_card = Some(press_token.clone());
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if this.pressed_widget_card.as_deref()
+                                    == Some(release_token.as_str())
+                                {
+                                    this.pressed_widget_card = None;
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgba(theme.text_primary))
+                                        .child(display_title),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(px(8.0))
+                                        .py(px(2.0))
+                                        .rounded(px(999.0))
+                                        .bg(rgba(theme.surface_muted))
+                                        .border_1()
+                                        .border_color(rgba(theme.separator))
+                                        .text_size(px(11.0))
+                                        .text_color(rgba(theme.text_secondary))
+                                        .child(look_title.to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h(px(96.0))
+                                .px(px(12.0))
+                                .rounded(px(10.0))
+                                .bg(rgba(stage_bg))
+                                .border_1()
+                                .border_color(rgba(stage_border))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(preview),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(rgba(theme.text_secondary))
+                                        .child(chrome_label(self.chrome)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(if is_hovered || is_pressed {
+                                            gpui::FontWeight::MEDIUM
+                                        } else {
+                                            gpui::FontWeight::NORMAL
+                                        })
+                                        .text_color(rgba(if is_hovered || is_pressed {
+                                            theme.accent
+                                        } else {
+                                            theme.text_secondary
+                                        }))
+                                        .child(effective_interaction.label()),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        self.widget_samples_cache = samples_bundle;
+        if needs_more {
+            self.schedule_next_raster(cx);
         }
         if cards.is_empty() {
-            return div()
-                .text_size(px(13.0))
-                .text_color(rgba(theme.text_secondary))
-                .child(loc::t("SettingsSearchEmpty"))
-                .into_any_element();
+            return empty_filter_state(theme);
         }
         div()
             .flex()
@@ -1121,15 +1297,167 @@ impl PreviewStudioView {
             .into_any_element()
     }
 
+    fn render_flyouts_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_flyout_catalog();
+        let stage_bg = self.stage_backdrop.bg(theme);
+        let stage_border = self.stage_backdrop.border(theme);
+        let mut raster_remaining = FRAME_RASTER_BUDGET;
+        let mut needs_more = false;
+        let mut cards = Vec::new();
+        let flyout_bundle = self.flyout_catalog_cache.take();
+        if let Some((_, _, ref items)) = flyout_bundle {
+            for item in items {
+                if !matches_filter(&self.filter, &[item.id, &item.title]) {
+                    continue;
+                }
+                let item_id = item.id;
+                let key = self.cache_key(item.id, "flyout");
+                let cached = if let Some(existing) = self.cache.get(&key) {
+                    Some(existing)
+                } else if raster_remaining > 0 {
+                    raster_remaining -= 1;
+                    let rendered =
+                        render_flyout_spec_offscreen(&item.spec, self.is_dark, self.scale)
+                            .and_then(|(w, h, bgra)| {
+                                let image = unpremultiply_bgra(w, h, bgra)?;
+                                Some((
+                                    w as f32,
+                                    h as f32,
+                                    Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
+                                ))
+                            });
+                    let entry = match rendered {
+                        Some((width, height, image)) => CachedSurface {
+                            width,
+                            height,
+                            image: Some(image),
+                        },
+                        None => CachedSurface {
+                            width: 240.0,
+                            height: 80.0,
+                            image: None,
+                        },
+                    };
+                    self.cache.insert(key.clone(), entry);
+                    self.cache.get(&key)
+                } else {
+                    needs_more = true;
+                    None
+                };
+                let (size_label, preview) = match cached {
+                    Some(surface) => (
+                        format!("{}x{}px", surface.width as u32, surface.height as u32),
+                        surface_image_element(surface, 360.0, 300.0, theme),
+                    ),
+                    None => (
+                        "Rendering...".to_owned(),
+                        loading_surface_element(220.0, 140.0, theme),
+                    ),
+                };
+                let open_btn = button(
+                    SharedString::from(format!("open-flyout-{item_id}")),
+                    theme,
+                    loc::t("Open"),
+                    ButtonVariant::Primary,
+                    cx.listener(move |this, _, _, cx| this.open_live_flyout(item_id, cx)),
+                );
+                cards.push(
+                    div()
+                        .w(px(396.0))
+                        .p(px(14.0))
+                        .rounded(px(12.0))
+                        .bg(rgba(theme.surface))
+                        .border_1()
+                        .border_color(rgba(theme.border))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(14.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgba(theme.text_primary))
+                                                .child(item.title.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(rgba(theme.text_secondary))
+                                                .child(size_label),
+                                        ),
+                                )
+                                .child(open_btn),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("flyout-preview-{item_id}")))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.open_live_flyout(item_id, cx);
+                                    }),
+                                )
+                                .min_h(px(220.0))
+                                .p(px(14.0))
+                                .rounded(px(10.0))
+                                .bg(rgba(stage_bg))
+                                .border_1()
+                                .border_color(rgba(stage_border))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(preview),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        self.flyout_catalog_cache = flyout_bundle;
+        if needs_more {
+            self.schedule_next_raster(cx);
+        }
+        if cards.is_empty() {
+            return empty_filter_state(theme);
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(16.0))
+            .children(cards)
+            .into_any_element()
+    }
+
     fn render_island_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         let renderer = crate::preview_studio_renderer();
+        let stage_bg = self.stage_backdrop.bg(theme);
+        let stage_border = self.stage_backdrop.border(theme);
+        let mut raster_remaining = FRAME_RASTER_BUDGET;
+        let mut needs_more = false;
         let mut cards = Vec::new();
         for id in ISLAND_PREVIEW_IDS {
-            if !matches_filter(&self.filter, &[id]) {
+            let display_title = format_display_label(id);
+            if !matches_filter(&self.filter, &[id, &display_title]) {
                 continue;
             }
             let pill_key = self.cache_key(id, "pill");
-            let pill_cached = self.cache.entry(pill_key).or_insert_with(|| {
+            let pill_cached = if let Some(existing) = self.cache.get(&pill_key) {
+                Some(existing)
+            } else if raster_remaining > 0 {
+                raster_remaining -= 1;
                 let image = renderer.as_ref().and_then(|r| {
                     r.paint_island_pill(
                         id,
@@ -1142,16 +1470,29 @@ impl PreviewStudioView {
                     .ok()
                     .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
                 });
-                CachedSurface {
-                    width: 180.0 * self.scale,
-                    height: ISLAND_PILL_H * self.scale,
-                    image,
-                }
-            });
-            let pill_el = surface_image_element(pill_cached, 260.0, 64.0, theme);
+                self.cache.insert(
+                    pill_key.clone(),
+                    CachedSurface {
+                        width: 180.0 * self.scale,
+                        height: ISLAND_PILL_H * self.scale,
+                        image,
+                    },
+                );
+                self.cache.get(&pill_key)
+            } else {
+                needs_more = true;
+                None
+            };
+            let pill_el = match pill_cached {
+                Some(surface) => surface_image_element(surface, 260.0, 56.0, theme),
+                None => loading_surface_element(140.0, 32.0, theme),
+            };
 
             let card_key = self.cache_key(id, "card");
-            let card_cached = self.cache.entry(card_key).or_insert_with(|| {
+            let card_cached = if let Some(existing) = self.cache.get(&card_key) {
+                Some(existing)
+            } else if raster_remaining > 0 {
+                raster_remaining -= 1;
                 let image = renderer.as_ref().and_then(|r| {
                     r.paint_island_card(
                         id,
@@ -1164,13 +1505,23 @@ impl PreviewStudioView {
                     .ok()
                     .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
                 });
-                CachedSurface {
-                    width: ISLAND_CARD_W * self.scale,
-                    height: ISLAND_CARD_H * self.scale,
-                    image,
-                }
-            });
-            let card_el = surface_image_element(card_cached, 420.0, 320.0, theme);
+                self.cache.insert(
+                    card_key.clone(),
+                    CachedSurface {
+                        width: ISLAND_CARD_W * self.scale,
+                        height: ISLAND_CARD_H * self.scale,
+                        image,
+                    },
+                );
+                self.cache.get(&card_key)
+            } else {
+                needs_more = true;
+                None
+            };
+            let card_el = match card_cached {
+                Some(surface) => surface_image_element(surface, 420.0, 300.0, theme),
+                None => loading_surface_element(280.0, 180.0, theme),
+            };
             let is_active = self.live_island_active.as_deref() == Some(id);
             let action_btn = if is_active {
                 button(
@@ -1194,6 +1545,7 @@ impl PreviewStudioView {
 
             cards.push(
                 div()
+                    .w(px(456.0))
                     .p(px(14.0))
                     .rounded(px(12.0))
                     .bg(rgba(theme.surface))
@@ -1205,66 +1557,103 @@ impl PreviewStudioView {
                     }))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(px(8.0))
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(14.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgba(theme.text_primary))
-                                            .child(id),
+                                            .child(display_title),
                                     )
-                                    .child(
-                                        div()
-                                            .px(px(10.0))
-                                            .py(px(4.0))
-                                            .rounded(px(999.0))
-                                            .bg(rgba(if self.is_dark {
-                                                0x1616_18ff
-                                            } else {
-                                                0xf4f4_f6ff
-                                            }))
-                                            .border_1()
-                                            .border_color(rgba(theme.border))
-                                            .child(pill_el),
-                                    ),
+                                    .when(is_active, |row| {
+                                        row.child(
+                                            div()
+                                                .px(px(7.0))
+                                                .py(px(2.0))
+                                                .rounded(px(999.0))
+                                                .bg(rgba(theme.accent_soft))
+                                                .text_size(px(11.0))
+                                                .text_color(rgba(theme.accent))
+                                                .child("Live"),
+                                        )
+                                    }),
                             )
                             .child(action_btn),
                     )
                     .child(
                         div()
-                            .p(px(12.0))
-                            .rounded(px(10.0))
-                            .bg(rgba(theme.surface_muted))
                             .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(card_el),
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgba(theme.text_secondary))
+                                    .child("Pill"),
+                            )
+                            .child(
+                                div()
+                                    .h(px(64.0))
+                                    .px(px(12.0))
+                                    .rounded(px(10.0))
+                                    .bg(rgba(stage_bg))
+                                    .border_1()
+                                    .border_color(rgba(stage_border))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(pill_el),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgba(theme.text_secondary))
+                                    .child("Expanded"),
+                            )
+                            .child(
+                                div()
+                                    .min_h(px(240.0))
+                                    .p(px(12.0))
+                                    .rounded(px(10.0))
+                                    .bg(rgba(stage_bg))
+                                    .border_1()
+                                    .border_color(rgba(stage_border))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(card_el),
+                            ),
                     )
                     .into_any_element(),
             );
         }
+        if needs_more {
+            self.schedule_next_raster(cx);
+        }
         if cards.is_empty() {
-            return div()
-                .text_size(px(13.0))
-                .text_color(rgba(theme.text_secondary))
-                .child(loc::t("SettingsSearchEmpty"))
-                .into_any_element();
+            return empty_filter_state(theme);
         }
         div()
             .flex()
             .flex_wrap()
-            .gap(px(14.0))
+            .gap(px(16.0))
             .children(cards)
             .into_any_element()
     }
@@ -1295,149 +1684,124 @@ impl PreviewStudioView {
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(6.0))
+                            .items_start()
+                            .gap(px(12.0))
                             .child(
                                 div()
+                                    .w(px(36.0))
+                                    .h(px(36.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(10.0))
+                                    .bg(rgba(theme.accent_soft))
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
-                                    .child(icon_glyph(page.glyph(), 16.0, theme.accent))
+                                    .justify_center()
+                                    .child(icon_glyph(page.glyph(), 16.0, theme.accent)),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
                                     .child(
                                         div()
                                             .text_size(px(14.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgba(theme.text_primary))
                                             .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(rgba(theme.text_secondary))
+                                            .child(desc),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child(desc),
                             ),
                     )
-                    .child(div().flex().justify_end().child(open_btn))
+                    .child(
+                        div()
+                            .pt(px(10.0))
+                            .border_t_1()
+                            .border_color(rgba(theme.separator))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgba(theme.text_secondary))
+                                    .child("Read-only"),
+                            )
+                            .child(open_btn),
+                    )
                     .into_any_element(),
             );
+        }
+        if cards.is_empty() {
+            return empty_filter_state(theme);
         }
         div()
             .flex()
             .flex_wrap()
-            .gap(px(12.0))
+            .gap(px(14.0))
             .children(cards)
             .into_any_element()
     }
 
-    fn render_menus_tab(&self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
-        let menus = context_menu_catalog();
+    fn render_menus_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_menu_catalog();
+        let stage_bg = self.stage_backdrop.bg(theme);
+        let stage_border = self.stage_backdrop.border(theme);
         let mut cards = Vec::new();
-        for menu in menus {
-            if !matches_filter(&self.filter, &[menu.id, &menu.title]) {
-                continue;
-            }
-            let menu_id = menu.id;
-            let mut rows = Vec::new();
-            for (index, entry) in menu.entries.into_iter().enumerate() {
-                match entry {
-                    MenuEntry::Separator => {
-                        rows.push(
-                            div()
-                                .my(px(4.0))
-                                .mx(px(8.0))
-                                .h(px(1.0))
-                                .bg(rgba(theme.separator))
-                                .into_any_element(),
-                        );
-                    }
-                    MenuEntry::Item {
-                        icon,
-                        label,
-                        shortcut,
-                        destructive,
-                        ..
-                    } => {
-                        let hovered = self.hovered_menu_row == Some((menu_id, index));
-                        let fg = if destructive {
-                            theme.destructive
-                        } else {
-                            theme.text_primary
-                        };
-                        let bg = if hovered {
-                            if destructive {
-                                theme.destructive_soft
-                            } else {
-                                theme.surface_hover
-                            }
-                        } else {
-                            0x0000_0000
-                        };
-                        let glyph = to_app_icon(icon).map(glyph_for_icon);
-                        let row = div()
-                            .id(SharedString::from(format!("menu-{menu_id}-{index}")))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
-                            .bg(rgba(bg))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(16.0))
-                            .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
-                                if *is_hovered {
-                                    this.hovered_menu_row = Some((menu_id, index));
-                                } else if this.hovered_menu_row == Some((menu_id, index)) {
-                                    this.hovered_menu_row = None;
-                                }
-                                cx.notify();
-                            }))
-                            .child(
+        let menu_bundle = self.menu_catalog_cache.take();
+        if let Some((_, ref menus)) = menu_bundle {
+            for menu in menus {
+                if !matches_filter(&self.filter, &[menu.id, &menu.title]) {
+                    continue;
+                }
+                let menu_id = menu.id;
+                let mut rows = Vec::new();
+                for (index, entry) in menu.entries.iter().enumerate() {
+                    match entry {
+                        MenuEntry::Separator => {
+                            rows.push(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .child(
-                                        div()
-                                            .w(px(16.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .when_some(glyph, |slot, g| {
-                                                slot.child(icon_glyph(g, 13.0, fg))
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .text_color(rgba(fg))
-                                            .child(Cow::into_owned(label)),
-                                    ),
-                            )
-                            .when_some(shortcut, |r, sc| {
-                                r.child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(rgba(theme.text_secondary))
-                                        .child(Cow::into_owned(sc)),
-                                )
-                            });
-                        rows.push(row.into_any_element());
-                    }
-                    MenuEntry::Submenu { icon, label, .. } => {
-                        let hovered = self.hovered_menu_row == Some((menu_id, index));
-                        let bg = if hovered {
-                            theme.surface_hover
-                        } else {
-                            0x0000_0000
-                        };
-                        let glyph = to_app_icon(icon).map(glyph_for_icon);
-                        rows.push(
-                            div()
+                                    .my(px(4.0))
+                                    .mx(px(8.0))
+                                    .h(px(1.0))
+                                    .bg(rgba(theme.separator))
+                                    .into_any_element(),
+                            );
+                        }
+                        MenuEntry::Item {
+                            icon,
+                            label,
+                            shortcut,
+                            destructive,
+                            ..
+                        } => {
+                            let hovered = self.hovered_menu_row == Some((menu_id, index));
+                            let fg = if *destructive {
+                                theme.destructive
+                            } else {
+                                theme.text_primary
+                            };
+                            let bg = if hovered {
+                                if *destructive {
+                                    theme.destructive_soft
+                                } else {
+                                    theme.surface_hover
+                                }
+                            } else {
+                                0x0000_0000
+                            };
+                            let glyph = to_app_icon(*icon).map(glyph_for_icon);
+                            let row = div()
                                 .id(SharedString::from(format!("menu-{menu_id}-{index}")))
                                 .px(px(10.0))
                                 .py(px(6.0))
@@ -1467,100 +1831,178 @@ impl PreviewStudioView {
                                                 .items_center()
                                                 .justify_center()
                                                 .when_some(glyph, |slot, g| {
-                                                    slot.child(icon_glyph(
-                                                        g,
-                                                        13.0,
-                                                        theme.text_primary,
-                                                    ))
+                                                    slot.child(icon_glyph(g, 13.0, fg))
                                                 }),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(13.0))
-                                                .text_color(rgba(theme.text_primary))
-                                                .child(Cow::into_owned(label)),
+                                                .text_color(rgba(fg))
+                                                .child(label.to_string()),
                                         ),
                                 )
-                                .child(icon_glyph("\u{E76C}", 11.0, theme.text_secondary))
-                                .into_any_element(),
-                        );
+                                .when_some(shortcut.as_ref(), |r, sc| {
+                                    r.child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(rgba(theme.surface_muted))
+                                            .text_size(px(11.0))
+                                            .text_color(rgba(theme.text_secondary))
+                                            .child(sc.to_string()),
+                                    )
+                                });
+                            rows.push(row.into_any_element());
+                        }
+                        MenuEntry::Submenu { icon, label, .. } => {
+                            let hovered = self.hovered_menu_row == Some((menu_id, index));
+                            let bg = if hovered {
+                                theme.surface_hover
+                            } else {
+                                0x0000_0000
+                            };
+                            let glyph = to_app_icon(*icon).map(glyph_for_icon);
+                            rows.push(
+                                div()
+                                    .id(SharedString::from(format!("menu-{menu_id}-{index}")))
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgba(bg))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(16.0))
+                                    .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
+                                        if *is_hovered {
+                                            this.hovered_menu_row = Some((menu_id, index));
+                                        } else if this.hovered_menu_row == Some((menu_id, index)) {
+                                            this.hovered_menu_row = None;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.0))
+                                            .child(
+                                                div()
+                                                    .w(px(16.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .when_some(glyph, |slot, g| {
+                                                        slot.child(icon_glyph(
+                                                            g,
+                                                            13.0,
+                                                            theme.text_primary,
+                                                        ))
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.0))
+                                                    .text_color(rgba(theme.text_primary))
+                                                    .child(label.to_string()),
+                                            ),
+                                    )
+                                    .child(icon_glyph("\u{E76C}", 11.0, theme.text_secondary))
+                                    .into_any_element(),
+                            );
+                        }
                     }
                 }
+                let open_menu_btn = button(
+                    SharedString::from(format!("open-menu-{menu_id}")),
+                    theme,
+                    loc::t("Open"),
+                    ButtonVariant::Secondary,
+                    cx.listener(move |this, _, _, cx| this.open_live_menu(menu_id, cx)),
+                );
+                cards.push(
+                    div()
+                        .w(px(304.0))
+                        .p(px(14.0))
+                        .rounded(px(12.0))
+                        .bg(rgba(theme.surface))
+                        .border_1()
+                        .border_color(rgba(theme.border))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgba(theme.text_primary))
+                                        .child(menu.title.clone()),
+                                )
+                                .child(open_menu_btn),
+                        )
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(10.0))
+                                .bg(rgba(stage_bg))
+                                .border_1()
+                                .border_color(rgba(stage_border))
+                                .child(
+                                    div()
+                                        .p(px(6.0))
+                                        .rounded(px(10.0))
+                                        .bg(rgba(theme.popover_bg))
+                                        .border_1()
+                                        .border_color(rgba(theme.border))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .children(rows),
+                                ),
+                        )
+                        .into_any_element(),
+                );
             }
-            let open_menu_btn = button(
-                SharedString::from(format!("open-menu-{menu_id}")),
-                theme,
-                loc::t("Open"),
-                ButtonVariant::Secondary,
-                cx.listener(move |this, _, _, cx| this.open_live_menu(menu_id, cx)),
-            );
-            cards.push(
-                div()
-                    .w(px(280.0))
-                    .p(px(12.0))
-                    .rounded(px(12.0))
-                    .bg(rgba(theme.surface))
-                    .border_1()
-                    .border_color(rgba(theme.border))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child(menu.title),
-                            )
-                            .child(open_menu_btn),
-                    )
-                    .child(
-                        div()
-                            .p(px(6.0))
-                            .rounded(px(10.0))
-                            .bg(rgba(theme.popover_bg))
-                            .border_1()
-                            .border_color(rgba(theme.border))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .children(rows),
-                    )
-                    .into_any_element(),
-            );
+        }
+        self.menu_catalog_cache = menu_bundle;
+        if cards.is_empty() {
+            return empty_filter_state(theme);
         }
         div()
             .flex()
             .flex_wrap()
-            .gap(px(14.0))
+            .gap(px(16.0))
             .children(cards)
             .into_any_element()
     }
 }
 
 impl gpui::Render for PreviewStudioView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::new(self.is_dark);
+        let active_count = self.tab_count(self.tab);
         let nav_items: Vec<AnyElement> = PreviewTab::ALL
             .into_iter()
             .map(|tab| {
                 let active = self.tab == tab;
+                let count = self.tab_count(tab);
                 sidebar_nav_item(
                     tab.id(),
                     &theme,
                     tab.glyph(),
                     tab.label(),
                     SidebarNavState {
-                        count_badge: None,
+                        count_badge: Some(count.to_string()),
                         active,
                         icon_only: false,
                     },
-                    36.0,
+                    38.0,
                     cx.listener(move |this, _, _, cx| {
                         this.tab = tab;
                         this.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -1616,6 +2058,35 @@ impl gpui::Render for PreviewStudioView {
                 .into_any_element(),
             ],
         );
+        let stage_owner = cx.entity().downgrade();
+        let stage_switch = segmented_track(
+            &theme,
+            vec![
+                segmented_item(
+                    &theme,
+                    self.is_dark,
+                    loc::t("Appearance"),
+                    self.stage_focus.clone(),
+                    StageBackdrop::ALL
+                        .iter()
+                        .position(|s| *s == self.stage_backdrop)
+                        .unwrap_or(0),
+                    StageBackdrop::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, s)| (format!("stage-{idx}"), s.label())),
+                    move |idx, _, cx| {
+                        let _ = stage_owner.update(cx, |this, cx| {
+                            this.set_stage_backdrop(
+                                StageBackdrop::ALL[idx.min(StageBackdrop::ALL.len() - 1)],
+                                cx,
+                            );
+                        });
+                    },
+                )
+                .into_any_element(),
+            ],
+        );
         let locale_buttons: Vec<AnyElement> = PREVIEW_LOCALES
             .into_iter()
             .map(|code| {
@@ -1635,16 +2106,17 @@ impl gpui::Render for PreviewStudioView {
             })
             .collect();
 
+        let filter_focused = self.filter_focus.is_focused(window);
         let filter_box = div()
             .id("preview-filter")
             .track_focus(&self.filter_focus)
-            .w(px(220.0))
-            .h(px(32.0))
+            .w(px(248.0))
+            .h(px(34.0))
             .px(px(10.0))
             .rounded(px(8.0))
             .bg(rgba(theme.surface))
             .border_1()
-            .border_color(rgba(if self.filter_focus.is_focused(_window) {
+            .border_color(rgba(if filter_focused {
                 theme.accent
             } else {
                 theme.border
@@ -1652,7 +2124,7 @@ impl gpui::Render for PreviewStudioView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -1662,6 +2134,7 @@ impl gpui::Render for PreviewStudioView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 this.handle_filter_key(event, cx);
             }))
+            .child(icon_glyph("\u{E721}", 12.0, theme.text_secondary))
             .child(
                 div()
                     .flex_1()
@@ -1684,7 +2157,6 @@ impl gpui::Render for PreviewStudioView {
                     div()
                         .id("preview-filter-clear")
                         .cursor_pointer()
-                        .text_color(rgba(theme.text_secondary))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -1755,6 +2227,7 @@ impl gpui::Render for PreviewStudioView {
                 .items_center()
                 .gap(px(10.0))
                 .child(chrome_switch)
+                .child(toolbar_divider(&theme))
                 .child(state_switch)
         });
 
@@ -1765,6 +2238,17 @@ impl gpui::Render for PreviewStudioView {
             PreviewTab::Settings => self.render_settings_tab(&theme, cx),
             PreviewTab::ContextMenus => self.render_menus_tab(&theme, cx),
         };
+
+        let context_summary = format!(
+            "{}  |  {:.1}x  |  {}",
+            if self.is_dark {
+                loc::t("Dark")
+            } else {
+                loc::t("Light")
+            },
+            self.scale,
+            self.locale,
+        );
 
         div()
             .size_full()
@@ -1778,46 +2262,85 @@ impl gpui::Render for PreviewStudioView {
                     .bg(rgba(theme.sidebar_bg))
                     .border_r_1()
                     .border_color(rgba(theme.border))
-                    .p(px(12.0))
+                    .p(px(14.0))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .px(px(8.0))
-                            .py(px(6.0))
                             .flex()
-                            .flex_col()
-                            .gap(px(2.0))
+                            .items_center()
+                            .gap(px(10.0))
+                            .px(px(4.0))
+                            .py(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(theme.text_primary))
-                                    .child("Preview Studio"),
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(9.0))
+                                    .bg(rgba(theme.accent_soft))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon_glyph("\u{E790}", 15.0, theme.accent)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child(loc::t("WidgetPreviewSampleData")),
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgba(theme.text_primary))
+                                            .child("Preview Studio"),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(11.0))
+                                            .text_color(rgba(theme.text_secondary))
+                                            .child(loc::t("WidgetPreviewSampleData")),
+                                    ),
                             ),
                     )
-                    .children(nav_items)
-                    .when(!self.status.is_empty(), |side| {
-                        side.child(
-                            div()
-                                .mt_auto()
-                                .p(px(8.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(theme.surface))
-                                .border_1()
-                                .border_color(rgba(theme.border))
-                                .text_size(px(11.0))
-                                .text_color(rgba(theme.text_secondary))
-                                .child(self.status.clone()),
-                        )
-                    }),
+                    .child(div().h(px(1.0)).my(px(4.0)).bg(rgba(theme.separator)))
+                    .child(div().flex().flex_col().gap(px(3.0)).children(nav_items))
+                    .child(
+                        div()
+                            .mt_auto()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .when(!self.status.is_empty(), |footer| {
+                                footer.child(
+                                    div()
+                                        .p(px(9.0))
+                                        .rounded(px(9.0))
+                                        .bg(rgba(theme.accent_soft))
+                                        .border_1()
+                                        .border_color(rgba(theme.border))
+                                        .text_size(px(11.0))
+                                        .text_color(rgba(theme.text_primary))
+                                        .child(self.status.clone()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .px(px(10.0))
+                                    .py(px(8.0))
+                                    .rounded(px(9.0))
+                                    .bg(rgba(theme.surface))
+                                    .border_1()
+                                    .border_color(rgba(theme.border))
+                                    .text_size(px(11.0))
+                                    .text_color(rgba(theme.text_secondary))
+                                    .child(context_summary),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -1828,31 +2351,68 @@ impl gpui::Render for PreviewStudioView {
                     .flex_col()
                     .child(
                         div()
-                            .px(px(18.0))
-                            .py(px(12.0))
+                            .px(px(22.0))
+                            .py(px(14.0))
+                            .bg(rgba(theme.sidebar_bg))
                             .border_b_1()
                             .border_color(rgba(theme.border))
                             .flex()
                             .flex_col()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.0))
+                                            .child(icon_glyph(self.tab.glyph(), 18.0, theme.accent))
+                                            .child(
+                                                div()
+                                                    .text_size(px(18.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgba(theme.text_primary))
+                                                    .child(self.tab.label()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px(px(8.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(999.0))
+                                                    .bg(rgba(theme.surface))
+                                                    .border_1()
+                                                    .border_color(rgba(theme.border))
+                                                    .text_size(px(11.0))
+                                                    .text_color(rgba(theme.text_secondary))
+                                                    .child(active_count.to_string()),
+                                            ),
+                                    )
+                                    .child(filter_box),
+                            )
                             .child(
                                 div()
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
-                                    .justify_between()
                                     .gap(px(10.0))
+                                    .child(theme_switch)
+                                    .child(toolbar_divider(&theme))
+                                    .child(scale_switch)
+                                    .child(toolbar_divider(&theme))
+                                    .child(stage_switch)
+                                    .child(toolbar_divider(&theme))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_wrap()
                                             .items_center()
-                                            .gap(px(8.0))
-                                            .child(theme_switch)
-                                            .child(scale_switch)
+                                            .gap(px(6.0))
                                             .children(locale_buttons),
-                                    )
-                                    .child(filter_box),
+                                    ),
                             )
                             .when_some(widget_controls, gpui::ParentElement::child),
                     )
@@ -1863,11 +2423,52 @@ impl gpui::Render for PreviewStudioView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .p(px(18.0))
+                            .p(px(22.0))
                             .child(body),
                     ),
             )
     }
+}
+
+fn toolbar_divider(theme: &UiTheme) -> AnyElement {
+    div()
+        .w(px(1.0))
+        .h(px(20.0))
+        .bg(rgba(theme.separator))
+        .into_any_element()
+}
+
+fn loading_surface_element(width: f32, height: f32, theme: &UiTheme) -> AnyElement {
+    div()
+        .w(px(width))
+        .h(px(height))
+        .rounded(px(8.0))
+        .bg(rgba(theme.surface))
+        .border_1()
+        .border_color(rgba(theme.separator))
+        .into_any_element()
+}
+
+fn empty_filter_state(theme: &UiTheme) -> AnyElement {
+    div()
+        .p(px(32.0))
+        .rounded(px(12.0))
+        .bg(rgba(theme.surface))
+        .border_1()
+        .border_color(rgba(theme.border))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .child(icon_glyph("\u{E721}", 20.0, theme.text_secondary))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(rgba(theme.text_secondary))
+                .child(loc::t("SettingsSearchEmpty")),
+        )
+        .into_any_element()
 }
 
 fn surface_image_element(
@@ -2088,5 +2689,48 @@ mod tests {
         assert!(matches_filter("CLK", &["clk_widget", "Original"]));
         assert!(matches_filter("orig", &["clock", "Original"]));
         assert!(!matches_filter("weather", &["clock", "Original"]));
+    }
+
+    #[test]
+    fn display_labels_expand_compact_identifiers() {
+        assert_eq!(format_display_label("quicksettings"), "Quick Settings");
+        assert_eq!(
+            format_display_label("bluetoothbattery"),
+            "Bluetooth Battery"
+        );
+        assert_eq!(format_display_label("dayprogress"), "Day Progress");
+        assert_eq!(format_display_label("net_speed"), "Net Speed");
+        assert_eq!(format_display_label("clock"), "Clock");
+    }
+
+    #[test]
+    fn surface_cache_evicts_oldest_entries_beyond_capacity() {
+        let mut cache = SurfaceCache::new(2);
+        let make_key = |id: &str| RenderCacheKey {
+            surface: PreviewTab::Widgets,
+            id: id.to_owned(),
+            variant: "Original".to_owned(),
+            is_dark: true,
+            scale_bits: 1.0_f32.to_bits(),
+            locale: "en-US".to_owned(),
+            chrome: 0,
+            interaction: 0,
+        };
+        let make_surface = |w: f32| CachedSurface {
+            width: w,
+            height: 32.0,
+            image: None,
+        };
+        let k1 = make_key("a");
+        let k2 = make_key("b");
+        let k3 = make_key("c");
+        cache.insert(k1.clone(), make_surface(10.0));
+        cache.insert(k2.clone(), make_surface(20.0));
+        assert_eq!(cache.len(), 2);
+        cache.insert(k3.clone(), make_surface(30.0));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&k1).is_none());
+        assert!(cache.get(&k2).is_some());
+        assert!(cache.get(&k3).is_some());
     }
 }
