@@ -2133,7 +2133,7 @@ fn search_entries<'a>(
 
     let mut haystack = String::with_capacity(128);
     let mut expanded = String::new();
-    let lang = loc::language();
+    let translations = keywords::Translations::new(loc::language());
     let mut results = Vec::new();
     for entry in entries {
         if widgets_only && entry.page != SettingsPage::Widgets {
@@ -2154,9 +2154,7 @@ fn search_entries<'a>(
         // Localized synonyms for the frequent English keyword terms, so a
         // query in the active language also matches synonym-only terms.
         expanded.clear();
-        for token in entry.keywords.split_whitespace() {
-            keywords::expand_token(lang, token, &mut expanded);
-        }
+        translations.append(&entry.keywords, &mut expanded);
         if !expanded.is_empty() {
             haystack.push(' ');
             normalize_into(&expanded, &mut haystack);
