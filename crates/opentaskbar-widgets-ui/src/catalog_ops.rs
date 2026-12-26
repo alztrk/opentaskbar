@@ -355,24 +355,30 @@ pub fn set_ai_usage_ring_override(
 ) {
     const KEY: &str = "AiUsageRingOverrides";
     let provider = super::canonical_widget_id(provider);
-    let mut active_key = None;
+    // An exact key wins. Otherwise the first matching spelling wins.
+    let active_key = settings
+        .extra
+        .keys()
+        .filter(|key| keys_match(key, KEY))
+        .min_by_key(|key| key.as_str() != KEY)
+        .cloned()
+        .unwrap_or_else(|| KEY.to_owned());
     settings.extra.retain(|key, value| {
         if !keys_match(key, KEY) {
             return true;
-        }
-        if key == KEY || active_key.is_none() {
-            active_key = Some(key.clone());
         }
         let Some(map) = value.as_object_mut() else {
             return true;
         };
         map.retain(|id, _| !super::canonical_widget_id(id.trim()).eq_ignore_ascii_case(provider));
-        !map.is_empty()
+        // Keep the active map in place. Removing it, even temporarily, can
+        // expose another spelling's stale overrides for unrelated providers.
+        key == &active_key || !map.is_empty()
     });
     if let Some(ring) = ring {
         let map = settings
             .extra
-            .entry(active_key.unwrap_or_else(|| KEY.to_owned()))
+            .entry(active_key)
             .or_insert_with(|| serde_json::json!({}));
         if !map.is_object() {
             *map = serde_json::json!({});
@@ -382,6 +388,17 @@ pub fn set_ai_usage_ring_override(
             AiUsageRing::Session => "Session",
             AiUsageRing::Weekly => "Weekly",
         });
+    } else if settings
+        .extra
+        .get(&active_key)
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(serde_json::Map::is_empty)
+        && !settings
+            .extra
+            .keys()
+            .any(|key| key != &active_key && keys_match(key, KEY))
+    {
+        settings.extra.shift_remove(&active_key);
     }
 }
 
