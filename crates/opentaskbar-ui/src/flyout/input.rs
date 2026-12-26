@@ -1802,6 +1802,7 @@ impl FlyoutState<'_> {
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
             );
         }
+        super::render::apply_win10_round_region(self.hwnd, width_px, height_px, self.dpi);
         if let Some(ref mut glass) = self.spatial_glass {
             // During a height animation the capsule is resized every frame; rebuild
             // the glass surfaces only on the final frame (the dock does the same).
