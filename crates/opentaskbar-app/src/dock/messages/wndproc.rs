@@ -1138,7 +1138,7 @@ unsafe extern "system" fn dock_wnd_proc(
             if !state.target_hidden {
                 // Re-assert top-of-topmost Z-order so a dock revealed from
                 // `SW_HIDE` over a fullscreen app or Start does not stay buried.
-                state.raise_dock_topmost();
+                state.raise_dock_topmost_for_user_reveal();
             }
             0
         }
@@ -2845,7 +2845,7 @@ impl DockState {
                     Some(Instant::now() + Duration::from_millis(layout::WIN_KEY_GRACE_MS));
                 self.set_target_hidden(false);
                 self.sync_window_input_and_visibility();
-                self.raise_dock_topmost();
+                self.raise_dock_topmost_for_user_reveal();
                 self.ensure_animation();
                 self.update_visuals();
             }
@@ -2909,7 +2909,7 @@ impl DockState {
         self.keyboard_focus = Some("tray-overflow".to_owned());
         self.scroll_content_item_into_view(layout::ContentItem::Tray);
         self.set_target_hidden(false);
-        self.raise_dock_topmost();
+        self.raise_dock_topmost_for_user_reveal();
         // SAFETY: the explicit Win+B gesture requests keyboard focus for this dock.
         unsafe {
             SetForegroundWindow(self.hwnd as HWND);
@@ -3098,7 +3098,7 @@ impl DockState {
             return;
         };
         self.set_target_hidden(false);
-        self.raise_dock_topmost();
+        self.raise_dock_topmost_for_user_reveal();
         // SAFETY: the user pressed the dock hotkey, so this dock may request
         // foreground; without it Tab/arrows stay with the focused application.
         unsafe {

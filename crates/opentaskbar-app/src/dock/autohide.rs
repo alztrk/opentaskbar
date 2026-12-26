@@ -1170,7 +1170,7 @@ impl DockState {
             // Revealing from `SW_HIDE` over a fullscreen app, a maximized window
             // or the Start menu: re-assert the topmost band right away so the
             // dock lands on top of the Z-order without stealing keyboard focus.
-            self.raise_dock_topmost();
+            self.raise_dock_topmost_with(self.explicit_fullscreen_reveal_active());
         } else if was_passthrough
             && self.native_window.visibility == NativeDockVisibility::Interactive
         {
@@ -1201,11 +1201,38 @@ impl DockState {
         self.snap_hide_slide();
     }
 
+    /// Whether an explicit user reveal (active Win-key grace, Start menu open
+    /// while Win-key reveal is enabled, or explicit `ShowDock`) authorizes
+    /// raising the dock above a fullscreen foreground window.
+    fn explicit_fullscreen_reveal_active(&self) -> bool {
+        let now = Instant::now();
+        let win_key_grace = win_key_reveal_enabled(
+            self.settings.reveal_dock_on_win_key,
+            self.settings.auto_hide,
+        ) && self.win_key_reveal_until.is_some_and(|until| now < until);
+        effective_win_key_hold(
+            self.settings.reveal_dock_on_win_key,
+            win_key_grace,
+            self.last_start_menu_open,
+        ) || self.manual_hidden_override == Some(false)
+    }
+
     /// Re-asserts `HWND_TOPMOST` membership and promotes the dock to the top of
     /// the topmost band (`HWND_TOP`) without activating it or flickering through
-    /// `HWND_NOTOPMOST`. Never raises a hiding/hidden dock: a tucked or
-    /// fullscreen-suppressed HWND must stay out of Z-order (PR #243).
+    /// `HWND_NOTOPMOST`. Never raises a hiding/hidden dock, and yields to a
+    /// fullscreen foreground app during automatic promotions.
     pub(crate) fn raise_dock_topmost(&self) {
+        self.raise_dock_topmost_with(false);
+    }
+
+    /// Same as [`Self::raise_dock_topmost`] for explicit user gestures (`Win`,
+    /// `Win+B`, dock focus hotkey, `ShowDock`), which must surface the dock
+    /// even over a borderless or fullscreen foreground app.
+    pub(crate) fn raise_dock_topmost_for_user_reveal(&self) {
+        self.raise_dock_topmost_with(true);
+    }
+
+    fn raise_dock_topmost_with(&self, explicit_user_reveal: bool) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
             SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
@@ -1215,10 +1242,15 @@ impl DockState {
         }
         // A foreground app covering this monitor owns the top of the topmost
         // band. Even a non-activating promotion during its display-mode switch
-        // can minimize a launching fullscreen game, so suppress every raise.
+        // can minimize a launching fullscreen game, so suppress automatic
+        // raises while allowing explicit user reveals (Win, Win+B, ShowDock).
         let foreground_fullscreen = self.fullscreen_on_own_monitor
             || win32::is_any_fullscreen_on_monitor_cached(&self.monitor, false);
-        if !topmost_promotion_allowed(self.target_hidden, foreground_fullscreen) {
+        if !topmost_promotion_allowed(
+            self.target_hidden,
+            foreground_fullscreen,
+            explicit_user_reveal,
+        ) {
             return;
         }
         // Screen capture (Win+Shift+S): the overlay owns the top of the
@@ -1438,11 +1470,16 @@ fn covers_monitor(window: (i32, i32, i32, i32), monitor: (i32, i32, i32, i32)) -
     window.0 <= monitor.0 && window.1 <= monitor.1 && window.2 >= monitor.2 && window.3 >= monitor.3
 }
 
-/// Topmost promotion is suppressed while a foreground app owns this monitor.
-/// A fullscreen game must keep the top of the topmost band; promoting the dock
-/// during a display-mode switch can minimize it even without activation.
-fn topmost_promotion_allowed(target_hidden: bool, foreground_fullscreen: bool) -> bool {
-    !target_hidden && !foreground_fullscreen
+/// Topmost promotion is suppressed while a foreground app owns this monitor,
+/// unless an explicit user gesture (`Win`, `Win+B`, dock hotkey, `ShowDock`)
+/// revealed the dock. A launching fullscreen game keeps the top of the band
+/// against automatic promotions so it is not minimized without activation.
+fn topmost_promotion_allowed(
+    target_hidden: bool,
+    foreground_fullscreen: bool,
+    explicit_user_reveal: bool,
+) -> bool {
+    !target_hidden && (!foreground_fullscreen || explicit_user_reveal)
 }
 
 /// Updates the set of monitor-covering windows and reports whether any window
@@ -1535,10 +1572,13 @@ mod tests {
 
     #[test]
     fn topmost_promotion_yields_to_a_foreground_fullscreen_app() {
-        assert!(topmost_promotion_allowed(false, false));
-        assert!(!topmost_promotion_allowed(false, true));
-        assert!(!topmost_promotion_allowed(true, false));
-        assert!(!topmost_promotion_allowed(true, true));
+        assert!(topmost_promotion_allowed(false, false, false));
+        assert!(!topmost_promotion_allowed(false, true, false));
+        assert!(topmost_promotion_allowed(false, true, true));
+        assert!(!topmost_promotion_allowed(true, false, false));
+        assert!(!topmost_promotion_allowed(true, false, true));
+        assert!(!topmost_promotion_allowed(true, true, false));
+        assert!(!topmost_promotion_allowed(true, true, true));
     }
 
     #[test]
