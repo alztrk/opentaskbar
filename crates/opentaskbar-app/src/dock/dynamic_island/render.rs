@@ -414,11 +414,11 @@ impl DynamicIslandWindow {
         });
         let selected_id = self.current_widget_id().map(str::to_owned);
         if ordered != self.page_ids {
-            self.page_ids = ordered;
+            let previous_ids = std::mem::replace(&mut self.page_ids, ordered);
             self.groups.clear();
             self.hovered_chip = None;
             self.pressed_chip = None;
-            self.rebuild_page_nodes();
+            self.rebuild_page_nodes(&previous_ids);
             self.relayout();
             let selected = selected_id
                 .and_then(|sel| {
@@ -685,21 +685,72 @@ impl DynamicIslandWindow {
             && (self.pointer_inside || self.island.expanded || self.pinned)
     }
 
-    pub(crate) fn rebuild_page_nodes(&mut self) {
+    /// Reconciles the island page visuals with `self.page_ids`, reusing the
+    /// nodes and painted surfaces of pages that stay so a reload under an open
+    /// menu never blanks the remaining widgets.
+    pub(crate) fn rebuild_page_nodes(&mut self, previous_ids: &[String]) {
+        struct PageVisual {
+            id: String,
+            node: VisualNode,
+            key: String,
+            surface: Option<crate::dock::dcomp::OwnedSurface>,
+            pos: (f32, f32),
+            base: (f32, f32),
+        }
+        let mut previous = Vec::with_capacity(self.page_nodes.len());
+        let old_nodes = std::mem::take(&mut self.page_nodes);
+        let old_keys = std::mem::take(&mut self.page_keys);
+        let old_surfaces = std::mem::take(&mut self.page_surfaces);
+        let old_pos = std::mem::take(&mut self.page_pos);
+        let old_base = std::mem::take(&mut self.page_base);
+        for ((((node, key), surface), pos), base) in old_nodes
+            .into_iter()
+            .zip(old_keys)
+            .zip(old_surfaces)
+            .zip(old_pos)
+            .zip(old_base)
+        {
+            let Some(id) = previous_ids.get(previous.len()) else {
+                break;
+            };
+            previous.push(PageVisual {
+                id: id.clone(),
+                node,
+                key,
+                surface,
+                pos,
+                base,
+            });
+        }
+        let ids: Vec<&str> = self.page_ids.iter().map(String::as_str).collect();
+        let kept = crate::dock::visual::reuse_by_id(previous, &ids, |visual| visual.id.as_str());
         self.dcomp.remove_all_children(&self.viewport_node.visual);
-        self.page_nodes.clear();
-        self.page_keys.clear();
-        self.page_surfaces.clear();
-        self.page_pos.clear();
-        self.page_base.clear();
-        for _ in &self.page_ids {
-            if let Ok(node) = self.dcomp.create_node() {
-                self.dcomp.add_child(&self.viewport_node.visual, &node);
-                self.page_nodes.push(node);
-                self.page_keys.push(String::new());
-                self.page_surfaces.push(None);
-                self.page_pos.push((f32::NAN, f32::NAN));
-                self.page_base.push((0.0, 0.0));
+        for entry in kept {
+            if let Some(visual) = entry {
+                self.dcomp
+                    .add_child(&self.viewport_node.visual, &visual.node);
+                self.page_nodes.push(visual.node);
+                self.page_keys.push(visual.key);
+                self.page_surfaces.push(visual.surface);
+                self.page_pos.push(visual.pos);
+                self.page_base.push(visual.base);
+            } else {
+                match self.dcomp.create_node() {
+                    Ok(node) => {
+                        self.dcomp.add_child(&self.viewport_node.visual, &node);
+                        self.page_nodes.push(node);
+                        self.page_keys.push(String::new());
+                        self.page_surfaces.push(None);
+                        self.page_pos.push((f32::NAN, f32::NAN));
+                        self.page_base.push((0.0, 0.0));
+                    }
+                    Err(error) => {
+                        crate::dock::dcomp::log_graphics_error(
+                            "DynamicIsland page node creation failed",
+                            &error,
+                        );
+                    }
+                }
             }
         }
     }
@@ -1743,14 +1794,29 @@ impl DynamicIslandWindow {
                     .as_ref()
                     .map(crate::dock::dcomp::OwnedSurface::surface);
                 match surface {
-                    Some(surface) if self.chrome_node.try_set_content(Some(surface)).is_ok() => {
-                        std::mem::swap(&mut self.chrome_key, &mut key);
-                        true
-                    }
-                    _ => false,
+                    Some(surface) => match self.chrome_node.try_set_content(Some(surface)) {
+                        Ok(()) => {
+                            std::mem::swap(&mut self.chrome_key, &mut key);
+                            true
+                        }
+                        Err(error) => {
+                            crate::dock::dcomp::log_graphics_error(
+                                "DynamicIsland chrome SetContent failed",
+                                &error,
+                            );
+                            false
+                        }
+                    },
+                    None => false,
                 }
             }
-            Err(_) => false,
+            Err(error) => {
+                crate::dock::dcomp::log_graphics_error(
+                    "DynamicIsland chrome surface creation failed",
+                    &error,
+                );
+                false
+            }
         };
         self.render_scratch.chrome_key = key;
         rendered
@@ -1882,21 +1948,35 @@ impl DynamicIslandWindow {
                     if let Some(pill) = self.runtime.get().island_system_pill(id, &self.settings) {
                         key.clear();
                         let _ = write!(key, "{pill:?}|{w:.1}|{h:.1}|{dpi}|{}", self.is_dark);
-                        if key != self.page_keys[idx]
-                            && let Ok(surf) = self.dcomp.create_system_pill_surface(
+                        if key != self.page_keys[idx] {
+                            match self.dcomp.create_system_pill_surface(
                                 &pill,
                                 w,
                                 h,
                                 dpi,
                                 self.is_dark,
-                            )
-                        {
-                            if self.page_nodes[idx].try_set_content(Some(&surf)).is_err() {
-                                continue;
+                            ) {
+                                Ok(surf) => {
+                                    if let Err(error) =
+                                        self.page_nodes[idx].try_set_content(Some(&surf))
+                                    {
+                                        crate::dock::dcomp::log_graphics_error(
+                                            "DynamicIsland system pill SetContent failed",
+                                            format_args!("(id={id}): {error}"),
+                                        );
+                                        continue;
+                                    }
+                                    self.page_surfaces[idx] = None;
+                                    self.page_keys[idx].clone_from(&key);
+                                    dirty = true;
+                                }
+                                Err(error) => {
+                                    crate::dock::dcomp::log_graphics_error(
+                                        "DynamicIsland system pill paint failed",
+                                        format_args!("(id={id}, {w:.1}x{h:.1}): {error}"),
+                                    );
+                                }
                             }
-                            self.page_surfaces[idx] = None;
-                            self.page_keys[idx].clone_from(&key);
-                            dirty = true;
                         }
                     } else {
                         let spec = self.island_chip_spec(id);
@@ -1916,7 +1996,7 @@ impl DynamicIslandWindow {
                             write!(key, "|{w:.1}|{h:.1}|{dpi}|{}|{interaction:?}", self.is_dark);
                         if key != self.page_keys[idx] {
                             let surface_slot = &mut self.page_surfaces[idx];
-                            if let Ok(replaced) = self.dcomp.paint_widget_chip_surface(
+                            match self.dcomp.paint_widget_chip_surface(
                                 &spec,
                                 w,
                                 h,
@@ -1937,16 +2017,27 @@ impl DynamicIslandWindow {
                                     )
                                 },
                             ) {
-                                if replaced
-                                    && let Some(owned) = self.page_surfaces[idx].as_ref()
-                                    && self.page_nodes[idx]
-                                        .try_set_content(Some(owned.surface()))
-                                        .is_err()
-                                {
-                                    continue;
+                                Ok(replaced) => {
+                                    if replaced
+                                        && let Some(owned) = self.page_surfaces[idx].as_ref()
+                                        && let Err(error) = self.page_nodes[idx]
+                                            .try_set_content(Some(owned.surface()))
+                                    {
+                                        crate::dock::dcomp::log_graphics_error(
+                                            "DynamicIsland chip SetContent failed",
+                                            format_args!("(id={id}): {error}"),
+                                        );
+                                        continue;
+                                    }
+                                    self.page_keys[idx].clone_from(&key);
+                                    dirty = true;
                                 }
-                                self.page_keys[idx].clone_from(&key);
-                                dirty = true;
+                                Err(error) => {
+                                    crate::dock::dcomp::log_graphics_error(
+                                        "DynamicIsland chip paint failed",
+                                        format_args!("(id={id}, {w:.1}x{h:.1}): {error}"),
+                                    );
+                                }
                             }
                         }
                     }
@@ -2057,7 +2148,11 @@ impl DynamicIslandWindow {
                     self.details_visible = true;
                     std::mem::swap(&mut self.detail_key, &mut key);
                 }
-                Err(_) => {
+                Err(error) => {
+                    crate::dock::dcomp::log_graphics_error(
+                        "DynamicIsland detail surface creation failed",
+                        format_args!("(id={id}): {error}"),
+                    );
                     self.details_node.set_content(None);
                     self.details_node.set_opacity(0.0);
                     self.details_node.hide();
@@ -2203,7 +2298,11 @@ impl DynamicIslandWindow {
                         self.details_visible = true;
                         std::mem::swap(&mut self.detail_key, &mut key);
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        crate::dock::dcomp::log_graphics_error(
+                            "DynamicIsland system detail surface creation failed",
+                            format_args!("(id={id}): {error}"),
+                        );
                         self.details_node.set_content(None);
                         self.details_node.set_opacity(0.0);
                         self.details_node.hide();

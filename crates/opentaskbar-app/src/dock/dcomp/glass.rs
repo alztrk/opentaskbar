@@ -199,6 +199,10 @@ impl DcompEngine {
             Ok(dc) => dc,
             Err(error) => {
                 self.note_failure(&error);
+                log_graphics_error(
+                    "DirectComposition BeginDraw failed",
+                    format_args!("({w}x{h}): {error}"),
+                );
                 return Err(error);
             }
         };
@@ -216,13 +220,21 @@ impl DcompEngine {
             }));
         }
         let draw_res = draw_fn(&dc, w as f32, h as f32);
+        if let Err(ref err) = draw_res {
+            self.note_failure(err);
+            log_graphics_error(
+                "DirectComposition surface draw failed",
+                format_args!("({w}x{h}): {err}"),
+            );
+        }
         let end_res = unsafe { surface.EndDraw() };
         record(Counter::SurfaceRepainted);
         if let Err(ref err) = end_res {
             self.note_failure(err);
-            opentaskbar_core::log::error(format!(
-                "DirectComposition EndDraw failed ({w}x{h}): {err}"
-            ));
+            log_graphics_error(
+                "DirectComposition EndDraw failed",
+                format_args!("({w}x{h}): {err}"),
+            );
         }
         draw_res?;
         end_res

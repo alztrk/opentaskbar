@@ -613,13 +613,13 @@ impl DcompEngine {
         reference: &VisualNode,
     ) -> bool {
         unsafe {
-            if parent
-                .AddVisual(&child.visual, true, Some(&reference.visual))
-                .is_ok()
-            {
-                record(Counter::AddVisual);
-                self.dirty.set(true);
-                return true;
+            match parent.AddVisual(&child.visual, true, Some(&reference.visual)) {
+                Ok(()) => {
+                    record(Counter::AddVisual);
+                    self.dirty.set(true);
+                    return true;
+                }
+                Err(error) => log_graphics_error("DComp insert_child_above failed", &error),
             }
         }
         false
@@ -633,13 +633,13 @@ impl DcompEngine {
         reference: &VisualNode,
     ) -> bool {
         unsafe {
-            if parent
-                .AddVisual(&child.visual, false, Some(&reference.visual))
-                .is_ok()
-            {
-                record(Counter::AddVisual);
-                self.dirty.set(true);
-                return true;
+            match parent.AddVisual(&child.visual, false, Some(&reference.visual)) {
+                Ok(()) => {
+                    record(Counter::AddVisual);
+                    self.dirty.set(true);
+                    return true;
+                }
+                Err(error) => log_graphics_error("DComp insert_child_below failed", &error),
             }
         }
         false
@@ -648,10 +648,13 @@ impl DcompEngine {
     /// Detaches one child; returns false on a COM failure.
     fn remove_child(&self, parent: &IDCompositionVisual, child: &VisualNode) -> bool {
         unsafe {
-            if parent.RemoveVisual(&child.visual).is_ok() {
-                record(Counter::RemoveVisual);
-                self.dirty.set(true);
-                return true;
+            match parent.RemoveVisual(&child.visual) {
+                Ok(()) => {
+                    record(Counter::RemoveVisual);
+                    self.dirty.set(true);
+                    return true;
+                }
+                Err(error) => log_graphics_error("DComp remove_child failed", &error),
             }
         }
         false
@@ -659,9 +662,12 @@ impl DcompEngine {
 
     pub fn remove_all_children(&self, parent: &IDCompositionVisual) {
         unsafe {
-            if parent.RemoveAllVisuals().is_ok() {
-                record(Counter::RemoveAllVisuals);
-                self.dirty.set(true);
+            match parent.RemoveAllVisuals() {
+                Ok(()) => {
+                    record(Counter::RemoveAllVisuals);
+                    self.dirty.set(true);
+                }
+                Err(error) => log_graphics_error("DComp remove_all_children failed", &error),
             }
         }
     }
@@ -705,6 +711,7 @@ impl DcompEngine {
             Some(error) => {
                 // Keep the dirty flag so the next frame retries, but classify
                 // the failure: a lost device must not retry forever.
+                log_graphics_error("DirectComposition Commit failed", &error);
                 self.dirty.set(true);
                 self.note_failure(&error);
             }
@@ -5345,6 +5352,10 @@ impl OwnedSurface {
                 Err(error) => {
                     // Drop the dead surface so the next retry allocates a fresh one
                     // instead of looping on an invalidated swap backing.
+                    log_graphics_error(
+                        "OwnedSurface in-place repaint failed; dropping retained surface",
+                        format_args!("({w}x{h}): {error}"),
+                    );
                     *slot = None;
                     return Err(error);
                 }
@@ -5427,6 +5438,12 @@ impl AttachedChildren {
         }
         if !self.invalid && self.apply_delta(dcomp, parent, desired) {
             return true;
+        }
+        if !self.invalid {
+            log_graphics_error(
+                "AttachedChildren apply_delta failed; falling back to reattach_all",
+                format_args!("(prev={}, next={})", self.children.len(), desired.len()),
+            );
         }
         self.reattach_all(dcomp, parent, desired);
         true
@@ -5527,6 +5544,14 @@ impl AttachedChildren {
         self.invalid = false;
         for child in desired {
             if !dcomp.add_child(parent, child) {
+                log_graphics_error(
+                    "AttachedChildren reattach_all failed; tree marked invalid",
+                    format_args!(
+                        "(attached={}, desired={})",
+                        self.children.len(),
+                        desired.len()
+                    ),
+                );
                 self.invalid = true;
                 return;
             }

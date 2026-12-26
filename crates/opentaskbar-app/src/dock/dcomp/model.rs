@@ -13,6 +13,54 @@ pub use opentaskbar_ui::chip_spec::{
     WidgetChipSpec, WidgetIcon, WidgetInteraction, ai_dual_percent_dips, email_count_label,
 };
 
+const GRAPHICS_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const GRAPHICS_LOG_MAX_CATEGORIES: usize = 64;
+
+/// Emits a bounded graphics error log entry so a lost device or repeatedly
+/// failing surface cannot flood the rotating log file.
+pub(crate) fn log_graphics_error(category: &'static str, detail: impl std::fmt::Display) {
+    thread_local! {
+        static STATE: std::cell::RefCell<HashMap<&'static str, (std::time::Instant, u32)>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    let suppressed = STATE.with_borrow_mut(|map| {
+        should_emit_throttled_log_in(map, category, std::time::Instant::now())
+    });
+    if let Some(suppressed) = suppressed {
+        if suppressed > 0 {
+            opentaskbar_core::log::error(format!(
+                "{category}: {detail} (suppressed {suppressed} similar)"
+            ));
+        } else {
+            opentaskbar_core::log::error(format!("{category}: {detail}"));
+        }
+    }
+}
+
+/// Decides whether `category` may log now. Returns `Some(suppressed_count)`
+/// when emission is allowed, or `None` while inside the cooldown window.
+pub(crate) fn should_emit_throttled_log_in(
+    map: &mut HashMap<&'static str, (std::time::Instant, u32)>,
+    category: &'static str,
+    now: std::time::Instant,
+) -> Option<u32> {
+    if let Some((last, suppressed)) = map.get_mut(category) {
+        if now.saturating_duration_since(*last) < GRAPHICS_LOG_INTERVAL {
+            *suppressed = suppressed.saturating_add(1);
+            return None;
+        }
+        let count = *suppressed;
+        *last = now;
+        *suppressed = 0;
+        return Some(count);
+    }
+    if map.len() >= GRAPHICS_LOG_MAX_CATEGORIES {
+        map.clear();
+    }
+    map.insert(category, (now, 0));
+    Some(0)
+}
+
 /// The user's own fill for one widget card, drawn over the card and under its content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChipGlass {
@@ -455,10 +503,13 @@ impl VisualNode {
         };
         // SAFETY: `self.transform` is a live COM object owned by the UI thread.
         unsafe {
-            if self.transform.SetMatrix(&mat).is_ok() {
-                self.state.matrix.set(Some(key));
-                self.dirty.set(true);
-                record(Counter::PropertyUpdated);
+            match self.transform.SetMatrix(&mat) {
+                Ok(()) => {
+                    self.state.matrix.set(Some(key));
+                    self.dirty.set(true);
+                    record(Counter::PropertyUpdated);
+                }
+                Err(error) => log_graphics_error("VisualNode::SetMatrix failed", &error),
             }
         }
     }
@@ -473,7 +524,9 @@ impl VisualNode {
     }
 
     pub fn set_content(&self, surface: Option<&IDCompositionSurface>) {
-        let _ = self.try_set_content(surface);
+        if let Err(error) = self.try_set_content(surface) {
+            log_graphics_error("VisualNode::SetContent failed", &error);
+        }
     }
     pub fn try_set_content(&self, surface: Option<&IDCompositionSurface>) -> Result<()> {
         // SAFETY: `self.visual` is a live COM object owned by the UI thread.
@@ -506,10 +559,13 @@ impl VisualNode {
         if let Some(visual) = &self.opacity {
             // SAFETY: The visual belongs to the UI thread and opacity is normalized by the caller.
             unsafe {
-                if visual.SetOpacity2(opacity).is_ok() {
-                    self.state.alpha.set(Some(opacity));
-                    self.dirty.set(true);
-                    record(Counter::PropertyUpdated);
+                match visual.SetOpacity2(opacity) {
+                    Ok(()) => {
+                        self.state.alpha.set(Some(opacity));
+                        self.dirty.set(true);
+                        record(Counter::PropertyUpdated);
+                    }
+                    Err(error) => log_graphics_error("VisualNode::SetOpacity2 failed", &error),
                 }
             }
         }
@@ -522,26 +578,31 @@ impl VisualNode {
                 record(Counter::PropertyDeduplicated);
                 return;
             }
-            if self.visual.SetClip(clip).is_ok() {
-                self.state.clip.set(Some(key));
-                self.dirty.set(true);
-                record(Counter::PropertyUpdated);
+            match self.visual.SetClip(clip) {
+                Ok(()) => {
+                    self.state.clip.set(Some(key));
+                    self.dirty.set(true);
+                    record(Counter::PropertyUpdated);
+                }
+                Err(error) => log_graphics_error("VisualNode::SetClip failed", &error),
             }
         }
     }
 
     pub fn remove_all_children(&self) {
         unsafe {
-            if self.visual.RemoveAllVisuals().is_ok() {
-                self.dirty.set(true);
+            match self.visual.RemoveAllVisuals() {
+                Ok(()) => self.dirty.set(true),
+                Err(error) => log_graphics_error("VisualNode::RemoveAllVisuals failed", &error),
             }
         }
     }
 
     pub fn add_child(&self, child: &VisualNode) {
         unsafe {
-            if self.visual.AddVisual(&child.visual, false, None).is_ok() {
-                self.dirty.set(true);
+            match self.visual.AddVisual(&child.visual, false, None) {
+                Ok(()) => self.dirty.set(true),
+                Err(error) => log_graphics_error("VisualNode::AddVisual failed", &error),
             }
         }
     }

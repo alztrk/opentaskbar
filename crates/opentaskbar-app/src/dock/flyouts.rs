@@ -81,16 +81,24 @@ impl WidgetVisual {
             .as_ref()
             .is_none_or(|hover| hover.size_px != size_px || hover.radius_px != radius_px);
         if needs_surface {
-            let Ok(surface) = dcomp.create_rounded_rect_surface(
+            let surface = match dcomp.create_rounded_rect_surface(
                 size_px.0,
                 size_px.1,
                 radius_px,
                 (255, 255, 255, 0.075),
-            ) else {
-                self.bg.hide();
-                return;
+            ) {
+                Ok(surface) => surface,
+                Err(error) => {
+                    dcomp::log_graphics_error(
+                        "Glass hover surface creation failed",
+                        format_args!("({}x{}): {error}", size_px.0, size_px.1),
+                    );
+                    self.bg.hide();
+                    return;
+                }
             };
-            if self.bg.try_set_content(Some(&surface)).is_err() {
+            if let Err(error) = self.bg.try_set_content(Some(&surface)) {
+                dcomp::log_graphics_error("Glass hover SetContent failed", &error);
                 self.bg.hide();
                 return;
             }
@@ -3867,8 +3875,15 @@ impl ChipPaint<'_> {
                 |engine, w, h, paint| dcomp::OwnedSurface::draw_into(slot, engine, w, h, paint),
             )
         };
-        let Ok(replaced) = result else {
-            return false;
+        let replaced = match result {
+            Ok(replaced) => replaced,
+            Err(error) => {
+                dcomp::log_graphics_error(
+                    "Widget chip repaint failed",
+                    format_args!("(id={}, {width:.1}x{height:.1}): {error}", wv.id),
+                );
+                return false;
+            }
         };
         if replaced && let Some(owned) = wv.surface.as_ref() {
             wv.node.set_content(Some(owned.surface()));

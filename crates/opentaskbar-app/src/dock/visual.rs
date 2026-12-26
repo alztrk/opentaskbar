@@ -844,7 +844,13 @@ impl DockState {
                         ..Default::default()
                     },
                 ];
-                let dot_clip = self.dcomp.create_rect_clip().ok();
+                let dot_clip = match self.dcomp.create_rect_clip() {
+                    Ok(clip) => Some(clip),
+                    Err(error) => {
+                        dcomp::log_graphics_error("Slot dot clip creation failed", &error);
+                        None
+                    }
+                };
                 if let Some(ref clip) = dot_clip {
                     dot.set_clip(clip);
                 }
@@ -895,7 +901,15 @@ impl DockState {
             ] {
                 if let Some(surface) = surface {
                     if node.is_none() {
-                        *node = self.dcomp.create_node().ok();
+                        match self.dcomp.create_node() {
+                            Ok(created) => *node = Some(created),
+                            Err(error) => {
+                                dcomp::log_graphics_error(
+                                    "Slot overlay node creation failed",
+                                    &error,
+                                );
+                            }
+                        }
                     }
                     if let Some(node) = node {
                         node.set_content(Some(surface));
@@ -1751,7 +1765,17 @@ impl DockState {
                 self.widget_visuals.push(visual);
                 continue;
             }
-            if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
+            let (bg, node) = match (self.dcomp.create_node(), self.dcomp.create_node()) {
+                (Ok(bg), Ok(node)) => (bg, node),
+                (Err(error), _) | (_, Err(error)) => {
+                    dcomp::log_graphics_error(
+                        "Widget visual node creation failed",
+                        format_args!("(id={}): {error}", wd.id),
+                    );
+                    continue;
+                }
+            };
+            {
                 bg.hide();
                 let open = self.widget_open_width_for(wd.id.as_ref());
                 let width_dips = open;
@@ -3300,18 +3324,24 @@ impl DockState {
                             )
                         });
                     }
-                    None => {
-                        if let Ok(surface) = self.dcomp.create_icon_bubble_surface(
-                            bubble_px,
-                            bubble_radius,
-                            pill_rgb,
-                            opacity,
-                            frosted,
-                        ) {
+                    None => match self.dcomp.create_icon_bubble_surface(
+                        bubble_px,
+                        bubble_radius,
+                        pill_rgb,
+                        opacity,
+                        frosted,
+                    ) {
+                        Ok(surface) => {
                             self.icon_bubble =
                                 Some(OwnedSurface::new(surface, bubble_px, bubble_px));
                         }
-                    }
+                        Err(error) => {
+                            dcomp::log_graphics_error(
+                                "Icon bubble surface creation failed",
+                                format_args!("({bubble_px}px): {error}"),
+                            );
+                        }
+                    },
                 }
             }
         }
@@ -3331,16 +3361,22 @@ impl DockState {
                             .paint_rounded_rect(dc, w, h, bubble_radius, rgba(accent, 0.25))
                     });
                 }
-                None => {
-                    if let Ok(surface) = self.dcomp.create_rounded_rect_surface(
-                        bubble_px,
-                        bubble_px,
-                        bubble_radius,
-                        rgba(accent, 0.25),
-                    ) {
+                None => match self.dcomp.create_rounded_rect_surface(
+                    bubble_px,
+                    bubble_px,
+                    bubble_radius,
+                    rgba(accent, 0.25),
+                ) {
+                    Ok(surface) => {
                         self.active_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
                     }
-                }
+                    Err(error) => {
+                        dcomp::log_graphics_error(
+                            "Active tile surface creation failed",
+                            format_args!("({bubble_px}px): {error}"),
+                        );
+                    }
+                },
             }
         } else {
             self.active_tile = None;
@@ -3357,13 +3393,23 @@ impl DockState {
                     )
                 });
             }
-        } else if let Ok(surface) = self.dcomp.create_rounded_rect_surface(
-            bubble_px,
-            bubble_px,
-            bubble_radius,
-            rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
-        ) {
-            self.attention_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
+        } else {
+            match self.dcomp.create_rounded_rect_surface(
+                bubble_px,
+                bubble_px,
+                bubble_radius,
+                rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
+            ) {
+                Ok(surface) => {
+                    self.attention_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
+                }
+                Err(error) => {
+                    dcomp::log_graphics_error(
+                        "Attention tile surface creation failed",
+                        format_args!("({bubble_px}px): {error}"),
+                    );
+                }
+            }
         }
         let shell_px = (base * dpi).ceil() as u32;
         let shell_accent = design::active_palette(is_dark).accent;
@@ -3721,17 +3767,21 @@ impl DockState {
                 && surface.color == color
         });
         if !surface_matches {
-            let Ok(surface) = self.dcomp.create_keyboard_focus_surface(
+            let surface = match self.dcomp.create_keyboard_focus_surface(
                 width_px,
                 height_px,
                 margin_px as f32,
                 stroke_px as f32,
                 radius_px as f32,
                 color,
-            ) else {
-                self.keyboard_focus_scroll_node.hide();
-                self.keyboard_focus_pill_node.hide();
-                return;
+            ) {
+                Ok(surface) => surface,
+                Err(error) => {
+                    dcomp::log_graphics_error("Keyboard focus surface creation failed", &error);
+                    self.keyboard_focus_scroll_node.hide();
+                    self.keyboard_focus_pill_node.hide();
+                    return;
+                }
             };
             self.keyboard_focus_surface = Some(KeyboardFocusSurface {
                 width_px,

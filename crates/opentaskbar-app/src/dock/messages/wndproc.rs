@@ -437,8 +437,12 @@ unsafe extern "system" fn dock_wnd_proc(
             let repost = VSYNC_REPOST_PENDING
                 .with(|pending| layout::vsync_repost_allowed(pending.replace(true)));
             if repost {
-                unsafe {
-                    let _ = PostMessageW(hwnd, msg, wparam, lparam);
+                // SAFETY: re-posting the tick message to this dock's own window.
+                if unsafe { PostMessageW(hwnd, msg, wparam, lparam) } == 0 {
+                    dcomp::log_graphics_error(
+                        "PostMessageW VSync repost failed",
+                        format_args!("hwnd={hwnd:?}"),
+                    );
                 }
             } else {
                 // Record the dropped VSync tick so exiting the modal guard recovers
@@ -691,8 +695,11 @@ unsafe extern "system" fn dock_wnd_proc(
                 // The region changes outside hit testing.
                 state.pointer_over_content = false;
                 // SAFETY: posting to this dock's own window.
-                unsafe {
-                    let _ = PostMessageW(hwnd, WM_APP_INPUT_REGION, 0, 0);
+                if unsafe { PostMessageW(hwnd, WM_APP_INPUT_REGION, 0, 0) } == 0 {
+                    dcomp::log_graphics_error(
+                        "PostMessageW WM_APP_INPUT_REGION failed",
+                        format_args!("hwnd={hwnd:?}"),
+                    );
                 }
             }
             nchit_for_dock(over_dock, right_capture) as LRESULT
@@ -1984,8 +1991,19 @@ impl DockState {
             .iter()
             .any(|widget| widget.last_key.is_empty())
         {
+            let stale_count = self
+                .widget_visuals
+                .iter()
+                .filter(|widget| widget.last_key.is_empty())
+                .count();
+            opentaskbar_core::log::debug(format!(
+                "Repainting {stale_count} dock widget chip(s) after modal menu guard release."
+            ));
             self.refresh_widgets_interaction();
             self.update_visuals();
+        }
+        if let Some(ref mut island) = self.dynamic_island {
+            island.render_pending_after_modal();
         }
     }
 
@@ -2220,6 +2238,17 @@ impl DockState {
                         ));
                     } else {
                         self.reload_settings_live();
+                        if self.reload_msg != 0 {
+                            // SAFETY: notify sibling docks on other monitors asynchronously.
+                            if unsafe {
+                                PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0)
+                            } == 0
+                            {
+                                opentaskbar_core::log::warn(
+                                    "Could not broadcast settings reload after widget removal.",
+                                );
+                            }
+                        }
                     }
                 }
                 WidgetContextAction::Secondary => {
@@ -2518,17 +2547,27 @@ impl DockState {
                     let mut next = self.settings.clone();
                     apply_dock_profile(&mut next, profile);
                     self.settings.clone_from(&next);
-                    if self
-                        .save_settings_change(&settings::settings_path())
-                        .is_ok()
-                    {
-                        // Reload against the previous settings so monitor geometry changes
-                        // can request a dock rebuild. Notify the other docks asynchronously.
-                        self.reload_settings_live();
-                        if self.reload_msg != 0 {
-                            unsafe {
-                                let _ = PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0);
+                    match self.save_settings_change(&settings::settings_path()) {
+                        Ok(()) => {
+                            // Reload against the previous settings so monitor geometry changes
+                            // can request a dock rebuild. Notify the other docks asynchronously.
+                            self.reload_settings_live();
+                            if self.reload_msg != 0 {
+                                // SAFETY: notify sibling docks asynchronously.
+                                if unsafe {
+                                    PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0)
+                                } == 0
+                                {
+                                    opentaskbar_core::log::warn(
+                                        "Could not broadcast settings reload after profile apply.",
+                                    );
+                                }
                             }
+                        }
+                        Err(error) => {
+                            opentaskbar_core::log::error(format!(
+                                "Could not save profile change: {error}"
+                            ));
                         }
                     }
                 }

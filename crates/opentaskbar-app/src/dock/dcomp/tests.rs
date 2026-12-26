@@ -1233,3 +1233,72 @@ fn engines_on_one_thread_share_text_formats_and_widths() {
     let fc = b.cached_text_format(11.0, true, 1).expect("format c");
     assert_ne!(fa.as_raw(), fc.as_raw());
 }
+
+#[test]
+fn throttled_graphics_log_suppresses_repeats_and_reports_count() {
+    use std::time::{Duration, Instant};
+
+    let mut state = HashMap::new();
+    let start = Instant::now();
+    assert_eq!(
+        should_emit_throttled_log_in(&mut state, "cat_a", start),
+        Some(0)
+    );
+    assert_eq!(
+        should_emit_throttled_log_in(&mut state, "cat_a", start + Duration::from_secs(1)),
+        None
+    );
+    assert_eq!(
+        should_emit_throttled_log_in(&mut state, "cat_a", start + Duration::from_secs(2)),
+        None
+    );
+    // A distinct category is logged immediately without inheriting cat_a's cooldown.
+    assert_eq!(
+        should_emit_throttled_log_in(&mut state, "cat_b", start + Duration::from_secs(2)),
+        Some(0)
+    );
+    // Once the cooldown elapses, the suppressed repeat count is reported and reset.
+    assert_eq!(
+        should_emit_throttled_log_in(&mut state, "cat_a", start + Duration::from_secs(6)),
+        Some(2)
+    );
+    assert_eq!(
+        should_emit_throttled_log_in(&mut state, "cat_a", start + Duration::from_secs(12)),
+        Some(0)
+    );
+}
+
+#[test]
+fn owned_surface_draw_failure_drops_slot_and_recovers_with_fresh_surface() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let mut slot = None;
+    let first_replaced = OwnedSurface::draw_into(&mut slot, &engine, 16, 16, |_dc| Ok(()))
+        .expect("initial paint succeeds");
+    assert!(first_replaced);
+    let original = slot
+        .as_ref()
+        .expect("slot holds surface")
+        .surface()
+        .as_raw();
+
+    let err = OwnedSurface::draw_into(&mut slot, &engine, 16, 16, |_dc| {
+        Err(windows::core::Error::new(
+            windows::Win32::Foundation::E_FAIL,
+            "simulated draw failure",
+        ))
+    })
+    .expect_err("draw failure must propagate");
+    assert_eq!(err.code(), windows::Win32::Foundation::E_FAIL);
+    assert!(
+        slot.is_none(),
+        "failed in-place repaint must drop the cleared slot so the next attempt recreates it"
+    );
+
+    let recovered = OwnedSurface::draw_into(&mut slot, &engine, 16, 16, |_dc| Ok(()))
+        .expect("recovery paint succeeds");
+    assert!(recovered, "recovery must report a replacement surface");
+    assert_ne!(
+        slot.as_ref().expect("slot repopulated").surface().as_raw(),
+        original
+    );
+}
