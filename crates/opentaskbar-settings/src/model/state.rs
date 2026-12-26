@@ -184,6 +184,7 @@ impl SettingsView {
             ("hint-drawer-", 4),
             ("hint-animations-mag-", 4),
             ("hint-animations-card-", 8),
+            ("hint-glass-", 8),
             ("hint-opacity-", 5),
         ] {
             hint_ids.extend((0..count).map(|index| format!("{prefix}{index}")));

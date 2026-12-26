@@ -328,16 +328,14 @@ fn original_material_leaves_the_glass_configuration_untouched() {
 }
 
 #[test]
-fn clear_materials_add_no_body_color_and_keep_the_edge_light_setting() {
-    let base = SpatialGlassConfig {
-        noise: 0.4,
-        edge_glow: 0.5,
-        ..SpatialGlassConfig::default_glass(true, 0.3)
-            .with_theme_tint(Some((10, 20, 30)), Some((40, 50, 60)))
-    };
+fn clear_materials_keep_exact_baseline_at_defaults_and_drop_theme_tints() {
+    let base = SpatialGlassConfig::default_glass(true, 0.9)
+        .with_theme_tint(Some((10, 20, 30)), Some((40, 50, 60)));
     for (material, sigma) in CLEAR_MATERIALS.into_iter().zip([0.0, 0.0, 1.8]) {
         let clear = base.with_dock_material(material);
-        assert!(clear.enabled && clear.optics.is_some());
+        let expected_optics = ClearOptics::for_material(material).expect("clear optics");
+        assert!(clear.enabled);
+        assert_eq!(clear.optics, Some(expected_optics));
         assert_eq!(clear.blur_sigma, sigma);
         assert_eq!(clear.saturation, 1.0);
         assert_eq!((clear.tint_rgb, clear.rim_rgb), (None, None));
@@ -345,6 +343,7 @@ fn clear_materials_add_no_body_color_and_keep_the_edge_light_setting() {
             (clear.tint_alpha, clear.noise, clear.readability),
             (0.0, 0.0, 0.0)
         );
+        assert!(!clear.adaptive);
         assert!(!clear.pointer_light);
         assert!(!clear.shadows_visible(), "no shadow under a clear body");
         assert_eq!(clear.edge_glow, base.edge_glow);
@@ -623,7 +622,7 @@ fn adaptive(dark: bool, opacity: f64) -> SpatialGlassConfig {
 }
 
 #[test]
-fn smart_glass_is_opt_in_and_only_adapts_the_original_glass() {
+fn smart_glass_is_opt_in_and_adapts_dock_looks_without_touching_frosted_surfaces() {
     let config = |smart_glass, background| {
         let settings = DockSettings {
             smart_glass,
@@ -647,9 +646,16 @@ fn smart_glass_is_opt_in_and_only_adapts_the_original_glass() {
         "without transparency effects the original graph is used"
     );
     for material in CLEAR_MATERIALS {
-        assert_eq!(
-            on.with_dock_material(material),
-            off.with_dock_material(material)
+        let clear_off = off.with_dock_material(material);
+        let clear_on = on.with_dock_material(material);
+        assert!(!clear_off.adaptive && clear_on.adaptive);
+        assert_ne!(
+            effect_graph_key(clear_off, true),
+            effect_graph_key(clear_on, true)
+        );
+        assert!(
+            !clear_on.without_live_backdrop().adaptive,
+            "without a live backdrop adaptation turns off"
         );
     }
     for surface in [FrostedSurface::Menu, FrostedSurface::Window] {
@@ -827,4 +833,415 @@ fn compositor_accepts_the_original_body() {
     })
     .join()
     .expect("original effect must build and close cleanly");
+}
+
+#[test]
+fn clear_slider_mappings_preserve_defaults_and_keep_looks_distinct() {
+    // Blur: default 9 maps to exact base blur, 0 maps to 0, 36 maps to distinct frost levels.
+    for (material, base, max_expected) in [
+        (DockGlassMaterial::ThinClear, 0.0_f32, 18.0_f32),
+        (DockGlassMaterial::LensEdge, 0.0_f32, 20.0_f32),
+        (DockGlassMaterial::LightFrost, 1.8_f32, 24.0_f32),
+    ] {
+        assert_eq!(optics::clear_blur_sigma(material, 9.0, base), base);
+        assert_eq!(optics::clear_blur_sigma(material, 0.0, base), 0.0);
+        assert!((optics::clear_blur_sigma(material, 36.0, base) - max_expected).abs() < 1e-5);
+        assert_eq!(optics::clear_blur_sigma(material, f32::NAN, base), base);
+        let mut prev = optics::clear_blur_sigma(material, 0.0, base);
+        for step in 1..=36 {
+            let next = optics::clear_blur_sigma(material, step as f32, base);
+            assert!(next >= prev, "{material:?} step {step}");
+            prev = next;
+        }
+    }
+    assert!(
+        optics::clear_blur_sigma(DockGlassMaterial::ThinClear, 36.0, 0.0)
+            < optics::clear_blur_sigma(DockGlassMaterial::LensEdge, 36.0, 0.0)
+            && optics::clear_blur_sigma(DockGlassMaterial::LensEdge, 36.0, 0.0)
+                < optics::clear_blur_sigma(DockGlassMaterial::LightFrost, 36.0, 1.8)
+    );
+    // Light Frost clears below default 9.
+    assert!(optics::clear_blur_sigma(DockGlassMaterial::LightFrost, 4.5, 1.8) < 1.8);
+
+    // Saturation: default 1.32 -> exact 1.0, strictly monotonic across 0.8..=2.0.
+    assert_eq!(optics::clear_saturation(1.32), 1.0);
+    assert_eq!(optics::clear_saturation(f32::NAN), 1.0);
+    assert!((optics::clear_saturation(0.80) - 0.55).abs() < 1e-5);
+    assert!((optics::clear_saturation(2.00) - 1.80).abs() < 1e-5);
+    let mut prev = optics::clear_saturation(0.80);
+    for step in 1..=30 {
+        let s = 0.80 + step as f32 * 0.04;
+        let next = optics::clear_saturation(s);
+        assert!(next > prev, "saturation step {step}");
+        prev = next;
+    }
+
+    // Readability: <= 0.50 -> exact 0.0, 1.0 -> exact 1.0.
+    assert_eq!(optics::clear_readability(0.0), 0.0);
+    assert_eq!(optics::clear_readability(0.50), 0.0);
+    assert_eq!(optics::clear_readability(f32::NAN), 0.0);
+    assert!((optics::clear_readability(0.75) - 0.50).abs() < 1e-5);
+    assert!((optics::clear_readability(1.00) - 1.00).abs() < 1e-5);
+
+    // Dock opacity: default 0.90 -> (1.0, 0.0); below softens rim gently to 0.70; above adds tint.
+    for dark in [true, false] {
+        assert_eq!(optics::clear_opacity_adjust(0.90, dark), (1.0, 0.0));
+        assert_eq!(optics::clear_opacity_adjust(f32::NAN, dark), (1.0, 0.0));
+        let (zero_rim, zero_tint) = optics::clear_opacity_adjust(0.0, dark);
+        assert!((zero_rim - 0.70).abs() < 1e-5);
+        assert_eq!(zero_tint, 0.0);
+        let (half_rim, half_tint) = optics::clear_opacity_adjust(0.45, dark);
+        assert!((half_rim - 0.85).abs() < 1e-5);
+        assert_eq!(half_tint, 0.0);
+        let (mid_rim, mid_tint) = optics::clear_opacity_adjust(0.95, dark);
+        let (high_rim, high_tint) = optics::clear_opacity_adjust(0.99, dark);
+        assert_eq!((mid_rim, high_rim), (1.0, 1.0));
+        assert!(mid_tint > 0.20 && high_tint > mid_tint && high_tint <= 0.55);
+    }
+}
+
+#[test]
+fn clear_low_opacity_keeps_full_blur_grain_and_at_least_70_percent_rim() {
+    let base_settings = DockSettings::default();
+    let max_blur_settings = DockSettings {
+        glass_blur_sigma: 36.0,
+        glass_noise: 0.60,
+        ..base_settings.clone()
+    };
+    for dark in [true, false] {
+        for (material, base_sigma, max_sigma) in [
+            (DockGlassMaterial::ThinClear, 0.0_f32, 18.0_f32),
+            (DockGlassMaterial::LensEdge, 0.0_f32, 20.0_f32),
+            (DockGlassMaterial::LightFrost, 1.8_f32, 24.0_f32),
+        ] {
+            let base_optics = ClearOptics::for_material(material).expect("clear optics");
+            let mut prev_light = 0.0_f32;
+            for opacity in [0.10, 0.25, 0.45, 0.90] {
+                let default_cfg = SpatialGlassConfig::from_settings(
+                    &base_settings,
+                    SurfaceBackground::Glass,
+                    opacity,
+                    dark,
+                    false,
+                )
+                .with_dock_material(material);
+                let rim_light = default_cfg.optics.expect("clear optics").light;
+                assert_eq!(
+                    default_cfg.blur_sigma, base_sigma,
+                    "{material:?} default blur must match today at opacity {opacity}"
+                );
+                assert_eq!(default_cfg.tint_alpha, 0.0);
+                assert!(
+                    rim_light >= base_optics.light * 0.70 - 1e-5,
+                    "{material:?} rim light {rim_light} dropped below 70% at opacity {opacity}"
+                );
+                assert!(
+                    rim_light > prev_light,
+                    "{material:?} rim light must rise gently with opacity {opacity}"
+                );
+                prev_light = rim_light;
+                if (opacity - 0.90).abs() < 1e-6 {
+                    assert_eq!(rim_light, base_optics.light);
+                }
+
+                let maxed_cfg = SpatialGlassConfig::from_settings(
+                    &max_blur_settings,
+                    SurfaceBackground::Glass,
+                    opacity,
+                    dark,
+                    false,
+                )
+                .with_dock_material(material);
+                assert!(
+                    (maxed_cfg.blur_sigma - max_sigma).abs() < 1e-5,
+                    "{material:?} blur 36 must stay full ({max_sigma}) at opacity {opacity}, got {}",
+                    maxed_cfg.blur_sigma
+                );
+                assert!(
+                    (maxed_cfg.noise - 0.60).abs() < 1e-5,
+                    "{material:?} grain must not scale with opacity {opacity}"
+                );
+                assert!(
+                    maxed_cfg.optics.expect("clear optics").light
+                        >= base_optics.light * 0.70 - 1e-5
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clear_glass_sliders_change_only_the_intended_invalidation_path() {
+    let settings = DockSettings::default();
+    for dark in [true, false] {
+        for material in CLEAR_MATERIALS {
+            let base = SpatialGlassConfig::from_settings(
+                &settings,
+                SurfaceBackground::Glass,
+                0.90,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+
+            // Blur, saturation, readability, smart glass and opacity > 0.90 change the
+            // effect graph without reallocating the drawing surfaces.
+            let blur_cfg = SpatialGlassConfig::from_settings(
+                &DockSettings {
+                    glass_blur_sigma: 24.0,
+                    ..settings.clone()
+                },
+                SurfaceBackground::Glass,
+                0.90,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            assert!(blur_cfg.blur_sigma > base.blur_sigma);
+            assert_ne!(
+                effect_graph_key(base, true),
+                effect_graph_key(blur_cfg, true)
+            );
+            assert!(!surfaces_changed(&base, &blur_cfg));
+
+            let sat_cfg = SpatialGlassConfig::from_settings(
+                &DockSettings {
+                    glass_saturation: 1.80,
+                    ..settings.clone()
+                },
+                SurfaceBackground::Glass,
+                0.90,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            assert!(sat_cfg.saturation > 1.0);
+            assert_ne!(
+                effect_graph_key(base, true),
+                effect_graph_key(sat_cfg, true)
+            );
+            assert!(!surfaces_changed(&base, &sat_cfg));
+
+            let read_cfg = SpatialGlassConfig::from_settings(
+                &DockSettings {
+                    glass_readability: 0.90,
+                    ..settings.clone()
+                },
+                SurfaceBackground::Glass,
+                0.90,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            assert!(read_cfg.readability > 0.0);
+            assert_ne!(
+                effect_graph_key(base, true),
+                effect_graph_key(read_cfg, true)
+            );
+            assert!(!surfaces_changed(&base, &read_cfg));
+
+            let high_op = SpatialGlassConfig::from_settings(
+                &settings,
+                SurfaceBackground::Glass,
+                0.99,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            assert!(high_op.tint_alpha > 0.40);
+            assert_ne!(
+                effect_graph_key(base, true),
+                effect_graph_key(high_op, true)
+            );
+            assert!(!surfaces_changed(&base, &high_op));
+            assert_ne!(
+                effect_graph_key(high_op, true),
+                effect_graph_key(high_op, false),
+                "losing the live backdrop switches the tint veil to a plain colour brush"
+            );
+
+            // Lower opacity, edge glow and grain redraw the rim/overlay surface.
+            let low_op = SpatialGlassConfig::from_settings(
+                &settings,
+                SurfaceBackground::Glass,
+                0.45,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            assert!(low_op.optics.unwrap().light < base.optics.unwrap().light);
+            assert!(surfaces_changed(&base, &low_op));
+
+            let grain_cfg = SpatialGlassConfig::from_settings(
+                &DockSettings {
+                    glass_noise: 0.5,
+                    ..settings.clone()
+                },
+                SurfaceBackground::Glass,
+                0.90,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            assert_eq!(grain_cfg.noise, 0.5);
+            assert!(surfaces_changed(&base, &grain_cfg));
+            assert_eq!(
+                effect_graph_key(base, true),
+                effect_graph_key(grain_cfg, true)
+            );
+
+            // Without a live backdrop, customized clear looks sample nothing.
+            let customized = SpatialGlassConfig::from_settings(
+                &DockSettings {
+                    glass_blur_sigma: 30.0,
+                    glass_saturation: 1.9,
+                    glass_readability: 1.0,
+                    smart_glass: true,
+                    ..settings.clone()
+                },
+                SurfaceBackground::Glass,
+                0.99,
+                dark,
+                false,
+            )
+            .with_dock_material(material);
+            let still = customized.without_live_backdrop();
+            assert_eq!(still.blur_sigma, 0.0);
+            assert_eq!(still.saturation, 1.0);
+            assert_eq!(still.readability, 0.0);
+            assert!(!still.adaptive);
+            assert_eq!(still.tint_alpha, customized.tint_alpha);
+        }
+    }
+}
+
+#[test]
+fn adaptive_clear_glass_keeps_primary_text_readable_over_any_backdrop() {
+    for dark in [true, false] {
+        let (r, g, b) = if dark {
+            crate::DARK.text_primary
+        } else {
+            crate::LIGHT.text_primary
+        };
+        let ink = crate::tokens::Rgba::from_rgb(r, g, b);
+        for material in CLEAR_MATERIALS {
+            for opacity in [0.45, 0.90, 0.99] {
+                let settings = DockSettings {
+                    smart_glass: true,
+                    ..DockSettings::default()
+                };
+                let config = SpatialGlassConfig::from_settings(
+                    &settings,
+                    SurfaceBackground::Glass,
+                    opacity,
+                    dark,
+                    false,
+                )
+                .with_dock_material(material);
+                let body = adaptive::adaptive_body(config, true).expect("adaptive clear body");
+                for corner in 0..8_u8 {
+                    let backdrop = [0, 1, 2].map(|bit| f32::from((corner >> bit) & 1));
+                    let contrast = body.color_over(config, backdrop).contrast_ratio(ink);
+                    assert!(
+                        contrast >= 4.4,
+                        "{material:?} dark={dark} opacity={opacity} backdrop={backdrop:?}: {contrast:.2}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The compositor checks every clear effect graph shape without showing a window.
+#[cfg(windows)]
+#[test]
+fn compositor_accepts_the_clear_body() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    std::thread::spawn(|| {
+        // SAFETY: a dedicated STA thread owns every composition object of the test.
+        assert!(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
+        keep_com_loaded();
+        let cases = vec![
+            // Default Thin Clear (no backdrop brush) and Light Frost (blur only).
+            (DockGlassMaterial::ThinClear, DockSettings::default(), 0.90),
+            (DockGlassMaterial::LightFrost, DockSettings::default(), 0.90),
+            // Single controls on Thin Clear.
+            (
+                DockGlassMaterial::ThinClear,
+                DockSettings {
+                    glass_blur_sigma: 24.0,
+                    ..DockSettings::default()
+                },
+                0.90,
+            ),
+            (
+                DockGlassMaterial::ThinClear,
+                DockSettings {
+                    glass_saturation: 1.80,
+                    ..DockSettings::default()
+                },
+                0.90,
+            ),
+            (
+                DockGlassMaterial::ThinClear,
+                DockSettings {
+                    glass_readability: 1.0,
+                    ..DockSettings::default()
+                },
+                0.90,
+            ),
+            (DockGlassMaterial::ThinClear, DockSettings::default(), 0.99),
+            // Combined controls (readability + single blur + saturation + tint).
+            (
+                DockGlassMaterial::LensEdge,
+                DockSettings {
+                    glass_blur_sigma: 36.0,
+                    glass_saturation: 2.0,
+                    glass_readability: 1.0,
+                    ..DockSettings::default()
+                },
+                0.99,
+            ),
+            // Smart glass on clear dock (with and without blur).
+            (
+                DockGlassMaterial::ThinClear,
+                DockSettings {
+                    smart_glass: true,
+                    ..DockSettings::default()
+                },
+                0.90,
+            ),
+            (
+                DockGlassMaterial::LightFrost,
+                DockSettings {
+                    smart_glass: true,
+                    glass_blur_sigma: 24.0,
+                    glass_saturation: 1.6,
+                    ..DockSettings::default()
+                },
+                0.95,
+            ),
+        ];
+        for dark in [true, false] {
+            for (material, settings, opacity) in &cases {
+                let config = SpatialGlassConfig::from_settings(
+                    settings,
+                    SurfaceBackground::Glass,
+                    *opacity,
+                    dark,
+                    false,
+                )
+                .with_dock_material(*material);
+                imp::build_clear_for_test(config, true).expect("live clear effect");
+                imp::build_clear_for_test(config.without_live_backdrop(), false)
+                    .expect("plain clear fallback");
+            }
+        }
+        release_thread_resources();
+        // SAFETY: paired with the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    })
+    .join()
+    .expect("clear effects must build and close cleanly");
 }

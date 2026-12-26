@@ -234,7 +234,7 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
             if best.is_none()
                 && let Some(used) = full_pct_100(&root, &["utilization", "used_percent", "used"])
             {
-                best = Some((used, "5h".to_owned(), None));
+                best = Some((used, "five_hour".to_owned(), None));
             }
             let (used, label, ms) = best?;
             out.used = used;

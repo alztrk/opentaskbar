@@ -388,7 +388,7 @@ impl PowerModeChipLevel {
 /// Exact reference 1-to-1 dock widget specs ported from `Widgets/*.xaml` and `Widgets/*.cs`.
 #[derive(Clone, Debug)]
 pub enum WidgetChipSpec {
-    /// Local Screen Time pill with 6 selectable visual layouts (`AppStack` default).
+    /// Local Screen Time pill with 7 selectable visual layouts (`AppStack` default).
     ScreenTime {
         style: opentaskbar_core::settings::ScreenTimeChipStyle,
         total: Arc<str>,
@@ -1049,12 +1049,16 @@ impl WidgetChipSpec {
         } = self
         {
             use opentaskbar_core::settings::ScreenTimeChipStyle;
-            let _ = write!(
-                out,
-                "ScreenTime|{}|{total}|{}",
-                style.as_str(),
-                u8::from(*paused),
-            );
+            if *style == ScreenTimeChipStyle::IconsOnly {
+                let _ = write!(out, "ScreenTime|{}|{}", style.as_str(), u8::from(*paused));
+            } else {
+                let _ = write!(
+                    out,
+                    "ScreenTime|{}|{total}|{}",
+                    style.as_str(),
+                    u8::from(*paused),
+                );
+            }
             match style {
                 ScreenTimeChipStyle::AppStack => {
                     for app in top_apps.iter().take(3) {
@@ -1073,6 +1077,15 @@ impl WidgetChipSpec {
                             app.exe_key,
                             u8::from(app.icon.is_some())
                         );
+                    }
+                }
+                ScreenTimeChipStyle::IconsOnly => {
+                    for app in top_apps
+                        .iter()
+                        .take(3)
+                        .filter(|a| has_valid_screen_time_icon(a))
+                    {
+                        let _ = write!(out, "|{}:1", app.exe_key);
                     }
                 }
                 ScreenTimeChipStyle::TimeOnly => {}
@@ -2055,6 +2068,16 @@ impl WidgetChipSpec {
                 top_apps,
                 ..
             } => {
+                if *style == opentaskbar_core::settings::ScreenTimeChipStyle::IconsOnly {
+                    let icon_count = top_apps
+                        .iter()
+                        .take(3)
+                        .filter(|a| has_valid_screen_time_icon(a))
+                        .count();
+                    return Some(screen_time_chip_width_for_style(
+                        *style, icon_count, 0.0, 0.0,
+                    ));
+                }
                 let primary_w = measure(total, 12.5, true, false)?;
                 let secondary_w = if secondary.is_empty() {
                     0.0
@@ -2488,7 +2511,20 @@ pub fn screen_time_chip_width(icon_count: usize, text_w: f32) -> f32 {
         + SCREEN_TIME_PILL_PAD
 }
 
-/// Content-sized dock pill width in DIPs across all 6 [`ScreenTimeChipStyle`] layouts.
+fn has_valid_screen_time_icon(app: &ScreenTimeChipApp) -> bool {
+    let Some((w, h, pixels)) = app.icon.as_ref() else {
+        return false;
+    };
+    let Some(pitch) = w.checked_mul(4) else {
+        return false;
+    };
+    let Some(needed) = (pitch as usize).checked_mul(*h as usize) else {
+        return false;
+    };
+    needed != 0 && needed <= pixels.len()
+}
+
+/// Content-sized dock pill width in DIPs across all 7 [`ScreenTimeChipStyle`] layouts.
 #[must_use]
 pub fn screen_time_chip_width_for_style(
     style: opentaskbar_core::settings::ScreenTimeChipStyle,
@@ -2501,6 +2537,9 @@ pub fn screen_time_chip_width_for_style(
     let secondary_w = secondary_w.max(0.0);
     match style {
         ScreenTimeChipStyle::AppStack => screen_time_chip_width(icon_count, primary_w),
+        ScreenTimeChipStyle::IconsOnly => {
+            SCREEN_TIME_PILL_PAD + screen_time_stack_width(icon_count) + SCREEN_TIME_PILL_PAD
+        }
         ScreenTimeChipStyle::TimeOnly => {
             SCREEN_TIME_PILL_PAD
                 + SCREEN_TIME_PILL_EMPTY_ICON
@@ -3538,6 +3577,97 @@ mod count_chip_layout_tests {
         st_a.write_cache_key(&mut ka);
         st_b.write_cache_key(&mut kb);
         assert_eq!(ka, kb);
+
+        // ScreenTime IconsOnly sizes strictly to loaded icons and ignores total text.
+        assert_eq!(
+            screen_time_chip_width_for_style(ScreenTimeChipStyle::IconsOnly, 0, 80.0, 40.0),
+            SCREEN_TIME_PILL_PAD + SCREEN_TIME_PILL_EMPTY_ICON + SCREEN_TIME_PILL_PAD
+        );
+        assert_eq!(
+            screen_time_chip_width_for_style(ScreenTimeChipStyle::IconsOnly, 1, 80.0, 40.0),
+            SCREEN_TIME_PILL_PAD + SCREEN_TIME_PILL_ICON + SCREEN_TIME_PILL_PAD
+        );
+        assert_eq!(
+            screen_time_chip_width_for_style(ScreenTimeChipStyle::IconsOnly, 2, 80.0, 40.0),
+            SCREEN_TIME_PILL_PAD
+                + SCREEN_TIME_PILL_ICON
+                + SCREEN_TIME_PILL_STEP
+                + SCREEN_TIME_PILL_PAD
+        );
+        assert_eq!(
+            screen_time_chip_width_for_style(ScreenTimeChipStyle::IconsOnly, 3, 80.0, 40.0),
+            SCREEN_TIME_PILL_PAD
+                + SCREEN_TIME_PILL_ICON
+                + 2.0 * SCREEN_TIME_PILL_STEP
+                + SCREEN_TIME_PILL_PAD
+        );
+        assert_eq!(
+            screen_time_chip_width_for_style(ScreenTimeChipStyle::IconsOnly, 5, 80.0, 40.0),
+            screen_time_chip_width_for_style(ScreenTimeChipStyle::IconsOnly, 3, 0.0, 0.0)
+        );
+        let mk_icon_app = |key: &str, has_icon: bool| ScreenTimeChipApp {
+            exe_key: key.into(),
+            display_name: key.into(),
+            icon: has_icon.then(|| (1, 1, Arc::from([255u8; 4]))),
+            seconds: 600,
+        };
+        let io_none = WidgetChipSpec::ScreenTime {
+            style: ScreenTimeChipStyle::IconsOnly,
+            total: "9h 59m".into(),
+            secondary: "".into(),
+            goal_ratio_permille: 500,
+            paused: false,
+            top_apps: Arc::from([mk_icon_app("a.exe", false)]),
+            revision: 1,
+        };
+        let io_two = WidgetChipSpec::ScreenTime {
+            style: ScreenTimeChipStyle::IconsOnly,
+            total: "0m".into(),
+            secondary: "".into(),
+            goal_ratio_permille: 100,
+            paused: false,
+            top_apps: Arc::from([
+                mk_icon_app("a.exe", true),
+                mk_icon_app("b.exe", false),
+                mk_icon_app("c.exe", true),
+            ]),
+            revision: 2,
+        };
+        let measure_fails = |_: &str, _: f32, _: bool, _: bool| -> Option<f32> {
+            panic!("IconsOnly must not measure text");
+        };
+        assert_eq!(
+            io_none.count_chip_width_with(measure_fails),
+            Some(screen_time_chip_width_for_style(
+                ScreenTimeChipStyle::IconsOnly,
+                0,
+                0.0,
+                0.0
+            ))
+        );
+        assert_eq!(
+            io_two.count_chip_width_with(measure_fails),
+            Some(screen_time_chip_width_for_style(
+                ScreenTimeChipStyle::IconsOnly,
+                2,
+                0.0,
+                0.0
+            ))
+        );
+        let io_none_alt = WidgetChipSpec::ScreenTime {
+            style: ScreenTimeChipStyle::IconsOnly,
+            total: "0m".into(),
+            secondary: "".into(),
+            goal_ratio_permille: 900,
+            paused: false,
+            top_apps: Arc::default(),
+            revision: 9,
+        };
+        io_none.write_cache_key(&mut ka);
+        io_none_alt.write_cache_key(&mut kb);
+        assert_eq!(ka, kb);
+        io_two.write_cache_key(&mut kb);
+        assert_ne!(ka, kb);
 
         // AiOpenCode with show_reset=false ignores ticking reset_txt.
         let oc_a = WidgetChipSpec::AiOpenCode {

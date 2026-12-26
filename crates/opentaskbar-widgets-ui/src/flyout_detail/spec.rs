@@ -85,11 +85,27 @@ pub(crate) struct GalleryTones {
     pub red: Rgb,
 }
 
+fn relative_luma(rgb: Rgb) -> f32 {
+    (0.2126 * f32::from(rgb.0) + 0.7152 * f32::from(rgb.1) + 0.0722 * f32::from(rgb.2)) / 255.0
+}
+
+/// Keeps decorative/chart blue readable on light and dark flyout cards when a theme pack or
+/// Windows accent color overrides `WidgetBlue` / `AccentBrush` with a low-contrast shade.
+fn resolve_readable_widget_blue(widget_blue: Rgb, is_dark: bool) -> Rgb {
+    if !is_dark && relative_luma(widget_blue) > 0.55 {
+        opentaskbar_design::LIGHT.widget_blue
+    } else if is_dark && relative_luma(widget_blue) < 0.25 {
+        opentaskbar_design::DARK.widget_blue
+    } else {
+        widget_blue
+    }
+}
+
 pub(crate) fn gallery_tones(is_dark: bool) -> GalleryTones {
     let pal = opentaskbar_design::active_palette(is_dark);
     GalleryTones {
         accent: pal.accent,
-        blue: pal.widget_blue,
+        blue: resolve_readable_widget_blue(pal.widget_blue, is_dark),
         mint: pal.success,
         amber: pal.warning,
         red: pal.danger_fg,
@@ -2462,5 +2478,41 @@ fn format_period_hm(lang: &str, hours: u32, mins: u32) -> String {
         format!("{hours} sa {mins} dk")
     } else {
         loc::t(loc::Key::StatsUptimeHoursFormat.args(&[&hours.to_string(), &format!("{mins:02}")]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gallery_tones_guards_low_contrast_widget_blue_overrides() {
+        // Light mode: pale/near-white AccentBrush override falls back to readable LIGHT.widget_blue.
+        assert_eq!(
+            resolve_readable_widget_blue((235, 238, 244), false),
+            opentaskbar_design::LIGHT.widget_blue
+        );
+        // Dark mode: near-black override falls back to readable DARK.widget_blue.
+        assert_eq!(
+            resolve_readable_widget_blue((24, 28, 36), true),
+            opentaskbar_design::DARK.widget_blue
+        );
+        // Readable custom overrides and stock palette values stay intact.
+        assert_eq!(
+            resolve_readable_widget_blue((37, 99, 235), false),
+            (37, 99, 235)
+        );
+        assert_eq!(
+            resolve_readable_widget_blue((96, 165, 250), true),
+            (96, 165, 250)
+        );
+        assert_eq!(
+            resolve_readable_widget_blue(opentaskbar_design::LIGHT.widget_blue, false),
+            opentaskbar_design::LIGHT.widget_blue
+        );
+        assert_eq!(
+            resolve_readable_widget_blue(opentaskbar_design::DARK.widget_blue, true),
+            opentaskbar_design::DARK.widget_blue
+        );
     }
 }

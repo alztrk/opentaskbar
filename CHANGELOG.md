@@ -6,6 +6,15 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Screen Time Icons Only look
+
+- Add a seventh Screen Time widget look, Icons Only, showing up to 3 overlapping top app icons with no duration text. When no app data or icons are available, the clock icon is shown instead. The tooltip and accessible name keep the total time. The six existing looks, their order and the default stay unchanged.
+
+### Dock glass controls
+
+- The blur, vibrancy, readability, grain, smart glass and dock opacity controls now affect the Thin Clear, Lens Edge and Light Frost dock looks too, while default values keep each look unchanged. Existing non-default slider values will now apply to clear docks after updating, and a dock opacity below 90% now softens the rim of clear looks slightly.
+- Controls that cannot affect the dock or any active glass surface in the current look or display state (non-glass dock background, Bare dock style, 100% opacity on Original glass, high contrast, turned-off transparency or energy saver, OLED glow reduction, no rim, Smart glass replacing readability, and cursor edge reflection when no active glass surface uses it) now explain why or are disabled instead of doing nothing.
+
 ### Glass stability
 
 - With energy saver on or transparency effects off, glass keeps a solid enough body for its text. The dock, island and Settings follow the change while they run.

@@ -295,7 +295,9 @@ fn chip_from_values(
         ((total_secs.saturating_mul(100) + goal / 2) / goal).min(u64::from(u32::MAX)) as u32;
     let total: Arc<str> = format_screen_time_duration_with(total_secs, duration_format).into();
     let secondary: Arc<str> = match style {
-        ScreenTimeChipStyle::AppStack | ScreenTimeChipStyle::TimeOnly => Arc::from(""),
+        ScreenTimeChipStyle::AppStack
+        | ScreenTimeChipStyle::TimeOnly
+        | ScreenTimeChipStyle::IconsOnly => Arc::from(""),
         ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
             format_percent(goal_pct).into()
         }
@@ -834,5 +836,53 @@ mod tests {
         );
         let dec = format_screen_time_duration_with(secs, ScreenTimeDurationFormat::Decimal);
         assert!(dec.contains("4.5") || dec.contains("4,5"));
+    }
+
+    #[test]
+    fn icons_only_keeps_no_secondary_text_and_preserves_tooltip_total() {
+        let (store, today) = sample_store();
+        let spec = chip_from_store(
+            &store,
+            today,
+            1,
+            ScreenTimeChipStyle::IconsOnly,
+            6 * 3600,
+            ScreenTimeDurationFormat::Colon,
+            false,
+        );
+        let WidgetChipSpec::ScreenTime {
+            style,
+            total,
+            secondary,
+            ..
+        } = spec
+        else {
+            unreachable!()
+        };
+        assert_eq!(style, ScreenTimeChipStyle::IconsOnly);
+        assert_eq!(total.as_ref(), "04:13");
+        assert!(secondary.is_empty());
+
+        let runtime = crate::WidgetRuntime::default();
+        let today_now = opentaskbar_widgets::screen_time::local_now().0;
+        let mut live_store = ScreenTimeStore::default();
+        live_store.add_seconds(today_now, "notepad.exe", 4 * 3600 + 13 * 60);
+        let temp_path = std::env::temp_dir().join(format!(
+            "opentaskbar-screen-time-icons-only-test-{}.json",
+            std::process::id()
+        ));
+        opentaskbar_widgets::screen_time::save_to(&temp_path, &live_store)
+            .expect("save temp store");
+        let tracker = ScreenTimeTracker::open_at(temp_path.clone(), today_now);
+        let _ = std::fs::remove_file(&temp_path);
+        *runtime
+            .screen_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tracker);
+        let mut settings = DockSettings::default();
+        settings.set_screen_time_chip_style(ScreenTimeChipStyle::IconsOnly);
+        settings.set_screen_time_duration_format(ScreenTimeDurationFormat::Colon);
+        let tip = runtime.build_hover_tooltip("screentime", None, &settings);
+        assert!(tip.contains("04:13"), "tooltip lost total: {tip}");
     }
 }

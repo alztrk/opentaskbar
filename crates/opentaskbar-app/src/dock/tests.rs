@@ -7113,6 +7113,151 @@ fn a_clear_dock_paints_no_body_on_any_path() {
 }
 
 #[test]
+fn single_glass_control_edits_reach_dock_config_and_skip_sizing_and_animation_fast_paths() {
+    use super::state::SystemAppearance;
+    use opentaskbar_core::settings::{DockGlassMaterial, GlassRimStyle, SurfaceBackground};
+
+    let normal = SystemAppearance {
+        is_dark: true,
+        system_colors: None,
+        transparency: true,
+    };
+    let no_backdrop = SystemAppearance {
+        transparency: false,
+        ..normal
+    };
+
+    for material in [
+        DockGlassMaterial::Original,
+        DockGlassMaterial::ThinClear,
+        DockGlassMaterial::LensEdge,
+        DockGlassMaterial::LightFrost,
+    ] {
+        let base_settings = DockSettings {
+            dock_background: SurfaceBackground::Glass,
+            dock_glass_material: material,
+            ..Default::default()
+        };
+        let base_cfg =
+            super::visual::glass_config(&base_settings, SurfaceBackground::Glass, normal);
+
+        // Each single-field glass edit must bypass the sizing/animation fast paths and
+        // produce a distinct dock glass configuration.
+        let mut edits: Vec<(&str, DockSettings)> = vec![
+            (
+                "blur",
+                DockSettings {
+                    glass_blur_sigma: 24.0,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "saturation",
+                DockSettings {
+                    glass_saturation: 1.80,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "edge_glow",
+                DockSettings {
+                    glass_edge_glow: 0.40,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "readability",
+                DockSettings {
+                    glass_readability: 0.90,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "grain",
+                DockSettings {
+                    glass_noise: 0.45,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "smart_glass",
+                DockSettings {
+                    smart_glass: true,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "opacity_low",
+                DockSettings {
+                    dock_opacity: 0.45,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "opacity_high",
+                DockSettings {
+                    dock_opacity: 1.0,
+                    ..base_settings.clone()
+                },
+            ),
+            (
+                "rim_style",
+                DockSettings {
+                    glass_rim_style: GlassRimStyle::None,
+                    ..base_settings.clone()
+                },
+            ),
+        ];
+        if material == DockGlassMaterial::Original {
+            edits.push((
+                "pointer_light",
+                DockSettings {
+                    glass_pointer_light: false,
+                    ..base_settings.clone()
+                },
+            ));
+        }
+
+        for (label, next) in edits {
+            assert!(
+                !is_sizing_only_change(&base_settings, &next),
+                "{material:?} {label} must not take sizing fast path"
+            );
+            assert!(
+                !is_animation_only_change(&base_settings, &next),
+                "{material:?} {label} must not take animation fast path"
+            );
+            let next_cfg = super::visual::glass_config(&next, SurfaceBackground::Glass, normal);
+            assert_ne!(
+                base_cfg, next_cfg,
+                "{material:?} single control edit `{label}` must change dock glass_config"
+            );
+        }
+
+        // With transparency off / energy saver on, clear looks never sample the backdrop
+        // even when blur, saturation, readability or smart glass are non-default.
+        if material != DockGlassMaterial::Original {
+            let customized = DockSettings {
+                glass_blur_sigma: 30.0,
+                glass_saturation: 1.90,
+                glass_readability: 1.0,
+                smart_glass: true,
+                dock_opacity: 0.95,
+                ..base_settings
+            };
+            let still =
+                super::visual::glass_config(&customized, SurfaceBackground::Glass, no_backdrop);
+            assert!(still.enabled);
+            assert_eq!(still.blur_sigma, 0.0);
+            assert_eq!(still.saturation, 1.0);
+            assert_eq!(still.readability, 0.0);
+            assert!(!still.adaptive);
+            assert!(still.tint_alpha > 0.0);
+        }
+    }
+}
+
+#[test]
 fn clock_hand_motion_glides_consecutively_and_settles_within_step_budget() {
     let mut motion = ClockHandMotion::default();
     assert!(!motion.active());
