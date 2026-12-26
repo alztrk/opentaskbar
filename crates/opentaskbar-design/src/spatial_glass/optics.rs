@@ -1,10 +1,154 @@
 //! Optical profile and light of the clear dock materials. The curved rim is
 //! rasterized into the same bounded surface as the other dock highlights.
 
-use opentaskbar_core::settings::DockGlassMaterial;
+use opentaskbar_core::settings::{
+    DEFAULT_GLASS_BLUR_SIGMA, DEFAULT_GLASS_READABILITY, DEFAULT_GLASS_SATURATION,
+    DockGlassMaterial,
+};
+
+use super::SpatialGlassConfig;
 
 /// Refractive index of the rim.
 const GLASS_INDEX: f32 = 1.5;
+/// Slider default dock opacity (`0.90`).
+const DEFAULT_CLEAR_OPACITY: f32 = 0.90;
+/// Upper opacity passed to clear glass (clamped below 1.0 so the glass host stays active).
+const MAX_CLEAR_OPACITY: f32 = 0.99;
+/// Tolerance around slider defaults to absorb `f32`/`f64` round-trip rounding.
+const DEFAULT_EPS: f32 = 1e-4;
+/// Maximum clear-look blur sigma at slider maximum (36 px), per look.
+const THIN_CLEAR_MAX_BLUR: f32 = 18.0;
+const LENS_EDGE_MAX_BLUR: f32 = 20.0;
+const LIGHT_FROST_MAX_BLUR: f32 = 24.0;
+/// Saturation range mapped around neutral `1.0` at the slider default (`1.32`).
+const CLEAR_SAT_MIN: f32 = 0.55;
+const CLEAR_SAT_MAX: f32 = 1.80;
+/// Maximum neutral body tint weight added when dock opacity is pushed above default (`0.90`).
+const CLEAR_MAX_TINT_DARK: f32 = 0.45;
+const CLEAR_MAX_TINT_LIGHT: f32 = 0.52;
+/// Minimum rim light scale at `0.0` dock opacity so low opacity only softens the rim gently.
+const CLEAR_MIN_RIM_SCALE: f32 = 0.70;
+
+/// Maps the shared blur slider (`0..=36`, default `9`) around a clear look's base blur.
+///
+/// At default `9.0` each look keeps its exact base blur (`0.0` for Thin Clear and Lens Edge,
+/// `1.8` for Light Frost). Zero maps to no blur and `36.0` maps to a clearly frosted dock
+/// while keeping the three looks distinct.
+#[must_use]
+pub(super) fn clear_blur_sigma(
+    material: DockGlassMaterial,
+    slider_sigma: f32,
+    base_sigma: f32,
+) -> f32 {
+    let base = if base_sigma.is_finite() {
+        base_sigma.max(0.0)
+    } else {
+        0.0
+    };
+    if !slider_sigma.is_finite() {
+        return base;
+    }
+    let default = DEFAULT_GLASS_BLUR_SIGMA as f32;
+    let s = slider_sigma.clamp(0.0, 36.0);
+    if (s - default).abs() <= DEFAULT_EPS {
+        return base;
+    }
+    if s < default {
+        return base * (s / default);
+    }
+    let max_sigma = match material {
+        DockGlassMaterial::ThinClear => THIN_CLEAR_MAX_BLUR,
+        DockGlassMaterial::LensEdge => LENS_EDGE_MAX_BLUR,
+        DockGlassMaterial::LightFrost => LIGHT_FROST_MAX_BLUR,
+        DockGlassMaterial::Original | DockGlassMaterial::Unknown => base,
+    };
+    let t = (s - default) / (36.0 - default);
+    base + (max_sigma - base) * t
+}
+
+/// Maps the shared vibrancy slider (`0.8..=2.0`, default `1.32`) around neutral `1.0`.
+///
+/// Default `1.32` maps to exact `1.0` (untouched backdrop); lower values desaturate down to
+/// `0.55` and higher values boost vibrancy up to `1.80`.
+#[must_use]
+pub(super) fn clear_saturation(slider_saturation: f32) -> f32 {
+    if !slider_saturation.is_finite() {
+        return 1.0;
+    }
+    let default = DEFAULT_GLASS_SATURATION as f32;
+    let s = slider_saturation.clamp(0.8, 2.0);
+    if (s - default).abs() <= DEFAULT_EPS {
+        return 1.0;
+    }
+    if s < default {
+        CLEAR_SAT_MIN + (1.0 - CLEAR_SAT_MIN) * ((s - 0.8) / (default - 0.8))
+    } else {
+        1.0 + (CLEAR_SAT_MAX - 1.0) * ((s - default) / (2.0 - default))
+    }
+}
+
+/// Maps the shared readability slider (`0..=1`, default `0.5`) for clear looks.
+///
+/// At or below default `0.5` readability stays `0.0` (clear look default); values above
+/// `0.5` ramp linearly up to full readability protection (`1.0`) at `1.0`.
+#[must_use]
+pub(super) fn clear_readability(slider_readability: f32) -> f32 {
+    if !slider_readability.is_finite() {
+        return 0.0;
+    }
+    let default = DEFAULT_GLASS_READABILITY as f32;
+    let s = slider_readability.clamp(0.0, 1.0);
+    if s <= default + DEFAULT_EPS {
+        0.0
+    } else {
+        ((s - default) / (1.0 - default)).clamp(0.0, 1.0)
+    }
+}
+
+/// Maps the dock opacity (`0..=1`, default `0.90`) for clear looks into
+/// `(rim_scale, body_tint)`.
+///
+/// At default `0.90` this returns `(1.0, 0.0)` so existing clear docks stay identical.
+/// Lower opacities soften the rim light gently from `1.0` at `0.90` down to `0.70` at
+/// `0.0` without scaling blur or grain; higher opacities add a neutral translucent
+/// body veil while keeping the clear rim at full strength.
+#[must_use]
+pub(super) fn clear_opacity_adjust(surface_opacity: f32, is_dark: bool) -> (f32, f32) {
+    if !surface_opacity.is_finite() {
+        return (1.0, 0.0);
+    }
+    let op = surface_opacity.clamp(0.0, 1.0);
+    if (op - DEFAULT_CLEAR_OPACITY).abs() <= DEFAULT_EPS {
+        return (1.0, 0.0);
+    }
+    if op < DEFAULT_CLEAR_OPACITY {
+        let t = (op / DEFAULT_CLEAR_OPACITY).clamp(0.0, 1.0);
+        (CLEAR_MIN_RIM_SCALE + (1.0 - CLEAR_MIN_RIM_SCALE) * t, 0.0)
+    } else {
+        let t = ((op - DEFAULT_CLEAR_OPACITY) / (MAX_CLEAR_OPACITY - DEFAULT_CLEAR_OPACITY))
+            .clamp(0.0, 1.0);
+        let max_tint = if is_dark {
+            CLEAR_MAX_TINT_DARK
+        } else {
+            CLEAR_MAX_TINT_LIGHT
+        };
+        (1.0, max_tint * t)
+    }
+}
+
+/// Whether a clear look needs a live backdrop brush in the composition tree.
+///
+/// Thin Clear and Lens Edge at default slider values need none and leave the middle
+/// transparent with zero backdrop work.
+#[cfg(any(windows, test))]
+#[must_use]
+pub(super) fn clear_uses_backdrop(config: SpatialGlassConfig) -> bool {
+    config.adaptive
+        || (config.blur_sigma.is_finite() && config.blur_sigma > 0.0)
+        || (config.saturation.is_finite() && (config.saturation - 1.0).abs() > 0.001)
+        || (config.readability.is_finite() && config.readability > 0.0)
+        || (config.tint_alpha.is_finite() && config.tint_alpha > 0.001)
+}
 
 /// Optical shape of one clear look, in DIPs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,8 +171,8 @@ impl ClearOptics {
         self.depth > 0.0
     }
 
-    /// Only a frosted centre needs a live brush. Clear glass is transparent.
-    #[cfg(any(windows, test))]
+    /// Only a frosted centre needs a live brush at default sliders.
+    #[cfg(test)]
     pub(super) fn frost_sigma(self) -> Option<f32> {
         (self.blur_sigma.is_finite() && self.blur_sigma > 0.0).then_some(self.blur_sigma)
     }

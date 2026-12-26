@@ -71,8 +71,8 @@ impl AdaptiveBody {
     }
 }
 
-/// The adaptive body for `config`, or `None` when the original graph has to be used:
-/// adaptation off, a clear or frosted look, or no live backdrop to adapt to.
+/// The adaptive body for `config`, or `None` when the non-adaptive graph has to be used:
+/// adaptation off, a frosted surface, or no live backdrop to adapt to.
 ///
 /// Picks the weakest limit that keeps primary text readable, so a calm backdrop is left
 /// alone. When the limit alone is not enough the tint grows. A theme tint too close to the
@@ -81,20 +81,20 @@ pub(super) fn adaptive_body(
     config: SpatialGlassConfig,
     transparency_enabled: bool,
 ) -> Option<AdaptiveBody> {
-    if !config.adaptive
-        || !transparency_enabled
-        || config.optics.is_some()
-        || config.frosted.is_some()
-    {
+    if !config.adaptive || !transparency_enabled || config.frosted.is_some() {
         return None;
     }
-    let (_, base) = glass_body_weights(config, true);
+    let base = if config.optics.is_some() {
+        config.tint_alpha.clamp(0.0, MAX_TINT)
+    } else {
+        glass_body_weights(config, true).1
+    };
     let readable = |body: &AdaptiveBody| body.worst_contrast(config) >= TARGET_CONTRAST;
     let weaker = (0..=10_u8).map(|step| AdaptiveBody {
         limit: MAX_LIMIT * f32::from(step) / 10.0,
         tint: base,
     });
-    let denser = (1..=30_u8)
+    let denser = (1..=45_u8)
         .map(|step| AdaptiveBody {
             limit: MAX_LIMIT,
             tint: base + 0.02 * f32::from(step),
