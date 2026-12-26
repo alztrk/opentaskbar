@@ -2236,10 +2236,12 @@ fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
     use opentaskbar_ui::atmosphere::SurfaceAtmosphere;
     let runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
-    assert!(matches!(
-        runtime.chip_spec("clock", &settings, true).atmosphere(),
-        Some(SurfaceAtmosphere::Clock(_))
-    ));
+    assert!(
+        runtime
+            .chip_spec("clock", &settings, true)
+            .atmosphere()
+            .is_none()
+    );
     assert!(matches!(
         WidgetRuntime::build_calendar_spec(
             2026,

@@ -843,7 +843,6 @@ impl WidgetChipSpec {
     pub fn atmosphere(&self) -> Option<crate::atmosphere::SurfaceAtmosphere> {
         use crate::atmosphere::{AnalyticsAtmosphereKind, SurfaceAtmosphere};
         match self {
-            Self::Clock { sky_time, .. } => Some(SurfaceAtmosphere::Clock(*sky_time)),
             Self::WorldClock {
                 is_night,
                 hour_bucket,
