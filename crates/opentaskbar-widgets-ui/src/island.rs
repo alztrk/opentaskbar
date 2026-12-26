@@ -520,7 +520,7 @@ impl WidgetRuntime {
         } else if let Some(w) = ordered.first() {
             format!(
                 "{} · {}",
-                w.label,
+                ai_period_label(&w.label),
                 format_percent(
                     (opentaskbar_design::remaining_quota_ratio(w.used) * 100.0).round() as u32
                 )
@@ -552,7 +552,7 @@ impl WidgetRuntime {
                     format!("{pct} · {reset}")
                 };
                 Self::island_detail_row(
-                    w.label.clone(),
+                    ai_period_label(&w.label),
                     val,
                     Some(opentaskbar_design::remaining_quota_ratio(w.used)),
                 )

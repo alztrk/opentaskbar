@@ -483,6 +483,27 @@ mod tests {
     }
 
     #[test]
+    fn island_localizes_the_leading_period_and_window_labels() {
+        let mut snap = sample_snapshot();
+        snap.windows[1].used = 0.89;
+        snap.windows.push(telemetry::AiWindowData {
+            label: "custom".to_owned(),
+            used: 0.1,
+            ..Default::default()
+        });
+        let island = island_for_snapshot(snap);
+        assert_eq!(
+            island.headline,
+            format!("{} · {}", crate::ai_period_label("7d"), format_percent(11))
+        );
+        let labels: Vec<_> = island.rows.iter().map(|row| row.label.as_ref()).collect();
+        assert_eq!(
+            labels,
+            ["7d", "5h", "30d", "custom"].map(crate::ai_period_label)
+        );
+    }
+
+    #[test]
     fn missing_period_stays_unknown_and_never_leads_highest_focus() {
         let pal = opentaskbar_design::active_palette(true);
         let mut snap = sample_snapshot();
