@@ -144,6 +144,20 @@ fn resolves_standard_windows_known_folders_without_registry_overrides() {
             windows::Win32::UI::Shell::FOLDERID_LocalAppData,
         ),
     ] {
+        let resolved = resolve_path(&format!("{{{id}}}\\tray.exe"), &folders);
+        // A 32-bit process cannot query FOLDERID_ProgramFilesX64 directly.
+        // WOW64 provides ProgramW6432, while native x86 has no x64 directory.
+        #[cfg(target_pointer_width = "32")]
+        if expected == windows::Win32::UI::Shell::FOLDERID_ProgramFilesX64 {
+            let fallback = std::env::var("ProgramW6432")
+                .ok()
+                .filter(|root| !root.is_empty())
+                .map_or_else(String::new, |root| {
+                    format!("{}\\tray.exe", root.trim_end_matches('\\'))
+                });
+            assert_eq!(resolved, fallback);
+            continue;
+        }
         // SAFETY: a built-in known folder and a valid output pointer.
         let path = unsafe {
             windows::Win32::UI::Shell::SHGetKnownFolderPath(
@@ -158,7 +172,7 @@ fn resolves_standard_windows_known_folders_without_registry_overrides() {
         // SAFETY: free the shell allocation once.
         unsafe { CoTaskMemFree(Some(path.0.cast())) };
         assert_eq!(
-            resolve_path(&format!("{{{id}}}\\tray.exe"), &folders),
+            resolved,
             format!("{}\\tray.exe", root.trim_end_matches('\\'))
         );
     }
