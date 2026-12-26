@@ -1,6 +1,7 @@
 #![allow(clippy::manual_midpoint)]
 use super::*;
 
+mod desktop_audit_tests;
 mod island_preview_tests;
 
 #[test]
@@ -35,6 +36,23 @@ fn widget_card_radius_respects_surface_and_custom_geometry() {
 
 #[test]
 fn chip_card_style_ignores_opposite_polarity_customization() {
+    // Sync installs the OS palette process-wide. Clearing the override does not
+    // restore the uninitialized palette used by the other pixel comparisons.
+    let path = module_path!().split_once("::").unwrap().1;
+    let name = format!("{path}::chip_card_style_ignores_opposite_polarity_customization");
+    if !std::env::args().skip(1).eq(["--exact", &name]) {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && output.contains(&name),
+            "{output}{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
     let _guard = design::theme::theme_test_guard();
     let mut settings = opentaskbar_core::settings::DockSettings::default();
     settings.theme = opentaskbar_core::settings::AppTheme::Dark;

@@ -1120,30 +1120,30 @@ pub fn paint_power_mode_panel(
     // Compact source switcher pill (shown strictly when `has_battery` is true).
     if let Some((sl, st, sr, sb)) = layout.switcher_rect {
         let (sl_f, st_f, sr_f, sb_f) = (sl as f32, st as f32, sr as f32, sb as f32);
-        let sw_r = sf(7.0);
-        d2d.fill_rrect_bordered(
+        let sw_r = (sb_f - st_f) * 0.5;
+        d2d.fill_rrect(
             sl_f,
             st_f,
             sr_f,
             sb_f,
             sw_r,
-            d2d_rgba(pal.elevated, if is_dark { 0.92 } else { 1.0 }),
-            d2d_rgba(pal.border_rgb, if is_dark { 0.70 } else { 0.90 }),
-            sf(1.0),
+            d2d_rgba(pal.text_primary, if is_dark { 0.12 } else { 0.06 }),
         );
         let inset = sf(2.0);
         let seg_w = (sr_f - sl_f - inset * 2.0) * 0.5;
         let thumb_x = sl_f + inset + seg_w * anim.source_pill.value.clamp(0.0, 1.0);
-        d2d.fill_rrect_bordered(
+        d2d.fill_rrect(
             thumb_x,
             st_f + inset,
             thumb_x + seg_w,
             sb_f - inset,
-            sf(5.5),
-            d2d_rgba(accent_rgb, if is_dark { 0.22 } else { 0.14 }),
-            d2d_rgba(accent_rgb, if is_dark { 0.50 } else { 0.36 }),
-            sf(1.0),
+            sw_r - inset,
+            d2d_rgba(accent_rgb, 1.0),
         );
+        let fg =
+            opentaskbar_design::tokens::Rgba::from_rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2)
+                .best_foreground(None, 4.5);
+        let selected_ink = (fg.r, fg.g, fg.b);
 
         let tabs = [
             (
@@ -1193,7 +1193,7 @@ pub fn paint_power_mode_panel(
                 );
             }
             let txt_col = if selected {
-                d2d_rgba(accent_rgb, 1.0)
+                d2d_rgba(selected_ink, 1.0)
             } else {
                 d2d_rgba(lerp_rgb(secondary_rgb, primary_rgb, h_t), 1.0)
             };
@@ -1203,7 +1203,10 @@ pub fn paint_power_mode_panel(
                     tl + sf(5.5),
                     (st_f + sb_f) * 0.5,
                     sf(2.0),
-                    d2d_rgba(accent_rgb, if selected { 1.0 } else { 0.72 }),
+                    d2d_rgba(
+                        if selected { selected_ink } else { accent_rgb },
+                        if selected { 1.0 } else { 0.72 },
+                    ),
                 );
             }
             d2d.draw_text(

@@ -2446,7 +2446,7 @@ impl WidgetRuntime {
             "media" => opentaskbar_ui::media_style::media_chip_width_dips(
                 opentaskbar_core::settings::MediaChipStyle::Original,
                 settings.media_title_width(),
-                false,
+                true,
             ),
             _ => self.widget_width_dips_with_settings(id, settings),
         }

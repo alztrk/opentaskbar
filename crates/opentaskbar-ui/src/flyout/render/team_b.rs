@@ -24,10 +24,11 @@ fn team_b_surface_stops(
 ) -> [(f32, Rgb); 3] {
     let _ = spec;
     if let Some((_, sky)) = scene {
+        let wash = |rgb: Rgb| crate::atmosphere::lerp_rgb(pal.surface, rgb, 0.12);
         return [
-            (0.0, sky.colors[0]),
-            (0.52, sky.colors[1]),
-            (1.0, sky.colors[2]),
+            (0.0, wash(sky.colors[0])),
+            (0.52, wash(sky.colors[1])),
+            (1.0, wash(sky.colors[2])),
         ];
     }
     // Stock panels: a quiet vertical lift from the popup surface to the
@@ -318,7 +319,7 @@ impl<'a> TeamBPaintCtx<'a> {
         let alpha = if disabled { 0.45 } else { 1.0 };
         let bg = self.accent_color(fill, alpha);
         let (left, top, right, bottom) = bounds;
-        d2d.fill_rrect(left, top, right, bottom, self.pill_r, bg);
+        d2d.fill_rrect(left, top, right, bottom, (bottom - top) * 0.5, bg);
         D2D1_COLOR_F {
             a: alpha,
             ..self.on_fill_fg(fill)
@@ -442,24 +443,12 @@ pub(crate) fn paint_team_b_button_bar(
                 a: bg.a * alpha_mul,
                 ..bg
             };
-            let bd_col = D2D1_COLOR_F {
-                a: ctx.line_col.a * alpha_mul,
-                ..ctx.line_col
-            };
+
             let fg_col = D2D1_COLOR_F {
                 a: ctx.text_fg.a * alpha_mul,
                 ..ctx.text_fg
             };
-            d2d.fill_rrect_bordered(
-                left,
-                yf,
-                left + bwf,
-                yf + hf,
-                ctx.pill_r,
-                fill_col,
-                bd_col,
-                ctx.sf(1.0).max(1.0),
-            );
+            d2d.fill_rrect(left, yf, left + bwf, yf + hf, hf * 0.5, fill_col);
             (fg_col, DWRITE_FONT_WEIGHT_MEDIUM)
         };
 
@@ -1052,7 +1041,16 @@ pub(crate) fn paint_team_b_block(
 
             // Left: split MM:SS + smaller blue ,CC / .CC on matching baseline
             let text_right = cx - dial_r - ctx.sf(10.0);
-            let main_px = ctx.sf(43.0);
+            let max_px = ctx.sf(48.0);
+            let run_w = d2d.measure_text_width(whole, max_px, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)
+                + d2d.measure_text_width(
+                    fraction,
+                    max_px * 0.63,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    true,
+                );
+            let main_px =
+                max_px * ((text_right - pad_f - ctx.sf(2.0)) / run_w.max(1.0)).clamp(0.1, 1.0);
             let frac_px = main_px * 0.63;
             let whole_w =
                 d2d.measure_text_width(whole, main_px, DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
@@ -1302,8 +1300,8 @@ pub(crate) fn paint_team_b_block(
 
         FlyoutBlock::SegmentedTabs { items, disabled } => {
             let well_h = ctx.sf(40.0);
-            let alpha_mul = if *disabled { 0.55 } else { 1.0 };
-            d2d.fill_rrect(pad_f, yf, right_f, yf + well_h, ctx.card_r, ctx.well_bg);
+            let alpha_mul = if *disabled { 0.82 } else { 1.0 };
+            d2d.fill_rrect(pad_f, yf, right_f, yf + well_h, well_h * 0.5, ctx.btn_bg);
             if !items.is_empty() {
                 let inner_l = pad_f + ctx.sf(4.0);
                 let inner_r = right_f - ctx.sf(4.0);
@@ -1321,13 +1319,35 @@ pub(crate) fn paint_team_b_block(
                     };
                     let hot = !*disabled && ctx.is_hot(*id);
                     if *active {
-                        ctx.draw_selected_row(d2d, (il, tab_t, ir, tab_b), alpha_mul);
+                        d2d.fill_rrect(
+                            il,
+                            tab_t,
+                            ir,
+                            tab_b,
+                            (tab_b - tab_t) * 0.5,
+                            ctx.accent_color(ctx.palette.accent, 1.0),
+                        );
                     } else if hot {
-                        d2d.fill_rrect(il, tab_t, ir, tab_b, ctx.pill_r, ctx.btn_hover_bg);
+                        d2d.fill_rrect(
+                            il,
+                            tab_t,
+                            ir,
+                            tab_b,
+                            (tab_b - tab_t) * 0.5,
+                            ctx.btn_hover_bg,
+                        );
                     }
                     let fg = D2D1_COLOR_F {
-                        a: ctx.text_fg.a * alpha_mul,
-                        ..ctx.text_fg
+                        a: if *active {
+                            1.0
+                        } else {
+                            ctx.text_fg.a * alpha_mul
+                        },
+                        ..if *active {
+                            ctx.on_fill_fg(ctx.palette.accent)
+                        } else {
+                            ctx.text_fg
+                        }
                     };
                     d2d.draw_text(
                         label,
@@ -1352,7 +1372,7 @@ pub(crate) fn paint_team_b_block(
         } => {
             let dia = ctx.sf(174.0);
             let outer_r = dia * 0.5;
-            let thickness = ctx.sf(6.96);
+            let thickness = ctx.sf(4.0);
             let ring_r = outer_r - thickness * 0.5;
             let cx = pad_f + content_wf * 0.5;
             let cy = yf + outer_r;
@@ -1379,6 +1399,8 @@ pub(crate) fn paint_team_b_block(
                 ctx.stroke_polyline(d2d, &pts, ctx.accent_color(*accent, 1.0), thickness, false);
             }
 
+            let font = ctx.sf(42.0);
+            let width = d2d.measure_text_width(time_text, font, DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
             d2d.draw_text(
                 time_text,
                 d2d_rect(
@@ -1387,8 +1409,8 @@ pub(crate) fn paint_team_b_block(
                     cx + outer_r,
                     cy + ctx.sf(24.0),
                 ),
-                ctx.sf(28.0),
-                DWRITE_FONT_WEIGHT_MEDIUM,
+                font * (dia * 0.8 / width.max(1.0)).min(1.0),
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 TextAlign::Center,
                 ctx.text_fg,
                 true,
@@ -1494,13 +1516,13 @@ pub(crate) fn paint_team_b_block(
                 yf,
                 right_f,
                 yf + row_h,
-                ctx.pill_r,
+                row_h * 0.5,
                 D2D1_COLOR_F {
-                    a: ctx.well_bg.a * alpha_mul,
+                    a: ctx.btn_bg.a * alpha_mul,
                     ..ctx.well_bg
                 },
                 bd,
-                if active_buf.is_some() { 1.5 } else { 1.0 },
+                if active_buf.is_some() { 1.5 } else { 0.0 },
             );
             let display = match active_buf {
                 Some(buf) => format!("{buf}|"),
@@ -2177,7 +2199,7 @@ fn paint_period_visual(d2d: &mut DcD2d, ctx: &TeamBPaintCtx<'_>, y: i32, visual:
             percent_text,
             ratio,
             time_text,
-            is_night,
+            is_night: _,
         } => {
             // Top spread: date left, bold percent right
             let spread_h = ctx.sf(22.0);
@@ -2227,11 +2249,7 @@ fn paint_period_visual(d2d: &mut DcD2d, ctx: &TeamBPaintCtx<'_>, y: i32, visual:
             };
             ctx.stroke_polyline(d2d, &track_pts, track_col, stroke_w, false);
 
-            let arc_rgb = if *is_night {
-                (0xd1, 0xc9, 0xff)
-            } else {
-                (0xff, 0xdb, 0x91)
-            };
+            let arc_rgb = ctx.palette.accent;
             let arc_col = ctx.accent_color(arc_rgb, 1.0);
             let clamped = ratio.clamp(0.0, 1.0);
             let end_angle = PI * clamped;
@@ -2442,11 +2460,7 @@ fn paint_period_visual(d2d: &mut DcD2d, ctx: &TeamBPaintCtx<'_>, y: i32, visual:
             let grid_top = wd_top + wd_h + gap;
             let cell_h = ctx.sf(28.0);
             let cell_r = ctx.sf(5.0);
-            let done_bg = if ctx.is_dark {
-                d2d_rgba((0xff, 0xc5, 0x75), 0.15)
-            } else {
-                ctx.accent_color(*accent, 0.16)
-            };
+            let done_bg = ctx.accent_color(*accent, 0.12);
             let future_bg = if ctx.is_dark {
                 d2d_rgba((0xff, 0xff, 0xff), 0.032)
             } else {

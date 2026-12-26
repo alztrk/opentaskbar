@@ -461,7 +461,7 @@ pub fn quick_notes_spec(
 
     let mut blocks = vec![
         FlyoutBlock::HeaderBar {
-            glyph: 0xE70B,
+            glyph: 0xE70F,
             glyph_color: accent,
             title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickNotes)),
             right_text: None,

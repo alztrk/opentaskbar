@@ -74,36 +74,9 @@ pub(crate) struct StateTones {
 }
 
 #[inline]
-pub(crate) fn emerald_rgb(is_dark: bool) -> Rgb {
-    if is_dark {
-        (0x34, 0xd3, 0x99)
-    } else {
-        (0x05, 0x96, 0x69)
-    }
-}
-
-#[inline]
 pub(crate) fn danger_solid_rgb(is_dark: bool) -> Rgb {
     if is_dark {
         (0xdc, 0x26, 0x26)
-    } else {
-        (0xb9, 0x1c, 0x1c)
-    }
-}
-
-#[inline]
-pub(crate) fn warning_text_rgb(pal: &design::Palette, is_dark: bool) -> Rgb {
-    if is_dark {
-        pal.warning
-    } else {
-        (0xb4, 0x53, 0x09)
-    }
-}
-
-#[inline]
-pub(crate) fn danger_text_rgb(_pal: &design::Palette, is_dark: bool) -> Rgb {
-    if is_dark {
-        (0xf8, 0x71, 0x71)
     } else {
         (0xb9, 0x1c, 0x1c)
     }
@@ -126,7 +99,7 @@ pub(crate) fn state_tones(
             item_alpha: 1.0,
         },
         WirelessChipState::Charging => {
-            let em = emerald_rgb(is_dark);
+            let em = pal.success;
             StateTones {
                 tone: em,
                 text: em,
@@ -136,7 +109,7 @@ pub(crate) fn state_tones(
             }
         }
         WirelessChipState::Low => {
-            let wt = warning_text_rgb(pal, is_dark);
+            let wt = pal.warning;
             StateTones {
                 tone: pal.warning,
                 text: wt,
@@ -146,7 +119,7 @@ pub(crate) fn state_tones(
             }
         }
         WirelessChipState::Critical => {
-            let dt = danger_text_rgb(pal, is_dark);
+            let dt = pal.danger_fg;
             StateTones {
                 tone: pal.danger,
                 text: dt,
@@ -236,7 +209,7 @@ unsafe fn draw_state_badge(
                     BOLT_12_PATH,
                     12.0,
                     dst,
-                    emerald_rgb(is_dark),
+                    pal.success,
                     alpha,
                 )
             }
@@ -244,7 +217,7 @@ unsafe fn draw_state_badge(
         WirelessChipState::Low => {
             // Hollow outlined triangle (light weight, clearly distinct from solid critical circle).
             let half = sz * 0.48;
-            let wt = warning_text_rgb(pal, is_dark);
+            let wt = pal.warning;
             unsafe {
                 let path = engine.d2d_factory.CreatePathGeometry()?;
                 let sink = path.Open()?;
@@ -627,7 +600,7 @@ unsafe fn draw_overflow_pill(
             )
         }
         Some(WirelessChipState::Low) => {
-            let wt = warning_text_rgb(pal, is_dark);
+            let wt = pal.warning;
             (
                 color_rgba(pal.warning.0, pal.warning.1, pal.warning.2, 0.16 * alpha),
                 color_rgba(wt.0, wt.1, wt.2, 0.50 * alpha),
@@ -727,7 +700,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
             return Ok(());
         }
         let count = shown.len();
-        let em = emerald_rgb(is_dark);
+        let em = pal.success;
         let bar_y = (height_dips - 6.0).max(height_dips * 0.78);
         for (i, dev) in shown.iter().enumerate() {
             let (tx, tile_w) = crate::widgets::bluetooth_tile_span(width_dips, count, i);
@@ -1725,8 +1698,8 @@ mod tests {
             let normal = state_tones(WirelessChipState::Normal, &pal, is_dark);
             let charging = state_tones(WirelessChipState::Charging, &pal, is_dark);
             assert_eq!(normal.tone, pal.accent);
-            assert_ne!(normal.tone, emerald_rgb(is_dark));
-            assert_eq!(charging.tone, emerald_rgb(is_dark));
+            assert_ne!(normal.tone, pal.success);
+            assert_eq!(charging.tone, pal.success);
         }
     }
 

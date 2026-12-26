@@ -276,7 +276,7 @@ where
             atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
-            width_dips: 320.0,
+            width_dips: if live.is_empty() { 320.0 } else { 416.0 },
             blocks,
         },
         row_logins,
@@ -677,7 +677,8 @@ impl WidgetRuntime {
         let mut spec = gallery_spec(GallerySurface::Weather, 328.0);
         let tones = gallery_tones(is_dark);
         spec.atmosphere = atmosphere;
-        let (location, caption) = if city.is_empty() {
+        let has_city = !city.trim().is_empty();
+        let (location, caption) = if !has_city {
             (loc::t(loc::Key::WidgetWeather).to_owned(), None)
         } else {
             (city, Some(loc::t(loc::Key::WidgetWeather).to_owned()))
@@ -692,17 +693,45 @@ impl WidgetRuntime {
             },
             16.0,
         ));
+        if snap.temp_c.is_empty() {
+            let (kind, title, action_id, action_label) = if snap.loading {
+                (
+                    flyout::FlyoutStateKind::Loading,
+                    loc::Key::WeatherLoading,
+                    None,
+                    None,
+                )
+            } else if !has_city && !snap.fetch_failed {
+                (
+                    flyout::FlyoutStateKind::Unconfigured,
+                    loc::Key::PrayerChooseCity,
+                    Some(2),
+                    Some(loc::t(loc::Key::Settings).to_owned()),
+                )
+            } else {
+                (
+                    flyout::FlyoutStateKind::Error,
+                    loc::Key::WeatherUnavailable,
+                    Some(1),
+                    Some(loc::t(loc::Key::FlyoutRetry).to_owned()),
+                )
+            };
+            spec.blocks.push(FlyoutBlock::StateBanner {
+                kind,
+                title: Cow::Borrowed(loc::t(title)),
+                detail: None,
+                action_id,
+                action_label,
+            });
+            return spec;
+        }
         spec.blocks.push(gallery(
             GalleryItem::WeatherNow {
                 glyph: weather_icon_glyph_at(
                     snap.kind,
                     atmosphere.is_some_and(SurfaceAtmosphere::is_clear_night),
                 ),
-                temp: if snap.temp_c.is_empty() {
-                    "–".to_owned()
-                } else {
-                    temp
-                },
+                temp,
                 condition: if snap.condition.is_empty() {
                     loc::t(loc::Key::WidgetWeather).to_owned()
                 } else {
@@ -743,11 +772,7 @@ impl WidgetRuntime {
                 (weather_icon_glyph(kind), day.clone(), range)
             })
             .collect();
-        let state_follows = if snap.temp_c.is_empty() {
-            snap.loading || snap.fetch_failed
-        } else {
-            snap.fetch_failed
-        };
+        let state_follows = snap.fetch_failed;
         let tail = if state_follows { 16.0 } else { 0.0 };
         spec.blocks.push(gallery(
             GalleryItem::WeatherStats(vec![
@@ -770,25 +795,7 @@ impl WidgetRuntime {
                 if state_follows { 8.0 } else { -8.0 },
             ));
         }
-        if snap.temp_c.is_empty() {
-            if snap.loading {
-                spec.blocks.push(FlyoutBlock::StateBanner {
-                    kind: flyout::FlyoutStateKind::Loading,
-                    title: Cow::Borrowed(loc::t(loc::Key::AiUsageStatusLoading)),
-                    detail: None,
-                    action_id: None,
-                    action_label: None,
-                });
-            } else if snap.fetch_failed {
-                spec.blocks.push(FlyoutBlock::StateBanner {
-                    kind: flyout::FlyoutStateKind::Error,
-                    title: Cow::Borrowed(loc::t(loc::Key::WeatherUnavailable)),
-                    detail: None,
-                    action_id: Some(1),
-                    action_label: Some(loc::t(loc::Key::FlyoutRetry).to_owned()),
-                });
-            }
-        } else if snap.fetch_failed {
+        if snap.fetch_failed {
             spec.blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Stale,
                 title: Cow::Borrowed(loc::t(loc::Key::FlyoutDelayedData)),
@@ -806,10 +813,10 @@ impl WidgetRuntime {
         settings: &DockSettings,
         is_dark: bool,
     ) -> FlyoutSpec {
-        let amber = gallery_tones(is_dark).amber;
+        let accent = gallery_tones(is_dark).accent;
         let mut blocks = vec![FlyoutBlock::HeaderBar {
             glyph: 0xE708,
-            glyph_color: amber,
+            glyph_color: accent,
             title: Cow::Owned(widget_name("prayer")),
             right_text: None,
             right_text_color: None,
@@ -837,7 +844,7 @@ impl WidgetRuntime {
                 remaining: telemetry::prayer_remaining_text(settings, moment.remaining_min),
                 city: city.clone(),
                 date_label,
-                accent: amber,
+                accent,
             });
             let next_idx = telemetry::PrayerPeriod::ALL
                 .iter()
@@ -855,10 +862,7 @@ impl WidgetRuntime {
                     )
                 })
                 .collect();
-            blocks.push(FlyoutBlock::PrayerGrid {
-                items,
-                accent: amber,
-            });
+            blocks.push(FlyoutBlock::PrayerGrid { items, accent });
         }
         if self.prayer_chip_location(id, settings).is_some() {
             let status = if self.prayer_fetching_for(id, settings) && !has_times {
@@ -877,13 +881,14 @@ impl WidgetRuntime {
             }
             if !has_times {
                 blocks.push(FlyoutBlock::ButtonBar(vec![
-                    FlyoutButton::new(1, loc::t(loc::Key::AiUsageRefresh), true).with_accent(amber),
+                    FlyoutButton::new(1, loc::t(loc::Key::AiUsageRefresh), true)
+                        .with_accent(accent),
                     FlyoutButton::new(2, loc::t(loc::Key::Settings), false),
                 ]));
             }
         } else {
             blocks.push(FlyoutBlock::ButtonBar(vec![
-                FlyoutButton::new(2, loc::t(loc::Key::PrayerChooseCity), true).with_accent(amber),
+                FlyoutButton::new(2, loc::t(loc::Key::PrayerChooseCity), true).with_accent(accent),
             ]));
         }
         FlyoutSpec {
@@ -902,6 +907,11 @@ impl WidgetRuntime {
             telemetry::SOCIAL_YOUTUBE_ID,
             &settings.youtube_channel_id,
         );
+        self.youtube_panel(settings, configured)
+    }
+
+    pub(super) fn youtube_panel(&self, settings: &DockSettings, configured: bool) -> FlyoutSpec {
+        let grouped = |count| telemetry::format_grouped_count_for_locale(count, loc::language());
         let snap = self
             .social
             .lock()
@@ -918,7 +928,7 @@ impl WidgetRuntime {
             let subs_full = if stats.hidden_subscriber_count {
                 "–".to_owned()
             } else {
-                telemetry::format_grouped_count(stats.subscriber_count)
+                grouped(stats.subscriber_count)
             };
             blocks.push(FlyoutBlock::Hero {
                 value: subs_compact,
@@ -935,12 +945,12 @@ impl WidgetRuntime {
                 ),
                 (
                     loc::t(loc::Key::SocialVideos).to_owned(),
-                    telemetry::format_grouped_count(stats.video_count),
+                    grouped(stats.video_count),
                 ),
             ]));
             blocks.push(FlyoutBlock::StatRow {
                 label: Cow::Borrowed(loc::t(loc::Key::SocialTotalViews)),
-                value: telemetry::format_grouped_count(stats.view_count),
+                value: grouped(stats.view_count),
             });
             if let Some(err) = snap.error {
                 blocks.push(FlyoutBlock::Note(loc::t(err.status_key().cow())));
@@ -1005,8 +1015,17 @@ impl WidgetRuntime {
             telemetry::SocialFollowerPlatform::X => settings.social_x_handle.as_str(),
             telemetry::SocialFollowerPlatform::YouTube => settings.youtube_channel_id.as_str(),
         };
-        let handle = telemetry::format_social_handle(raw_handle);
         let configured = telemetry::social_is_configured(platform.widget_id(), raw_handle);
+        self.follower_panel(platform, raw_handle, configured)
+    }
+
+    pub(super) fn follower_panel(
+        &self,
+        platform: telemetry::SocialFollowerPlatform,
+        raw_handle: &str,
+        configured: bool,
+    ) -> FlyoutSpec {
+        let handle = telemetry::format_social_handle(raw_handle);
         let snap = self
             .social
             .lock()
@@ -1030,7 +1049,7 @@ impl WidgetRuntime {
             blocks.push(FlyoutBlock::Hero {
                 value: primary_compact,
                 caption: Some(loc::t(platform.primary_label_key()).to_owned()),
-                right_meta: Some(loc::t(platform.title_key()).to_owned()),
+                right_meta: None,
                 centered: false,
                 large: true,
             });
@@ -1451,8 +1470,17 @@ impl WidgetRuntime {
         picker: Option<bool>,
         sessions: &[media_ext::AudioAppSession],
     ) -> FlyoutSpec {
-        let tones = gallery_tones(is_dark);
         let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None);
+        Self::audio_panel(is_dark, picker, sessions, &audio)
+    }
+
+    pub(super) fn audio_panel(
+        is_dark: bool,
+        picker: Option<bool>,
+        sessions: &[media_ext::AudioAppSession],
+        audio: &telemetry::AudioTelemetry,
+    ) -> FlyoutSpec {
+        let tones = gallery_tones(is_dark);
         let (out_vol, out_muted) = audio.audio;
         let out_name = audio
             .out_name
@@ -1591,7 +1619,7 @@ impl WidgetRuntime {
             self.stopwatch_secs.saturating_mul(100) + u64::from(self.stopwatch_cs);
         let has_elapsed = elapsed_total_cs > 0;
         let tones = gallery_tones(is_dark);
-        let blue = tones.blue;
+        let accent = tones.accent;
         let decimal = locale_decimal_sep();
         let whole = format_mm_secs(self.stopwatch_secs);
         let fraction = format!("{decimal}{:02}", self.stopwatch_cs);
@@ -1611,7 +1639,7 @@ impl WidgetRuntime {
         let mut blocks = vec![
             FlyoutBlock::HeaderBar {
                 glyph: 0xE916,
-                glyph_color: blue,
+                glyph_color: accent,
                 title: Cow::Borrowed(title),
                 right_text: None,
                 right_text_color: None,
@@ -1622,7 +1650,7 @@ impl WidgetRuntime {
                 whole,
                 fraction,
                 elapsed_cs: elapsed_total_cs,
-                accent: blue,
+                accent,
             },
             FlyoutBlock::ButtonBar(vec![
                 FlyoutButton::new(1, toggle_label, true).with_accent(tones.accent),
@@ -1702,7 +1730,7 @@ impl WidgetRuntime {
             0.0
         };
         let tones = gallery_tones(is_dark);
-        let blue = tones.blue;
+        let accent = tones.accent;
         let mins = (self.countdown_total_secs / 60).max(1);
         let finished = self.countdown_remaining_secs == 0 && !self.countdown_running;
         let paused = !self.countdown_running
@@ -1740,7 +1768,7 @@ impl WidgetRuntime {
             blocks: vec![
                 FlyoutBlock::HeaderBar {
                     glyph: 0xE823,
-                    glyph_color: blue,
+                    glyph_color: accent,
                     title: Cow::Borrowed(title),
                     right_text: None,
                     right_text_color: None,
@@ -1751,7 +1779,7 @@ impl WidgetRuntime {
                     ratio,
                     time_text: format_mm_secs(self.countdown_remaining_secs),
                     status,
-                    accent: blue,
+                    accent,
                 },
                 FlyoutBlock::InlineNumberInput {
                     id: 50,

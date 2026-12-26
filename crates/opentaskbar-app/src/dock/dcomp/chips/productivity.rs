@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush;
 
 type Rect = (f32, f32, f32, f32);
 
-const NOTE_GLYPH: &str = "\u{E70B}";
+const NOTE_GLYPH: &str = "\u{E70F}";
 const CLIPBOARD_GLYPH: &str = "\u{E8C8}";
 const AWAKE_GLYPH: &str = "\u{EC32}";
 const CHECK_GLYPH: &str = "\u{E73E}";
@@ -22,7 +22,7 @@ struct Theme {
     secondary: Rgb,
     accent: Rgb,
     ok: Rgb,
-    warm: Rgb,
+
     tile: Rgb,
     tile_text: Rgb,
     hinge: (Rgb, f32),
@@ -42,7 +42,7 @@ impl Theme {
             secondary: pal.text_secondary,
             accent: pal.accent,
             ok: pal.success,
-            warm: pal.warning,
+
             tile: if is_dark {
                 (0x2b, 0x2e, 0x35)
             } else {
@@ -684,7 +684,7 @@ impl DcompEngine {
                         NOTE_GLYPH,
                         (gl, cy - 9.0, gr, cy + 9.0),
                         14.5,
-                        p.ink.warm,
+                        p.ink.accent,
                         0.96,
                     )?;
                     let badge_fmt = p.format(10.5, true, 0)?;

@@ -427,6 +427,13 @@ impl BorderStyle {
 /// `DockBorderMaterial` from repainting menu or widget chrome, and skips
 /// transparent candidates so a transparent winner cannot block the ladder.
 fn role_border_rgb(is_dark: bool, role: opentaskbar_design::theme::SurfaceRole) -> Rgb {
+    // Stock border tokens follow the desktop polarity, which can differ from a light widget.
+    if !is_dark
+        && matches!(role, opentaskbar_design::theme::SurfaceRole::Widget)
+        && !opentaskbar_design::theme::has_active_theme_customization()
+    {
+        return opentaskbar_design::LIGHT.border_rgb;
+    }
     opentaskbar_design::theme::ThemeManager::resolve_alias_visible(role.border_keys())
         .and_then(|value| opentaskbar_design::theme::token_rgba(&value))
         .filter(|color| color.a > 0)

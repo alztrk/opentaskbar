@@ -448,11 +448,11 @@ pub fn play_break_chime() {
 /// Builds the redesigned live Pomodoro flyout matching `#pomodoro` in the design gallery.
 pub fn build_focus_flyout(session: &FocusSession, is_dark: bool) -> FlyoutSpec {
     let mode = session.mode_index();
-    let is_break = mode != 0;
+
     let target = session.sessions_target.clamp(1, 8);
     let done = (session.sessions_completed % target) as usize;
     let tones = crate::flyout_detail::gallery_tones(is_dark);
-    let focus_accent = if is_break { tones.mint } else { tones.red };
+    let focus_accent = tones.accent;
     let caption = match mode {
         0 => loc::t(
             loc::Key::FocusRoundProgress.args(&[&(done + 1).to_string(), &target.to_string()]),

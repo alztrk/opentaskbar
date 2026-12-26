@@ -368,7 +368,16 @@ pub fn blend_rgb(from: u32, to: u32, t: f32) -> u32 {
     rgb(channel(0) as u8, channel(8) as u8, channel(16) as u8)
 }
 
-pub(crate) const PANEL_THUMB_RADIUS_DIPS: f32 = 7.5;
+pub(crate) const PANEL_THUMB_RADIUS_DIPS: f32 = 12.0;
+pub(crate) const CONTROL_HEIGHT: f32 = 34.0;
+
+pub(crate) fn control_slider_bounds(pad: i32, content_w: i32, dpi: f32) -> (i32, i32) {
+    let start = pad + (CONTROL_HEIGHT * dpi).round() as i32;
+    (
+        start,
+        (pad + content_w - (5.0 * dpi).round() as i32).max(start + 1),
+    )
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_panel_slider(
@@ -381,31 +390,21 @@ pub(crate) fn draw_panel_slider(
     fill: D2D1_COLOR_F,
     track: D2D1_COLOR_F,
 ) {
-    let r = 4.0 * dpi;
-    let dir = crate::direction::direction();
     let thumb = thumb_geometry(ratio, width, PANEL_THUMB_RADIUS_DIPS * dpi);
-    let x = if dir.is_rtl() {
+    let rtl = crate::direction::direction().is_rtl();
+    let x = if rtl {
         left + width - thumb.center
     } else {
         left + thumb.center
     };
-    d2d.fill_rrect_bordered(
-        left,
-        y - r,
-        left + width,
-        y + r,
-        r,
-        track,
-        d2d_rgba((0x83, 0x83, 0x83), 1.0),
-        dpi,
-    );
-    let (fl, fr) = if dir.is_rtl() {
-        (x, left + width)
+    let r = PANEL_THUMB_RADIUS_DIPS * dpi;
+    let (l, right) = if rtl {
+        (x - r, left + width)
     } else {
-        (left, x)
+        (left, x + r)
     };
-    d2d.fill_rrect(fl, y - r, fr, y + r, r, fill);
-    d2d.fill_circle(x, y, thumb.radius, fill);
+    d2d.fill_rrect(left, y - r, left + width, y + r, r, track);
+    d2d.fill_rrect(l, y - r, right, y + r, r, fill);
 }
 
 /// Shared slider track + filled bar + halo + circular thumb painter (`AudioSliderSection` & `SeekSlider`).
@@ -1276,7 +1275,7 @@ pub const AUDIO_APP_MIN_W_DIPS: f32 = 74.0;
 /// Fraction of content width given to the app-name column in the compact row.
 pub const AUDIO_APP_FRACTION: f32 = 1.0 / 2.1;
 /// Mute button size (DIP) for the full device section control row.
-pub const AUDIO_DEVICE_MUTE_DIPS: f32 = 34.0;
+pub const AUDIO_DEVICE_MUTE_DIPS: f32 = CONTROL_HEIGHT;
 
 /// Compact per-app mixer row column bounds as physical px:
 /// `(mute_l, app_l, app_r, out_l)`. Shared by paint and hit-testing.
@@ -1404,7 +1403,7 @@ pub fn quick_tile_origin(
 pub fn brightness_slider_height_px(supported: bool, dpi: f32) -> i32 {
     let s = |v: f32| (v * dpi).round() as i32;
     if supported {
-        s(64.0) + s(6.0)
+        s(32.0) + s(CONTROL_HEIGHT) + s(10.0)
     } else {
         s(54.0) + s(6.0)
     }
@@ -2140,7 +2139,7 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::QuickSettingsGrid(tiles) => {
             quick_settings_grid_metrics_px(tiles, content_w, dpi).1
         }
-        FlyoutBlock::InlineSlider { .. } => s(52.0),
+        FlyoutBlock::InlineSlider { .. } => s(24.0) + s(CONTROL_HEIGHT) + s(4.0),
         FlyoutBlock::RadioHeader { .. } => s(52.0),
         FlyoutBlock::EmptyState { detail, .. } => {
             if detail.is_some() {
@@ -2559,7 +2558,7 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     }
                     let row_top = y + s(70.0);
                     let mute_sz = s(AUDIO_DEVICE_MUTE_DIPS);
-                    let mute_top = row_top + (s(32.0) - mute_sz) / 2;
+                    let mute_top = row_top + (s(CONTROL_HEIGHT) - mute_sz) / 2;
                     targets.push(HitTarget::click(
                         *mute_id,
                         rect_i32(pad, mute_top, pad + mute_sz, mute_top + mute_sz),
@@ -2567,7 +2566,7 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     let (slider_l, slider_r) = audio_device_slider_bounds(pad, content_w, dpi);
                     targets.push(HitTarget::slider(
                         *slider_id,
-                        rect_i32(slider_l, row_top, slider_r, row_top + s(32.0)),
+                        rect_i32(slider_l, row_top, slider_r, row_top + s(CONTROL_HEIGHT)),
                         false,
                     ));
                     y += audio_slider_section_height_px(false, dpi);
@@ -2580,11 +2579,10 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
             } => {
                 if *supported {
                     let row_top = y + s(32.0);
-                    let slider_l = pad + s(36.0);
-                    let slider_r = pad + content_w - s(10.0);
+                    let (slider_l, slider_r) = control_slider_bounds(pad, content_w, dpi);
                     targets.push(HitTarget::slider(
                         *slider_id,
-                        rect_i32(slider_l, row_top, slider_r, row_top + s(26.0)),
+                        rect_i32(slider_l, row_top, slider_r, row_top + s(CONTROL_HEIGHT)),
                         false,
                     ));
                 }
@@ -2806,15 +2804,14 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
             FlyoutBlock::InlineSlider { id, enabled, .. } => {
                 if *enabled {
                     let row_top = y + s(24.0);
-                    let slider_l = pad + s(28.0);
-                    let slider_r = (pad + content_w).max(slider_l + s(40.0));
+                    let (slider_l, slider_r) = control_slider_bounds(pad, content_w, dpi);
                     targets.push(HitTarget::slider(
                         *id,
-                        rect_i32(slider_l, row_top, slider_r, row_top + s(24.0)),
+                        rect_i32(slider_l, row_top, slider_r, row_top + s(CONTROL_HEIGHT)),
                         false,
                     ));
                 }
-                y += s(52.0);
+                y += block_height_px_for_width(block, dpi, content_w);
             }
             FlyoutBlock::RadioHeader {
                 back_id, toggle_id, ..
@@ -3464,6 +3461,51 @@ mod height_parity_tests {
             slider_id: id_base + 1,
             icon: None,
             compact,
+        }
+    }
+
+    #[test]
+    fn capsule_sliders_align_and_exclude_disabled_targets_at_fractional_dpi() {
+        let inline = |id, enabled| FlyoutBlock::InlineSlider {
+            id,
+            glyph: 0xe706,
+            label: String::new(),
+            value_text: String::new(),
+            ratio: 0.5,
+            enabled,
+        };
+        let spec = FlyoutSpec {
+            atmosphere: None,
+            title: "".into(),
+            subtitle: None,
+            width_dips: 320.0,
+            blocks: vec![
+                inline(1, true),
+                inline(2, false),
+                FlyoutBlock::BrightnessSlider {
+                    slider_id: 3,
+                    name: String::new(),
+                    badge: None,
+                    value_text: String::new(),
+                    ratio: 0.5,
+                    is_internal: true,
+                    supported: true,
+                    unavailable_hint: None,
+                },
+            ],
+        };
+        for dpi in [1.0_f32, 1.25, 1.5, 2.0] {
+            let (_, _, targets) = layout_flyout(&spec, (320.0 * dpi).round() as i32, dpi);
+            assert_eq!(targets.len(), 2);
+            assert_eq!((targets[0].id, targets[1].id), (1, 3));
+            let (a, b) = (targets[0].rect, targets[1].rect);
+            assert_eq!((a.left, a.right), (b.left, b.right));
+            assert!(a.bottom < b.top);
+            for rect in [a, b] {
+                assert_eq!(rect.bottom - rect.top, (34.0 * dpi).round() as i32);
+                let width = (rect.right - rect.left) as f32;
+                assert!((slider_ratio_at(width / 2.0, width, 12.0 * dpi) - 0.5).abs() < 0.001);
+            }
         }
     }
 

@@ -216,9 +216,10 @@ impl Pen<'_, '_> {
         let fill = if self.ctx.is_hot(select.id) {
             self.ctx.btn_hover_bg
         } else {
-            self.ctx.well_bg
+            self.ctx.btn_bg
         };
-        self.boxed((left, top, right, bottom), 8.0, fill, self.ctx.line_col);
+        self.d2d
+            .fill_rrect(left, top, right, bottom, (bottom - top) * 0.5, fill);
         self.text(
             &select.value,
             (left + 12.0 * k, top, right - 24.0 * k, bottom),
@@ -510,7 +511,7 @@ impl Pen<'_, '_> {
             let color = if hot {
                 d2d_rgba(self.ctx.mint, 1.0)
             } else {
-                d2d_rgba(self.ctx.palette.widget_accent, 0.44)
+                d2d_rgba(self.ctx.palette.widget_accent, 0.78)
             };
             let base = plot_bottom - k;
             let r = (4.0 * k).min(bar_w * 0.5).min(h * 0.5);

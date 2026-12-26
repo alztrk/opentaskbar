@@ -3463,6 +3463,10 @@ impl WidgetRuntime {
                     is_dark,
                 );
                 show_live!("weather", init, |event| match event {
+                    LiveEvent::Click(2) => {
+                        self.open_settings_for_widget("weather");
+                        LiveOutcome::Close
+                    }
                     LiveEvent::Click(1) => {
                         let city = settings
                             .weather_city_for_widget(background_id)
@@ -4700,130 +4704,7 @@ impl WidgetRuntime {
                     let mic_muted = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None)
                         .mic
                         .is_some_and(|(_, muted)| muted);
-                    let blue = opentaskbar_design::active_palette(is_dark).widget_blue;
-                    let snap = runtime.brightness.snapshot();
-                    let primary_mon = snap
-                        .monitors
-                        .iter()
-                        .find(|m| m.is_primary && m.is_supported())
-                        .or_else(|| snap.monitors.iter().find(|m| m.is_supported()));
-                    let (br_enabled, br_level) =
-                        primary_mon.map_or((false, 100u8), |m| (true, m.level.min(100)));
-                    let mut blocks = vec![
-                        FlyoutBlock::PanelHeader {
-                            glyph: 0xE713,
-                            glyph_color: blue,
-                            title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickSettings)),
-                            subtitle: None,
-                            action_id: None,
-                            action_glyph: None,
-                            action_active: false,
-                        },
-                        FlyoutBlock::QuickSettingsGrid(vec![
-                            QuickTile {
-                                id: 100,
-                                more_id: Some(150),
-                                glyph: 0xE701,
-                                label: Cow::Borrowed(loc::t(loc::Key::WiFi)),
-                                active: runtime.wifi_on,
-                            },
-                            QuickTile {
-                                id: 101,
-                                more_id: Some(151),
-                                glyph: 0xE702,
-                                label: Cow::Borrowed(loc::t(loc::Key::Bluetooth)),
-                                active: runtime.bluetooth_on,
-                            },
-                            QuickTile {
-                                id: 102,
-                                more_id: None,
-                                glyph: 0xE708,
-                                label: Cow::Borrowed(loc::t(loc::Key::NightLight)),
-                                active: runtime.night_light_on,
-                            },
-                            QuickTile {
-                                id: 103,
-                                more_id: None,
-                                glyph: 0xE709,
-                                label: Cow::Borrowed(loc::t(loc::Key::QuickAirplaneMode)),
-                                active: false,
-                            },
-                            QuickTile {
-                                id: 110,
-                                more_id: None,
-                                glyph: 0xE7ED,
-                                label: Cow::Borrowed(loc::t(loc::Key::Focus)),
-                                active: qs_settings.focus_mode,
-                            },
-                            QuickTile {
-                                id: 114,
-                                more_id: None,
-                                glyph: 0xEC58,
-                                label: Cow::Borrowed(loc::t(loc::Key::QuickMobileHotspot)),
-                                active: false,
-                            },
-                            QuickTile {
-                                id: 113,
-                                more_id: None,
-                                glyph: 0xE7F4,
-                                label: Cow::Borrowed(loc::t(loc::Key::QuickProject)),
-                                active: false,
-                            },
-                            QuickTile {
-                                id: 115,
-                                more_id: None,
-                                glyph: 0xE776,
-                                label: Cow::Borrowed(loc::t(loc::Key::QuickAccessibility)),
-                                active: false,
-                            },
-                            QuickTile {
-                                id: 120,
-                                more_id: None,
-                                glyph: 0xE720,
-                                label: Cow::Borrowed(loc::t(loc::Key::Microphone)),
-                                active: mic_muted,
-                            },
-                        ]),
-                        FlyoutBlock::Spacer(12.0),
-                        FlyoutBlock::InlineSlider {
-                            id: 10,
-                            glyph: 0xE706,
-                            label: loc::t(loc::Key::QuickBrightness).to_owned(),
-                            value_text: if br_enabled {
-                                format_percent(u32::from(br_level))
-                            } else {
-                                "–".to_owned()
-                            },
-                            ratio: f32::from(br_level) / 100.0,
-                            enabled: br_enabled,
-                        },
-                        FlyoutBlock::Spacer(10.0),
-                        FlyoutBlock::FullWidthButton {
-                            id: 30,
-                            label: Cow::Borrowed(loc::t(loc::Key::QuickOpenAudioMixer)),
-                            primary: false,
-                        },
-                    ];
-                    if qs_settings.quick_power_actions_enabled()
-                        && runtime
-                            .shutdown_timer
-                            .show_in_quick_settings(Instant::now())
-                    {
-                        blocks.push(FlyoutBlock::Separator);
-                        blocks.extend(runtime.shutdown_timer.blocks(
-                            telemetry::local_seconds_of_day(),
-                            Instant::now(),
-                            qs_settings.clock_24_hour,
-                            is_dark,
-                        ));
-                    }
-                    FlyoutSpec {
-                        atmosphere: None,
-                        title: Cow::Borrowed(""),
-                        subtitle: None,
-                        width_dips: 380.0,
-                        blocks,
-                    }
+                    quick_settings_panel(runtime, qs_settings, is_dark, mic_muted)
                 };
                 let mut mode = QsView::Home;
                 let mut audio_picker: Option<bool> = None;
@@ -5184,6 +5065,140 @@ impl WidgetRuntime {
         false
     }
 }
+
+fn quick_settings_panel(
+    runtime: &WidgetRuntime,
+    qs_settings: &DockSettings,
+    is_dark: bool,
+    mic_muted: bool,
+) -> FlyoutSpec {
+    let blue = opentaskbar_design::active_palette(is_dark).widget_blue;
+    let snap = runtime.brightness.snapshot();
+    let primary_mon = snap
+        .monitors
+        .iter()
+        .find(|m| m.is_primary && m.is_supported())
+        .or_else(|| snap.monitors.iter().find(|m| m.is_supported()));
+    let (br_enabled, br_level) = primary_mon.map_or((false, 100u8), |m| (true, m.level.min(100)));
+    let mut blocks = vec![
+        FlyoutBlock::PanelHeader {
+            glyph: 0xE713,
+            glyph_color: blue,
+            title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickSettings)),
+            subtitle: None,
+            action_id: None,
+            action_glyph: None,
+            action_active: false,
+        },
+        FlyoutBlock::QuickSettingsGrid(vec![
+            QuickTile {
+                id: 100,
+                more_id: Some(150),
+                glyph: 0xE701,
+                label: Cow::Borrowed(loc::t(loc::Key::WiFi)),
+                active: runtime.wifi_on,
+            },
+            QuickTile {
+                id: 101,
+                more_id: Some(151),
+                glyph: 0xE702,
+                label: Cow::Borrowed(loc::t(loc::Key::Bluetooth)),
+                active: runtime.bluetooth_on,
+            },
+            QuickTile {
+                id: 102,
+                more_id: None,
+                glyph: 0xE708,
+                label: Cow::Borrowed(loc::t(loc::Key::NightLight)),
+                active: runtime.night_light_on,
+            },
+            QuickTile {
+                id: 103,
+                more_id: None,
+                glyph: 0xE709,
+                label: Cow::Borrowed(loc::t(loc::Key::QuickAirplaneMode)),
+                active: false,
+            },
+            QuickTile {
+                id: 110,
+                more_id: None,
+                glyph: 0xE7ED,
+                label: Cow::Borrowed(loc::t(loc::Key::Focus)),
+                active: qs_settings.focus_mode,
+            },
+            QuickTile {
+                id: 114,
+                more_id: None,
+                glyph: 0xEC58,
+                label: Cow::Borrowed(loc::t(loc::Key::QuickMobileHotspot)),
+                active: false,
+            },
+            QuickTile {
+                id: 113,
+                more_id: None,
+                glyph: 0xE7F4,
+                label: Cow::Borrowed(loc::t(loc::Key::QuickProject)),
+                active: false,
+            },
+            QuickTile {
+                id: 115,
+                more_id: None,
+                glyph: 0xE776,
+                label: Cow::Borrowed(loc::t(loc::Key::QuickAccessibility)),
+                active: false,
+            },
+            QuickTile {
+                id: 120,
+                more_id: None,
+                glyph: 0xE720,
+                label: Cow::Borrowed(loc::t(loc::Key::Microphone)),
+                active: mic_muted,
+            },
+        ]),
+        FlyoutBlock::Spacer(12.0),
+        FlyoutBlock::InlineSlider {
+            id: 10,
+            glyph: 0xE706,
+            label: loc::t(loc::Key::QuickBrightness).to_owned(),
+            value_text: if br_enabled {
+                format_percent(u32::from(br_level))
+            } else {
+                "–".to_owned()
+            },
+            ratio: f32::from(br_level) / 100.0,
+            enabled: br_enabled,
+        },
+        FlyoutBlock::Spacer(10.0),
+        FlyoutBlock::FullWidthButton {
+            id: 30,
+            label: Cow::Borrowed(loc::t(loc::Key::QuickOpenAudioMixer)),
+            primary: false,
+        },
+    ];
+    if qs_settings.quick_power_actions_enabled()
+        && runtime
+            .shutdown_timer
+            .show_in_quick_settings(Instant::now())
+    {
+        blocks.push(FlyoutBlock::Separator);
+        blocks.extend(runtime.shutdown_timer.blocks(
+            telemetry::local_seconds_of_day(),
+            Instant::now(),
+            qs_settings.clock_24_hour,
+            is_dark,
+        ));
+    }
+    FlyoutSpec {
+        atmosphere: None,
+        title: Cow::Borrowed(""),
+        subtitle: None,
+        width_dips: 380.0,
+        blocks,
+    }
+}
+
+#[cfg(test)]
+mod desktop_audit;
 
 #[cfg(test)]
 mod quick_wifi_tests {

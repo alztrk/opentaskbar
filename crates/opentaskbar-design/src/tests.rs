@@ -129,6 +129,20 @@ fn light_palette_meets_wcag_aa_contrast_on_neutral_surfaces() {
     let secondary = rgb(light.text_secondary);
     for bg in [light.canvas, light.surface, light.sidebar, light.elevated] {
         let surface = rgb(bg);
+        for role in [
+            light.widget_accent,
+            light.accent,
+            light.widget_blue,
+            light.success,
+            light.warning,
+            light.danger_fg,
+        ] {
+            assert!(
+                rgb(role).contrast_ratio(surface) >= 4.5,
+                "{role:?} on {bg:?}"
+            );
+        }
+        assert!(rgb(light.switch_off).contrast_ratio(surface) >= 3.0);
         assert!(
             primary.contrast_ratio(surface) >= 4.5,
             "primary text contrast below WCAG AA on {bg:?}"

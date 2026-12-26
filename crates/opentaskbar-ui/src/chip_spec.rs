@@ -1925,6 +1925,32 @@ impl WidgetChipSpec {
         }
     }
 
+    /// A single placeholder replaces quota rows only when all periods are absent.
+    #[must_use]
+    pub fn empty_quota_provider(&self) -> Option<&'static str> {
+        match self {
+            Self::AiDual {
+                provider_id, rows, ..
+            } if rows.iter().all(|row| row.1.is_none()) => Some(provider_id),
+            Self::AiOpenCode { columns, .. } if columns.iter().all(|column| column.2.is_none()) => {
+                Some("aiusage_opencode")
+            }
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn show_follower_icon(&self) -> bool {
+        matches!(
+            self,
+            Self::SocialFollowers {
+                widget_id: "social_twitch" | "social_kick",
+                handle,
+                ..
+            } if handle.is_empty()
+        )
+    }
+
     /// Content-sized width for numeric/count chips, shared across the dock,
     /// Dynamic Island, and settings gallery preview. Only text measurement
     /// differs between DirectWrite and GPUI.
@@ -1941,7 +1967,90 @@ impl WidgetChipSpec {
         &self,
         measure: &dyn Fn(&str, f32, bool, bool) -> Option<f32>,
     ) -> Option<f32> {
+        if self.empty_quota_provider().is_some() {
+            return Some(42.0 + measure("–", 12.0, true, false)?);
+        }
         match self {
+            Self::AiBalance {
+                name, value_text, ..
+            } => Some(
+                50.0 + measure(name, 12.0, true, false)? + measure(value_text, 12.0, true, false)?,
+            ),
+            Self::AiOpenCode {
+                appearance,
+                columns,
+                compact: false,
+                ..
+            } if appearance.resolved() == opentaskbar_core::settings::OpenCodeAppearance::Bars => {
+                let mut widest = 0.0_f32;
+                for (label, pct, _, _, _) in columns.iter().take(3) {
+                    widest = widest.max(
+                        measure(label, 10.0, false, false)?
+                            + measure(pct, 11.0, true, false)?
+                            + 7.0,
+                    );
+                }
+                Some((61.0 + 3.0 * widest).ceil().max(216.0))
+            }
+            Self::Email {
+                signed_out: true,
+                sign_in_label,
+                ..
+            } => Some(44.0 + measure(sign_in_label, 12.0, true, false)?),
+            Self::Prayer {
+                available: false,
+                status: Some(label),
+                ..
+            } => Some(42.0 + measure(label, 11.0, false, false)?),
+            Self::Todo {
+                active_task,
+                has_remaining: false,
+                ..
+            } => Some(42.0 + measure(active_task, 11.0, false, false)?),
+            Self::Storage {
+                drives, appearance, ..
+            } if drives.is_empty() && appearance.is_original() => {
+                Some(42.0 + measure("–", 11.0, true, false)?)
+            }
+            Self::NetSpeed {
+                down_history,
+                up_history,
+                down,
+                up,
+                appearance,
+                ..
+            } if appearance.resolved().is_original()
+                && down_history.len().max(up_history.len()) < 3 =>
+            {
+                Some(
+                    (35.0 + measure(down, 12.0, true, false)?.max(measure(up, 12.0, true, false)?))
+                        .max(48.0),
+                )
+            }
+            Self::IslandProductivity(ProductivityChip::Clipboard { count }) => {
+                let text = count.map_or_else(|| "–".to_owned(), |n| n.to_string());
+                Some(42.0 + measure(&text, 12.5, true, false)?.max(12.0))
+            }
+            Self::SocialFollowers {
+                handle,
+                primary_count,
+                secondary_count,
+                ..
+            } => {
+                let mut counts = measure(primary_count, 13.0, true, false)?;
+                if let Some(sec) = secondary_count {
+                    counts +=
+                        measure(sec, 13.0, true, false)? + measure("  |  ", 13.0, true, false)?;
+                }
+                if handle.is_empty() {
+                    Some(42.0 + counts + if self.show_follower_icon() { 18.0 } else { 0.0 })
+                } else {
+                    Some(
+                        (50.0 + counts.max(measure(handle, 10.0, false, false)?))
+                            .clamp(96.0, 220.0),
+                    )
+                }
+            }
             Self::Styled {
                 base,
                 data: crate::chip_look::ChipLookData::Extended(_),
@@ -2148,23 +2257,34 @@ impl WidgetChipSpec {
 /// Canonical widget IDs whose dock chip sizes directly to measured count/label text.
 #[must_use]
 pub fn is_content_sized_count_widget(canonical_id: &str) -> bool {
-    matches!(
-        canonical_id,
-        "dev_github_notifications"
-            | "githubactivity"
-            | "dev_github_overview"
-            | "dev_resend"
-            | "dev_supabase"
-            | "dev_leetcode"
-            | "dev_linear"
-            | "gitstatus"
-            | "dev_plausible"
-            | "dev_datafast"
-            | "dev_dub"
-            | "audio"
-            | "screentime"
-            | "powermode"
-    )
+    canonical_id.starts_with("aiusage_")
+        || matches!(
+            canonical_id,
+            "dev_github_notifications"
+                | "githubactivity"
+                | "dev_github_overview"
+                | "dev_resend"
+                | "dev_supabase"
+                | "dev_leetcode"
+                | "dev_linear"
+                | "gitstatus"
+                | "dev_plausible"
+                | "dev_datafast"
+                | "dev_dub"
+                | "audio"
+                | "screentime"
+                | "powermode"
+                | "clipboardhistory"
+                | "prayer"
+                | "netspeed"
+                | "storage"
+                | "todo"
+                | "email"
+                | "social_x"
+                | "social_twitch"
+                | "social_kick"
+                | "social_instagram"
+        )
 }
 
 /// Compact readout for single- or multi-channel offline/count stream chips.
@@ -3306,6 +3426,28 @@ mod count_chip_layout_tests {
             })
             .sum();
         Some(width)
+    }
+
+    #[test]
+    fn quota_collapses_only_when_all_periods_are_missing() {
+        let make = |usage| WidgetChipSpec::AiOpenCode {
+            columns: vec![
+                ("5 sa".into(), "–".into(), None, (0, 0, 0), "–".into()),
+                ("7 gün".into(), "%0".into(), usage, (0, 0, 0), "–".into()),
+            ],
+            appearance: opentaskbar_core::settings::OpenCodeAppearance::Bars,
+            warning_threshold: 80,
+            show_reset: true,
+            compact: false,
+        };
+        let empty = make(None);
+        let zero = make(Some(0.0));
+        assert_eq!(empty.empty_quota_provider(), Some("aiusage_opencode"));
+        assert_eq!(zero.empty_quota_provider(), None);
+        assert!(
+            empty.count_chip_width_with(synthetic_measure).unwrap()
+                < zero.count_chip_width_with(synthetic_measure).unwrap()
+        );
     }
 
     #[test]

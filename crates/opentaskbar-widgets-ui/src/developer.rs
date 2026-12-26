@@ -27,17 +27,7 @@ const GROUPS: [Widget; 5] = [
     Widget::LeetCode,
 ];
 
-const STAR_GOLD: Rgb = (251, 191, 36);
-const PR_GREEN: Rgb = (0x3f, 0xb9, 0x50);
-const ISSUE_BLUE: Rgb = (0x58, 0xa6, 0xff);
-const LEETCODE_AMBER: Rgb = (0xff, 0xb8, 0x30);
-const LINEAR_INDIGO: Rgb = (0x81, 0x8c, 0xf8);
-const RESEND_TEAL: Rgb = (0x2d, 0xd4, 0xbf);
-const SUPABASE_GREEN: Rgb = (0x3e, 0xcf, 0x8e);
-const PUSH_GREEN: Rgb = (0x22, 0xc5, 0x5e);
-const SKY_BLUE: Rgb = (0x38, 0xbd, 0xf8);
-const WARN_AMBER: Rgb = (0xf5, 0x9e, 0x0b);
-const VIOLET: Rgb = (0xa7, 0x8b, 0xfa);
+pub(crate) const DETAIL_WIDTH: f32 = 404.0;
 
 /// Flyout action ids for the Linear, Resend and Supabase button bars.
 const ACTION_REFRESH: u32 = 1;
@@ -472,9 +462,12 @@ pub(crate) fn delivery_rate(sent: u64, delivered: u64) -> String {
     format::format_percent(percent)
 }
 
-/// Capitalizes provider-supplied delivery statuses for display. These are external content,
-/// so they are never translation keys.
 fn status_label(status: &str) -> String {
+    match status {
+        "bounced" => return loc::t(loc::Key::DeveloperBounced).to_owned(),
+        "delivered" => return loc::t(loc::Key::DeveloperDelivered).to_owned(),
+        _ => {}
+    }
     let mut chars = status.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -482,11 +475,11 @@ fn status_label(status: &str) -> String {
     }
 }
 
-fn delivery_status_tint(status: &str) -> Rgb {
+fn delivery_status_tint(status: &str, tones: crate::flyout_detail::GalleryTones) -> Rgb {
     match status {
-        "delivered" | "opened" | "clicked" | "sent" => PUSH_GREEN,
-        "bounced" | "complained" | "failed" => WARN_AMBER,
-        _ => RESEND_TEAL,
+        "delivered" | "opened" | "clicked" | "sent" => tones.mint,
+        "bounced" | "complained" | "failed" => tones.amber,
+        _ => tones.accent,
     }
 }
 
@@ -773,7 +766,7 @@ pub(crate) fn flyout_with_state(
             atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
-            width_dips: 360.0,
+            width_dips: DETAIL_WIDTH,
             blocks,
         };
     }
@@ -781,7 +774,7 @@ pub(crate) fn flyout_with_state(
         atmosphere: None,
         title: Cow::Owned(widget_name(widget.id())),
         subtitle: data.as_deref().and_then(subtitle),
-        width_dips: 360.0,
+        width_dips: DETAIL_WIDTH,
         blocks,
     }
 }
@@ -803,13 +796,13 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xE8AB,
-                    PR_GREEN,
+                    tones.mint,
                     loc::t(loc::Key::DeveloperOpenPulls).to_owned(),
                     open_prs.to_string(),
                 ),
                 (
                     0xE946,
-                    ISSUE_BLUE,
+                    tones.blue,
                     loc::t(loc::Key::DeveloperOpenIssues).to_owned(),
                     open_issues.to_string(),
                 ),
@@ -817,7 +810,7 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::StatusHeader {
                 title: Cow::Borrowed(loc::t(loc::Key::DeveloperOpenPulls)),
                 status_label: open_prs.to_string(),
-                status_color: PR_GREEN,
+                status_color: tones.mint,
                 action_id: None,
                 action_label: None,
             });
@@ -830,7 +823,7 @@ pub(crate) fn build_flyout_blocks(
                     blocks.push(FlyoutBlock::GlyphActionRow {
                         id: 100 + i as u32,
                         glyph: 0xE8AB,
-                        glyph_color: PR_GREEN,
+                        glyph_color: tones.mint,
                         title: item.title.clone(),
                         subtitle: Some(format!("{} #{}", item.repo, item.number)),
                         badge: short_date(&item.updated_at),
@@ -841,7 +834,7 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::StatusHeader {
                 title: Cow::Borrowed(loc::t(loc::Key::DeveloperOpenIssues)),
                 status_label: open_issues.to_string(),
-                status_color: ISSUE_BLUE,
+                status_color: tones.blue,
                 action_id: None,
                 action_label: None,
             });
@@ -854,7 +847,7 @@ pub(crate) fn build_flyout_blocks(
                     blocks.push(FlyoutBlock::GlyphActionRow {
                         id: 200 + i as u32,
                         glyph: 0xE946,
-                        glyph_color: ISSUE_BLUE,
+                        glyph_color: tones.blue,
                         title: item.title.clone(),
                         subtitle: Some(format!("{} #{}", item.repo, item.number)),
                         badge: short_date(&item.updated_at),
@@ -883,7 +876,7 @@ pub(crate) fn build_flyout_blocks(
             };
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE735,
-                glyph_color: STAR_GOLD,
+                glyph_color: tones.amber,
                 title: Cow::Owned(stars.to_string()),
                 subtitle: Some(loc::t(loc::Key::DeveloperTotalStars).to_owned()),
                 right_value: Some(format_delta(selected_growth)),
@@ -915,30 +908,30 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::Chart {
                 label: loc::t(loc::Key::DeveloperStarGrowthPeriod.arg(period_label)),
                 series: vec![(loc::t(loc::Key::DeveloperStars).to_owned(), chart_points)],
-                accent: STAR_GOLD,
+                accent: tones.amber,
             });
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xEC92,
-                    STAR_GOLD,
+                    tones.amber,
                     loc::t(loc::Key::DeveloperDay).to_owned(),
                     format_delta(*day_growth),
                 ),
                 (
                     0xE8BF,
-                    (0x38, 0xbd, 0xf8),
+                    tones.blue,
                     loc::t(loc::Key::DeveloperWeek).to_owned(),
                     format_delta(*week_growth),
                 ),
                 (
                     0xE787,
-                    PR_GREEN,
+                    tones.mint,
                     loc::t(loc::Key::DeveloperMonth).to_owned(),
                     format_delta(*month_growth),
                 ),
                 (
                     0xE9D2,
-                    (0xa7, 0x8b, 0xfa),
+                    tones.accent,
                     loc::t(loc::Key::DeveloperYear).to_owned(),
                     format_delta(*year_growth),
                 ),
@@ -948,7 +941,7 @@ pub(crate) fn build_flyout_blocks(
                 blocks.push(FlyoutBlock::StatusHeader {
                     title: Cow::Borrowed(loc::t(loc::Key::DeveloperTopRepos)),
                     status_label: top_repos.len().to_string(),
-                    status_color: STAR_GOLD,
+                    status_color: tones.amber,
                     action_id: None,
                     action_label: None,
                 });
@@ -961,7 +954,7 @@ pub(crate) fn build_flyout_blocks(
                     blocks.push(FlyoutBlock::GlyphActionRow {
                         id: 100 + i as u32,
                         glyph: 0xE735,
-                        glyph_color: STAR_GOLD,
+                        glyph_color: tones.amber,
                         title: repo.name.clone(),
                         subtitle: sub,
                         badge: Some(format!("★ {}", format::compact_count(repo.stars))),
@@ -1029,25 +1022,25 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xE930,
-                    LEETCODE_AMBER,
+                    tones.amber,
                     loc::t(loc::Key::DeveloperSolved).to_owned(),
                     solved.to_string(),
                 ),
                 (
                     0xE945,
-                    (0xf5, 0x9e, 0x0b),
+                    tones.amber,
                     loc::t(loc::Key::DeveloperStreak).to_owned(),
                     loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
                 ),
                 (
                     0xE735,
-                    STAR_GOLD,
+                    tones.amber,
                     loc::t(loc::Key::DeveloperRank).to_owned(),
                     format_rank(*ranking),
                 ),
                 (
                     0xE787,
-                    (0x38, 0xbd, 0xf8),
+                    tones.blue,
                     loc::t(loc::Key::DeveloperActiveDays).to_owned(),
                     active.to_string(),
                 ),
@@ -1055,19 +1048,19 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xE930,
-                    (0x22, 0xc5, 0x5e),
+                    tones.mint,
                     loc::t(loc::Key::DeveloperEasy).to_owned(),
                     easy.to_string(),
                 ),
                 (
                     0xE945,
-                    (0xf5, 0x9e, 0x0b),
+                    tones.amber,
                     loc::t(loc::Key::DeveloperMedium).to_owned(),
                     medium.to_string(),
                 ),
                 (
                     0xE7BA,
-                    (0xef, 0x44, 0x44),
+                    tones.red,
                     loc::t(loc::Key::DeveloperHard).to_owned(),
                     hard.to_string(),
                 ),
@@ -1091,7 +1084,7 @@ pub(crate) fn build_flyout_blocks(
         } => {
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE9D9,
-                glyph_color: LINEAR_INDIGO,
+                glyph_color: tones.accent,
                 title: Cow::Owned(format::compact_count(*assigned)),
                 subtitle: Some(name.clone()),
                 right_value: Some(format!("{started}/{assigned}")),
@@ -1099,25 +1092,25 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xE9D9,
-                    LINEAR_INDIGO,
+                    tones.accent,
                     loc::t(loc::Key::DeveloperOpen).to_owned(),
                     assigned.to_string(),
                 ),
                 (
                     0xE768,
-                    SKY_BLUE,
+                    tones.blue,
                     loc::t(loc::Key::DeveloperInProgress).to_owned(),
                     started.to_string(),
                 ),
                 (
                     0xE7BA,
-                    WARN_AMBER,
+                    tones.amber,
                     loc::t(loc::Key::DeveloperHighPriority).to_owned(),
                     high_priority.to_string(),
                 ),
                 (
                     0xE81E,
-                    VIOLET,
+                    tones.accent,
                     loc::t(loc::Key::DeveloperNotStarted).to_owned(),
                     assigned.saturating_sub(*started).to_string(),
                 ),
@@ -1127,7 +1120,7 @@ pub(crate) fn build_flyout_blocks(
                 blocks.push(FlyoutBlock::StatusHeader {
                     title: Cow::Borrowed(loc::t(loc::Key::DeveloperAssigned)),
                     status_label: issues.len().to_string(),
-                    status_color: LINEAR_INDIGO,
+                    status_color: tones.accent,
                     action_id: None,
                     action_label: None,
                 });
@@ -1135,9 +1128,9 @@ pub(crate) fn build_flyout_blocks(
                     blocks.push(FlyoutBlock::GlyphStatRow {
                         glyph: 0xE9D9,
                         glyph_color: if issue.is_high_priority() {
-                            WARN_AMBER
+                            tones.amber
                         } else {
-                            LINEAR_INDIGO
+                            tones.accent
                         },
                         icon: None,
                         label: issue.title.clone(),
@@ -1171,7 +1164,7 @@ pub(crate) fn build_flyout_blocks(
                 .sum();
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE715,
-                glyph_color: RESEND_TEAL,
+                glyph_color: tones.accent,
                 title: Cow::Owned(format::compact_count(*sent)),
                 subtitle: Some(loc::t(loc::Key::DeveloperSentWeek).to_owned()),
                 right_value: Some(rate.clone()),
@@ -1179,25 +1172,25 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xE724,
-                    RESEND_TEAL,
-                    loc::t(loc::Key::DeveloperSentWeek).to_owned(),
+                    tones.accent,
+                    loc::t(loc::Key::NetworkSessionSent).to_owned(),
                     sent.to_string(),
                 ),
                 (
                     0xE73E,
-                    PUSH_GREEN,
+                    tones.mint,
                     loc::t(loc::Key::DeveloperDelivered).to_owned(),
                     delivered.to_string(),
                 ),
                 (
                     0xE7BA,
-                    WARN_AMBER,
+                    tones.amber,
                     loc::t(loc::Key::DeveloperBounced).to_owned(),
                     bounced.to_string(),
                 ),
                 (
                     0xE774,
-                    SKY_BLUE,
+                    tones.blue,
                     loc::t(loc::Key::DeveloperDomains).to_owned(),
                     domains.map_or_else(|| "–".to_owned(), |domains| domains.to_string()),
                 ),
@@ -1207,14 +1200,14 @@ pub(crate) fn build_flyout_blocks(
                 blocks.push(FlyoutBlock::StatusHeader {
                     title: Cow::Borrowed(loc::t(loc::Key::DeveloperDeliveryRate)),
                     status_label: rate,
-                    status_color: PUSH_GREEN,
+                    status_color: tones.mint,
                     action_id: None,
                     action_label: None,
                 });
                 for (status, count) in statuses {
                     blocks.push(FlyoutBlock::GlyphStatRow {
                         glyph: delivery_status_glyph(status),
-                        glyph_color: delivery_status_tint(status),
+                        glyph_color: delivery_status_tint(status, tones),
                         icon: None,
                         label: status_label(status),
                         detail: None,
@@ -1244,7 +1237,7 @@ pub(crate) fn build_flyout_blocks(
             let requests_text = requests.map_or_else(|| "–".to_owned(), format::compact_count);
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE81E,
-                glyph_color: SUPABASE_GREEN,
+                glyph_color: tones.mint,
                 title: Cow::Owned(project_status(project_state)),
                 subtitle: Some(name.clone()),
                 right_value: Some(requests_text.clone()),
@@ -1252,25 +1245,25 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::IconMetricTiles(vec![
                 (
                     0xE9D9,
-                    SUPABASE_GREEN,
+                    tones.mint,
                     loc::t(loc::Key::DeveloperRequests).to_owned(),
                     requests_text,
                 ),
                 (
                     0xE73E,
-                    if healthy { PUSH_GREEN } else { WARN_AMBER },
+                    if healthy { tones.mint } else { tones.amber },
                     loc::t(loc::Key::WidgetDetailStatus).to_owned(),
                     project_status(project_state),
                 ),
                 (
                     0xE774,
-                    SKY_BLUE,
+                    tones.blue,
                     loc::t(loc::Key::DeveloperRegion).to_owned(),
                     region.clone().unwrap_or_else(|| "–".to_owned()),
                 ),
                 (
                     0xE8B7,
-                    VIOLET,
+                    tones.accent,
                     loc::t(loc::Key::DeveloperProjectRef).to_owned(),
                     project_ref.clone(),
                 ),
@@ -2306,7 +2299,7 @@ mod tests {
         assert!(
             blocks
                 .iter()
-                .any(|b| matches!(b, FlyoutBlock::Chart { accent, .. } if *accent == STAR_GOLD))
+                .any(|b| matches!(b, FlyoutBlock::Chart { accent, .. } if *accent == crate::flyout_detail::gallery_tones(true).amber))
         );
         assert!(
             blocks

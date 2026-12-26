@@ -148,19 +148,9 @@ impl DcompEngine {
                             }
                         };
                         let pct_col = match device.state {
-                            WirelessChipState::Charging => {
-                                crate::dock::dcomp::chips::wireless_battery::emerald_rgb(is_dark)
-                            }
-                            WirelessChipState::Low => {
-                                crate::dock::dcomp::chips::wireless_battery::warning_text_rgb(
-                                    &pal, is_dark,
-                                )
-                            }
-                            WirelessChipState::Critical => {
-                                crate::dock::dcomp::chips::wireless_battery::danger_text_rgb(
-                                    &pal, is_dark,
-                                )
-                            }
+                            WirelessChipState::Charging => pal.success,
+                            WirelessChipState::Low => pal.warning,
+                            WirelessChipState::Critical => pal.danger_fg,
                             WirelessChipState::Sleeping | WirelessChipState::Disconnected => muted,
                             WirelessChipState::Normal => fg,
                         };
@@ -954,21 +944,9 @@ unsafe fn paint_pill(
                     return Ok(());
                 };
                 let pct_col = match state {
-                    WirelessChipState::Charging => {
-                        crate::dock::dcomp::chips::wireless_battery::emerald_rgb(ink.is_dark)
-                    }
-                    WirelessChipState::Low => {
-                        crate::dock::dcomp::chips::wireless_battery::warning_text_rgb(
-                            &pal,
-                            ink.is_dark,
-                        )
-                    }
-                    WirelessChipState::Critical => {
-                        crate::dock::dcomp::chips::wireless_battery::danger_text_rgb(
-                            &pal,
-                            ink.is_dark,
-                        )
-                    }
+                    WirelessChipState::Charging => pal.success,
+                    WirelessChipState::Low => pal.warning,
+                    WirelessChipState::Critical => pal.danger_fg,
                     _ => muted,
                 };
                 ink.glyph(device_glyph, full(x, x + 18.0), 15.0, fg, 0.92)?;
@@ -1172,7 +1150,7 @@ unsafe fn paint_pill(
                 text,
                 focus,
             } => {
-                let color = if *focus { pal.danger } else { muted };
+                let color = if *focus { pal.accent } else { muted };
                 let text_w = ink.measure(text, 13.0, true) + 2.0;
                 let icon_space = if width >= text_w + 33.0 { 25.0 } else { 0.0 };
                 let start = ((width - text_w - icon_space) * 0.5)

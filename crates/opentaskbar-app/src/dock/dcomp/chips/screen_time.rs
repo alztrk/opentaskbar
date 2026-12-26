@@ -86,7 +86,7 @@ impl DcompEngine {
         cy: f32,
         pal: &design::Palette,
         p_brush: &ID2D1SolidColorBrush,
-        fmt_9_l: &IDWriteTextFormat,
+        initial_format: &IDWriteTextFormat,
         draw_text: &impl Fn(&str, &IDWriteTextFormat, D2D_RECT_F, &ID2D1SolidColorBrush),
         allow_initial_fallback: bool,
     ) -> Result<usize> {
@@ -184,7 +184,17 @@ impl DcompEngine {
                     .and_then(|c| c.to_uppercase().next())
                     .unwrap_or('A');
                 let mut buf = [0u8; 4];
-                draw_text(initial.encode_utf8(&mut buf), fmt_9_l, dest, p_brush);
+                // Keep initials inside the visible part of overlapping discs.
+                let mut label = dest;
+                if idx > 0 {
+                    label.left += icon - step;
+                }
+                draw_text(
+                    initial.encode_utf8(&mut buf),
+                    initial_format,
+                    label,
+                    p_brush,
+                );
             }
             drawn += 1;
         }
@@ -219,7 +229,7 @@ impl DcompEngine {
         let fmt_11_b_l = self.cached_text_format(design::fonts::scaled_size(11.0), true, 1)?;
         let fmt_10_l = self.cached_text_format(design::fonts::scaled_size(10.0), false, 1)?;
         let fmt_10_r = self.cached_text_format(design::fonts::scaled_size(10.0), false, 2)?;
-        let fmt_9_l = self.cached_text_format(design::fonts::scaled_size(9.0), false, 1)?;
+        let initial_format = self.cached_text_format(design::fonts::scaled_size(9.0), true, 0)?;
 
         let draw_text =
             |text: &str, fmt: &IDWriteTextFormat, rc: D2D_RECT_F, brush: &ID2D1SolidColorBrush| {
@@ -304,7 +314,15 @@ impl DcompEngine {
                 } else {
                     unsafe {
                         self.paint_screen_time_app_stack(
-                            dc, &apps, pad, cy, pal, p_brush, &fmt_9_l, &draw_text, true,
+                            dc,
+                            &apps,
+                            pad,
+                            cy,
+                            pal,
+                            p_brush,
+                            &initial_format,
+                            &draw_text,
+                            true,
                         )?;
                     }
                 }
@@ -334,7 +352,15 @@ impl DcompEngine {
                 } else {
                     unsafe {
                         self.paint_screen_time_app_stack(
-                            dc, &icon_apps, start_x, cy, pal, p_brush, &fmt_9_l, &draw_text, false,
+                            dc,
+                            &icon_apps,
+                            start_x,
+                            cy,
+                            pal,
+                            p_brush,
+                            &initial_format,
+                            &draw_text,
+                            false,
                         )?
                     }
                 };

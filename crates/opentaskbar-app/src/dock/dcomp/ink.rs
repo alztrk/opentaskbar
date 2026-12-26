@@ -336,7 +336,7 @@ impl<'a> Ink<'a> {
     /// Emerald green is used only while charging; normal state uses the accent colour.
     pub(super) unsafe fn battery(&self, r: Rect, percent: u32, charging: bool) -> Result<()> {
         let pal = &self.pal;
-        let emerald = crate::dock::dcomp::chips::wireless_battery::emerald_rgb(self.is_dark);
+        let emerald = pal.success;
         let edge = if charging {
             emerald
         } else {

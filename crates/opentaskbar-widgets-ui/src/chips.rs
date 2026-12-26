@@ -117,22 +117,12 @@ pub(crate) fn githubactivity_pr_issues_chip_from_display(
             issues_muted: display.stale,
         },
         (None, IssueCount::Unknown) => {
-            if display.state_key == "GitHubActivityLoading" {
-                WidgetChipSpec::GitHubPrIssues {
-                    prs: "…".to_owned(),
-                    issues: "…".to_owned(),
-                    available: false,
-                    issues_muted: true,
-                }
-            } else {
-                let (issues, _) =
-                    issue_count.display_text(last_known_issues, format::compact_count);
-                WidgetChipSpec::GitHubPrIssues {
-                    prs: "–".to_owned(),
-                    issues,
-                    available: false,
-                    issues_muted: true,
-                }
+            let (issues, _) = issue_count.display_text(last_known_issues, format::compact_count);
+            WidgetChipSpec::GitHubPrIssues {
+                prs: "–".to_owned(),
+                issues,
+                available: false,
+                issues_muted: true,
             }
         }
     }
@@ -826,6 +816,8 @@ impl WidgetRuntime {
                 };
                 let condition = if available {
                     condition
+                } else if place.is_empty() && !loading {
+                    loc::t(loc::Key::PrayerCityLabel).to_owned()
                 } else if loading {
                     loc::t(loc::Key::WeatherLoading).to_owned()
                 } else {
@@ -869,7 +861,7 @@ impl WidgetRuntime {
                 let unread_count =
                     account.and_then(|acct| acct.unread_count.filter(|_| !acct.stale));
                 let [sign_in_label, settings_label] = loc::t([
-                    loc::Key::EmailSignInRequired,
+                    loc::Key::GitHubActivityConnectButton,
                     loc::Key::EmailGoToSettingsShort,
                 ]);
                 WidgetChipSpec::Email {
@@ -954,7 +946,7 @@ impl WidgetRuntime {
                 };
                 let available = moment.is_some();
                 let status = if !configured {
-                    Some(loc::t(loc::Key::PrayerChooseCity).to_owned())
+                    Some(loc::t(loc::Key::PrayerCityLabel).to_owned())
                 } else if !available && self.prayer_fetching_for(raw_id, settings) {
                     Some(loc::t(loc::Key::PrayerStatusFetching).to_owned())
                 } else if !available {
@@ -1319,7 +1311,7 @@ impl WidgetRuntime {
                 let title = if has_media {
                     snap.title
                 } else {
-                    loc::t(loc::Key::MediaNothingPlaying).to_owned()
+                    loc::t(loc::Key::DynamicIslandShortMedia).to_owned()
                 };
                 let (position_text, duration_text) = if timeline_ready {
                     let dur_u64 = dur_f64.round().max(0.0) as u64;
@@ -1424,10 +1416,9 @@ impl WidgetRuntime {
                             .unwrap_or_default();
                         let remaining: Vec<_> =
                             tasks.iter().filter(|task| !task.completed).collect();
-                        let title = remaining.first().map_or_else(
-                            || loc::t(loc::Key::TodoAllClear).to_owned(),
-                            |task| task.title.clone(),
-                        );
+                        let title = remaining
+                            .first()
+                            .map_or_else(|| 0.to_string(), |task| task.title.clone());
                         (title, remaining.len())
                     },
                 );
@@ -1648,10 +1639,7 @@ impl WidgetRuntime {
                     });
                     (primary, secondary)
                 } else {
-                    (
-                        "–".to_owned(),
-                        platform.has_following().then(|| "–".to_owned()),
-                    )
+                    ("–".to_owned(), None)
                 };
                 WidgetChipSpec::SocialFollowers {
                     widget_id: platform.widget_id(),

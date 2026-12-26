@@ -3117,6 +3117,32 @@ fn weather_flyout_uses_the_gallery_surface_in_every_theme() {
 }
 
 #[test]
+fn weather_without_readings_offers_only_the_relevant_action() {
+    use opentaskbar_ui::flyout::{FlyoutBlock, FlyoutStateKind};
+    let settings = DockSettings {
+        weather_city: String::new(),
+        ..Default::default()
+    };
+    for (loading, fetch_failed, expected, action) in [
+        (true, false, FlyoutStateKind::Loading, None),
+        (false, false, FlyoutStateKind::Unconfigured, Some(2)),
+        (false, true, FlyoutStateKind::Error, Some(1)),
+    ] {
+        let cache = telemetry::WeatherCache {
+            loading,
+            fetch_failed,
+            ..Default::default()
+        };
+        let spec = WidgetRuntime::weather_spec(&cache, &settings, false);
+        assert!(matches!(
+            spec.blocks.as_slice(),
+            [_, _, FlyoutBlock::StateBanner { kind, action_id, .. }]
+                if *kind == expected && *action_id == action
+        ));
+    }
+}
+
+#[test]
 fn disconnected_wireless_devices_are_not_shown() {
     let (rows, none_found) = connected_wireless_rows(vec![
         wireless_sample("hid:1038:12E0:A", 0.75, false),
@@ -5939,8 +5965,8 @@ fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
         }
     ));
 
-    // 5. Media: 244 DIPs and Original style.
-    assert!((runtime.widget_width_dips_with_settings("media", &settings) - 244.0).abs() < 0.001);
+    // 5. Media: compact at rest and Original style.
+    assert!((runtime.widget_width_dips_with_settings("media", &settings) - 124.0).abs() < 0.001);
     assert_eq!(settings.media_chip_style(), MediaChipStyle::Original);
     assert!(matches!(
         runtime.chip_spec("media", &settings, true),

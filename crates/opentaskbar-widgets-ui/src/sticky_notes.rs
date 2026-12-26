@@ -568,7 +568,7 @@ impl NotesPanel {
                 blocks.push(FlyoutBlock::HeaderBar {
                     glyph: NOTE_GLYPH,
                     glyph_color: pal.accent,
-                    title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickNotes)),
+                    title: Cow::Borrowed(loc::t(loc::Key::WidgetStickyNotes)),
                     right_text: Some(count_text(book.notes().len())),
                     right_text_color: None,
                     action_id: None,

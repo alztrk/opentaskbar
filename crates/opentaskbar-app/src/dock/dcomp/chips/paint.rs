@@ -45,13 +45,13 @@ pub(super) fn island_dev_brand_color(
 ) -> Rgb {
     use crate::widgets::IslandDevIcon as Icon;
     match icon {
-        Icon::Star => (0xe3, 0xa3, 0x36),
+        Icon::Star => pal.warning,
         Icon::GitBranch => (0xf0, 0x50, 0x32),
         Icon::Linear => (0x5e, 0x6a, 0xd2),
-        Icon::Supabase => (0x3e, 0xcf, 0x8e),
-        Icon::LeetCode => (0xff, 0xa1, 0x16),
+        Icon::Supabase => pal.success,
+        Icon::LeetCode => pal.warning,
         Icon::Plausible => (0x58, 0x50, 0xec),
-        Icon::DataFast => (0x3b, 0x82, 0xf6),
+        Icon::DataFast => pal.widget_blue,
         Icon::Resend | Icon::Dub => pal.text_primary,
         Icon::GitHub | Icon::PullRequest | Icon::Issue => pal.text_secondary,
         Icon::Twitch | Icon::Kick | Icon::YouTube | Icon::Instagram | Icon::X => {
@@ -471,15 +471,9 @@ fn vertical_widget_summary(
                     use opentaskbar_ui::chip_spec::WirelessChipState;
                     // Correction #1: accent for normal, emerald ONLY for charging.
                     color = match dev.state {
-                        WirelessChipState::Charging => {
-                            super::wireless_battery::emerald_rgb(is_dark)
-                        }
-                        WirelessChipState::Low => {
-                            super::wireless_battery::warning_text_rgb(&pal, is_dark)
-                        }
-                        WirelessChipState::Critical => {
-                            super::wireless_battery::danger_text_rgb(&pal, is_dark)
-                        }
+                        WirelessChipState::Charging => pal.success,
+                        WirelessChipState::Low => pal.warning,
+                        WirelessChipState::Critical => pal.danger_fg,
                         WirelessChipState::Sleeping | WirelessChipState::Disconnected => {
                             pal.text_secondary
                         }
@@ -1129,6 +1123,20 @@ impl DcompEngine {
     }
 
     pub(crate) fn dock_weather_width(&self, spec: &WidgetChipSpec, base_width: f32) -> f32 {
+        if let WidgetChipSpec::Weather {
+            available: false,
+            condition,
+            ..
+        } = spec
+            && let Some(w) = self.measure_cached_chip_text(
+                condition,
+                design::fonts::scaled_size(11.0),
+                false,
+                38.0,
+            )
+        {
+            return 40.0 + w;
+        }
         crate::widgets::registry::weather_width_for_content(spec, base_width, |text, size, bold| {
             self.measure_cached_chip_text(text, size, bold, 38.0)
                 .unwrap_or(0.0)
@@ -2050,6 +2058,12 @@ impl DcompEngine {
             // AI usage content without its card. `width_dips` is the layout width,
             // which exceeds the card's while a collapsible chip is opening.
             let draw_ai_body = |width_dips: f32| -> Result<()> {
+                if let Some(id) = spec.empty_quota_provider() {
+                    let brand = crate::widgets::ai_provider_color_for_theme(id, is_dark);
+                    draw_brand(id,mrect(10.0,cy-8.0,26.0,cy+8.0),brand)?;
+                    draw_text("–",&fmt_12_b_l,mrect(32.0,0.0,width_dips-7.0,height_dips),&s_brush);
+                    return Ok(());
+                }
                 match spec {
                 WidgetChipSpec::AiDual {
                     provider_id,
@@ -2136,11 +2150,11 @@ impl DcompEngine {
                     compact,
                     ..
                 } => {
-                    let natural = crate::widgets::opencode::opencode_width_dips(
+                    let natural = self.dock_count_chip_width(spec).unwrap_or_else(||crate::widgets::opencode::opencode_width_dips(
                         *appearance,
                         *compact,
                         *show_reset,
-                    );
+                    ));
                     let fit = Squeeze::new(width_dips, height_dips, natural);
                     fit.paint(dc, || self.paint_opencode_chip(
                         dc,
@@ -2223,15 +2237,10 @@ impl DcompEngine {
                     value_text,
                 } => {
                     draw_brand(provider_id, mrect(10.0, cy - 8.0, 26.0, cy + 8.0), *brand_color)?;
-                    draw_vdiv(32.0, 18.0);
-                    let tx = 39.0;
-                    let mid = height_dips * 0.49;
-                    draw_text(name, &fmt_10_b_l, mrect(tx, (mid - 13.0).max(2.0), width_dips - 8.0, mid), &s_brush);
-                    draw_text(value_text, &fmt_12_b_l, mrect(tx, mid - 0.5, width_dips - 8.0, (mid + 14.0).min(height_dips - 4.0)), &p_brush);
-                    if let Some(credit_ratio) = *credit_ratio
-                    {
-                        draw_chip_ratio(credit_ratio, *brand_color)?;
-                    }
+                    let value_l=(width_dips-10.0-measure_text_w(value_text,&fmt_12_b_l)).max(40.0);
+                    draw_text(name,&fmt_12_b_l,mrect(32.0,0.0,value_l-5.0,height_dips),&p_brush);
+                    draw_text(value_text,&fmt_12_b_l,mrect(value_l-1.0,0.0,width_dips-7.0,height_dips),&s_brush);
+                    if let Some(ratio)=*credit_ratio {draw_chip_ratio(ratio,pal.accent)?;}
                 }
                 _ => {}
                 }
@@ -2269,7 +2278,7 @@ impl DcompEngine {
                         let brush = dc.CreateSolidColorBrush(&color_rgba(r, g, b, alpha), None)?;
                         dc.FillRoundedRectangle(&card_bounds, &brush);
                     }
-                    draw_atmospheric_chip_backdrop(dc, (width_dips, height_dips), card_radius, sky, dark_sky, interaction, ChipBorder::resolve(border_rgb, border_width_dips))?;
+                    draw_atmospheric_chip_backdrop(dc, (width_dips, height_dips), card_radius, sky, dark_sky, interaction)?;
                 }
             } else if has_sky_chrome
                 && !matches!(spec, WidgetChipSpec::Prayer { .. })
@@ -3713,15 +3722,15 @@ impl DcompEngine {
                 } => {
                     draw_card(border_rgb)?;
                     if *is_focus && chrome != ChipChrome::Bare {
-                        // Subtle left-to-right crimson wash (`wash-focus` from `dock-chips-v4.html`).
+                        // Subtle left-to-right accent wash (`wash-focus` from `dock-chips-v4.html`).
                         let stops = [
                             D2D1_GRADIENT_STOP {
                                 position: 0.0,
-                                color: color_rgba(0xd4, 0x54, 0x3b, if is_dark { 0.16 } else { 0.12 }),
+                                color: color_rgba(pal.accent.0,pal.accent.1,pal.accent.2, if is_dark { 0.16 } else { 0.12 }),
                             },
                             D2D1_GRADIENT_STOP {
                                 position: 0.70,
-                                color: color_rgba(0xd4, 0x54, 0x3b, 0.0),
+                                color: color_rgba(pal.accent.0,pal.accent.1,pal.accent.2, 0.0),
                             },
                         ];
                         if let Ok(stop_col) =
@@ -3883,7 +3892,7 @@ impl DcompEngine {
                     if appearance.resolved().is_original() {
                         let down_col = pal.accent;
                         let up_col = pal.success;
-                        let rx = if !*compact {
+                        let rx = if !*compact && up_history.len().max(down_history.len())>=3 {
                             let sx = 8.0_f32;
                             let sw = (width_dips * 0.30).clamp(32.0, 44.0);
                             let lane_gap = 2.5_f32;
@@ -3893,6 +3902,7 @@ impl DcompEngine {
                                              ly: f32,
                                              col: (u8, u8, u8)|
                              -> Result<()> {
+                                if samples.len() < 3 { return Ok(()); }
                                 let lane_rr = rrect(sx, ly, sx + sw, ly + lh, 3.0);
                                 let lane_bg = dc.CreateSolidColorBrush(
                                     &if is_dark {
@@ -3903,10 +3913,6 @@ impl DcompEngine {
                                     None,
                                 )?;
                                 dc.FillRoundedRectangle(&lane_rr, &lane_bg);
-
-                                if samples.len() < 3 {
-                                    return Ok(());
-                                }
 
                                 let pts: Vec<Vector2> = {
                                     let n = samples.len();
@@ -3992,7 +3998,7 @@ impl DcompEngine {
 
                         let mid = height_dips * 0.5;
                         let num_x = rx + 12.5;
-                        let (unit_x, num_fmt) = if *compact {
+                        let (unit_x, num_fmt) = if *compact && down_history.len().max(up_history.len())>=3 {
                             let unit_w = measure_text_w("Mbit/s", &fmt_10_l)
                                 .max(design::fonts::scaled_size(30.0));
                             let num_w = compact_netspeed_number_width(width_dips, unit_w);
@@ -4130,14 +4136,9 @@ impl DcompEngine {
                         )?;
                         dc.FillRoundedRectangle(&chamber_rr, &chamber_bg);
 
-                        // Aurora-aligned palette: (left_col, right_col, glow_col, back_wave_col)
-                        let (left_c, right_c, glow_c, back_c) = if *percent <= 25 {
-                            ((0xc2_u8, 0x30_u8, 0x42_u8), (0xec, 0x5e, 0x6c), (0xf8, 0x71, 0x71), (0xf4, 0x80, 0x8a))
-                        } else if *percent <= 50 {
-                            ((0xc0_u8, 0x7e_u8, 0x22_u8), (0xf2, 0xb8, 0x4e), (0xfb, 0xbf, 0x24), (0xf5, 0xc8, 0x70))
-                        } else {
-                            ((0x1d_u8, 0x94_u8, 0x86_u8), (0x44, 0xd6, 0xb8), (0x2d, 0xd4, 0xbf), (0x60, 0xe2, 0xc8))
-                        };
+                        let level=if *percent<=25 {pal.danger_fg} else if *percent<=50 {pal.warning} else {pal.success};
+                        let left_c=opentaskbar_ui::atmosphere::lerp_rgb(level,pal.text_primary,0.12);
+                        let (right_c,glow_c,back_c)=(level,level,level);
 
                         // Subtle right-side micro battery terminal nub.
                         let nub_h = (bh * 0.36).round().max(6.0);
@@ -4340,20 +4341,21 @@ impl DcompEngine {
                         );
                         draw_chip_overlay(dc, width_dips, height_dips, is_dark, interaction)?;
 
-                        let mid_light_meniscus = !is_dark && (35..=70).contains(percent);
-                        let use_dark_ink = !is_dark && *percent < 35;
-                        let fg_rgb = if use_dark_ink { pal.text_primary } else { (0xff, 0xff, 0xff) };
-                        let fg_a = if use_dark_ink { 0.94 } else { 0.98 };
+                        let split_label = (30..=72).contains(percent);
+                        let fill_ink = design::tokens::Rgba::from_rgb(level.0,level.1,level.2).best_foreground(None,4.5);
+                        let fg_rgb=if *percent<30 || split_label {pal.text_primary} else {(fill_ink.r,fill_ink.g,fill_ink.b)};
+                        let use_dark_ink = fg_rgb.1 < 128;
+                        let fg_a = 1.0;
                         let fg_b = dc.CreateSolidColorBrush(&color_rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, fg_a), None)?;
                         let sh_b = dc.CreateSolidColorBrush(&color_rgba(0, 0, 0, 0.32), None)?;
 
                         let label = crate::widgets::format_percent(*percent);
                         let chamber_cx = bx + bw * 0.5;
-                        if mid_light_meniscus {
+                        if split_label {
                             let pill_w = (measure_text_w(&label, &fmt_13_b_l) + if *charging { 20.0 } else { 12.0 })
                                 .min(bw - 4.0);
                             let pill_h = 18.0_f32.min(bh - 4.0);
-                            let pill_b = dc.CreateSolidColorBrush(&color_rgba(0x0f, 0x17, 0x2a, 0.34), None)?;
+                            let pill_b = dc.CreateSolidColorBrush(&color_rgba(pal.surface.0, pal.surface.1,pal.surface.2,0.96), None)?;
                             dc.FillRoundedRectangle(
                                 &rrect(chamber_cx - pill_w * 0.5, cy - pill_h * 0.5, chamber_cx + pill_w * 0.5, cy + pill_h * 0.5, 6.0),
                                 &pill_b,
@@ -4465,7 +4467,8 @@ impl DcompEngine {
                             &draw_text,
                         ))?;
                     } else if drives.is_empty() {
-                        draw_text("–", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
+                        draw_glyph("\u{EDA2}",rect(10.0,cy-8.0,26.0,cy+8.0),15.0,pal.text_secondary,1.0)?;
+                        draw_text("–", &fmt_11_b_c, rect(30.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
                     } else {
                         let count = drives.len().min(3);
                         let (pad_x, gap) = (8.0_f32, 8.0_f32);
@@ -4732,9 +4735,9 @@ impl DcompEngine {
                         let controls_l = controls.buttons[0].0;
                         let text_r = controls_l - 6.0;
                         let mid = top_band_h * 0.50;
-                        let show_artist = top_band_h >= 28.0 && !artist.is_empty();
+                        let show_artist = top_band_h >= 26.0 && !artist.is_empty();
                         let title_bottom = if show_artist { mid + 2.0 } else { top_band_h };
-                        let title_top = if show_artist { 3.0 } else { 0.0 };
+                        let title_top = if show_artist { 1.0 } else { 0.0 };
                         draw_media_text(
                             title,
                             &fmt_11_b_l,
@@ -4966,11 +4969,7 @@ impl DcompEngine {
                 } => {
                     draw_card(border_rgb)?;
                     let supported = percent.is_some();
-                    let warm_sun = if is_dark {
-                        (0xe3, 0xa3, 0x36)
-                    } else {
-                        (0xc2, 0x84, 0x1a)
-                    };
+                    let warm_sun=pal.warning;
                     let icon_col = if !supported {
                         pal.text_secondary
                     } else if *linked && *monitor_count > 1 {
@@ -5147,17 +5146,8 @@ impl DcompEngine {
                     let layout = crate::dock::layout::quick_settings_layout(width_dips, order);
                     let scale = layout.scale;
                     let zones = layout.zones;
-                    // Ink of an active split control: the accent pushed towards white
-                    // (dark) or black (light), so the icon stands out of its
-                    // accent-tinted pill instead of sinking into it.
-                    let accent_rgba =
-                        crate::design::tokens::Rgba::from_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
-                    let active_ink = if is_dark {
-                        accent_rgba.lighten(0.55)
-                    } else {
-                        accent_rgba.darken(0.30)
-                    };
-                    let active_ink = (active_ink.r, active_ink.g, active_ink.b);
+                    let active_ink = design::tokens::Rgba::from_rgb(pal.accent.0,pal.accent.1,pal.accent.2).best_foreground(None,4.5);
+                    let active_ink = (active_ink.r,active_ink.g,active_ink.b);
                     let sz = (32.0 * scale).min((height_dips - 10.0).max(0.0));
                     let side = sz * 0.5;
                     // No inner container surface: the QS chip paints its pills
@@ -5172,30 +5162,15 @@ impl DcompEngine {
                         let icon_hover = active_sub == Some(if i == 0 { 0 } else { 2 });
                         let chev_hover = active_sub == Some(if i == 0 { 1 } else { 3 });
                         let accent =
-                            color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, 1.0);
+                            color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, if icon_hover || chev_hover {0.85} else {1.0});
 
                         let split_rect = D2D1_ROUNDED_RECT {
                             rect: rect(x0, cy - side, x1, cy + side),
-                            radiusX: 10.0 * scale,
-                            radiusY: 10.0 * scale,
+                            radiusX: side,
+                            radiusY: side,
                         };
                         if active {
-                            let fill = color_rgba(
-                                pal.accent.0,
-                                pal.accent.1,
-                                pal.accent.2,
-                                if is_dark { 0.24 } else { 0.14 },
-                            );
-                            dc.FillRoundedRectangle(
-                                &split_rect,
-                                &dc.CreateSolidColorBrush(&fill, None)?,
-                            );
-                            dc.DrawRoundedRectangle(
-                                &split_rect,
-                                &dc.CreateSolidColorBrush(&accent, None)?,
-                                1.2 * scale,
-                                None,
-                            );
+                            dc.FillRoundedRectangle(&split_rect, &dc.CreateSolidColorBrush(&accent,None)?);
                         } else if icon_hover || chev_hover {
                             let (hx0, hx1) = if icon_hover {
                                 (x0, split_x)
@@ -5245,18 +5220,8 @@ impl DcompEngine {
                         );
 
                         let center = (x0 + split_x) * 0.5;
-                        let icon_color = if active {
-                            color_rgba(active_ink.0, active_ink.1, active_ink.2, 1.0)
-                        } else if is_dark {
-                            color_rgba(
-                                pal.text_primary.0,
-                                pal.text_primary.1,
-                                pal.text_primary.2,
-                                if icon_hover { 0.82 } else { 0.50 },
-                            )
-                        } else {
-                            color_rgba(0x18, 0x18, 0x1b, if icon_hover { 0.82 } else { 0.50 })
-                        };
+                        let icon = if active {active_ink} else if icon_hover {pal.text_primary} else {pal.text_secondary};
+                        let icon_color = color_rgba(icon.0,icon.1,icon.2,1.0);
                         let ib = dc.CreateSolidColorBrush(&icon_color, None)?;
                         if i == 0 {
                             let oy = cy + 4.8 * scale;
@@ -5319,13 +5284,7 @@ impl DcompEngine {
                             sink.Close()?;
                             dc.DrawGeometry(&path, &ib, 1.55 * scale, Some(&stroke));
                         }
-                        let chev_color = if chev_hover {
-                            pal.text_primary
-                        } else if active {
-                            active_ink
-                        } else {
-                            pal.text_secondary
-                        };
+                        let chev_color=if active {active_ink} else if chev_hover {pal.text_primary} else {pal.text_secondary};
                         draw_glyph(
                             "\u{E76C}",
                             rect(split_x, cy - side, x1, cy + side),
@@ -5355,12 +5314,7 @@ impl DcompEngine {
                     };
                     dc.FillEllipse(&ell, &dc.CreateSolidColorBrush(&circle_base, None)?);
                     if active {
-                        let fill = color_rgba(
-                            pal.warning.0,
-                            pal.warning.1,
-                            pal.warning.2,
-                            if is_dark { 0.18 } else { 0.15 },
-                        );
+                        let fill=color_rgba(pal.accent.0,pal.accent.1,pal.accent.2,if hov {0.85} else {1.0});
                         let fb = dc.CreateSolidColorBrush(&fill, None)?;
                         dc.FillEllipse(&ell, &fb);
                     } else if hov {
@@ -5372,22 +5326,8 @@ impl DcompEngine {
                         let hb = dc.CreateSolidColorBrush(&fill, None)?;
                         dc.FillEllipse(&ell, &hb);
                     }
-                    let moon_color = if active {
-                        if is_dark {
-                            color_rgba(0xfc, 0xd3, 0x4d, 0.98)
-                        } else {
-                            color_rgba(0xb4, 0x53, 0x09, 0.98)
-                        }
-                    } else if is_dark {
-                        color_rgba(
-                            pal.text_primary.0,
-                            pal.text_primary.1,
-                            pal.text_primary.2,
-                            if hov { 0.78 } else { 0.36 },
-                        )
-                    } else {
-                        color_rgba(0x18, 0x18, 0x1b, if hov { 0.78 } else { 0.36 })
-                    };
+                    let moon = if active {active_ink} else if hov {pal.text_primary} else {pal.text_secondary};
+                    let moon_color=color_rgba(moon.0,moon.1,moon.2,1.0);
                     let ib = dc.CreateSolidColorBrush(&moon_color, None)?;
                     let sc = 0.60 * scale;
                     let pt = |x: f32, y: f32| {
@@ -5497,20 +5437,8 @@ impl DcompEngine {
                     let ink_brush = dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, 1.0), None)?;
                     let pal6 = atmosphere.map(|(_, sky)| sky);
                     if !*available {
-                        // Neutral standard chrome: status line (CTA, fetching, failure).
-                        let line = status.as_deref().unwrap_or("");
-                        if !line.is_empty() {
-                            let txt_w = measure_text_w(line, &fmt_11_l);
-                            let sx = ((width_dips - txt_w) * 0.5)
-                                .max(8.0)
-                                .min((width_dips - txt_w - 8.0).max(8.0));
-                            draw_text(
-                                line,
-                                &fmt_11_l,
-                                rect(sx, 0.0, width_dips - 4.0, height_dips),
-                                &ink_brush,
-                            );
-                        }
+                        draw_glyph("\u{E708}",rect(10.0,cy-8.0,26.0,cy+8.0),15.0,pal.text_secondary,1.0)?;
+                        draw_text(status.as_deref().unwrap_or_default(),&fmt_11_l,rect(32.0,0.0,width_dips-6.0,height_dips),&s_brush);
                     } else {
                         // Leading 14 DIP crescent tinted with the period accent
                         // (opaque foreground ink in Forced Colors; neutral secondary ink otherwise).
@@ -5849,50 +5777,13 @@ impl DcompEngine {
                     unread_count,
                     signed_out,
                     sign_in_label,
-                    settings_label,
+                    ..
                 } => {
                     draw_card(border_rgb)?;
                     let icon_x = 18.0_f32;
                     if *signed_out {
-                        let warn_rgb = if is_dark {
-                            (0xe3, 0x9a, 0x6c)
-                        } else {
-                            (0xb4, 0x58, 0x2a)
-                        };
-                        draw_email_provider_mark(
-                            dc,
-                            icon_x,
-                            cy,
-                            16.0,
-                            crate::widgets::telemetry::EmailProvider::Generic,
-                            warn_rgb,
-                        )?;
-                        let link_w = measure_text_w(settings_label, &fmt_11_b_r) + 2.0;
-                        let link_l = width_dips - 10.0 - link_w;
-                        let show_link = 32.0 + measure_text_w(sign_in_label, &fmt_11_l) + 8.0 <= link_l;
-                        let accent_b = dc.CreateSolidColorBrush(
-                            &color_rgba(
-                                pal.widget_accent.0,
-                                pal.widget_accent.1,
-                                pal.widget_accent.2,
-                                0.98,
-                            ),
-                            None,
-                        )?;
-                        draw_text(
-                            sign_in_label,
-                            &fmt_11_l,
-                            rect(32.0, 0.0, if show_link { link_l - 6.0 } else { width_dips - 8.0 }, height_dips),
-                            &s_brush,
-                        );
-                        if show_link {
-                            draw_text(
-                                settings_label,
-                                &fmt_11_b_r,
-                                rect(link_l, 0.0, width_dips - 10.0, height_dips),
-                                &accent_b,
-                            );
-                        }
+                        draw_email_provider_mark(dc,icon_x,cy,16.0,crate::widgets::telemetry::EmailProvider::Generic,pal.text_secondary)?;
+                        draw_text(sign_in_label,&fmt_12_b_l,rect(32.0,0.0,width_dips-8.0,height_dips),&s_brush);
                     } else {
                         draw_email_provider_mark(
                             dc,
@@ -5908,15 +5799,16 @@ impl DcompEngine {
                         let badge_r = width_dips - 10.0;
                         let badge_l = (badge_r - badge_w).max(34.0);
                         let (bg_rgba, txt_brush) = if unread_count.is_some_and(|n| n > 0) {
-                            (
+                            let fg=design::tokens::Rgba::from_rgb(pal.accent.0,pal.accent.1,pal.accent.2).best_foreground(None,4.5);
+                        (
                                 color_rgba(
-                                    pal.widget_accent.0,
-                                    pal.widget_accent.1,
-                                    pal.widget_accent.2,
+                                    pal.accent.0,
+                                    pal.accent.1,
+                                    pal.accent.2,
                                     0.98,
                                 ),
                                 dc.CreateSolidColorBrush(
-                                    &color_rgba(0xff, 0xff, 0xff, 0.98),
+                                    &color_rgba(fg.r, fg.g, fg.b, 1.0),
                                     None,
                                 )?,
                             )
@@ -6229,11 +6121,15 @@ impl DcompEngine {
                             &p_brush,
                         );
                     } else {
-                        let (value, value_format) = fitted(13.0, width_dips - 8.0 - 31.0)?;
+                        let tx=if spec.show_follower_icon() {
+                            draw_glyph("\u{E77B}",rect(31.0,cy-7.0,45.0,cy+7.0),12.0,pal.text_secondary,1.0)?;
+                            49.0
+                        }else{31.0};
+                        let (value, value_format) = fitted(13.0, width_dips - 8.0 - tx)?;
                         draw_text(
                             value,
                             &value_format,
-                            rect(31.0, 0.0, width_dips - 8.0, height_dips),
+                            rect(tx, 0.0, width_dips - 8.0, height_dips),
                             &p_brush,
                         );
                     }
@@ -6633,7 +6529,6 @@ fn draw_atmospheric_chip_backdrop(
     sky: crate::widgets::media_ambient::AmbientPalette,
     dark_sky: bool,
     interaction: WidgetInteraction,
-    border: ChipBorder,
 ) -> Result<()> {
     // SAFETY: all device-dependent brushes are local to this chip's device context.
     unsafe {
@@ -6653,25 +6548,7 @@ fn draw_atmospheric_chip_backdrop(
             &[(0.0, a), (0.52, b), (1.0, c)],
         )?;
         dc.FillRoundedRectangle(&rrect(0.0, 0.0, width_dips, height_dips, radius), &wash);
-        // Accent hairline rim (an explicit custom border color wins). The
-        // shared border policy suppresses it when the user disabled the
-        // widget border; the atmosphere wash above is unaffected.
-        if border.enabled() {
-            let rim_col = border.rgb.unwrap_or(sky.accent);
-            let rim_a = match interaction {
-                WidgetInteraction::Idle => 0.30,
-                WidgetInteraction::Hovered(_) => 0.48,
-                WidgetInteraction::Pressed(_) => 0.62,
-            };
-            let rim = dc
-                .CreateSolidColorBrush(&color_rgba(rim_col.0, rim_col.1, rim_col.2, rim_a), None)?;
-            dc.DrawRoundedRectangle(
-                &rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, radius),
-                &rim,
-                1.0,
-                None,
-            );
-        }
+        // The card already owns the rim and the configured border width.
     }
     Ok(())
 }

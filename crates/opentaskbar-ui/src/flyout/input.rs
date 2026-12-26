@@ -462,15 +462,6 @@ pub fn wheel_slider_dispatch(
 }
 
 impl FlyoutState<'_> {
-    /// Resting thumb radius used for hit-testing (see `thumb_geometry`).
-    fn slider_hit_radius_px(&self) -> f32 {
-        if is_gallery_panel(&self.spec) {
-            PANEL_THUMB_RADIUS_DIPS * self.dpi
-        } else {
-            hover_radius_px(self.dpi)
-        }
-    }
-
     /// Pointer x → slider ratio using the same thumb inset and direction policy as the painter.
     fn slider_ratio(&self, x: i32, rect: RECT) -> f32 {
         let is_seek = self.dragging_slider.is_some_and(|(_, _, seek)| seek);
@@ -483,7 +474,11 @@ impl FlyoutState<'_> {
         slider_ratio_at_with_policy(
             (x - rect.left) as f32,
             width,
-            self.slider_hit_radius_px(),
+            if is_seek {
+                hover_radius_px(self.dpi)
+            } else {
+                PANEL_THUMB_RADIUS_DIPS * self.dpi
+            },
             policy,
         )
     }
