@@ -824,9 +824,27 @@ thread_local! {
 mod escape_hook_tests {
     use super::{
         ESCAPE_LONG_HOLD_MS, ESCAPE_REPEAT_GAP_MS, LAST_ESCAPE_KEYDOWN, escape_repeat_suppressed,
-        record_escape_keydown,
+        record_escape_keydown, record_escape_keyup,
     };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn only_a_real_escape_release_ends_the_repeat_burst() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{LLKHF_INJECTED, LLKHF_UP};
+
+        let t = Instant::now();
+        let press = |ms| record_escape_keydown(ms, t + Duration::from_millis(u64::from(ms)));
+        LAST_ESCAPE_KEYDOWN.set(None);
+        assert!(!press(0));
+        record_escape_keyup(u32::from(VK_ESCAPE), LLKHF_UP | LLKHF_INJECTED);
+        assert!(press(30));
+        record_escape_keyup(u32::from(VK_RETURN), LLKHF_UP);
+        assert!(press(60));
+        record_escape_keyup(u32::from(VK_ESCAPE), LLKHF_UP);
+        assert!(!press(90));
+        LAST_ESCAPE_KEYDOWN.set(None);
+    }
 
     #[test]
     fn queued_escape_presses_use_the_gap_between_input_events() {
@@ -1582,6 +1600,13 @@ fn record_escape_keydown(time: u32, now: Instant) -> bool {
     escape_repeat_suppressed(previous, time, now)
 }
 
+fn record_escape_keyup(vk_code: u32, flags: u32) {
+    // An injected Escape pair can dismiss a flyout while the user still holds Escape.
+    if vk_code == u32::from(VK_ESCAPE) && !is_injected_key_event(flags) {
+        LAST_ESCAPE_KEYDOWN.set(None);
+    }
+}
+
 /// A low-level hook callback must return well inside Windows'
 /// `LowLevelHooksTimeout`; a slower one delays every keystroke in the session.
 const HOOK_CALLBACK_WARN: Duration = Duration::from_millis(200);
@@ -1648,11 +1673,7 @@ pub unsafe extern "system" fn escape_cancel_hook(
     let info = unsafe { &*(lparam as *const KbdLlHookStruct) };
     latency.note_event_time(info.time);
     if matches!(msg, WM_KEYUP | WM_SYSKEYUP) {
-        // A completed press ends the burst; the next Escape is a fresh tap even if
-        // a dock rebuild left a stale `Instant` behind.
-        if info.vk_code == VK_ESCAPE as u32 {
-            LAST_ESCAPE_KEYDOWN.with(|last| last.set(None));
-        }
+        record_escape_keyup(info.vk_code, info.flags);
         return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
     }
     // SAFETY: modifier probing from a low-level hook only reads the key state.
