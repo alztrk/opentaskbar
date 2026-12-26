@@ -22,6 +22,7 @@ static HWND testList = (HWND)4;
 static BOOL startVisible;
 static unsigned rehideChecks;
 static int checks;
+static int stateWrites;
 
 static LPCWSTR test_class(HWND hwnd) {
     if (hwnd == testStart) return L"Start";
@@ -35,6 +36,7 @@ static void test_show(HWND hwnd) {
 
 static UINT_PTR test_appbar_message(DWORD message, const APPBARDATA *data) {
     if (data->hWnd != testTray) exit(2);
+    if (message == ABM_SETSTATE) stateWrites++;
     if (message == ABM_GETSTATE) {
         // Explorer can hide Start again just before each verification sample.
         if (rehideChecks & 1u) startVisible = FALSE;
@@ -112,6 +114,28 @@ static void check_restore(unsigned rehide, BOOL expected, int expectedChecks, co
     if ((hasState && !DeleteFileW(state)) || (hasContent && !DeleteFileW(content))) exit(2);
 }
 
+static void check_damaged_journal(const char *stateText, const char *contentText,
+    BOOL invalidState, const char *label) {
+    WCHAR state[WATCHDOG_PATH_CAPACITY], content[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"taskbar-state.txt", state, WATCHDOG_PATH_CAPACITY) ||
+        !GetJournalPath(L"taskbar-content.txt", content, WATCHDOG_PATH_CAPACITY)) exit(2);
+    save_state(state, stateText);
+    save_state(content, contentText);
+    startVisible = TRUE;
+    stateWrites = 0;
+    BOOL restored = RestoreNativeTaskbars(42, 0);
+    BOOL hasState = GetFileAttributesW(state) != INVALID_FILE_ATTRIBUTES;
+    BOOL hasContent = GetFileAttributesW(content) != INVALID_FILE_ATTRIBUTES;
+    // An invalid state must not override a visible tray's preferences. A
+    // damaged content mask cannot authorize deleting the recovery records.
+    if ((invalidState ? stateWrites != 0 : restored) || !hasState || !hasContent) {
+        fprintf(stderr, "FAIL: %s (writes=%d state=%d content=%d)\n",
+            label, stateWrites, hasState, hasContent);
+        failures++;
+    }
+    if ((hasState && !DeleteFileW(state)) || (hasContent && !DeleteFileW(content))) exit(2);
+}
+
 int main(void) {
     WCHAR temp[MAX_PATH], directory[MAX_PATH], path[WATCHDOG_PATH_CAPACITY];
     DWORD length = GetTempPathW(MAX_PATH, temp);
@@ -157,6 +181,30 @@ int main(void) {
     check_restore(1, TRUE, 3, "two clean checks after a single re-hide");
     check_restore(2, FALSE, 3, "a re-hide breaks the clean streak");
     check_restore(7, FALSE, 3, "persistent re-hides retain both journals");
+
+    check_damaged_journal("5", "3", TRUE, "unknown state bits");
+    check_damaged_journal("0bad", "3", TRUE, "trailing state data");
+    check_damaged_journal("-1", "3", TRUE, "signed state");
+    check_damaged_journal("0", "3bad", FALSE, "trailing content data");
+    check_damaged_journal("0", "3 2", FALSE, "multiple content values");
+    char oversized[66];
+    memset(oversized, '0', sizeof(oversized));
+    oversized[64] = '3';
+    oversized[65] = '\0';
+    check_damaged_journal("0", oversized, FALSE, "oversized content");
+
+    DWORD value = 0;
+    save_state(path, " \t015\r\n");
+    if (!ReadTaskbarValue(path, 15, &value) || value != 15 || ReadTaskbarValue(path, 3, &value)) {
+        fprintf(stderr, "FAIL: whitespace, leading zeros or content limit\n");
+        failures++;
+    }
+    save_state(path, oversized + 1);
+    if (!ReadTaskbarValue(path, 3, &value) || value != 3) {
+        fprintf(stderr, "FAIL: valid 64-byte state\n");
+        failures++;
+    }
+    if (!DeleteFileW(path)) return 2;
 
     if (!RemoveDirectoryW(directory) || !RemoveDirectoryW(testProfile)) return 2;
     return failures ? 1 : 0;
