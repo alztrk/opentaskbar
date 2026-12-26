@@ -108,6 +108,26 @@ fn copilot_and_cursor_reset_time_uses_real_provider_data_only() {
 }
 
 #[test]
+fn copilot_uses_the_reset_date_when_the_utc_field_is_unusable() {
+    let mut root = serde_json::json!({
+        "quota_snapshots": { "premium_interactions": { "percent_remaining": 75.0 } },
+        "quota_reset_date": "2030-05-01"
+    });
+    let reset = parse_reset_ms(Some("2030-05-01")).unwrap();
+    for utc in [
+        None,
+        Some(""),
+        Some("invalid"),
+        Some("1970-01-01T00:00:00Z"),
+    ] {
+        root["quota_reset_date_utc"] = serde_json::json!(utc);
+        assert_ne!(copilot_reset_text(&root), "–", "{utc:?}");
+        let detail = parse_full_detail(&root.to_string(), "aiusage_copilot").unwrap();
+        assert_eq!(detail.reset_unix_ms, Some(reset), "{utc:?}");
+    }
+}
+
+#[test]
 fn unknown_provider_is_rejected_and_codex_pool_parsing() {
     assert!(parse_full_detail(r#"{"used_percent":10}"#, "unknown_provider").is_some());
     let cx = r#"{"rate_limit":{"primary_window":{"used_percent":37.5,"reset_at":1764180000}},"credits":{"unlimited":true}}"#;

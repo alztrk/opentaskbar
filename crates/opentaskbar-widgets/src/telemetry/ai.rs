@@ -2093,14 +2093,16 @@ pub fn format_reset_from_ms_or_dash(ms: Option<i64>) -> String {
     countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "–".to_owned())
 }
 
+pub(super) fn copilot_reset_ms(root: &serde_json::Value) -> Option<i64> {
+    ["quota_reset_date_utc", "quota_reset_date"]
+        .into_iter()
+        .find_map(|key| parse_reset_ms(root.get(key)?.as_str()).filter(|&ms| ms > 0))
+}
+
 /// Formats Copilot's real quota reset timestamp (`quota_reset_date_utc` / `quota_reset_date`).
 /// Never fabricates a fallback duration when the provider omits reset data.
 pub fn copilot_reset_text(root: &serde_json::Value) -> String {
-    root.get("quota_reset_date_utc")
-        .or_else(|| root.get("quota_reset_date"))
-        .and_then(|v| v.as_str())
-        .map(format_reset_iso)
-        .unwrap_or_else(|| "–".to_owned())
+    format_reset_from_ms_or_dash(copilot_reset_ms(root))
 }
 
 /// A usage share from an API that always reports whole percent (0–100), such as
