@@ -1784,7 +1784,16 @@ fn notification_badges_saturate_at_99() {
 
 #[test]
 fn cursor_point_survives_lparam_round_trip() {
-    for &(x, y) in &[(0, 0), (120, 40), (-1920, 1080), (3839, -12)] {
+    for &(x, y) in &[
+        (0, 0),
+        (120, 40),
+        (-1920, 1080),
+        (3839, -12),
+        (-32768, 32767),
+        (32767, -32768),
+        #[cfg(target_pointer_width = "64")]
+        (i32::MAX, i32::MIN),
+    ] {
         assert_eq!(unpack_cursor_point(pack_cursor_point(x, y)), (x, y));
     }
 }
