@@ -242,6 +242,33 @@ pub fn format_twitch_followers(followers: u64) -> String {
     loc::t(loc::Key::TwitchFollowers.arg(&telemetry::format_twitch_count(followers)))
 }
 
+pub(crate) fn stream_empty_status<T>(
+    configured: &[String],
+    cached: &[T],
+    failed: bool,
+    setup: loc::Key,
+) -> Option<loc::Key> {
+    if configured.is_empty() {
+        Some(setup)
+    } else if cached.is_empty() {
+        Some(if failed {
+            loc::Key::SystemDataUnavailable
+        } else {
+            loc::Key::AiUsageStatusLoading
+        })
+    } else {
+        None
+    }
+}
+
+pub(crate) fn stream_viewers(count: u64, unknown: bool) -> String {
+    if unknown {
+        "–".to_owned()
+    } else {
+        telemetry::format_social_compact_count(count)
+    }
+}
+
 /// Primary compact label shown on the Twitch dock chip and Dynamic Island headline:
 /// - Unconfigured or before the first poll completes: `–`
 /// - 1 channel configured: `● <viewers>` when live, `<followers>` when offline & known, else `–`
@@ -256,7 +283,10 @@ pub fn twitch_primary_label(
     if configured_channels.len() == 1 {
         return match twitch_single_channel(configured_channels, cache) {
             Some(channel) if channel.is_live => {
-                format!("● {}", telemetry::format_twitch_count(channel.viewers))
+                format!(
+                    "● {}",
+                    stream_viewers(channel.viewers, channel.viewers_unknown)
+                )
             }
             Some(channel) => channel
                 .followers
@@ -272,6 +302,13 @@ pub fn twitch_primary_label(
     }
 }
 
+fn quote_chip_status(key: &str) -> String {
+    match key {
+        "CurrencyLoading" | "CryptoLoading" => loc::t(loc::Key::AiUsageStatusLoading).to_owned(),
+        _ => loc::t(key).to_owned(),
+    }
+}
+
 pub(crate) fn currency_spec(display: CurrencyDisplay) -> WidgetChipSpec {
     WidgetChipSpec::Currency {
         pair: display.pair,
@@ -279,7 +316,7 @@ pub(crate) fn currency_spec(display: CurrencyDisplay) -> WidgetChipSpec {
         change: display.change,
         change_positive: display.change_positive,
         stale: display.stale,
-        status: loc::t(display.status_key).to_owned(),
+        status: quote_chip_status(display.status_key),
     }
 }
 
@@ -298,7 +335,7 @@ pub(crate) fn crypto_spec(display: CryptoDisplay) -> WidgetChipSpec {
         period: display.period_label,
         change_positive: display.change_positive,
         stale: display.stale,
-        status: loc::t(display.status_key).to_owned(),
+        status: quote_chip_status(display.status_key),
     }
 }
 
@@ -315,7 +352,7 @@ pub(crate) fn stock_market_spec(display: StockMarketDisplay) -> WidgetChipSpec {
         change_positive: display.change_positive,
         freshness: display.freshness,
         stale: display.stale,
-        status: loc::t(display.status_key).to_owned(),
+        status: quote_chip_status(display.status_key),
     }
 }
 
@@ -1123,8 +1160,14 @@ impl WidgetRuntime {
             "netspeed" => {
                 let unit = settings.net_speed_unit.resolved();
                 let decimals = settings.net_speed_show_decimals;
-                let down = network_speed_text_with(self.net.rx_bps, unit, decimals);
-                let up = network_speed_text_with(self.net.tx_bps, unit, decimals);
+                let rate = |sample: Option<u64>| {
+                    sample.map_or_else(
+                        || "–".to_owned(),
+                        |bps| network_speed_text_with(Some(bps), unit, decimals),
+                    )
+                };
+                let down = rate(self.net.rx_bps);
+                let up = rate(self.net.tx_bps);
                 let peak = self
                     .net_down_history
                     .iter()
@@ -1414,7 +1457,7 @@ impl WidgetRuntime {
                             .unwrap_or_default();
                         let count = entries.len();
                         let count_label = if count == 0 {
-                            loc::t(loc::Key::FileDropEmpty).to_owned()
+                            loc::t(loc::Key::WidgetFileDrop).to_owned()
                         } else {
                             loc::t("FileDropCount".count(count as i64))
                         };
@@ -1523,13 +1566,15 @@ impl WidgetRuntime {
                 let configured = !channels.is_empty();
                 let channel_count = u16::try_from(channels.len()).unwrap_or(u16::MAX);
                 let (live_count, primary_viewers, primary_followers, live) =
-                    self.kick.lock().map_or((0, 0, None, None), |cache| {
+                    self.kick.lock().map_or((0, None, None, None), |cache| {
                         let primary = cache.primary_channel();
                         let detail =
                             kick_live_detail(&channels, &cache, telemetry::unix_now_secs_i64());
                         (
                             cache.live_count(),
-                            primary.map_or(0, |ch| ch.viewers),
+                            primary
+                                .filter(|ch| !ch.viewers_unknown)
+                                .map(|ch| ch.viewers),
                             primary.and_then(|ch| ch.followers),
                             live_channel_pill(&detail),
                         )
@@ -2516,7 +2561,7 @@ impl WidgetRuntime {
                         }
                         parts.push(format!(
                             "● {}",
-                            telemetry::format_twitch_count(channel.viewers)
+                            stream_viewers(channel.viewers, channel.viewers_unknown)
                         ));
                     } else {
                         parts.push(loc::t(loc::Key::TwitchOfflineSection).to_owned());
@@ -2532,7 +2577,7 @@ impl WidgetRuntime {
                         .live_channels()
                         .take(3)
                         .map(|channel| {
-                            let viewers = telemetry::format_twitch_count(channel.viewers);
+                            let viewers = stream_viewers(channel.viewers, channel.viewers_unknown);
                             if let Some(followers) = channel.followers {
                                 format!(
                                     "{} (● {viewers} · {})",
@@ -2613,7 +2658,7 @@ impl WidgetRuntime {
                         }
                         parts.push(format!(
                             "● {}",
-                            telemetry::format_kick_count(channel.viewers)
+                            stream_viewers(channel.viewers, channel.viewers_unknown)
                         ));
                     } else {
                         parts.push(loc::t(loc::Key::KickOfflineSection).to_owned());
@@ -2631,7 +2676,7 @@ impl WidgetRuntime {
                         .live_channels()
                         .take(3)
                         .map(|channel| {
-                            let viewers = telemetry::format_kick_count(channel.viewers);
+                            let viewers = stream_viewers(channel.viewers, channel.viewers_unknown);
                             if let Some(followers) = channel.followers {
                                 format!(
                                     "{} (● {viewers} · {})",

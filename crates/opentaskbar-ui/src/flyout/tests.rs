@@ -18,6 +18,64 @@ use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CLOSE, WM_KEYDOWN, WM_PAINT};
 
 #[test]
+fn disabled_glass_paints_a_readable_solid_panel_in_both_themes() {
+    let spec = FlyoutSpec {
+        width_dips: 320.0,
+        title: "".into(),
+        subtitle: None,
+        atmosphere: None,
+        blocks: vec![FlyoutBlock::Note("Reading".into())],
+    };
+    for dark in [false, true] {
+        let mut border = crate::menu::BorderStyle::from_widget_settings(
+            dark,
+            &opentaskbar_core::settings::DockSettings::default(),
+        );
+        border.glass_config.enabled = false;
+        border.glass_mode = true;
+        for dpi in [1.0, 1.25, 1.5, 2.0] {
+            let (width, height, pixels) =
+                render_spec_to_bgra(&spec, dark, dpi, None, Some(border)).unwrap();
+            let center = ((height / 2 * width + width / 2) * 4) as usize;
+            assert_eq!(pixels[center + 3], 255);
+            assert!(pixels[center..center + 3].iter().all(|&c| if dark {
+                c < 100
+            } else {
+                c > 180
+            }));
+        }
+    }
+}
+
+#[test]
+fn traffic_height_tracks_available_rows_at_each_scale() {
+    let column = |samples, total: &str| TrafficColumn {
+        label: "Download".into(),
+        speed: "0 B/s".into(),
+        samples: vec![0.0; samples],
+        total: total.into(),
+        accent: (0, 0, 0),
+    };
+    for (count, total, height) in [
+        (0, "", 49.0),
+        (2, "0 B", 73.0),
+        (3, "", 105.0),
+        (3, "0 B", 129.0),
+    ] {
+        let block = FlyoutBlock::TrafficSplit {
+            left: column(0, ""),
+            right: column(count, total),
+        };
+        for dpi in [1.0_f32, 1.25, 1.5, 2.0] {
+            assert_eq!(
+                block_height_px_for_width(&block, dpi, 300),
+                (height * dpi).round() as i32
+            );
+        }
+    }
+}
+
+#[test]
 fn keyboard_actions_respect_target_type_and_live_slider_values() {
     use super::{
         HitTarget, KeyboardTargetAction, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE,

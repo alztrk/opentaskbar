@@ -13,10 +13,11 @@ fn stats_preview_needs_fixture(columns: &[opentaskbar_ui::chip_spec::SystemStatC
     columns.is_empty()
 }
 
-fn net_preview_needs_fixture(down: &str, up: &str, history_missing: bool) -> bool {
-    history_missing
-        && down == loc::t(loc::Key::SystemDataUnavailable)
-        && up == loc::t(loc::Key::SystemDataUnavailable)
+fn net_preview_needs_fixture(
+    net: &widgets::telemetry::NetSpeedSampler,
+    history_missing: bool,
+) -> bool {
+    history_missing && net.rx_bps.is_none() && net.tx_bps.is_none()
 }
 
 /// Preview chips use the same width helpers as the dock, evaluated against the
@@ -1793,9 +1794,8 @@ fn with_preview_fixtures(
             down_dominant,
             ..
         } if net_preview_needs_fixture(
-            down,
-            up,
-            down_history.is_empty() || up_history.is_empty(),
+            &runtime.net,
+            down_history.is_empty() && up_history.is_empty(),
         ) =>
         {
             // Sample rates matching the approved prototype: 12.4 MB/s down, 3.2 MB/s up.
@@ -2205,15 +2205,29 @@ mod tests {
             warm_text: false,
         };
         assert!(!stats_preview_needs_fixture(&[zero_stat]));
-        assert!(!net_preview_needs_fixture("0 B/s", "0 B/s", true));
+        let mut runtime = widgets::WidgetRuntime::default();
+        runtime.net.rx_bps = Some(0);
+        assert!(!net_preview_needs_fixture(&runtime.net, true));
+        runtime.net.tx_bps = Some(0);
+        assert!(!net_preview_needs_fixture(&runtime.net, true));
+        let settings = DockSettings::default();
+        let (spec, _) = preview_spec(&runtime, "netspeed", &settings, true);
+        let zero = widgets::network_speed_text_with(
+            Some(0),
+            settings.net_speed_unit,
+            settings.net_speed_show_decimals,
+        );
+        assert!(
+            matches!(spec, WidgetChipSpec::NetSpeed {down, up, ..} if down == zero && up == zero)
+        );
     }
 
     #[test]
     fn preview_fixture_fills_missing_stats_and_network_data() {
         assert!(stats_preview_needs_fixture(&[]));
-        let unavailable = loc::t(loc::Key::SystemDataUnavailable);
-        assert!(net_preview_needs_fixture(unavailable, unavailable, true));
-        assert!(!net_preview_needs_fixture(unavailable, unavailable, false));
+        let net = widgets::telemetry::NetSpeedSampler::default();
+        assert!(net_preview_needs_fixture(&net, true));
+        assert!(!net_preview_needs_fixture(&net, false));
     }
 
     #[test]

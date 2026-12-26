@@ -1988,7 +1988,7 @@ mod tests {
                     live_count: 0,
                     configured: true,
                     channel_count: 1,
-                    primary_viewers: 0,
+                    primary_viewers: None,
                     primary_followers: None,
                     live: None,
                 }

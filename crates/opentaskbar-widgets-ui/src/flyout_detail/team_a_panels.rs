@@ -469,8 +469,11 @@ impl WidgetRuntime {
                 settings.net_speed_show_decimals,
             )
         };
-        let received_total = network_total_text(net.session_rx, net.rx_bps.is_some());
-        let sent_total = network_total_text(net.session_tx, net.tx_bps.is_some());
+        let total = |bytes: Option<u64>, rate: Option<u64>, key: loc::Key| {
+            bytes.zip(rate).map_or_else(String::new, |(value, _)| {
+                loc::t(key.arg(&telemetry::format_bytes(value)))
+            })
+        };
         let connection = if net.adapter_name.is_empty() {
             "–".to_owned()
         } else {
@@ -501,14 +504,14 @@ impl WidgetRuntime {
                     left: TrafficColumn {
                         label: download_label.to_owned(),
                         speed: traffic_rate(net.rx_bps),
-                        total: loc::t(loc::Key::NetworkReceivedTotal.arg(&received_total)),
+                        total: total(net.session_rx, net.rx_bps, loc::Key::NetworkReceivedTotal),
                         samples: down_series,
                         accent: tones.accent,
                     },
                     right: TrafficColumn {
                         label: upload_label.to_owned(),
                         speed: traffic_rate(net.tx_bps),
-                        total: loc::t(loc::Key::NetworkSentTotal.arg(&sent_total)),
+                        total: total(net.session_tx, net.tx_bps, loc::Key::NetworkSentTotal),
                         samples: up_series,
                         accent: tones.mint,
                     },
@@ -1172,6 +1175,26 @@ mod tests {
             _ => None,
         });
         assert_eq!(tabs.map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn network_totals_distinguish_zero_from_an_unavailable_sample() {
+        let mut runtime = WidgetRuntime::default();
+        let settings = DockSettings::default();
+        runtime.net.tx_bps = Some(0);
+        runtime.net.session_rx = Some(100);
+        runtime.net.session_tx = Some(0);
+        let spec = runtime.build_netspeed_gallery_spec(&settings, false);
+        let FlyoutBlock::TrafficSplit { left, right } = &spec.blocks[1] else {
+            panic!()
+        };
+        assert_eq!(left.total, "");
+        assert_eq!(
+            right.total,
+            loc::t(loc::Key::NetworkSentTotal.arg(&telemetry::format_bytes(0)))
+        );
+        assert!(matches!(runtime.chip_spec("netspeed", &settings, false),
+            WidgetChipSpec::NetSpeed { down, up, .. } if down == "–" && up == right.speed));
     }
 
     #[test]

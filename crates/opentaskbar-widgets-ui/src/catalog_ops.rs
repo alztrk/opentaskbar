@@ -334,7 +334,7 @@ pub fn kick_chip_label(
     configured: bool,
     live_count: u16,
     channel_count: u16,
-    primary_viewers: u64,
+    primary_viewers: Option<u64>,
     primary_followers: Option<u64>,
 ) -> String {
     opentaskbar_ui::chip_spec::stream_offline_count_label(

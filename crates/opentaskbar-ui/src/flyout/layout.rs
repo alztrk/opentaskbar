@@ -2209,7 +2209,19 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         }),
         FlyoutBlock::MetricTabs(_) => s(82.0),
         FlyoutBlock::InteractiveAreaPlot { .. } => s(156.0),
-        FlyoutBlock::TrafficSplit { .. } => s(129.0),
+        FlyoutBlock::TrafficSplit { left, right } => {
+            let plot = if left.has_graph() || right.has_graph() {
+                56.0
+            } else {
+                0.0
+            };
+            let totals = if left.total.is_empty() && right.total.is_empty() {
+                0.0
+            } else {
+                24.0
+            };
+            s(49.0 + plot + totals)
+        }
         FlyoutBlock::DriveCapacity { media_type, .. } => {
             s(if media_type.is_some() { 104.0 } else { 86.0 })
         }

@@ -60,8 +60,12 @@ impl FlyoutState<'_> {
             .background
                 == opentaskbar_core::settings::SurfaceBackground::TrueBlack;
         let is_dark = self.is_dark || true_black;
-        let border = self.border;
+        let mut border = self.border;
         let use_spatial_glass = has_dcomp_fg && border.glass_config.enabled;
+        // A native GDI blit presents premultiplied RGB without compositing its alpha.
+        // Only a live backdrop or an alpha-aware preview can display the glass tint.
+        border.glass_mode &=
+            use_spatial_glass || (self.hwnd.is_null() && border.glass_config.enabled);
         let focused_id = self
             .keyboard_index
             .and_then(|index| self.targets.get(index))
@@ -5909,7 +5913,7 @@ impl FlyoutState<'_> {
                                 .filter(|v| v.is_finite() && *v >= 0.0)
                                 .fold(0.0_f32, f32::max);
                             let scale = if peak > 0.0 { peak } else { 1.0 };
-                            if col.samples.len() >= 3 {
+                            if col.has_graph() {
                                 let norm: Vec<f32> = col
                                     .samples
                                     .iter()
@@ -5947,7 +5951,12 @@ impl FlyoutState<'_> {
                             }
                             d2d.draw_text(
                                 &col.total,
-                                d2d_rect(cx, yf + sf(111.0), cx + col_w, yf + sf(129.0)),
+                                d2d_rect(
+                                    cx,
+                                    yf + block_h as f32 - sf(18.0),
+                                    cx + col_w,
+                                    yf + block_h as f32,
+                                ),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
                                 TextAlign::Start,

@@ -137,8 +137,17 @@ fn chart_color(tones: GalleryTones, has_change: bool, positive: bool) -> (u8, u8
     }
 }
 
-fn samples(points: &[Option<f32>]) -> Vec<f32> {
-    points.iter().filter_map(|point| *point).collect()
+fn push_history(spec: &mut FlyoutSpec, points: &[Option<f32>], color: Rgb, gap: f32) {
+    let values: Vec<_> = points
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
+    if values.len() >= 2 {
+        spec.blocks
+            .push(gallery(GalleryItem::Area { values, color }, gap));
+    }
 }
 
 /// One normalized live/offline channel row for the streaming flyouts.
@@ -149,7 +158,7 @@ struct StreamFlyoutChannel {
     is_live: bool,
     followers: Option<u64>,
     title: String,
-    viewers: u64,
+    viewers: Option<u64>,
 }
 
 /// Shared Twitch/Kick flyout builder. Live rows are followed by offline rows,
@@ -157,8 +166,7 @@ struct StreamFlyoutChannel {
 /// avoiding TOCTOU mismatches if a poll completes while the flyout is open.
 #[allow(clippy::too_many_arguments)]
 fn stream_flyout_with_logins<FC, FL>(
-    cache_empty: bool,
-    cache_error: bool,
+    empty_status: Option<loc::Key>,
     live: Vec<StreamFlyoutChannel>,
     offline: Vec<StreamFlyoutChannel>,
     primary: Option<StreamFlyoutChannel>,
@@ -177,37 +185,28 @@ where
     FC: Fn(u64) -> String,
     FL: Fn(u64) -> String,
 {
-    let status = if live_count > 0 {
+    let mut row_logins = Vec::new();
+    let status = if let Some(key) = empty_status {
+        loc::t(key).to_owned()
+    } else if live_count > 0 {
         loc::t(live_now_key.arg(&live_count.to_string()))
     } else {
         loc::t(all_offline_key).to_owned()
     };
-    let hero_right_value = if let Some(primary) = &primary {
-        if primary.is_live {
-            format_count(primary.viewers)
-        } else if let Some(followers) = primary.followers {
-            format_count(followers)
-        } else {
-            "0".to_owned()
-        }
-    } else {
-        live_count.to_string()
+    let right_value = match primary {
+        _ if empty_status.is_some() => None,
+        Some(channel) if channel.is_live => channel.viewers.map(&format_count),
+        Some(channel) => channel.followers.map(&format_count),
+        None => Some(live_count.to_string()),
     };
-    let mut row_logins: Vec<String> = Vec::new();
     let mut blocks = vec![FlyoutBlock::HeroHeader {
         glyph: 0xE93E,
         glyph_color: hero_color,
         title: loc::t(title_key.cow()),
         subtitle: Some(status),
-        right_value: Some(hero_right_value),
+        right_value,
     }];
-    if cache_empty {
-        blocks.push(FlyoutBlock::Note(Cow::Borrowed(if cache_error {
-            loc::t(loc::Key::SystemDataUnavailable)
-        } else {
-            loc::t(loc::Key::AiUsageStatusLoading)
-        })));
-    } else {
+    if empty_status.is_none() {
         for channel in &live {
             let id = 100 + row_logins.len() as u32;
             row_logins.push(channel.login.clone());
@@ -228,7 +227,7 @@ where
                 glyph_color: live_color,
                 title: channel.display_name.clone(),
                 subtitle: (!subtitle.is_empty()).then_some(subtitle),
-                badge: Some(format_count(channel.viewers)),
+                badge: channel.viewers.map(&format_count),
             });
         }
         if !offline.is_empty() {
@@ -259,7 +258,7 @@ where
     (
         FlyoutSpec {
             atmosphere: None,
-            title: loc::t(title_key.cow()),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 320.0,
             blocks,
@@ -364,7 +363,7 @@ impl WidgetRuntime {
                 label: display.symbol.clone(),
                 candles,
             });
-        } else {
+        } else if candles.len() >= 2 {
             spec.blocks.push(gallery(
                 GalleryItem::Area {
                     values: candles.iter().map(|(_, _, _, close)| *close).collect(),
@@ -484,17 +483,16 @@ impl WidgetRuntime {
                 }
             })
             .collect();
-        spec.blocks.push(gallery(
-            GalleryItem::Area {
-                values: samples(&display.history),
-                color: chart_color(tones, display.change.is_some(), display.change_positive),
-            },
+        push_history(
+            &mut spec,
+            &display.history,
+            chart_color(tones, display.change.is_some(), display.change_positive),
             if quotes.is_empty() && !state_follows {
                 0.0
             } else {
                 16.0
             },
-        ));
+        );
         if !quotes.is_empty() {
             spec.blocks.push(gallery(
                 GalleryItem::Quotes(quotes),
@@ -562,13 +560,12 @@ impl WidgetRuntime {
             ),
             16.0,
         ));
-        spec.blocks.push(gallery(
-            GalleryItem::Area {
-                values: samples(&display.history),
-                color: chart_color(tones, display.change.is_some(), display.change_positive),
-            },
+        push_history(
+            &mut spec,
+            &display.history,
+            chart_color(tones, display.change.is_some(), display.change_positive),
             16.0,
-        ));
+        );
         if display.low_30d.is_some() || display.high_30d.is_some() {
             spec.blocks.push(gallery(
                 GalleryItem::Range {
@@ -1104,13 +1101,17 @@ impl WidgetRuntime {
             category: channel.game_name.clone(),
             followers: channel.followers,
             title: channel.title.clone(),
-            viewers: channel.viewers,
+            viewers: (!channel.viewers_unknown).then_some(channel.viewers),
             is_live: channel.is_live,
         };
         let primary = twitch_single_channel(&channels, &cache).map(to_row);
         stream_flyout_with_logins(
-            cache.channels.is_empty(),
-            cache.error,
+            stream_empty_status(
+                &channels,
+                &cache.channels,
+                cache.error,
+                loc::Key::TwitchUnconfigured,
+            ),
             cache.live_channels().map(&to_row).collect(),
             cache.offline_channels().map(to_row).collect(),
             primary,
@@ -1154,7 +1155,7 @@ impl WidgetRuntime {
             category: channel.category_name.clone(),
             followers: channel.followers,
             title: channel.title.clone(),
-            viewers: channel.viewers,
+            viewers: (!channel.viewers_unknown).then_some(channel.viewers),
             is_live: channel.is_live,
         };
         let primary = if channels.len() == 1 {
@@ -1163,8 +1164,12 @@ impl WidgetRuntime {
             None
         };
         stream_flyout_with_logins(
-            cache.channels.is_empty(),
-            cache.error,
+            stream_empty_status(
+                &channels,
+                &cache.channels,
+                cache.error,
+                loc::Key::KickUnconfigured,
+            ),
             cache.live_channels().map(&to_row).collect(),
             cache.offline_channels().map(to_row).collect(),
             primary,
@@ -2180,8 +2185,7 @@ impl WidgetRuntime {
         spec
     }
 
-    /// Multi-monitor Brightness flyout (`320` DIP): a hero readout, one slider card per
-    /// monitor and the link, refresh and display-settings tools below the list.
+    /// Multi-monitor brightness panel with one reading per display and shared controls.
     ///
     /// `slots` binds slider `100 + n` to a monitor id for the whole session, so a rescan
     /// that reorders or drops displays can never retarget a drag in progress.

@@ -748,7 +748,7 @@ pub enum WidgetChipSpec {
         live_count: u16,
         configured: bool,
         channel_count: u16,
-        primary_viewers: u64,
+        primary_viewers: Option<u64>,
         primary_followers: Option<u64>,
         /// Live primary channel shown by the dock and island pills (avatar, name, viewers).
         live: Option<LiveChannelPill>,
@@ -1769,11 +1769,13 @@ impl WidgetChipSpec {
                 let status = if !*configured {
                     loc::t(loc::Key::KickUnconfigured).to_owned()
                 } else if *live_count > 0 {
-                    if *channel_count == 1 {
+                    if *channel_count == 1
+                        && let Some(viewers) = primary_viewers
+                    {
                         format!(
                             "{} · {}",
                             loc::t(loc::Key::KickLiveNow.args(&["1"])),
-                            opentaskbar_widgets::telemetry::format_kick_count(*primary_viewers)
+                            opentaskbar_widgets::telemetry::format_kick_count(*viewers)
                         )
                     } else {
                         loc::t(loc::Key::KickLiveNow.args(&[&live_count.to_string()]))
@@ -2148,21 +2150,27 @@ pub fn stream_offline_count_label(
     configured: bool,
     live_count: u16,
     channel_count: u16,
-    primary_viewers: u64,
+    primary_viewers: Option<u64>,
     primary_followers: Option<u64>,
 ) -> String {
     if !configured {
         "–".to_owned()
     } else if channel_count == 1 {
         if live_count > 0 {
-            format!(
-                "● {}",
-                opentaskbar_widgets::telemetry::format_kick_count(primary_viewers)
+            primary_viewers.map_or_else(
+                || "● –".to_owned(),
+                |viewers| {
+                    format!(
+                        "● {}",
+                        opentaskbar_widgets::telemetry::format_kick_count(viewers)
+                    )
+                },
             )
-        } else if let Some(followers) = primary_followers {
-            opentaskbar_widgets::telemetry::format_kick_count(followers)
         } else {
-            "0".to_owned()
+            primary_followers.map_or_else(
+                || "–".to_owned(),
+                opentaskbar_widgets::telemetry::format_kick_count,
+            )
         }
     } else if live_count > 0 {
         format!("● {live_count}")

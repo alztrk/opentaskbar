@@ -2172,8 +2172,15 @@ impl WidgetRuntime {
                 )
             }
             "netspeed" => {
-                let down = network_speed_text(self.net.rx_bps);
-                let up = network_speed_text(self.net.tx_bps);
+                let speed = |value| {
+                    network_speed_text_with(
+                        value,
+                        settings.net_speed_unit,
+                        settings.net_speed_show_decimals,
+                    )
+                };
+                let down = speed(self.net.rx_bps);
+                let up = speed(self.net.tx_bps);
                 make_spec(
                     format!("↓ {down} · ↑ {up}"),
                     self.net.adapter_name.clone(),
@@ -2672,8 +2679,13 @@ impl WidgetRuntime {
                     .unwrap_or_default();
                 let live_count = cache.live_count();
                 let headline = twitch_primary_label(&channels, &cache);
-                let subtitle = if !configured {
-                    loc::t(loc::Key::TwitchUnconfigured).to_owned()
+                let subtitle = if let Some(key) = stream_empty_status(
+                    &channels,
+                    &cache.channels,
+                    cache.error,
+                    loc::Key::TwitchUnconfigured,
+                ) {
+                    loc::t(key).to_owned()
                 } else if live_count > 0 {
                     loc::t(loc::Key::TwitchLiveNow.arg(&live_count.to_string()))
                 } else {
@@ -2699,8 +2711,10 @@ impl WidgetRuntime {
                 } else {
                     for channel in cache.channels.iter().take(4) {
                         let value = if channel.is_live {
-                            let viewers =
-                                format!("● {}", telemetry::format_twitch_count(channel.viewers));
+                            let viewers = format!(
+                                "● {}",
+                                stream_viewers(channel.viewers, channel.viewers_unknown)
+                            );
                             if let Some(followers) = channel.followers {
                                 format!("{viewers} · {}", format_twitch_followers(followers))
                             } else {
@@ -2733,27 +2747,23 @@ impl WidgetRuntime {
                     .map(|guard| guard.clone())
                     .unwrap_or_default();
                 let live_count = cache.live_count();
-                let headline = if !configured {
-                    "–".to_owned()
-                } else if channels.len() == 1 {
-                    if let Some(primary) = cache.primary_channel() {
-                        if primary.is_live {
-                            format!("● {}", telemetry::format_kick_count(primary.viewers))
-                        } else if let Some(followers) = primary.followers {
-                            telemetry::format_kick_count(followers)
-                        } else {
-                            "0".to_owned()
-                        }
-                    } else {
-                        live_count.to_string()
-                    }
-                } else if live_count > 0 {
-                    format!("● {live_count}")
-                } else {
-                    "0".to_owned()
-                };
-                let subtitle = if !configured {
-                    loc::t(loc::Key::KickUnconfigured).to_owned()
+                let primary = cache.primary_channel();
+                let headline = kick_chip_label(
+                    configured && !cache.channels.is_empty(),
+                    live_count,
+                    u16::try_from(channels.len()).unwrap_or(u16::MAX),
+                    primary
+                        .filter(|ch| !ch.viewers_unknown)
+                        .map(|ch| ch.viewers),
+                    primary.and_then(|ch| ch.followers),
+                );
+                let subtitle = if let Some(key) = stream_empty_status(
+                    &channels,
+                    &cache.channels,
+                    cache.error,
+                    loc::Key::KickUnconfigured,
+                ) {
+                    loc::t(key).to_owned()
                 } else if live_count > 0 {
                     loc::t(loc::Key::KickLiveNow.arg(&live_count.to_string()))
                 } else {
@@ -2782,7 +2792,7 @@ impl WidgetRuntime {
                         .take(4)
                         .map(|ch| {
                             let value = if ch.is_live {
-                                format!("● {}", telemetry::format_kick_count(ch.viewers))
+                                format!("● {}", stream_viewers(ch.viewers, ch.viewers_unknown))
                             } else if let Some(followers) = ch.followers {
                                 loc::t(
                                     loc::Key::KickFollowers

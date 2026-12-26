@@ -280,7 +280,7 @@ pub fn format_social_compact_count_for_locale(count: u64, lang: &str) -> String 
     let is_tr = lang.eq_ignore_ascii_case("tr-TR") || lang.starts_with("tr");
     let use_comma_decimal = l10n_format::number_symbols(lang).decimal == ',';
     let (k_suffix, m_suffix, b_suffix) = if is_tr {
-        ("B", "Mn", "Mr")
+        (" B", " Mn", " Mr")
     } else {
         ("K", "M", "B")
     };

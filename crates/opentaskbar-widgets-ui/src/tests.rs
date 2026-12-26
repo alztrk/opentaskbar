@@ -1663,6 +1663,26 @@ fn ai_quota_missing_window_is_distinct_from_zero_usage() {
 }
 
 #[test]
+fn network_detail_follows_chip_units_and_precision() {
+    let mut runtime = WidgetRuntime::default();
+    runtime.net.rx_bps = Some(1_512_345);
+    runtime.net.tx_bps = Some(0);
+    let settings = DockSettings {
+        net_speed_unit: opentaskbar_core::settings::NetSpeedUnit::Bits,
+        net_speed_show_decimals: false,
+        ..DockSettings::default()
+    };
+    let WidgetChipSpec::NetSpeed { down, up, .. } = runtime.chip_spec("netspeed", &settings, true)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        runtime.island_detail_spec("netspeed", &settings).headline,
+        format!("↓ {down} · ↑ {up}")
+    );
+}
+
+#[test]
 fn network_chip_uses_shared_scale_and_preserves_zero() {
     let mut runtime = WidgetRuntime::default();
     runtime.net.rx_bps = Some(0);
@@ -3116,6 +3136,50 @@ fn disconnected_wireless_devices_are_not_shown() {
 }
 
 #[test]
+fn stream_headers_distinguish_pending_and_failed_requests_from_offline_channels() {
+    let runtime = WidgetRuntime::default();
+    let mut settings = DockSettings::default();
+    for (spec, key) in [
+        (
+            runtime.twitch_flyout_with_logins(&settings).0,
+            loc::Key::TwitchUnconfigured,
+        ),
+        (
+            runtime.kick_flyout_with_logins(&settings, true).0,
+            loc::Key::KickUnconfigured,
+        ),
+    ] {
+        assert!(matches!(&spec.blocks[0], FlyoutBlock::HeroHeader {
+            subtitle: Some(text), right_value: None, ..
+        } if text == loc::t(key)));
+    }
+    for key in [TWITCH_CHANNELS_SETTING, KICK_CHANNELS_SETTING] {
+        settings
+            .extra
+            .insert(key.to_owned(), serde_json::json!(["test"]));
+    }
+    for failed in [false, true] {
+        runtime.twitch.lock().unwrap().error = failed;
+        runtime.kick.lock().unwrap().error = failed;
+        let status = loc::t(if failed {
+            loc::Key::SystemDataUnavailable
+        } else {
+            loc::Key::AiUsageStatusLoading
+        });
+        for (spec, logins) in [
+            runtime.twitch_flyout_with_logins(&settings),
+            runtime.kick_flyout_with_logins(&settings, false),
+        ] {
+            assert_eq!(spec.title, "");
+            assert_eq!(logins, Vec::<String>::new());
+            assert!(matches!(&spec.blocks[0], FlyoutBlock::HeroHeader {
+                subtitle: Some(text), right_value: None, ..
+            } if text == status));
+        }
+    }
+}
+
+#[test]
 fn twitch_flyout_builds_clickable_live_and_offline_rows_with_followers() {
     use opentaskbar_ui::flyout::FlyoutBlock;
     let mut settings = opentaskbar_core::settings::DockSettings::default();
@@ -3244,6 +3308,13 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
 
     // Single configured channel, offline with unknown followers: `–`
     runtime.twitch.lock().unwrap().channels[0].followers = None;
+    assert!(matches!(
+        &runtime.twitch_flyout_with_logins(&settings).0.blocks[0],
+        FlyoutBlock::HeroHeader {
+            right_value: None,
+            ..
+        }
+    ));
     assert_eq!(twitch_chip(&runtime, &settings), (0, true, "–".to_owned()));
 
     // Single configured channel, live: `● <viewers>` on chip, `<viewers>` on hero
@@ -3276,6 +3347,16 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
     let live_tooltip = runtime.build_hover_tooltip("twitch", None, &settings);
     assert!(live_tooltip.contains("● 14.2K"));
     assert!(live_tooltip.contains("4.8M"));
+    runtime.twitch.lock().unwrap().channels[0].viewers_unknown = true;
+    assert_eq!(twitch_chip(&runtime, &settings).2, "● –");
+    assert!(matches!(
+        &runtime.twitch_flyout_with_logins(&settings).0.blocks[0],
+        FlyoutBlock::HeroHeader {
+            right_value: None,
+            ..
+        }
+    ));
+    runtime.twitch.lock().unwrap().channels[0].viewers_unknown = false;
 
     // Multiple channels: `● <live_count>` when live, `0` when all offline
     settings.extra.insert(
@@ -3708,7 +3789,7 @@ fn brightness_chip_widths_tooltips_flyout_and_wheel_work_deterministically() {
     assert_eq!(snap.monitors[0].level, 65);
     assert_eq!(snap.monitors[1].level, 80);
 
-    // Flyout: 320 DIP, one hero, 3 monitor cards and the tools below them. No step buttons.
+    // Three monitor rows share the tools below the list.
     let mut session = BrightnessSession::default();
     let flyout_spec = runtime.build_brightness_spec(&settings, true, &mut session.slots);
     assert_eq!(flyout_spec.width_dips, 360.0);
@@ -4206,15 +4287,20 @@ fn kick_flyout_renders_live_and_clickable_offline_rows_with_followers() {
 fn kick_chip_and_single_channel_hero_show_viewers_or_followers() {
     use opentaskbar_ui::flyout::FlyoutBlock;
 
-    assert_eq!(kick_chip_label(false, 0, 0, 0, None), "–");
+    assert_eq!(kick_chip_label(false, 0, 0, None, None), "–");
     assert_eq!(
-        kick_chip_label(true, 1, 1, 7_669, Some(1_942_619)),
+        kick_chip_label(true, 1, 1, Some(7_669), Some(1_942_619)),
         "● 7.7K"
     );
-    assert_eq!(kick_chip_label(true, 0, 1, 0, Some(1_546_197)), "1.5M");
-    assert_eq!(kick_chip_label(true, 0, 1, 0, None), "0");
-    assert_eq!(kick_chip_label(true, 2, 3, 7_669, Some(1_942_619)), "● 2");
-    assert_eq!(kick_chip_label(true, 0, 3, 0, Some(1_546_197)), "0");
+    assert_eq!(kick_chip_label(true, 0, 1, None, Some(1_546_197)), "1.5M");
+    assert_eq!(kick_chip_label(true, 0, 1, None, None), "–");
+    assert_eq!(kick_chip_label(true, 1, 1, None, None), "● –");
+    assert_eq!(kick_chip_label(true, 1, 1, Some(0), None), "● 0");
+    assert_eq!(
+        kick_chip_label(true, 2, 3, Some(7_669), Some(1_942_619)),
+        "● 2"
+    );
+    assert_eq!(kick_chip_label(true, 0, 3, None, Some(1_546_197)), "0");
 
     let mut settings = opentaskbar_core::settings::DockSettings::default();
     settings.extra.insert(
@@ -4900,6 +4986,17 @@ fn stock_and_crypto_flyouts_expose_mode_controls_and_status_banners() {
         GalleryItem::Quotes(rows) if rows.iter().any(|row| row.symbol == "ETH")
     )));
 
+    let mut sparse = crypto_display;
+    sparse.history = vec![None, Some(0.0), Some(f32::NAN)];
+    let no_chart = WidgetRuntime::crypto_spec_with_period(&sparse, true, 24);
+    assert!(!gallery_items(&no_chart).any(|item| matches!(item, GalleryItem::Area { .. })));
+    sparse.history.push(Some(0.0));
+    let zero_chart = WidgetRuntime::crypto_spec_with_period(&sparse, true, 24);
+    assert!(
+        gallery_items(&zero_chart)
+            .any(|item| matches!(item, GalleryItem::Area { values, .. } if values == &[0.0, 0.0]))
+    );
+
     let unconfigured_stock = stock_market::StockMarketDisplay {
         symbol: "INDEXA".to_owned(),
         exchange: "US".to_owned(),
@@ -4917,6 +5014,7 @@ fn stock_and_crypto_flyouts_expose_mode_controls_and_status_banners() {
         candles: Vec::new(),
     };
     let stock_line = WidgetRuntime::stock_market_spec_with_mode(&unconfigured_stock, true, false);
+    assert!(!gallery_items(&stock_line).any(|item| matches!(item, GalleryItem::Area { .. })));
     assert!(stock_line.blocks.iter().any(|b| matches!(
         b,
         FlyoutBlock::StateBanner {

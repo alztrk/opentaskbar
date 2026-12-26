@@ -707,6 +707,12 @@ pub struct TrafficColumn {
     pub accent: Rgb,
 }
 
+impl TrafficColumn {
+    pub(crate) fn has_graph(&self) -> bool {
+        self.samples.len() >= 3
+    }
+}
+
 /// Which column of a [`FlyoutBlock::ProcessTable`] is sorted (descending).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProcessTableSort {

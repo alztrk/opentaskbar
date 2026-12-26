@@ -330,7 +330,7 @@ fn social_follower_platforms_handles_and_localized_counts_format_cleanly() {
     assert_eq!(format_grouped_count_for_locale(48_240, "en-US"), "48,240");
     assert_eq!(
         format_social_compact_count_for_locale(48_240, "tr-TR"),
-        "48,2B"
+        "48,2 B"
     );
     assert_eq!(
         format_social_compact_count_for_locale(48_240, "en-US"),
@@ -338,11 +338,11 @@ fn social_follower_platforms_handles_and_localized_counts_format_cleanly() {
     );
     assert_eq!(
         format_social_compact_count_for_locale(12_680, "tr-TR"),
-        "12,7B"
+        "12,7 B"
     );
     assert_eq!(
         format_social_compact_count_for_locale(134_500, "tr-TR"),
-        "134,5B"
+        "134,5 B"
     );
     assert_eq!(format_social_compact_count_for_locale(312, "tr-TR"), "312");
     assert_eq!(format_social_delta(124), Some("+124".to_owned()));

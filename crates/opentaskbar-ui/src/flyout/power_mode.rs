@@ -835,7 +835,7 @@ pub struct PowerModePanelLayout {
     pub header_top: i32,
     pub header_bottom: i32,
     pub switcher_rect: Option<(i32, i32, i32, i32)>,
-    pub mode_label_top: i32,
+    pub mode_label_top: Option<i32>,
     pub modes_top: i32,
     pub mode_row_stride: i32,
     pub row_height_px: i32,
@@ -876,8 +876,12 @@ pub fn compute_panel_layout(
 
     y = header_bottom + s(HEADER_GAP_DIPS);
 
-    let mode_label_top = y;
-    y += s(SECTION_LABEL_HEIGHT_DIPS) + s(SECTION_LABEL_GAP_DIPS);
+    // Battery tabs already identify the power source above the mode list.
+    let mode_label_top = switcher_rect.is_none().then(|| {
+        let top = y;
+        y += s(SECTION_LABEL_HEIGHT_DIPS) + s(SECTION_LABEL_GAP_DIPS);
+        top
+    });
 
     let status_note_top = if panel.status_note.is_some() {
         let top = y;
@@ -1218,21 +1222,22 @@ pub fn paint_power_mode_panel(
         }
     }
 
-    // --- 2. Mode section heading ("On battery" or "Plugged in") ---
-    d2d.draw_text(
-        &panel.mode_section_label,
-        d2d_rect(
-            left_f + sf(2.0),
-            layout.mode_label_top as f32,
-            right_f,
-            (layout.mode_label_top + (SECTION_LABEL_HEIGHT_DIPS * dpi).round() as i32) as f32,
-        ),
-        sf(11.5),
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        TextAlign::Left,
-        d2d_rgba(secondary_rgb, 0.92),
-        false,
-    );
+    if let Some(top) = layout.mode_label_top {
+        d2d.draw_text(
+            &panel.mode_section_label,
+            d2d_rect(
+                left_f + sf(2.0),
+                top as f32,
+                right_f,
+                (top + (SECTION_LABEL_HEIGHT_DIPS * dpi).round() as i32) as f32,
+            ),
+            sf(11.5),
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Left,
+            d2d_rgba(secondary_rgb, 0.92),
+            false,
+        );
+    }
 
     // Optional graceful degradation status banner (e.g., AccessDenied / Unsupported).
     if let (Some(note_top), Some(note)) = (layout.status_note_top, panel.status_note.as_deref()) {
@@ -1753,6 +1758,16 @@ mod tests {
         assert_eq!(desktop.accessible_name_for(11), Some("Balanced, in use"));
 
         let laptop = sample_panel(true);
+        assert!(
+            compute_panel_layout(&desktop, 16, 284, 16, 1.0)
+                .mode_label_top
+                .is_some()
+        );
+        assert!(
+            compute_panel_layout(&laptop, 16, 284, 16, 1.0)
+                .mode_label_top
+                .is_none()
+        );
         let mut laptop_targets = Vec::new();
         layout_power_mode_panel(&laptop, 16, 284, 16, 1.0, &mut laptop_targets);
         // 2 tabs + 3 modes + 2 plans + 1 footer = 8 targets.
