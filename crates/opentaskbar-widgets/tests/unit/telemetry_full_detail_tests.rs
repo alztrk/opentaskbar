@@ -20,9 +20,17 @@ fn claude_full_detail_has_spend_breakdown_and_reset() {
 }
 
 #[test]
+fn claude_top_level_usage_defaults_to_the_five_hour_window() {
+    let detail = parse_full_detail(r#"{"utilization":25}"#, "aiusage_claude").unwrap();
+    assert_eq!(detail.label, "5h");
+    assert_eq!(detail.used, 0.25);
+}
+
+#[test]
 fn claude_and_codex_low_usage_is_not_read_as_a_ratio() {
     let claude = r#"{"five_hour":{"utilization":1.0},"seven_day":{"utilization":0.0}}"#;
     let d = parse_full_detail(claude, "aiusage_claude").unwrap();
+    assert_eq!(d.label, "5h");
     assert!(
         (d.used - 0.01).abs() < 1e-6,
         "1% of the 5-hour window, got {}",
