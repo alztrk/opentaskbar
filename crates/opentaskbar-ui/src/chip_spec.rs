@@ -841,28 +841,8 @@ pub fn write_system_colors_key(out: &mut String, colors: Option<(Rgb, Rgb)>) {
 
 impl WidgetChipSpec {
     pub fn atmosphere(&self) -> Option<crate::atmosphere::SurfaceAtmosphere> {
-        use crate::atmosphere::{AnalyticsAtmosphereKind, SurfaceAtmosphere};
+        use crate::atmosphere::SurfaceAtmosphere;
         match self {
-            Self::WorldClock {
-                is_night,
-                hour_bucket,
-                ..
-            } => Some(SurfaceAtmosphere::WorldClock {
-                active_is_night: *is_night,
-                hour_bucket: *hour_bucket,
-            }),
-            Self::Awake { mood, .. } => Some(SurfaceAtmosphere::Caffeine(*mood)),
-            Self::Weather {
-                available: true,
-                kind,
-                sky_time,
-                ..
-            } => Some(SurfaceAtmosphere::Weather(*kind, *sky_time)),
-            Self::Prayer {
-                available: true,
-                period,
-                ..
-            } => period.map(SurfaceAtmosphere::Prayer),
             Self::Twitch {
                 configured: true,
                 live_count,
@@ -870,17 +850,6 @@ impl WidgetChipSpec {
             } => Some(SurfaceAtmosphere::LiveStream {
                 live_count: *live_count,
             }),
-            Self::Analytics {
-                provider_id,
-                active,
-                ..
-            } => AnalyticsAtmosphereKind::for_provider(provider_id, *active)
-                .map(SurfaceAtmosphere::Analytics),
-            Self::Markets {
-                available: true,
-                trend,
-                ..
-            } => Some(SurfaceAtmosphere::Market(*trend)),
             Self::Kick {
                 configured: true,
                 live_count,

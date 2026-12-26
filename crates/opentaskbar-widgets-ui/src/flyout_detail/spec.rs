@@ -668,15 +668,15 @@ impl WidgetRuntime {
             _ => snap.today_range.clone(),
         };
         let wind = snap.formatted_wind(unit);
-        let atmosphere = (!snap.temp_c.is_empty()).then(|| {
-            SurfaceAtmosphere::Weather(
+        let is_clear_night = !snap.temp_c.is_empty()
+            && SurfaceAtmosphere::Weather(
                 snap.kind,
                 SkyTime::from_minutes(telemetry::local_minutes_of_day()),
             )
-        });
+            .is_clear_night();
         let mut spec = gallery_spec(GallerySurface::Weather, 328.0);
         let tones = gallery_tones(is_dark);
-        spec.atmosphere = atmosphere;
+        spec.atmosphere = None;
         let has_city = !city.trim().is_empty();
         let (location, caption) = if !has_city {
             (loc::t(loc::Key::WidgetWeather).to_owned(), None)
@@ -727,10 +727,7 @@ impl WidgetRuntime {
         }
         spec.blocks.push(gallery(
             GalleryItem::WeatherNow {
-                glyph: weather_icon_glyph_at(
-                    snap.kind,
-                    atmosphere.is_some_and(SurfaceAtmosphere::is_clear_night),
-                ),
+                glyph: weather_icon_glyph_at(snap.kind, is_clear_night),
                 temp,
                 condition: if snap.condition.is_empty() {
                     loc::t(loc::Key::WidgetWeather).to_owned()
@@ -898,9 +895,7 @@ impl WidgetRuntime {
             ]));
         }
         FlyoutSpec {
-            atmosphere: self
-                .prayer_period_for_widget(id, settings)
-                .map(SurfaceAtmosphere::Prayer),
+            atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 360.0,
@@ -1363,8 +1358,8 @@ impl WidgetRuntime {
         panel: Option<Vec<FlyoutBlock>>,
         settings: &DockSettings,
         today: reminders::LocalDate,
-        hour: u32,
-        minute: u32,
+        _hour: u32,
+        _minute: u32,
         time_hm: String,
     ) -> FlyoutSpec {
         let CalendarPage {
@@ -1445,9 +1440,7 @@ impl WidgetRuntime {
             blocks.extend(panel);
         }
         FlyoutSpec {
-            atmosphere: Some(SurfaceAtmosphere::Clock(SkyTime::from_minutes(
-                hour * 60 + minute,
-            ))),
+            atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 360.0,
@@ -1873,7 +1866,7 @@ impl WidgetRuntime {
                 let week_ratio = ((mon_idx as f32) + day_ratio) / 7.0;
                 let remaining = 6 - mon_idx;
                 FlyoutSpec {
-                    atmosphere: Some(SurfaceAtmosphere::WeekProgress),
+                    atmosphere: None,
                     title: Cow::Borrowed(""),
                     subtitle: None,
                     width_dips: 360.0,
@@ -1916,7 +1909,7 @@ impl WidgetRuntime {
                 let month_ratio =
                     ((day.saturating_sub(1) as f32) + day_ratio) / (last.max(1) as f32);
                 FlyoutSpec {
-                    atmosphere: Some(SurfaceAtmosphere::MonthProgress),
+                    atmosphere: None,
                     title: Cow::Borrowed(""),
                     subtitle: None,
                     width_dips: 360.0,
@@ -1959,7 +1952,7 @@ impl WidgetRuntime {
                     ((f32::from(ordinal.saturating_sub(1))) + day_ratio) / f32::from(total);
                 let remaining = u32::from(total.saturating_sub(ordinal));
                 FlyoutSpec {
-                    atmosphere: Some(SurfaceAtmosphere::YearProgress),
+                    atmosphere: None,
                     title: Cow::Borrowed(""),
                     subtitle: None,
                     width_dips: 360.0,
@@ -1998,13 +1991,13 @@ impl WidgetRuntime {
                     &wd_name,
                     &telemetry::format_month_day(lang, month, day, false),
                 ]));
-                let phase = if is_night {
+                let _ = if is_night {
                     DayArcPhase::Night
                 } else {
                     DayArcPhase::from_hour(hour)
                 };
                 FlyoutSpec {
-                    atmosphere: Some(SurfaceAtmosphere::DayProgress(phase)),
+                    atmosphere: None,
                     title: Cow::Borrowed(""),
                     subtitle: None,
                     width_dips: 360.0,

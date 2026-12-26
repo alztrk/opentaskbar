@@ -1088,14 +1088,6 @@ impl DynamicIslandWindow {
                 .is_some_and(|id| registry::canonical_widget_id(id) == "weather")
     }
 
-    /// True while the active page is the Keep Awake widget in Full presentation.
-    pub(crate) fn is_awake_page_active(&self) -> bool {
-        self.current_presentation() == Presentation::Full
-            && self
-                .current_widget_id()
-                .is_some_and(|id| registry::canonical_widget_id(id) == "awake")
-    }
-
     /// True while the active page is the Prayer widget in Full presentation.
     pub(crate) fn is_prayer_page_active(&self) -> bool {
         self.current_presentation() == Presentation::Full
@@ -1272,46 +1264,9 @@ impl DynamicIslandWindow {
     }
 
     fn current_atmosphere_scene(&mut self) -> Option<AtmosphereScene> {
-        if !self.is_visible || self.current_presentation() != Presentation::Full {
-            return None;
-        }
-        let info = widgets::telemetry::local_clock_info();
-        let minutes_of_day = info.hour * 60 + info.minute;
-        // Forced Colors (system High Contrast) removes every atmospheric sky in favor
-        // of the system palette.
-        if self.system_colors.is_some() {
-            return None;
-        }
-        if self.is_weather_page_active() {
-            let kind = self
-                .runtime
-                .get()
-                .weather
-                .lock()
-                .ok()
-                .map(|w| w.kind)
-                .unwrap_or_default();
-            Some(AtmosphereScene::Weather {
-                kind,
-                minutes_of_day,
-            })
-        } else if self.is_clock_page_active() {
-            Some(AtmosphereScene::Clock { minutes_of_day })
-        } else if self.is_prayer_page_active()
-            && let Some(period) = self.runtime.get().prayer_period(&self.settings)
-        {
-            Some(AtmosphereScene::Prayer { period })
-        } else if self.is_awake_page_active() {
-            let mood = self
-                .runtime
-                .get()
-                .awake
-                .snapshot(&self.settings, std::time::Instant::now())
-                .mood;
-            Some(AtmosphereScene::Caffeine { mood })
-        } else {
-            None
-        }
+        // Atmosphere backdrops are kept only for Media, Twitch, and Kick via
+        // `sync_media_ambient`; all other Dynamic Island pages stay neutral.
+        None
     }
 
     /// Synchronizes the GPU-driven organic ambient mesh gradient behind Media

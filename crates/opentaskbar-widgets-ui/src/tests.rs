@@ -2242,7 +2242,7 @@ fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
             .atmosphere()
             .is_none()
     );
-    assert!(matches!(
+    assert!(
         WidgetRuntime::build_calendar_spec(
             2026,
             12,
@@ -2252,16 +2252,14 @@ fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
             None,
             &settings,
         )
-        .atmosphere,
-        Some(SurfaceAtmosphere::Clock(_))
-    ));
-    assert_eq!(
+        .atmosphere
+        .is_none()
+    );
+    assert!(
         runtime
             .prayer_flyout_for("prayer", &settings, true)
-            .atmosphere,
-        runtime
-            .prayer_period(&settings)
-            .map(SurfaceAtmosphere::Prayer)
+            .atmosphere
+            .is_none()
     );
     let mut cache = runtime.weather.lock().expect("weather fixture");
     *cache = telemetry::WeatherCache::default();
@@ -2280,15 +2278,18 @@ fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
     let mut cache = runtime.weather.lock().expect("weather fixture");
     cache.temp_c = "15".to_owned();
     cache.kind = WeatherKind::Rain;
-    assert!(matches!(
-        WidgetRuntime::weather_spec(&cache, &settings, false).atmosphere,
-        Some(SurfaceAtmosphere::Weather(WeatherKind::Rain, _))
-    ));
+    assert!(
+        WidgetRuntime::weather_spec(&cache, &settings, false)
+            .atmosphere
+            .is_none()
+    );
     drop(cache);
-    assert!(matches!(
-        runtime.chip_spec("weather", &settings, false).atmosphere(),
-        Some(SurfaceAtmosphere::Weather(WeatherKind::Rain, _))
-    ));
+    assert!(
+        runtime
+            .chip_spec("weather", &settings, false)
+            .atmosphere()
+            .is_none()
+    );
 }
 
 #[test]
@@ -3065,18 +3066,17 @@ fn configured_prayer_flyout_and_chip_share_the_active_period() {
         tz: "UTC".to_owned(),
         days: [day(day_min), day(day_min + 1440)],
     });
-    let expected = Some(opentaskbar_ui::atmosphere::SurfaceAtmosphere::Prayer(
-        telemetry::PrayerPeriod::Isha,
-    ));
-    assert_eq!(
+    assert!(
         runtime
             .prayer_flyout_for("prayer", &settings, true)
-            .atmosphere,
-        expected
+            .atmosphere
+            .is_none()
     );
-    assert_eq!(
-        runtime.chip_spec("prayer", &settings, true).atmosphere(),
-        expected
+    assert!(
+        runtime
+            .chip_spec("prayer", &settings, true)
+            .atmosphere()
+            .is_none()
     );
 }
 
@@ -3102,7 +3102,7 @@ fn weather_flyout_uses_the_gallery_surface_in_every_theme() {
     };
     for is_dark in [false, true] {
         let spec = WidgetRuntime::weather_spec(&cache, &settings, is_dark);
-        assert!(spec.atmosphere.is_some());
+        assert!(spec.atmosphere.is_none());
         assert!(matches!(
             gallery_items(&spec).next(),
             Some(GalleryItem::Surface(GallerySurface::Weather))
@@ -3643,10 +3643,7 @@ fn worldclock_chip_middle_click_cycle_and_flyout_atmosphere_shift() {
         panic!("expected WorldClock chip spec, got {spec:?}");
     };
     assert_eq!(code, "IST");
-    assert!(matches!(
-        spec.atmosphere(),
-        Some(SurfaceAtmosphere::WorldClock { .. })
-    ));
+    assert!(spec.atmosphere().is_none());
 
     // With a picked watchlist every city has its own chip showing its own city,
     // and middle-click no longer cycles a shared active city.
@@ -4135,10 +4132,7 @@ fn awake_chip_middle_click_toggles_and_reports_the_caffeine_atmosphere() {
         };
 
         let off = runtime.chip_spec("awake", &settings, true);
-        assert_eq!(
-            off.atmosphere(),
-            Some(SurfaceAtmosphere::Caffeine(CaffeineMood::Off))
-        );
+        assert!(off.atmosphere().is_none());
         assert!(matches!(
             &off,
             WidgetChipSpec::Awake {
@@ -4150,10 +4144,7 @@ fn awake_chip_middle_click_toggles_and_reports_the_caffeine_atmosphere() {
         assert!(runtime.handle_middle_click("Awake", &settings));
         assert!(runtime.awake.holds_request());
         let on = runtime.chip_spec("awake", &settings, true);
-        assert_eq!(
-            on.atmosphere(),
-            Some(SurfaceAtmosphere::Caffeine(CaffeineMood::ActiveTimed))
-        );
+        assert!(on.atmosphere().is_none());
         let WidgetChipSpec::Awake { remaining, .. } = &on else {
             panic!("awake chip spec expected");
         };
@@ -4173,14 +4164,11 @@ fn awake_chip_middle_click_toggles_and_reports_the_caffeine_atmosphere() {
         assert!(!runtime.awake.is_active());
         assert!(!runtime.awake.holds_request());
 
-        // Indefinite default shows the infinity label and the overdrive mood.
+        // Indefinite default shows the infinity label.
         settings.awake_default_minutes = 0;
         assert!(runtime.handle_middle_click("awake", &settings));
         let forever = runtime.chip_spec("awake", &settings, false);
-        assert_eq!(
-            forever.atmosphere(),
-            Some(SurfaceAtmosphere::Caffeine(CaffeineMood::ActiveIndefinite))
-        );
+        assert!(forever.atmosphere().is_none());
         assert!(
             matches!(&forever, WidgetChipSpec::Awake { remaining: Some(r), .. } if r == "\u{221E}")
         );
@@ -4762,16 +4750,7 @@ fn period_progress_flyout_uses_compact_sky_layout() {
     ] {
         let spec = WidgetRuntime::build_period_progress_spec(id, true);
         assert!((spec.width_dips - 360.0).abs() < f32::EPSILON, "{id}");
-        assert!(
-            matches!(
-                (id, spec.atmosphere),
-                ("dayprogress", Some(SurfaceAtmosphere::DayProgress(_)))
-                    | ("weekprogress", Some(SurfaceAtmosphere::WeekProgress))
-                    | ("monthprogress", Some(SurfaceAtmosphere::MonthProgress))
-                    | ("yearprogress", Some(SurfaceAtmosphere::YearProgress))
-            ),
-            "{id}"
-        );
+        assert!(spec.atmosphere.is_none(), "{id}");
         assert!(
             spec.blocks
                 .iter()
@@ -5863,7 +5842,6 @@ fn only_the_exempt_flyouts_keep_a_surface_atmosphere() {
     for spec in quiet {
         assert_eq!(spec.atmosphere, None);
     }
-    // The exempt progress and calendar flyouts keep their scene washes.
     for id in [
         "dayprogress",
         "weekprogress",
@@ -5873,7 +5851,7 @@ fn only_the_exempt_flyouts_keep_a_surface_atmosphere() {
         assert!(
             WidgetRuntime::build_period_progress_spec(id, true)
                 .atmosphere
-                .is_some(),
+                .is_none(),
             "{id}"
         );
     }
@@ -5885,7 +5863,7 @@ fn only_the_exempt_flyouts_keep_a_surface_atmosphere() {
         &settings,
         true,
     );
-    assert!(calendar.atmosphere.is_some());
+    assert!(calendar.atmosphere.is_none());
 }
 
 #[test]
