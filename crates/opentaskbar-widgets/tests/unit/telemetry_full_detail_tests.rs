@@ -62,6 +62,39 @@ fn cursor_legacy_usage_fields_still_accept_ratios() {
 }
 
 #[test]
+fn cursor_recognizes_the_same_weekly_cycle_across_supported_date_fields() {
+    for json in [
+        r#"{"planUsage":{"totalPercentUsed":10},
+            "billingCycleStart":"2030-04-24T12:00:00Z","billingCycleEnd":"2030-05-01T12:00:00Z"}"#,
+        r#"{"planUsage":{"totalPercentUsed":10,"billing_cycle_start":"2030-04-24T12:00:00Z",
+            "billing_cycle_end":"2030-05-01T14:00:00+02:00"}}"#,
+        r#"{"billingCycleStart":1903262400,"billingCycleEnd":"unknown",
+            "planUsage":{"totalPercentUsed":10,"resetAt":"2030-05-01T12:00:00Z"}}"#,
+        r#"{"billingCycleStart":1903262400000,
+            "planUsage":{"totalPercentUsed":10,"reset_at":"2030-05-01T12:00:00Z"}}"#,
+        r#"{"billingCycleStart":1903262400,"resetAt":"2030-05-01T12:00:00Z",
+            "planUsage":{"totalPercentUsed":10}}"#,
+    ] {
+        let detail = parse_full_detail(json, "cursor").unwrap();
+        assert_eq!(detail.reset_unix_ms, Some(1_903_867_200_000), "{json}");
+        assert_eq!(detail.label, "7d", "{json}");
+    }
+}
+
+#[test]
+fn cursor_prefers_numeric_dates_and_explicit_periods() {
+    let detail = parse_full_detail(
+        r#"{"billingCycleStart":"2030-04-24T12:00:00Z","billingCycleEnd":"2030-05-02T12:00:00Z",
+            "planInfo":{"includedUsagePeriod":"INCLUDED_USAGE_PERIOD_MONTHLY"},
+            "planUsage":{"totalPercentUsed":10,"resetAt":1903867200}}"#,
+        "cursor",
+    )
+    .unwrap();
+    assert_eq!(detail.reset_unix_ms, Some(1_903_867_200_000));
+    assert_eq!(detail.label, "30d");
+}
+
+#[test]
 fn cursor_full_detail_limit_and_breakdown() {
     let json = r#"{
           "planUsage":{"totalPercentUsed":100.0,"autoPercentUsed":82.0,"apiPercentUsed":18.0},

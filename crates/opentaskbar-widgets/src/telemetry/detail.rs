@@ -131,6 +131,18 @@ fn first_reset_ms(obj: &serde_json::Value, keys: &[&str]) -> Option<i64> {
         .find_map(|key| parse_reset_ms(obj.get(*key)?.as_str()).filter(|&ms| ms > 0))
 }
 
+fn cursor_billing_ms(fields: &[(&serde_json::Value, &[&str])]) -> Option<i64> {
+    // Preserve numeric timestamps across both objects before trying ISO dates.
+    fields
+        .iter()
+        .find_map(|(obj, keys)| full_unix_ms(obj, keys))
+        .or_else(|| {
+            fields
+                .iter()
+                .find_map(|(obj, keys)| first_reset_ms(obj, keys))
+        })
+}
+
 pub fn full_reset_from_ms(ms: Option<i64>) -> String {
     ms.map(|_| {
         // Keep a compact, locale-neutral string: the flyout only needs the date/time hint.
@@ -457,27 +469,12 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
                 .or_else(|| full_pct(usage, &["used_percent", "used"]))?;
             out.used = total;
             out.label = "30d".to_owned();
-            let start = full_unix_ms(&root, &["billingCycleStart", "billing_cycle_start"])
-                .or_else(|| full_unix_ms(usage, &["billingCycleStart", "billing_cycle_start"]));
-            let end = full_unix_ms(&root, &["billingCycleEnd", "billing_cycle_end"])
-                .or_else(|| {
-                    full_unix_ms(
-                        usage,
-                        &[
-                            "billingCycleEnd",
-                            "billing_cycle_end",
-                            "resetAt",
-                            "reset_at",
-                        ],
-                    )
-                })
-                .or_else(|| {
-                    full_str(&root, "billingCycleEnd")
-                        .or_else(|| full_str(&root, "billing_cycle_end"))
-                        .or_else(|| full_str(usage, "billingCycleEnd"))
-                        .or_else(|| full_str(usage, "resetAt"))
-                        .and_then(|s| parse_reset_ms(Some(&s)))
-                });
+            let starts = &["billingCycleStart", "billing_cycle_start"];
+            let ends = &["billingCycleEnd", "billing_cycle_end"];
+            let resets = &["resetAt", "reset_at"];
+            let start = cursor_billing_ms(&[(&root, starts), (usage, starts)]);
+            let end = cursor_billing_ms(&[(&root, ends), (usage, ends), (usage, resets)])
+                .or_else(|| cursor_billing_ms(&[(&root, resets)]));
             out.reset_unix_ms = end;
             out.reset_text = full_reset_from_ms(end);
             let seconds = match (start, end) {
