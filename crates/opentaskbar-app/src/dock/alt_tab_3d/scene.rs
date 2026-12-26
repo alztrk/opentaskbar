@@ -704,12 +704,17 @@ fn draw_radial_wedge(
         |dc, _, _| {
             // SAFETY: path geometry and brushes are local to this draw callback.
             unsafe {
+                // Subtle, light recessed well + delicate inner shadow and accent rim.
+                let recessed =
+                    dc.CreateSolidColorBrush(std::ptr::from_ref(&color_rgba(0, 0, 0, 0.16)), None)?;
                 let fill = dc.CreateSolidColorBrush(
-                    std::ptr::from_ref(&color_rgba(accent.0, accent.1, accent.2, 0.52)),
+                    std::ptr::from_ref(&color_rgba(accent.0, accent.1, accent.2, 0.22)),
                     None,
                 )?;
+                let inner_shadow =
+                    dc.CreateSolidColorBrush(std::ptr::from_ref(&color_rgba(0, 0, 0, 0.22)), None)?;
                 let rim = dc.CreateSolidColorBrush(
-                    std::ptr::from_ref(&color_rgba(accent.0, accent.1, accent.2, 0.95)),
+                    std::ptr::from_ref(&color_rgba(accent.0, accent.1, accent.2, 0.82)),
                     None,
                 )?;
                 if slices == 1 {
@@ -720,6 +725,7 @@ fn draw_radial_wedge(
                         radiusX: r_mid,
                         radiusY: r_mid,
                     };
+                    dc.DrawEllipse(&raw const ellipse, &recessed, stroke_w, None);
                     dc.DrawEllipse(&raw const ellipse, &fill, stroke_w, None);
                     let outer = D2D1_ELLIPSE {
                         point: Vector2 { X: half, Y: half },
@@ -769,8 +775,10 @@ fn draw_radial_wedge(
                 });
                 sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 sink.Close()?;
+                dc.FillGeometry(&path, &recessed, None);
                 dc.FillGeometry(&path, &fill, None);
-                dc.DrawGeometry(&path, &rim, 1.5, None);
+                dc.DrawGeometry(&path, &inner_shadow, 1.5, None);
+                dc.DrawGeometry(&path, &rim, 1.25, None);
             }
             Ok(())
         },
@@ -1970,6 +1978,24 @@ impl Scene {
             let angle_deg = visual_slot * (360.0 / slices.max(1) as f32);
             let half = st.wheel_size * 0.5;
             let tx = (cx - half).round();
+            let icon_side = ((r_outer - r_inner) * 0.46)
+                .min(TAU * ((r_inner + r_outer) * 0.5) / slices as f32 * 0.58)
+                .clamp(22.0 * l.dpi, 48.0 * l.dpi);
+            for (idx, node) in st.icons.iter().enumerate() {
+                if idx < len {
+                    let (ix, iy) = l.radial_slice_center(count, selected, idx);
+                    let is_active = idx == local;
+                    // Gently recess the active slice icon (0.95x) at full opacity while
+                    // keeping inactive icons softly dimmed (0.78) for a light, tactile feel.
+                    let side = if is_active {
+                        icon_side * 0.95
+                    } else {
+                        icon_side
+                    };
+                    place_icon(node, ix, iy, side, self.icon_px);
+                    node.set_opacity(if is_active { 1.0 } else { 0.78 });
+                }
+            }
             let ty = (cy - half).round();
             st.wedge
                 .set_rotated_transform(1.0, 1.0, tx, ty, angle_deg, (tx + half, ty + half));
