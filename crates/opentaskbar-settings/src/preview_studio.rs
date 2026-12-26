@@ -48,6 +48,16 @@ const ISLAND_CARD_H: f32 = 320.0;
 const MAX_CACHE_ENTRIES: usize = 2048;
 const WIDGET_FRAME_RASTER_BUDGET: usize = 12;
 const LARGE_FRAME_RASTER_BUDGET: usize = 4;
+const WIDGET_CARD_W: f32 = 556.0;
+const WIDGET_CARD_H: f32 = 160.0;
+const WIDGET_CARD_GAP: f32 = 14.0;
+const WIDGET_SECTION_HEADER_H: f32 = 28.0;
+const WIDGET_SECTION_GAP: f32 = 12.0;
+const WIDGET_SECTIONS_SPACING: f32 = 24.0;
+const WIDGET_OVERSCAN_PX: f32 = 640.0;
+const WIDGET_CHIPS_EST_H: f32 = 88.0;
+const SCROLL_SYNC_DELTA_PX: f32 = 48.0;
+const SCROLL_PADDING_X: f32 = 44.0;
 const PREVIEW_LOCALES: [&str; 5] = ["en-US", "tr-TR", "ar", "ja-JP", "de-DE"];
 const PREVIEW_SCALES: [f32; 3] = [1.0, 1.5, 2.0];
 
@@ -748,7 +758,10 @@ struct PreviewStudioView {
     widget_samples_cache: Option<DualWidgetSamples>,
     flyout_catalog_cache: Option<DualFlyoutCatalog>,
     menu_catalog_cache: Option<(String, Vec<ContextMenuPreviewItem>)>,
+    tab_counts_cache: Option<(String, String, [usize; PreviewTab::ALL.len()])>,
     raster_scheduled: bool,
+    scroll_sync_scheduled: bool,
+    last_rendered_scroll_y: f32,
     status: String,
     hovered_menu_row: Option<(&'static str, usize)>,
     hovered_widget_card: Option<String>,
@@ -806,7 +819,10 @@ impl PreviewStudioView {
             widget_samples_cache: None,
             flyout_catalog_cache: None,
             menu_catalog_cache: None,
+            tab_counts_cache: None,
             raster_scheduled: false,
+            scroll_sync_scheduled: false,
+            last_rendered_scroll_y: 0.0,
             status: String::new(),
             hovered_menu_row: None,
             hovered_widget_card: None,
@@ -876,6 +892,27 @@ impl PreviewStudioView {
         .detach();
     }
 
+    fn schedule_scroll_sync(&mut self, cx: &mut Context<Self>) {
+        if self.scroll_sync_scheduled {
+            return;
+        }
+        self.scroll_sync_scheduled = true;
+        let owner = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                this.scroll_sync_scheduled = false;
+                let current_y = (-f32::from(this.scroll.offset().y)).max(0.0);
+                if (current_y - this.last_rendered_scroll_y).abs() >= SCROLL_SYNC_DELTA_PX {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn set_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
         if (self.scale - scale).abs() > f32::EPSILON {
             self.scale = scale;
@@ -929,7 +966,22 @@ impl PreviewStudioView {
         )
     }
 
-    fn tab_count(&mut self, tab: PreviewTab) -> usize {
+    fn tab_counts(&mut self) -> [usize; PreviewTab::ALL.len()] {
+        if let Some((loc_code, filter_text, counts)) = &self.tab_counts_cache
+            && *loc_code == self.locale
+            && *filter_text == self.filter
+        {
+            return *counts;
+        }
+        let mut counts = [0_usize; PreviewTab::ALL.len()];
+        for (idx, tab) in PreviewTab::ALL.into_iter().enumerate() {
+            counts[idx] = self.compute_tab_count(tab);
+        }
+        self.tab_counts_cache = Some((self.locale.clone(), self.filter.clone(), counts));
+        counts
+    }
+
+    fn compute_tab_count(&mut self, tab: PreviewTab) -> usize {
         match tab {
             PreviewTab::Widgets => {
                 self.ensure_widget_samples();
@@ -1211,7 +1263,12 @@ impl PreviewStudioView {
         }
     }
 
-    fn render_widgets_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_widgets_tab(
+        &mut self,
+        theme: &UiTheme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.ensure_widget_samples();
         let border_color = self
             .settings
@@ -1223,13 +1280,28 @@ impl PreviewStudioView {
         let mut raster_remaining = WIDGET_FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut category_counts = [0_usize; WidgetCategory::ALL.len()];
-        let mut grouped_cards: Vec<Vec<AnyElement>> =
+        let mut grouped_indices: Vec<Vec<usize>> =
             (0..WidgetCategory::ALL.len()).map(|_| Vec::new()).collect();
         let mut total_matching = 0_usize;
 
+        let content_width =
+            (f32::from(window.viewport_size().width) - SIDEBAR_W - SCROLL_PADDING_X).max(1.0);
+        let cols = widget_grid_columns(content_width);
+        let scroll_top = (-f32::from(self.scroll.offset().y)).max(0.0);
+        self.last_rendered_scroll_y = scroll_top;
+        let measured_h = f32::from(self.scroll.bounds().size.height);
+        let viewport_h = if measured_h > 1.0 {
+            measured_h
+        } else {
+            (f32::from(window.viewport_size().height) - 140.0).max(480.0)
+        };
+        let view_top = (scroll_top - WIDGET_OVERSCAN_PX).max(0.0);
+        let view_bottom = scroll_top + viewport_h + WIDGET_OVERSCAN_PX;
+
         let samples_bundle = self.widget_samples_cache.take();
+        let mut sections = Vec::new();
         if let Some(ref bundle) = samples_bundle {
-            for (dark_sample, light_sample) in bundle.dark.iter().zip(bundle.light.iter()) {
+            for (sample_idx, dark_sample) in bundle.dark.iter().enumerate() {
                 if !self.widget_matches_filter(dark_sample) {
                     continue;
                 }
@@ -1243,162 +1315,240 @@ impl PreviewStudioView {
                 if self.selected_category.is_some_and(|sel| sel != category) {
                     continue;
                 }
+                grouped_indices[cat_idx].push(sample_idx);
+            }
 
-                let look_title = loc::t(dark_sample.look);
-                let display_title = format_display_label(&dark_sample.widget);
-                let card_token = format!("{}:{}", dark_sample.widget, dark_sample.look);
-                let is_pressed = self.pressed_widget_card.as_deref() == Some(card_token.as_str());
-                let is_hovered = self.hovered_widget_card.as_deref() == Some(card_token.as_str());
-                let effective_interaction = if is_pressed {
-                    PreviewStateKind::Pressed
-                } else if is_hovered {
-                    PreviewStateKind::Hovered
-                } else {
-                    self.interaction
-                };
-                let dark_key = self.cache_key(
-                    &dark_sample.widget,
-                    dark_sample.look,
-                    true,
-                    effective_interaction as u8,
-                );
-                let light_key = self.cache_key(
-                    &light_sample.widget,
-                    light_sample.look,
-                    false,
-                    effective_interaction as u8,
-                );
-                let dark_el = Self::render_widget_stage_image(
-                    &mut self.cache,
-                    renderer.as_ref(),
-                    dark_key,
-                    &dark_sample.live,
-                    self.scale,
-                    true,
-                    effective_interaction,
-                    border_color,
-                    border_thickness,
-                    self.chrome,
-                    &mut raster_remaining,
-                    &mut needs_more,
-                    theme,
-                );
-                let light_el = Self::render_widget_stage_image(
-                    &mut self.cache,
-                    renderer.as_ref(),
-                    light_key,
-                    &light_sample.live,
-                    self.scale,
-                    false,
-                    effective_interaction,
-                    border_color,
-                    border_thickness,
-                    self.chrome,
-                    &mut raster_remaining,
-                    &mut needs_more,
-                    theme,
-                );
-
-                let hover_token = card_token.clone();
-                let press_token = card_token.clone();
-                let release_token = card_token.clone();
-                let active_border = if is_pressed {
-                    theme.line_strong
-                } else if is_hovered {
-                    theme.accent
-                } else {
-                    theme.border
-                };
-
-                grouped_cards[cat_idx].push(
-                    div()
-                        .id(SharedString::from(format!("widget-card-{card_token}")))
-                        .w(px(556.0))
-                        .p(px(14.0))
-                        .rounded(px(12.0))
-                        .bg(rgba(theme.surface))
-                        .border_1()
-                        .border_color(rgba(active_border))
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.hovered_widget_card = Some(hover_token.clone());
+            let mut y_cursor = WIDGET_CHIPS_EST_H;
+            for (cat_idx, category) in WidgetCategory::ALL.into_iter().enumerate() {
+                let indices = &grouped_indices[cat_idx];
+                if indices.is_empty() {
+                    continue;
+                }
+                let section_count = indices.len();
+                let mut rows = Vec::new();
+                y_cursor += WIDGET_SECTION_HEADER_H + WIDGET_SECTION_GAP;
+                for (row_idx, chunk) in indices.chunks(cols).enumerate() {
+                    let row_top = y_cursor;
+                    let visible = row_is_visible(row_top, WIDGET_CARD_H, view_top, view_bottom);
+                    if visible {
+                        let mut row_cards = Vec::with_capacity(chunk.len());
+                        for &sample_idx in chunk {
+                            let dark_sample = &bundle.dark[sample_idx];
+                            let light_sample = &bundle.light[sample_idx];
+                            let look_title = loc::t(dark_sample.look);
+                            let display_title = format_display_label(&dark_sample.widget);
+                            let card_token = format!("{}:{}", dark_sample.widget, dark_sample.look);
+                            let is_pressed =
+                                self.pressed_widget_card.as_deref() == Some(card_token.as_str());
+                            let is_hovered =
+                                self.hovered_widget_card.as_deref() == Some(card_token.as_str());
+                            let effective_interaction = if is_pressed {
+                                PreviewStateKind::Pressed
+                            } else if is_hovered {
+                                PreviewStateKind::Hovered
                             } else {
-                                if this.hovered_widget_card.as_deref() == Some(hover_token.as_str())
-                                {
-                                    this.hovered_widget_card = None;
-                                }
-                                if this.pressed_widget_card.as_deref() == Some(hover_token.as_str())
-                                {
-                                    this.pressed_widget_card = None;
-                                }
-                            }
-                            cx.notify();
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.pressed_widget_card = Some(press_token.clone());
-                                cx.notify();
-                            }),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                if this.pressed_widget_card.as_deref()
-                                    == Some(release_token.as_str())
-                                {
-                                    this.pressed_widget_card = None;
-                                    cx.notify();
-                                }
-                            }),
-                        )
+                                self.interaction
+                            };
+                            let dark_key = self.cache_key(
+                                &dark_sample.widget,
+                                dark_sample.look,
+                                true,
+                                effective_interaction as u8,
+                            );
+                            let light_key = self.cache_key(
+                                &light_sample.widget,
+                                light_sample.look,
+                                false,
+                                effective_interaction as u8,
+                            );
+                            let dark_el = Self::render_widget_stage_image(
+                                &mut self.cache,
+                                renderer.as_ref(),
+                                dark_key,
+                                &dark_sample.live,
+                                self.scale,
+                                true,
+                                effective_interaction,
+                                border_color,
+                                border_thickness,
+                                self.chrome,
+                                &mut raster_remaining,
+                                &mut needs_more,
+                                theme,
+                            );
+                            let light_el = Self::render_widget_stage_image(
+                                &mut self.cache,
+                                renderer.as_ref(),
+                                light_key,
+                                &light_sample.live,
+                                self.scale,
+                                false,
+                                effective_interaction,
+                                border_color,
+                                border_thickness,
+                                self.chrome,
+                                &mut raster_remaining,
+                                &mut needs_more,
+                                theme,
+                            );
+
+                            let hover_token = card_token.clone();
+                            let press_token = card_token.clone();
+                            let release_token = card_token.clone();
+                            let active_border = if is_pressed {
+                                theme.line_strong
+                            } else if is_hovered {
+                                theme.accent
+                            } else {
+                                theme.border
+                            };
+
+                            row_cards.push(
+                                div()
+                                    .id(SharedString::from(format!("widget-card-{card_token}")))
+                                    .w(px(WIDGET_CARD_W))
+                                    .h(px(WIDGET_CARD_H))
+                                    .p(px(14.0))
+                                    .rounded(px(12.0))
+                                    .bg(rgba(theme.surface))
+                                    .border_1()
+                                    .border_color(rgba(active_border))
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            this.hovered_widget_card = Some(hover_token.clone());
+                                        } else {
+                                            if this.hovered_widget_card.as_deref()
+                                                == Some(hover_token.as_str())
+                                            {
+                                                this.hovered_widget_card = None;
+                                            }
+                                            if this.pressed_widget_card.as_deref()
+                                                == Some(hover_token.as_str())
+                                            {
+                                                this.pressed_widget_card = None;
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.pressed_widget_card = Some(press_token.clone());
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if this.pressed_widget_card.as_deref()
+                                                == Some(release_token.as_str())
+                                            {
+                                                this.pressed_widget_card = None;
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(8.0))
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .truncate()
+                                                            .text_size(px(13.0))
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgba(theme.text_primary))
+                                                            .child(display_title),
+                                                    )
+                                                    .child(pill_badge(
+                                                        look_title.to_owned(),
+                                                        theme.surface_muted,
+                                                        theme.separator,
+                                                        theme.text_secondary,
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(if is_hovered || is_pressed {
+                                                        gpui::FontWeight::MEDIUM
+                                                    } else {
+                                                        gpui::FontWeight::NORMAL
+                                                    })
+                                                    .text_color(rgba(if is_hovered || is_pressed {
+                                                        theme.accent
+                                                    } else {
+                                                        theme.text_secondary
+                                                    }))
+                                                    .child(effective_interaction.label()),
+                                            ),
+                                    )
+                                    .child(dual_stage_pair(dark_el, light_el, 96.0, 10.0))
+                                    .into_any_element(),
+                            );
+                        }
+                        rows.push(
+                            div()
+                                .flex()
+                                .gap(px(WIDGET_CARD_GAP))
+                                .children(row_cards)
+                                .into_any_element(),
+                        );
+                    } else {
+                        // Off-screen row: keep exact height without mounting text, closures, or canvases.
+                        rows.push(div().w_full().h(px(WIDGET_CARD_H)).into_any_element());
+                    }
+                    y_cursor += WIDGET_CARD_H;
+                    if row_idx + 1 < indices.chunks(cols).len() {
+                        y_cursor += WIDGET_CARD_GAP;
+                    }
+                }
+                y_cursor += WIDGET_SECTIONS_SPACING;
+                sections.push(
+                    div()
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(px(WIDGET_SECTION_GAP))
+                        .child(
+                            div()
+                                .h(px(WIDGET_SECTION_HEADER_H))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(icon_glyph(category.glyph(), 14.0, theme.accent))
+                                .child(
+                                    div()
+                                        .text_size(px(14.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgba(theme.text_primary))
+                                        .child(category.label()),
+                                )
+                                .child(pill_badge(
+                                    section_count.to_string(),
+                                    theme.surface,
+                                    theme.border,
+                                    theme.text_secondary,
+                                ))
+                                .child(div().flex_1().h(px(1.0)).bg(rgba(theme.separator))),
+                        )
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(px(13.0))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgba(theme.text_primary))
-                                                .child(display_title),
-                                        )
-                                        .child(pill_badge(
-                                            look_title.to_owned(),
-                                            theme.surface_muted,
-                                            theme.separator,
-                                            theme.text_secondary,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_weight(if is_hovered || is_pressed {
-                                            gpui::FontWeight::MEDIUM
-                                        } else {
-                                            gpui::FontWeight::NORMAL
-                                        })
-                                        .text_color(rgba(if is_hovered || is_pressed {
-                                            theme.accent
-                                        } else {
-                                            theme.text_secondary
-                                        }))
-                                        .child(effective_interaction.label()),
-                                ),
+                                .flex_col()
+                                .gap(px(WIDGET_CARD_GAP))
+                                .children(rows),
                         )
-                        .child(dual_stage_pair(dark_el, light_el, 96.0, 10.0))
                         .into_any_element(),
                 );
             }
@@ -1432,44 +1582,6 @@ impl PreviewStudioView {
             ));
         }
 
-        let mut sections = Vec::new();
-        for (idx, category) in WidgetCategory::ALL.into_iter().enumerate() {
-            let cards = std::mem::take(&mut grouped_cards[idx]);
-            if cards.is_empty() {
-                continue;
-            }
-            let count = cards.len();
-            sections.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(icon_glyph(category.glyph(), 14.0, theme.accent))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(theme.text_primary))
-                                    .child(category.label()),
-                            )
-                            .child(pill_badge(
-                                count.to_string(),
-                                theme.surface,
-                                theme.border,
-                                theme.text_secondary,
-                            ))
-                            .child(div().flex_1().h(px(1.0)).bg(rgba(theme.separator))),
-                    )
-                    .child(div().flex().flex_wrap().gap(px(14.0)).children(cards))
-                    .into_any_element(),
-            );
-        }
-
         div()
             .flex()
             .flex_col()
@@ -1488,7 +1600,7 @@ impl PreviewStudioView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(24.0))
+                    .gap(px(WIDGET_SECTIONS_SPACING))
                     .children(sections)
                     .into_any_element()
             })
@@ -2284,12 +2396,18 @@ impl PreviewStudioView {
 impl gpui::Render for PreviewStudioView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::new(self.shell_is_dark);
-        let active_count = self.tab_count(self.tab);
+        let counts = self.tab_counts();
+        let active_idx = PreviewTab::ALL
+            .iter()
+            .position(|tab| *tab == self.tab)
+            .unwrap_or(0);
+        let active_count = counts[active_idx];
         let nav_items: Vec<AnyElement> = PreviewTab::ALL
             .into_iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(idx, tab)| {
                 let active = self.tab == tab;
-                let count = self.tab_count(tab);
+                let count = counts[idx];
                 sidebar_nav_item(
                     tab.id(),
                     &theme,
@@ -2481,7 +2599,7 @@ impl gpui::Render for PreviewStudioView {
         });
 
         let body = match self.tab {
-            PreviewTab::Widgets => self.render_widgets_tab(&theme, cx),
+            PreviewTab::Widgets => self.render_widgets_tab(&theme, window, cx),
             PreviewTab::Flyouts => self.render_flyouts_tab(&theme, cx),
             PreviewTab::DynamicIsland => self.render_island_tab(&theme, cx),
             PreviewTab::Settings => self.render_settings_tab(&theme, cx),
@@ -2659,11 +2777,30 @@ impl gpui::Render for PreviewStudioView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .on_scroll(cx.listener(|this, _, _, cx| {
+                                this.schedule_scroll_sync(cx);
+                            }))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.schedule_scroll_sync(cx);
+                                }),
+                            )
                             .p(px(22.0))
                             .child(body),
                     ),
             )
     }
+}
+
+fn widget_grid_columns(content_width: f32) -> usize {
+    ((content_width + WIDGET_CARD_GAP) / (WIDGET_CARD_W + WIDGET_CARD_GAP))
+        .floor()
+        .max(1.0) as usize
+}
+
+fn row_is_visible(row_top: f32, row_height: f32, view_top: f32, view_bottom: f32) -> bool {
+    row_top + row_height >= view_top && row_top <= view_bottom
 }
 
 fn dual_stage_pair(
@@ -3153,5 +3290,21 @@ mod tests {
         assert!(cache.get(&k1).is_none());
         assert!(cache.get(&k2).is_some());
         assert!(cache.get(&k3).is_some());
+    }
+
+    #[test]
+    fn widget_grid_columns_adapts_to_viewport_width() {
+        assert_eq!(widget_grid_columns(400.0), 1);
+        assert_eq!(widget_grid_columns(556.0), 1);
+        assert_eq!(widget_grid_columns(1126.0), 2);
+        assert_eq!(widget_grid_columns(1700.0), 3);
+    }
+
+    #[test]
+    fn row_is_visible_respects_overscan_window() {
+        assert!(!row_is_visible(0.0, 160.0, 200.0, 800.0));
+        assert!(row_is_visible(100.0, 160.0, 200.0, 800.0));
+        assert!(row_is_visible(750.0, 160.0, 200.0, 800.0));
+        assert!(!row_is_visible(850.0, 160.0, 200.0, 800.0));
     }
 }
