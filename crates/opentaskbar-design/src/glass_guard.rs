@@ -35,6 +35,14 @@ struct GuardRecord {
 }
 
 impl GuardRecord {
+    // The DWM window may be unavailable at attach time. Keep the first known
+    // PID even if a later lookup fails, so a restart is still detectable.
+    fn remember_dwm_pid(&mut self, pid: u32) {
+        if self.dwm_pid == 0 && pid != 0 {
+            self.dwm_pid = pid;
+        }
+    }
+
     fn from_json(raw: &str) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_str(raw).ok()?;
         let obj = value.as_object()?;
@@ -107,13 +115,13 @@ enum PollDecision {
 }
 
 fn evaluate_poll(
-    record: &GuardRecord,
-    live_attached: bool,
+    record: &mut GuardRecord,
     trial_started: Option<Instant>,
     now: Instant,
     current_dwm_pid: u32,
 ) -> PollDecision {
-    if live_attached && is_dwm_restart(record.dwm_pid, current_dwm_pid) {
+    record.remember_dwm_pid(current_dwm_pid);
+    if is_dwm_restart(record.dwm_pid, current_dwm_pid) {
         return PollDecision::StopGlass;
     }
     if record.trial_active
@@ -343,10 +351,7 @@ pub(crate) fn begin_trial() {
     if state.safe_mode || state.record.held {
         return;
     }
-    let dwm_pid = compositor_pid();
-    if state.record.dwm_pid == 0 && dwm_pid != 0 {
-        state.record.dwm_pid = dwm_pid;
-    }
+    state.record.remember_dwm_pid(compositor_pid());
     state.live_attached = true;
     if state.proven_this_session || state.record.trial_active {
         return;
@@ -373,10 +378,10 @@ pub fn poll() -> bool {
     if state.safe_mode || state.record.held || !state.live_attached {
         return false;
     }
+    let trial_started = state.trial_started;
     let decision = evaluate_poll(
-        &state.record,
-        state.live_attached,
-        state.trial_started,
+        &mut state.record,
+        trial_started,
         Instant::now(),
         compositor_pid(),
     );
@@ -531,7 +536,7 @@ mod tests {
 
     #[test]
     fn poll_stops_glass_on_compositor_restart_and_proves_after_trial() {
-        let record = GuardRecord {
+        let mut record = GuardRecord {
             version: "0.3.8-stable".to_owned(),
             look_hash: 7,
             trial_active: true,
@@ -541,8 +546,7 @@ mod tests {
         let start = Instant::now();
         assert_eq!(
             evaluate_poll(
-                &record,
-                true,
+                &mut record,
                 Some(start),
                 start + Duration::from_secs(5),
                 500
@@ -551,8 +555,7 @@ mod tests {
         );
         assert_eq!(
             evaluate_poll(
-                &record,
-                true,
+                &mut record,
                 Some(start),
                 start + Duration::from_secs(5),
                 999
@@ -560,20 +563,40 @@ mod tests {
             PollDecision::StopGlass
         );
         assert_eq!(
-            evaluate_poll(&record, true, Some(start), start + TRIAL_DURATION, 500),
+            evaluate_poll(&mut record, Some(start), start + TRIAL_DURATION, 500),
             PollDecision::Prove
         );
         // Zero PIDs mean compositor unknown and must not false-trigger.
         assert_eq!(
-            evaluate_poll(
-                &record,
-                true,
-                Some(start),
-                start + Duration::from_secs(5),
-                0
-            ),
+            evaluate_poll(&mut record, Some(start), start + Duration::from_secs(5), 0),
             PollDecision::Continue
         );
+    }
+
+    #[test]
+    fn poll_detects_restart_when_the_initial_compositor_pid_was_unknown() {
+        let start = Instant::now();
+        for trial_active in [true, false] {
+            let mut record = GuardRecord {
+                version: APP_VERSION.to_owned(),
+                look_hash: 7,
+                trial_active,
+                held: false,
+                dwm_pid: 0,
+            };
+            let mut poll = |elapsed, pid| {
+                evaluate_poll(
+                    &mut record,
+                    trial_active.then_some(start),
+                    start + elapsed,
+                    pid,
+                )
+            };
+            assert_eq!(poll(Duration::from_secs(2), 0), PollDecision::Continue);
+            assert_eq!(poll(Duration::from_secs(4), 123), PollDecision::Continue);
+            assert_eq!(poll(Duration::from_secs(6), 0), PollDecision::Continue);
+            assert_eq!(poll(TRIAL_DURATION, 456), PollDecision::StopGlass);
+        }
     }
 
     #[test]
