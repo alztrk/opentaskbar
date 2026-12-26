@@ -252,6 +252,9 @@ pub fn system_transparency_enabled() -> bool {
 /// off. Without it the backdrop brush is solid black.
 #[cfg(windows)]
 pub fn live_backdrop_available() -> bool {
+    if crate::spatial_glass::is_glass_disabled() {
+        return false;
+    }
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
     let mut power = SYSTEM_POWER_STATUS::default();

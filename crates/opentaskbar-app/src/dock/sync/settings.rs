@@ -99,6 +99,7 @@ impl DockState {
         if self.settings != next {
             self.cancel_genie(true);
             self.invalidate_layout();
+            design::glass_guard::update_look(design::glass_guard::look_hash(&next));
         }
         let had_widgets = !self.renders_no_widgets();
         self.personal

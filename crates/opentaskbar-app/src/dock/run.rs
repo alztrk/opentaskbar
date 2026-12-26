@@ -330,6 +330,7 @@ pub(crate) fn end_replacement_for_shutdown() {
     // A prepared-but-unused watchdog image holds file handles; release them
     // with the session that requested them.
     opentaskbar_shell::watchdog::cancel_preparation();
+    design::glass_guard::shutdown();
     hide_dock_windows_for_shutdown();
     opentaskbar_shell::taskbar::end_replacement();
     if !opentaskbar_shell::journal::has_pending() {
@@ -968,6 +969,21 @@ pub(crate) fn notify_shell_restarted() {
     for hwnd in hwnds {
         // SAFETY: posting a pointer-free message to a published dock HWND.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SHELL_RESTARTED, 0, 0) };
+    }
+}
+
+/// Posts `WM_APP_SYSTEM_THEME_CHANGED` to every live dock window after the
+/// glass guard disables live glass so sibling monitors and islands repaint plain.
+pub(crate) fn notify_glass_stopped() {
+    let hwnds = {
+        let guard = ACTIVE_DOCK_HWNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        collect_live_dock_hwnds(&guard)
+    };
+    for hwnd in hwnds {
+        // SAFETY: posting a pointer-free message to a published dock HWND.
+        unsafe { PostMessageW(hwnd as HWND, super::WM_APP_SYSTEM_THEME_CHANGED, 0, 0) };
     }
 }
 
@@ -2989,6 +3005,9 @@ pub fn run(
         .name("otb-pins".to_owned())
         .spawn(load_base_pins)
         .ok();
+    // Initialize the glass crash-loop guard before picking WARP vs hardware or
+    // attaching any live composition tree. Safe Mode always stays plain.
+    design::glass_guard::init(design::glass_guard::look_hash(&settings), runtime.safe_mode);
     // Prefer WARP (software AVX2 rasterizer) when live glass/backdrop or genie
     // shaders are inactive: avoids loading ~200 MiB of GPU driver/compiler DLLs,
     // dozens of driver worker threads, ~50 MiB private commit, and ~160 ms of startup.

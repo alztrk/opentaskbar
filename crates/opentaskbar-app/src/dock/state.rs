@@ -2146,6 +2146,7 @@ impl DockState {
         let spatial_glass = if glass_cfg.enabled
             && settings.dock_shell_style != DockShellStyle::Bare
             && !crate::dock::dcomp::recovery::plain_surface()
+            && !design::spatial_glass::is_glass_disabled()
         {
             design::spatial_glass::SpatialGlassHost::attach(hwnd, false, glass_cfg)
         } else {

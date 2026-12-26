@@ -3106,6 +3106,14 @@ impl DockState {
     /// Display-care work on the existing 2 s widget timer (never per frame): OLED
     /// auto-triggers, the burn-in shift step and ambient-mode idle dimming.
     pub(crate) fn display_care_tick(&mut self) {
+        if design::glass_guard::poll() {
+            crate::ui::flyout::dismiss_active_flyout();
+            crate::ui::menu::dismiss_active_menu();
+            self.spatial_glass = None;
+            self.rebuild_theme_surfaces();
+            self.update_visuals();
+            super::run::notify_glass_stopped();
+        }
         if self.sample_oled_inputs() {
             self.rebuild_theme_surfaces();
             self.update_visuals();
@@ -3210,7 +3218,10 @@ impl DockState {
         let accent = snapshot.accent;
 
         let glass_cfg = glass_config(&self.settings, dock_background, self.applied_appearance());
-        if glass_cfg.enabled && !dcomp::recovery::plain_surface() {
+        if glass_cfg.enabled
+            && !dcomp::recovery::plain_surface()
+            && !design::spatial_glass::is_glass_disabled()
+        {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(glass_cfg);
             } else if !paint_only {

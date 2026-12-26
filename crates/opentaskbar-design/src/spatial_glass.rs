@@ -687,11 +687,25 @@ mod imp {
     /// memory, dozens of driver threads, and ~160 ms of startup latency when
     /// live glass/3D shaders are not active).
     static PREFER_WARP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// When true, live glass and host backdrop composition trees are suppressed
+    /// for this process (Safe Mode or compositor crash-loop guard).
+    static GLASS_DISABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     /// Chooses whether the process-wide D3D11 device prefers WARP (software)
     /// over the hardware driver. Effective before the device is first created.
     pub fn set_prefer_warp(prefer: bool) {
         PREFER_WARP.store(prefer, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Suppresses or re-enables live glass/backdrop creation for this process.
+    pub fn set_glass_disabled(disabled: bool) {
+        GLASS_DISABLED.store(disabled, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Returns whether live glass/backdrop creation is disabled for this process.
+    pub fn is_glass_disabled() -> bool {
+        GLASS_DISABLED.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn create_d3d11_device() -> WinResult<ID3D11Device> {
@@ -1831,9 +1845,10 @@ mod imp {
         /// Pass `is_topmost = false` when an existing `IDCompositionDevice` (`topmost = true`)
         /// renders foreground content on the same HWND (Dock, Dynamic Island).
         pub fn attach(hwnd: usize, is_topmost: bool, config: SpatialGlassConfig) -> Option<Self> {
-            if hwnd == 0 {
+            if hwnd == 0 || is_glass_disabled() {
                 return None;
             }
+            crate::glass_guard::begin_trial();
             match Self::try_attach(hwnd, is_topmost, config) {
                 Ok(host) => Some(host),
                 Err(err) => {
@@ -3525,6 +3540,7 @@ mod imp {
         if hwnd == 0 {
             return;
         }
+        let glass_enabled = glass_enabled && !is_glass_disabled();
         use windows_sys::Win32::Foundation::HWND as SysHwnd;
         use windows_sys::Win32::Graphics::Dwm::{
             DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
@@ -3890,8 +3906,8 @@ mod imp {
 pub use imp::{DCompForeground, SpatialGlassHost, configure_host_backdrop_window};
 #[cfg(windows)]
 pub use imp::{
-    graphics_generation, release_shared_resources, release_thread_resources, set_prefer_warp,
-    shared_d2d_resources, shared_d3d11_device,
+    graphics_generation, is_glass_disabled, release_shared_resources, release_thread_resources,
+    set_glass_disabled, set_prefer_warp, shared_d2d_resources, shared_d3d11_device,
 };
 
 #[cfg(test)]

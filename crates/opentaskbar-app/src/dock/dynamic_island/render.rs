@@ -164,7 +164,10 @@ impl DynamicIslandWindow {
         let top_flush = settings.dynamic_island_style() == DynamicIslandStyle::Notch;
         let system_colors = win32::forced_window_colors();
         let glass_cfg = island_glass_config(settings, is_dark, top_flush, system_colors.is_some());
-        let spatial_glass = if glass_cfg.enabled && !recovery::plain_surface() {
+        let spatial_glass = if glass_cfg.enabled
+            && !recovery::plain_surface()
+            && !design::spatial_glass::is_glass_disabled()
+        {
             design::spatial_glass::SpatialGlassHost::attach(hwnd_val, false, glass_cfg)
         } else {
             None
@@ -541,7 +544,8 @@ impl DynamicIslandWindow {
 
     pub(crate) fn apply_glass_config(&mut self) {
         let cfg = self.glass_config();
-        if cfg.enabled && !recovery::plain_surface() {
+        if cfg.enabled && !recovery::plain_surface() && !design::spatial_glass::is_glass_disabled()
+        {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(cfg);
             } else {

@@ -729,7 +729,7 @@ impl PreviewPopup {
         if self.dcomp_fg.is_none() {
             self.dcomp_fg = DCompForeground::new(self.hwnd as usize);
         }
-        if config.enabled {
+        if config.enabled && !design::spatial_glass::is_glass_disabled() {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(config);
             } else {

@@ -1,0 +1,614 @@
+//! Persistent crash-loop guard for live composition glass.
+//!
+//! Windows keeps a window's composition visual tree across compositor (`dwm.exe`)
+//! restarts and hands the same tree to every new compositor process. If a glass
+//! look triggers a compositor crash or hard-reboot black screen, restarting with
+//! the same saved setting repeats the failure until the process stops attaching
+//! live glass.
+//!
+//! This module writes a synced trial marker before live glass first attaches for
+//! a given `(app_version, look_hash)`. If the process disappears during the trial
+//! window, if the marker cannot be parsed, or if `dwm.exe` restarts while live
+//! glass is attached, live glass is held off and surfaces fall back to plain
+//! rendering until the user changes appearance or upgrades OpenTaskbar.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use opentaskbar_core::settings::DockSettings;
+
+const GUARD_FILE_NAME: &str = "glass-guard.json";
+const TRIAL_DURATION: Duration = Duration::from_secs(20);
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Persisted state shared across launches under `%LOCALAPPDATA%\OpenTaskbar\glass-guard.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GuardRecord {
+    version: String,
+    look_hash: u64,
+    trial_active: bool,
+    held: bool,
+    dwm_pid: u32,
+}
+
+impl GuardRecord {
+    fn from_json(raw: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+        let obj = value.as_object()?;
+        let version = obj.get("version")?.as_str()?.to_owned();
+        let look_hash = obj.get("look_hash")?.as_u64()?;
+        let trial_active = obj.get("trial_active")?.as_bool()?;
+        let held = obj.get("held")?.as_bool()?;
+        let dwm_pid = u32::try_from(obj.get("dwm_pid")?.as_u64()?).ok()?;
+        Some(Self {
+            version,
+            look_hash,
+            trial_active,
+            held,
+            dwm_pid,
+        })
+    }
+
+    fn to_json_bytes(&self) -> Vec<u8> {
+        serde_json::json!({
+            "version": self.version,
+            "look_hash": self.look_hash,
+            "trial_active": self.trial_active,
+            "held": self.held,
+            "dwm_pid": self.dwm_pid,
+        })
+        .to_string()
+        .into_bytes()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupDecision {
+    Allow,
+    HoldCorrupt,
+    HoldInterruptedTrial,
+    HoldExisting,
+}
+
+fn evaluate_startup(
+    existing: Option<&Result<GuardRecord, ()>>,
+    version: &str,
+    look_hash: u64,
+) -> StartupDecision {
+    match existing {
+        None => StartupDecision::Allow,
+        Some(Err(())) => StartupDecision::HoldCorrupt,
+        Some(Ok(record)) => {
+            if record.version != version || record.look_hash != look_hash {
+                StartupDecision::Allow
+            } else if record.held {
+                StartupDecision::HoldExisting
+            } else if record.trial_active {
+                StartupDecision::HoldInterruptedTrial
+            } else {
+                StartupDecision::Allow
+            }
+        }
+    }
+}
+
+fn is_dwm_restart(before: u32, now: u32) -> bool {
+    before != 0 && now != 0 && before != now
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PollDecision {
+    Continue,
+    Prove,
+    StopGlass,
+}
+
+fn evaluate_poll(
+    record: &GuardRecord,
+    live_attached: bool,
+    trial_started: Option<Instant>,
+    now: Instant,
+    current_dwm_pid: u32,
+) -> PollDecision {
+    if live_attached && is_dwm_restart(record.dwm_pid, current_dwm_pid) {
+        return PollDecision::StopGlass;
+    }
+    if record.trial_active
+        && trial_started.is_some_and(|start| now.saturating_duration_since(start) >= TRIAL_DURATION)
+    {
+        return PollDecision::Prove;
+    }
+    PollDecision::Continue
+}
+
+/// Deterministic FNV-1a hash of the settings fields that govern live glass/backdrop trees.
+/// Unrelated edits (pins, clock format, widget layout) keep the same hash so a held
+/// crashing look stays paused across unrelated settings reloads.
+pub fn look_hash(settings: &DockSettings) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let feed = |h: &mut u64, bytes: &[u8]| {
+        for &byte in bytes {
+            *h ^= u64::from(byte);
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    let feed_f64 = |h: &mut u64, value: f64| {
+        let quantized = if value.is_finite() {
+            (value * 1000.0).round() as i64
+        } else {
+            i64::MIN
+        };
+        feed(h, &quantized.to_le_bytes());
+    };
+    feed(
+        &mut hash,
+        format!("{:?}", settings.dock_background).as_bytes(),
+    );
+    feed(
+        &mut hash,
+        format!("{:?}", settings.dock_glass_material).as_bytes(),
+    );
+    feed_f64(&mut hash, settings.dock_opacity);
+    feed_f64(&mut hash, settings.glass_blur_sigma);
+    feed_f64(&mut hash, settings.glass_saturation);
+    feed_f64(&mut hash, settings.glass_readability);
+    feed(
+        &mut hash,
+        format!("{:?}", settings.glass_rim_style).as_bytes(),
+    );
+    feed(
+        &mut hash,
+        format!("{:?}", settings.dynamic_island_background).as_bytes(),
+    );
+    feed(
+        &mut hash,
+        format!("{:?}", settings.menu_background).as_bytes(),
+    );
+    feed(
+        &mut hash,
+        format!("{:?}", settings.widget_background).as_bytes(),
+    );
+    if let Some(preset) = settings.active_shell_preset.as_deref() {
+        feed(&mut hash, preset.as_bytes());
+    }
+    hash
+}
+
+fn read_record(path: &Path) -> Option<Result<GuardRecord, ()>> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(Err(())),
+    };
+    Some(GuardRecord::from_json(&raw).ok_or(()))
+}
+
+fn write_record_synced(path: &Path, record: &GuardRecord) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    let bytes = record.to_json_bytes();
+    let mut file = File::create(&tmp_path)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp_path, path)
+}
+
+fn remove_record(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
+#[cfg(windows)]
+fn compositor_pid() -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
+
+    let mut pid = 0_u32;
+    // SAFETY: `FindWindowW` takes a static wide string and `GetWindowThreadProcessId`
+    // safely returns 0 when the handle is null.
+    unsafe {
+        let hwnd = FindWindowW(windows_sys::core::w!("Dwm"), std::ptr::null());
+        if !hwnd.is_null() {
+            GetWindowThreadProcessId(hwnd, &raw mut pid);
+        }
+    }
+    pid
+}
+
+#[cfg(not(windows))]
+fn compositor_pid() -> u32 {
+    0
+}
+
+struct GuardState {
+    path: PathBuf,
+    safe_mode: bool,
+    record: GuardRecord,
+    live_attached: bool,
+    proven_this_session: bool,
+    trial_started: Option<Instant>,
+}
+
+static GUARD: OnceLock<Mutex<GuardState>> = OnceLock::new();
+
+/// Initializes the process-wide guard once at startup before any glass surface
+/// or GPU device is created. Safe Mode disables live glass without modifying
+/// the persisted guard file.
+pub fn init(look_hash: u64, safe_mode: bool) {
+    let path = opentaskbar_core::paths::shared_app_data_dir().join(GUARD_FILE_NAME);
+    init_at(path, APP_VERSION.to_owned(), look_hash, safe_mode);
+}
+
+fn init_at(path: PathBuf, version: String, look_hash: u64, safe_mode: bool) {
+    let state = GUARD.get_or_init(|| {
+        if safe_mode {
+            crate::spatial_glass::set_glass_disabled(true);
+            opentaskbar_core::log::info(
+                "Safe Mode: live glass and backdrop effects are disabled for this session.",
+            );
+            return Mutex::new(GuardState {
+                path,
+                safe_mode: true,
+                record: GuardRecord {
+                    version,
+                    look_hash,
+                    trial_active: false,
+                    held: false,
+                    dwm_pid: 0,
+                },
+                live_attached: false,
+                proven_this_session: false,
+                trial_started: None,
+            });
+        }
+
+        let existing = read_record(&path);
+        let decision = evaluate_startup(existing.as_ref(), &version, look_hash);
+        let mut record = GuardRecord {
+            version,
+            look_hash,
+            trial_active: false,
+            held: false,
+            dwm_pid: 0,
+        };
+        let mut proven_this_session = false;
+
+        match decision {
+            StartupDecision::Allow => {
+                crate::spatial_glass::set_glass_disabled(false);
+                if let Some(Ok(prev)) = existing
+                    && prev.version == record.version
+                    && prev.look_hash == record.look_hash
+                    && !prev.trial_active
+                    && !prev.held
+                {
+                    proven_this_session = true;
+                }
+            }
+            StartupDecision::HoldCorrupt => {
+                record.held = true;
+                crate::spatial_glass::set_glass_disabled(true);
+                let _ = write_record_synced(&path, &record);
+                opentaskbar_core::log::warn(
+                    "Live glass paused: glass-guard.json could not be read. Change appearance in Settings or remove glass-guard.json to retry.",
+                );
+            }
+            StartupDecision::HoldInterruptedTrial => {
+                record.held = true;
+                crate::spatial_glass::set_glass_disabled(true);
+                if let Err(err) = write_record_synced(&path, &record) {
+                    opentaskbar_core::log::warn(format!(
+                        "glass-guard.json could not be updated after interrupted trial: {err}"
+                    ));
+                }
+                opentaskbar_core::log::warn(
+                    "Live glass paused after the previous launch ended during its glass trial. Surfaces are rendered plain until appearance changes or OpenTaskbar is updated.",
+                );
+            }
+            StartupDecision::HoldExisting => {
+                record.held = true;
+                crate::spatial_glass::set_glass_disabled(true);
+                opentaskbar_core::log::warn(
+                    "Live glass remains paused after a previous crash or compositor restart for this appearance. Change appearance in Settings or update OpenTaskbar to retry.",
+                );
+            }
+        }
+
+        Mutex::new(GuardState {
+            path,
+            safe_mode: false,
+            record,
+            live_attached: false,
+            proven_this_session,
+            trial_started: None,
+        })
+    });
+    let _ = state;
+}
+
+/// Flushes a trial marker before live glass attaches so a compositor crash or
+/// hard reboot during the first frames breaks the loop on the next start.
+/// No-op when [`init`] was not called (tests and helper processes).
+pub(crate) fn begin_trial() {
+    let Some(mutex) = GUARD.get() else {
+        return;
+    };
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.safe_mode || state.record.held {
+        return;
+    }
+    let dwm_pid = compositor_pid();
+    if state.record.dwm_pid == 0 && dwm_pid != 0 {
+        state.record.dwm_pid = dwm_pid;
+    }
+    state.live_attached = true;
+    if state.proven_this_session || state.record.trial_active {
+        return;
+    }
+    state.record.trial_active = true;
+    state.trial_started = Some(Instant::now());
+    if let Err(err) = write_record_synced(&state.path, &state.record) {
+        opentaskbar_core::log::warn(format!(
+            "glass-guard.json trial marker could not be saved: {err}"
+        ));
+    }
+}
+
+/// Polls the guard on the existing dock timer (no background polling thread).
+/// Returns `true` when a compositor restart was detected and live glass has
+/// just been disabled for the current appearance.
+pub fn poll() -> bool {
+    let Some(mutex) = GUARD.get() else {
+        return false;
+    };
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.safe_mode || state.record.held || !state.live_attached {
+        return false;
+    }
+    let decision = evaluate_poll(
+        &state.record,
+        state.live_attached,
+        state.trial_started,
+        Instant::now(),
+        compositor_pid(),
+    );
+    match decision {
+        PollDecision::Continue => false,
+        PollDecision::Prove => {
+            state.record.trial_active = false;
+            state.proven_this_session = true;
+            state.trial_started = None;
+            if let Err(err) = write_record_synced(&state.path, &state.record) {
+                opentaskbar_core::log::warn(format!(
+                    "glass-guard.json could not record proven glass state: {err}"
+                ));
+            }
+            false
+        }
+        PollDecision::StopGlass => {
+            state.record.trial_active = false;
+            state.record.held = true;
+            state.live_attached = false;
+            state.proven_this_session = false;
+            state.trial_started = None;
+            crate::spatial_glass::set_glass_disabled(true);
+            if let Err(err) = write_record_synced(&state.path, &state.record) {
+                opentaskbar_core::log::warn(format!(
+                    "glass-guard.json could not record compositor restart hold: {err}"
+                ));
+            }
+            drop(state);
+            opentaskbar_core::log::warn(
+                "Compositor restart detected while live glass was active; disabling live glass for this appearance to prevent a crash loop.",
+            );
+            true
+        }
+    }
+}
+
+/// Updates the tracked appearance hash after a settings reload. Switching to a
+/// different appearance clears any hold from the previous crashing look and
+/// protects the new look with a fresh trial window.
+pub fn update_look(look_hash: u64) {
+    let Some(mutex) = GUARD.get() else {
+        return;
+    };
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.safe_mode || state.record.look_hash == look_hash {
+        return;
+    }
+    state.record = GuardRecord {
+        version: APP_VERSION.to_owned(),
+        look_hash,
+        trial_active: false,
+        held: false,
+        dwm_pid: 0,
+    };
+    state.live_attached = false;
+    state.proven_this_session = false;
+    state.trial_started = None;
+    remove_record(&state.path);
+    drop(state);
+    crate::spatial_glass::set_glass_disabled(false);
+    opentaskbar_core::log::info(
+        "Appearance changed; clearing any previous live glass hold and arming a fresh trial.",
+    );
+}
+
+/// Clears an active trial marker on normal shutdown unless the compositor
+/// restarted during this session.
+pub fn shutdown() {
+    let Some(mutex) = GUARD.get() else {
+        return;
+    };
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.safe_mode || state.record.held || !state.record.trial_active {
+        return;
+    }
+    if state.live_attached && is_dwm_restart(state.record.dwm_pid, compositor_pid()) {
+        state.record.trial_active = false;
+        state.record.held = true;
+        let _ = write_record_synced(&state.path, &state.record);
+        return;
+    }
+    state.record.trial_active = false;
+    state.trial_started = None;
+    let _ = write_record_synced(&state.path, &state.record);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentaskbar_core::settings::{DockGlassMaterial, SurfaceBackground};
+
+    #[test]
+    fn startup_holds_only_matching_interrupted_or_held_or_corrupt_records() {
+        let interrupted = GuardRecord {
+            version: "0.3.8-stable".to_owned(),
+            look_hash: 42,
+            trial_active: true,
+            held: false,
+            dwm_pid: 100,
+        };
+        let held = GuardRecord {
+            trial_active: false,
+            held: true,
+            ..interrupted.clone()
+        };
+        let proven = GuardRecord {
+            trial_active: false,
+            held: false,
+            ..interrupted.clone()
+        };
+
+        let interrupted_res = Ok(interrupted);
+        let held_res = Ok(held);
+        let proven_res = Ok(proven);
+        let err_res: Result<GuardRecord, ()> = Err(());
+
+        assert_eq!(
+            evaluate_startup(None, "0.3.8-stable", 42),
+            StartupDecision::Allow
+        );
+        assert_eq!(
+            evaluate_startup(Some(&err_res), "0.3.8-stable", 42),
+            StartupDecision::HoldCorrupt
+        );
+        assert_eq!(
+            evaluate_startup(Some(&interrupted_res), "0.3.8-stable", 42),
+            StartupDecision::HoldInterruptedTrial
+        );
+        assert_eq!(
+            evaluate_startup(Some(&held_res), "0.3.8-stable", 42),
+            StartupDecision::HoldExisting
+        );
+        assert_eq!(
+            evaluate_startup(Some(&proven_res), "0.3.8-stable", 42),
+            StartupDecision::Allow
+        );
+        // Upgrading version or switching appearance clears the previous hold.
+        assert_eq!(
+            evaluate_startup(Some(&interrupted_res), "0.3.9-stable", 42),
+            StartupDecision::Allow
+        );
+        assert_eq!(
+            evaluate_startup(Some(&interrupted_res), "0.3.8-stable", 99),
+            StartupDecision::Allow
+        );
+    }
+
+    #[test]
+    fn poll_stops_glass_on_compositor_restart_and_proves_after_trial() {
+        let record = GuardRecord {
+            version: "0.3.8-stable".to_owned(),
+            look_hash: 7,
+            trial_active: true,
+            held: false,
+            dwm_pid: 500,
+        };
+        let start = Instant::now();
+        assert_eq!(
+            evaluate_poll(
+                &record,
+                true,
+                Some(start),
+                start + Duration::from_secs(5),
+                500
+            ),
+            PollDecision::Continue
+        );
+        assert_eq!(
+            evaluate_poll(
+                &record,
+                true,
+                Some(start),
+                start + Duration::from_secs(5),
+                999
+            ),
+            PollDecision::StopGlass
+        );
+        assert_eq!(
+            evaluate_poll(&record, true, Some(start), start + TRIAL_DURATION, 500),
+            PollDecision::Prove
+        );
+        // Zero PIDs mean compositor unknown and must not false-trigger.
+        assert_eq!(
+            evaluate_poll(
+                &record,
+                true,
+                Some(start),
+                start + Duration::from_secs(5),
+                0
+            ),
+            PollDecision::Continue
+        );
+    }
+
+    #[test]
+    fn look_hash_tracks_appearance_fields_only() {
+        let mut a = DockSettings::default();
+        let mut b = a.clone();
+        b.clock_show_seconds = !a.clock_show_seconds;
+        assert_eq!(look_hash(&a), look_hash(&b));
+
+        a.dock_background = SurfaceBackground::Glass;
+        a.dock_glass_material = DockGlassMaterial::LightFrost;
+        b.dock_background = SurfaceBackground::Glass;
+        b.dock_glass_material = DockGlassMaterial::Original;
+        assert_ne!(look_hash(&a), look_hash(&b));
+    }
+
+    #[test]
+    fn record_round_trips_and_syncs_to_disk() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "otb-glass-guard-test-{}-{stamp}",
+            std::process::id(),
+        ));
+        let path = dir.join(GUARD_FILE_NAME);
+        let record = GuardRecord {
+            version: "0.3.8-stable".to_owned(),
+            look_hash: 123_456,
+            trial_active: true,
+            held: false,
+            dwm_pid: 4242,
+        };
+        write_record_synced(&path, &record).unwrap();
+        assert_eq!(read_record(&path), Some(Ok(record)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
