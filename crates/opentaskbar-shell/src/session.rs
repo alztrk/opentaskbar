@@ -274,7 +274,7 @@ pub(crate) fn secondary_trays_presented() -> bool {
     expected == 0
         || native_tray::find_secondary_leases_for_restore(expected)
             .iter()
-            .filter(|tray| native_tray::tray_is_presented(tray))
+            .filter(|tray| native_tray::secondary_tray_is_presented(tray))
             .count()
             >= expected
 }
@@ -407,7 +407,7 @@ pub(crate) fn verify_restored_content_with(
         let expected = secondary_tray_target();
         let mut presented_secondaries = 0usize;
         for secondary in native_tray::find_secondary_leases_for_restore(expected) {
-            if !secondary.is_valid() {
+            if !secondary.is_valid_secondary() {
                 continue;
             }
             // SAFETY: secondary tray was lease-validated immediately above.
@@ -415,7 +415,7 @@ pub(crate) fn verify_restored_content_with(
                 ShowWindow(secondary.hwnd as HWND, SW_SHOW);
             }
             // Visible and actually on its monitor, not merely WS_VISIBLE.
-            if native_tray::tray_is_presented(&secondary) {
+            if native_tray::secondary_tray_is_presented(&secondary) {
                 presented_secondaries += 1;
             }
         }

@@ -71,6 +71,13 @@ fn is_tray_class(class: &str) -> bool {
         || class.eq_ignore_ascii_case(SECONDARY_TRAY_WINDOW_CLASS)
 }
 
+fn matches_tray_class(class: &str, expected: Option<&str>) -> bool {
+    match expected {
+        Some(name) => class.eq_ignore_ascii_case(name),
+        None => is_tray_class(class),
+    }
+}
+
 /// A validated handle to a tray window owned by the shell (never by us).
 #[derive(Clone, Copy, Debug)]
 pub struct TaskbarLease {
@@ -96,11 +103,7 @@ impl TaskbarLease {
         if !alive || !is_shell_owned(self.pid, shell_process_id()) {
             return false;
         }
-        let class = class_name(hwnd);
-        match expected_class {
-            Some(expected) => class.eq_ignore_ascii_case(expected),
-            None => is_tray_class(&class),
-        }
+        matches_tray_class(&class_name(hwnd), expected_class)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -115,7 +118,15 @@ impl TaskbarLease {
         self.is_valid_for_class(Some(TRAY_WINDOW_CLASS))
     }
 
+    pub(crate) fn is_valid_secondary(&self) -> bool {
+        self.is_valid_for_class(Some(SECONDARY_TRAY_WINDOW_CLASS))
+    }
+
     pub fn capture(hwnd: HWND) -> Option<Self> {
+        Self::capture_for_class(hwnd, None)
+    }
+
+    fn capture_for_class(hwnd: HWND, expected_class: Option<&str>) -> Option<Self> {
         if hwnd.is_null() {
             return None;
         }
@@ -124,7 +135,7 @@ impl TaskbarLease {
             hwnd: hwnd as usize,
             pid,
         };
-        lease.is_valid().then_some(lease)
+        lease.is_valid_for_class(expected_class).then_some(lease)
     }
 }
 
@@ -135,10 +146,14 @@ impl TaskbarLease {
 /// verification uses this stronger observation so a visible-but-unusable
 /// taskbar never authorizes deleting the journal or disarming the watchdog.
 pub fn tray_is_presented(lease: &TaskbarLease) -> bool {
-    if !lease.is_valid() {
-        return false;
-    }
-    let hwnd = lease.hwnd as HWND;
+    lease.is_valid() && window_is_presented(lease.hwnd as HWND)
+}
+
+pub(crate) fn secondary_tray_is_presented(lease: &TaskbarLease) -> bool {
+    lease.is_valid_secondary() && window_is_presented(lease.hwnd as HWND)
+}
+
+fn window_is_presented(hwnd: HWND) -> bool {
     let mut rect = RECT::default();
     let mut cloaked = 0u32;
     // SAFETY: the lease was just revalidated; each call only writes to local values.
@@ -781,9 +796,11 @@ pub fn find_secondary_leases() -> Vec<TaskbarLease> {
 /// During restore Explorer may recreate trays one at a time, after the
 /// session's window event hook has stopped invalidating the cache.
 pub(crate) fn find_secondary_leases_for_restore(expected: usize) -> Vec<TaskbarLease> {
-    discovery_cache()
-        .secondary
-        .resolve(expected, TaskbarLease::is_valid, discover_secondary_leases)
+    discovery_cache().secondary.resolve(
+        expected,
+        TaskbarLease::is_valid_secondary,
+        discover_secondary_leases,
+    )
 }
 
 /// Enumerates only windows of the secondary-tray class instead of walking every
@@ -806,7 +823,9 @@ fn discover_secondary_leases() -> Vec<TaskbarLease> {
             if candidate.is_null() {
                 return leases;
             }
-            if let Some(lease) = TaskbarLease::capture(candidate) {
+            if let Some(lease) =
+                TaskbarLease::capture_for_class(candidate, Some(SECONDARY_TRAY_WINDOW_CLASS))
+            {
                 leases.push(lease);
             }
         }

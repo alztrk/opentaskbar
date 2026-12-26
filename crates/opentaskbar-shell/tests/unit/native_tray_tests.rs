@@ -113,12 +113,18 @@ fn tray_class_identity_rejects_recycled_windows() {
     assert!(!is_tray_class("Progman"));
     assert!(!is_tray_class("Shell_TrayWnd2"));
     assert!(!is_tray_class(""));
+    // A secondary HWND reused for the primary is still a tray, but it
+    // cannot satisfy both roles in the same recovery observation.
+    let secondary = Some(SECONDARY_TRAY_WINDOW_CLASS);
+    assert!(matches_tray_class("shell_secondarytraywnd", secondary));
+    assert!(!matches_tray_class("Shell_TrayWnd", secondary));
     // A bogus lease never validates as the primary tray either.
     let bogus = TaskbarLease {
         hwnd: 0xDEAD,
         pid: 999_999,
     };
     assert!(!bogus.is_valid_primary());
+    assert!(!bogus.is_valid_secondary());
 }
 
 #[test]
