@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "每日目標剩餘時長",
     "ScreenTimeStyleFocusCapsule": "專注膠囊",
     "ScreenTimeStyleFocusCapsuleDesc": "依目標比例填滿的膠囊",
+    "ScreenTimeStyleIconsOnly": "僅圖示",
+    "ScreenTimeStyleIconsOnlyDesc": "前 3 個應用程式圖示，無時間文字",
     "ScreenTimeGoalRemaining": "剩餘 {0}",
     "ScreenTimeGoalExceeded": "超出 +{0}",
     "ScreenTimeNoRecord": "無紀錄",

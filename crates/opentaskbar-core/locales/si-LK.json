@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "දෛනික ඉලක්කයේ ඉතිරි කාලය",
         "ScreenTimeStyleFocusCapsule": "අවධාන කැප්සියුලය",
         "ScreenTimeStyleFocusCapsuleDesc": "ඉලක්ක අනුපාතයට පිරෙන කැප්සියුලය",
+        "ScreenTimeStyleIconsOnly": "අයිකන පමණි",
+        "ScreenTimeStyleIconsOnlyDesc": "ප්‍රමුඛ යෙදුම් 3 අයිකන, කාල පෙළ නැත",
         "ScreenTimeGoalRemaining": "{0} ඉතිරි",
         "ScreenTimeGoalExceeded": "+{0} වැඩි",
         "ScreenTimeNoRecord": "දත්ත නොමැත",

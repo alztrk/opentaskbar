@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Resterende tijd van dagdoel",
     "ScreenTimeStyleFocusCapsule": "Focuscapsule",
     "ScreenTimeStyleFocusCapsuleDesc": "Capsule gevuld naar doelratio",
+    "ScreenTimeStyleIconsOnly": "Alleen pictogrammen",
+    "ScreenTimeStyleIconsOnlyDesc": "Top 3 app-pictogrammen, geen tijdtekst",
     "ScreenTimeGoalRemaining": "{0} over",
     "ScreenTimeGoalExceeded": "+{0} erboven",
     "ScreenTimeNoRecord": "Geen gegevens",

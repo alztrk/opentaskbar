@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Скільки лишилося до денної цілі",
     "ScreenTimeStyleFocusCapsule": "Капсула фокусу",
     "ScreenTimeStyleFocusCapsuleDesc": "Капсула, що заповнюється за ціллю",
+    "ScreenTimeStyleIconsOnly": "Лише значки",
+    "ScreenTimeStyleIconsOnlyDesc": "3 значки програм, без тексту часу",
     "ScreenTimeGoalRemaining": "Лишилось {0}",
     "ScreenTimeGoalExceeded": "+{0} понад",
     "ScreenTimeNoRecord": "Немає даних",

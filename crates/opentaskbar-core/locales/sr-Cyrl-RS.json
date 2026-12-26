@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "Преостало време до дневног циља",
         "ScreenTimeStyleFocusCapsule": "Капсула фокуса",
         "ScreenTimeStyleFocusCapsuleDesc": "Капсула попуњена према циљу",
+        "ScreenTimeStyleIconsOnly": "Само иконе",
+        "ScreenTimeStyleIconsOnlyDesc": "Иконе топ 3 апликације, без текста времена",
         "ScreenTimeGoalRemaining": "Преостало {0}",
         "ScreenTimeGoalExceeded": "+{0} преко",
         "ScreenTimeNoRecord": "Нема података",

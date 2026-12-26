@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Günlük hedeften kalan süre",
     "ScreenTimeStyleFocusCapsule": "Odak Kapsülü",
     "ScreenTimeStyleFocusCapsuleDesc": "Hedef oranı kadar dolan kapsül",
+    "ScreenTimeStyleIconsOnly": "Yalnızca Simgeler",
+    "ScreenTimeStyleIconsOnlyDesc": "İlk 3 uygulama simgesi, süre yazısı yok",
     "ScreenTimeGoalRemaining": "{0} kaldı",
     "ScreenTimeGoalExceeded": "+{0} aşım",
     "ScreenTimeNoRecord": "Kayıt yok",

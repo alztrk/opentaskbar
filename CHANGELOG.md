@@ -6,6 +6,10 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Screen Time Icons Only look
+
+- Add a seventh Screen Time widget look, Icons Only, showing up to 3 overlapping top app icons with no duration text. When no app data or icons are available, the clock icon is shown instead. The tooltip and accessible name keep the total time. The six existing looks, their order and the default stay unchanged.
+
 ### Glass stability
 
 - With energy saver on or transparency effects off, glass keeps a solid enough body for its text. The dock, island and Settings follow the change while they run.

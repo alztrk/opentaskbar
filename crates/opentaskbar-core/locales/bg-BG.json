@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "Оставащо време до дневната цел",
         "ScreenTimeStyleFocusCapsule": "Капсула за фокус",
         "ScreenTimeStyleFocusCapsuleDesc": "Капсула, запълнена според целта",
+        "ScreenTimeStyleIconsOnly": "Само икони",
+        "ScreenTimeStyleIconsOnlyDesc": "Икони на топ 3 приложения, без текст за време",
         "ScreenTimeGoalRemaining": "Остават {0}",
         "ScreenTimeGoalExceeded": "+{0} над целта",
         "ScreenTimeNoRecord": "Няма данни",

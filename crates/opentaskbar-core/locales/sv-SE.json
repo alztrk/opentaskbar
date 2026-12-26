@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "Återstående tid av dagsmålet",
         "ScreenTimeStyleFocusCapsule": "Fokuskapsel",
         "ScreenTimeStyleFocusCapsuleDesc": "Kapsel fylld efter målandel",
+        "ScreenTimeStyleIconsOnly": "Endast ikoner",
+        "ScreenTimeStyleIconsOnlyDesc": "Ikoner för topp 3 appar, ingen tidstext",
         "ScreenTimeGoalRemaining": "{0} kvar",
         "ScreenTimeGoalExceeded": "+{0} över",
         "ScreenTimeNoRecord": "Ingen data",

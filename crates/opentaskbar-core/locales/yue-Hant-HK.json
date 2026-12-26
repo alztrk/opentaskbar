@@ -1957,6 +1957,8 @@
         "ScreenTimeStyleRemainingDesc": "距離每日目標仲剩幾多時間",
         "ScreenTimeStyleFocusCapsule": "專注膠囊",
         "ScreenTimeStyleFocusCapsuleDesc": "跟目標比例填滿嘅膠囊",
+        "ScreenTimeStyleIconsOnly": "只顯示圖示",
+        "ScreenTimeStyleIconsOnlyDesc": "頭 3 個常用程式圖示，無時間文字",
         "ScreenTimeGoalRemaining": "剩餘 {0}",
         "ScreenTimeGoalExceeded": "超出 +{0}",
         "ScreenTimeNoRecord": "冇資料",

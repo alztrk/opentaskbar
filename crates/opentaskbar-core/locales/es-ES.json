@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Tiempo restante del objetivo diario",
     "ScreenTimeStyleFocusCapsule": "Cápsula de enfoque",
     "ScreenTimeStyleFocusCapsuleDesc": "Cápsula que se llena según el objetivo",
+    "ScreenTimeStyleIconsOnly": "Solo iconos",
+    "ScreenTimeStyleIconsOnlyDesc": "3 iconos principales, sin texto de tiempo",
     "ScreenTimeGoalRemaining": "Quedan {0}",
     "ScreenTimeGoalExceeded": "+{0} extra",
     "ScreenTimeNoRecord": "Sin datos",

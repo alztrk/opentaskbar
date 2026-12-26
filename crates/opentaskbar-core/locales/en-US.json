@@ -1934,6 +1934,8 @@
     "ScreenTimeStyleRemainingDesc": "Time left in daily goal",
     "ScreenTimeStyleFocusCapsule": "Focus Capsule",
     "ScreenTimeStyleFocusCapsuleDesc": "Capsule filled to goal ratio",
+    "ScreenTimeStyleIconsOnly": "Icons Only",
+    "ScreenTimeStyleIconsOnlyDesc": "Top 3 app icons, no time text",
     "ScreenTimeGoalRemaining": "{0} left",
     "ScreenTimeGoalExceeded": "+{0} over",
     "ScreenTimeNoRecord": "No data",
