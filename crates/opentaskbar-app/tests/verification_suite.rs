@@ -1364,7 +1364,6 @@ fn every_search_entry_maps_to_real_target_row() {
         include_str!("../../opentaskbar-settings/src/widget_cards/github_activity.rs"),
         include_str!("../../opentaskbar-settings/src/widget_cards/email.rs"),
         include_str!("../../opentaskbar-settings/src/widget_cards/stock_market.rs"),
-        include_str!("../../opentaskbar-settings/src/preview_studio.rs"),
         include_str!("../../opentaskbar-settings/src/window_chrome.rs"),
         include_str!("../../opentaskbar-settings/src/pages/mod.rs"),
         include_str!("../../opentaskbar-settings/src/pages/about.rs"),
