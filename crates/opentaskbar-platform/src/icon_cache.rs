@@ -421,6 +421,21 @@ pub fn lookup_memory_cached(spec: &str, size: u32) -> Option<(u32, u32, Vec<u8>)
     lookup_memory_cached_raw(spec, size).map(raw_to_tuple)
 }
 
+/// Extracts and caches an executable icon at the requested pixel size (e.g. 128 or 256)
+/// using the bounded in-memory LRU cache so high-DPI switchers never upscale 32/64 px icons.
+pub fn lookup_or_extract_sized(exe_path: &str, size: u32) -> Option<RawIcon> {
+    let trimmed = exe_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(cached) = lookup_memory_cached_raw(trimmed, size) {
+        return Some(cached);
+    }
+    let icon = extract_best_sized(trimmed, size)?;
+    insert_memory_cache(trimmed, size, &icon);
+    Some(icon)
+}
+
 /// Pure in-memory LRU lookup returning the shared [`RawIcon`] without copying pixels.
 pub(crate) fn lookup_memory_cached_raw_sized(spec: &str, size: u32) -> Option<RawIcon> {
     lookup_memory_cached_raw(spec, size)

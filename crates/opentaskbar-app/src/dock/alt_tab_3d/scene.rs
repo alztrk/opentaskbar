@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::design;
 use crate::dock::dcomp::{DcompEngine, VisualNode, color_rgba, rrect};
-use crate::platform::icon_cache::{self, RawIcon};
+use crate::platform::icon_cache;
 use opentaskbar_core::settings::AltTabStyle;
 use opentaskbar_shell::tracker::RunningWindow;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -55,8 +55,12 @@ fn child(
     Ok(node)
 }
 
-fn place_icon(node: &VisualNode, x: f32, y: f32, side: f32) {
-    let scale = (side / icon_cache::ICON_PX as f32).max(0.01);
+fn switcher_icon_px(dpi: f32) -> u32 {
+    if dpi > 1.25 { 256 } else { 128 }
+}
+
+fn place_icon(node: &VisualNode, x: f32, y: f32, side: f32, icon_px: u32) {
+    let scale = (side / icon_px.max(1) as f32).max(0.01);
     node.set_transform(
         scale,
         scale,
@@ -69,17 +73,12 @@ fn icon(
     engine: &DcompEngine,
     window: &RunningWindow,
     palette: &design::Palette,
+    px: u32,
 ) -> Result<IDCompositionSurface> {
-    let px = icon_cache::ICON_PX;
     if window.hwnd == 0 {
         return draw_desktop_icon_surface(engine, px, palette);
     }
-    let cached = icon_cache::lookup_memory_cached(&window.exe_path, px)
-        .map(|(width, height, pixels)| RawIcon {
-            width,
-            height,
-            pixels: pixels.into(),
-        })
+    let cached = icon_cache::lookup_or_extract_sized(&window.exe_path, px)
         .or_else(|| icon_cache::extract_process_icon_cached(&window.exe_path));
     if let Some(raw) = cached {
         engine.create_scaled_icon_surface(&raw, px, px)
@@ -818,6 +817,7 @@ struct ReflectiveBar {
 pub(super) struct Scene {
     engine: Rc<DcompEngine>,
     group: VisualNode,
+    icon_px: u32,
     base: Option<IDCompositionSurface>,
     outline: Option<IDCompositionSurface>,
     close_btn_surface: Option<IDCompositionSurface>,
@@ -903,6 +903,7 @@ impl Scene {
         let l = Layout::new(style, width, height, dpi, windows.len());
         let palette = design::active_palette(is_dark);
         let accent = palette.accent;
+        let icon_px = switcher_icon_px(dpi);
 
         let group = child(&engine, &engine.root, None)?;
 
@@ -960,7 +961,7 @@ impl Scene {
         let mut closable = Vec::with_capacity(windows.len());
         let mut keys = Vec::with_capacity(windows.len());
         for window in windows {
-            icons.push(icon(&engine, window, &palette)?);
+            icons.push(icon(&engine, window, &palette, icon_px)?);
             titles.push(window.title.to_string());
             closable.push(window.hwnd != 0);
             keys.push(PreviewKey::new(window.hwnd, window.pid));
@@ -1018,6 +1019,7 @@ impl Scene {
                     l.strip_left + (vis_i as f32 + 0.5) * l.slot,
                     l.strip_y,
                     l.slot * 0.68,
+                    icon_px,
                 );
             }
         } else if style == AltTabStyle::ReflectiveDeck && !windows.is_empty() {
@@ -1084,6 +1086,7 @@ impl Scene {
                     start_x + (i as f32 + 0.5) * slot,
                     center_y,
                     slot * 0.66,
+                    icon_px,
                 );
             }
         } else if style == AltTabStyle::RadialWheel && !windows.is_empty() {
@@ -1148,6 +1151,7 @@ impl Scene {
         Ok(Self {
             engine,
             group,
+            icon_px,
             base,
             outline,
             close_btn_surface,
@@ -1347,6 +1351,7 @@ impl Scene {
                 left - 22.0 * l.dpi,
                 caption_y,
                 24.0 * l.dpi,
+                self.icon_px,
             );
         } else {
             self.title_icon.hide();
@@ -1379,7 +1384,13 @@ impl Scene {
         let icon_side = (r_inner * 0.44).clamp(24.0 * l.dpi, 56.0 * l.dpi);
 
         radial.hub_icon.try_set_content(Some(&self.icons[i]))?;
-        place_icon(&radial.hub_icon, cx, cy - r_inner * 0.34, icon_side);
+        place_icon(
+            &radial.hub_icon,
+            cx,
+            cy - r_inner * 0.34,
+            icon_side,
+            self.icon_px,
+        );
 
         let app_name = app_display_name(window);
         let app_h = (22.0 * l.dpi).round();
@@ -1455,6 +1466,7 @@ impl Scene {
             l.width * 0.5,
             l.height * 0.5,
             (l.height * 0.34).min(112.0 * l.dpi),
+            self.icon_px,
         );
         let image = child(engine, &root.visual, None)?;
         image.set_opacity(0.0);
@@ -1500,6 +1512,7 @@ impl Scene {
                 10.0 * l.dpi + mini_icon_side * 0.5,
                 bar_y + bar_h * 0.5,
                 mini_icon_side,
+                self.icon_px,
             );
             let text_left = 16.0 * l.dpi + mini_icon_side;
             let text_w = (l.width - text_left - 10.0 * l.dpi).max(24.0);
@@ -1550,6 +1563,7 @@ impl Scene {
                 l.width * 0.5,
                 l.height * 0.5,
                 (l.height * 0.34).min(112.0 * l.dpi),
+                self.icon_px,
             );
             let refl_image = child(engine, &refl_root.visual, None)?;
             refl_image.set_opacity(0.0);
@@ -1727,7 +1741,7 @@ impl Scene {
                     if local < len {
                         node.try_set_content(Some(&self.icons[start + local]))?;
                         let (ix, iy) = l.radial_slice_center(count, selected, local);
-                        place_icon(node, ix, iy, icon_side);
+                        place_icon(node, ix, iy, icon_side, self.icon_px);
                     } else {
                         node.hide();
                     }
@@ -2089,5 +2103,13 @@ mod tests {
         card.fallback()?;
         assert!(card.surface.is_none());
         scene.commit()
+    }
+
+    #[test]
+    fn switcher_icon_px_scales_for_high_dpi() {
+        assert_eq!(switcher_icon_px(1.0), 128);
+        assert_eq!(switcher_icon_px(1.25), 128);
+        assert_eq!(switcher_icon_px(1.5), 256);
+        assert_eq!(switcher_icon_px(2.0), 256);
     }
 }
