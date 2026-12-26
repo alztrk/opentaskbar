@@ -136,6 +136,22 @@ static void check_damaged_journal(const char *stateText, const char *contentText
     if ((hasState && !DeleteFileW(state)) || (hasContent && !DeleteFileW(content))) exit(2);
 }
 
+static void check_missing_content(const char *mask, BOOL expectStart, const char *label) {
+    WCHAR state[WATCHDOG_PATH_CAPACITY], content[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"taskbar-state.txt", state, WATCHDOG_PATH_CAPACITY) ||
+        !GetJournalPath(L"taskbar-content.txt", content, WATCHDOG_PATH_CAPACITY)) exit(2);
+    save_state(state, "0");
+    if (mask) save_state(content, mask);
+    startVisible = FALSE;
+    rehideChecks = 0;
+    BOOL restored = RestoreNativeTaskbars(42, 0);
+    if (restored || startVisible != expectStart || GetFileAttributesW(state) == INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "FAIL: %s (restored=%d start=%d)\n", label, restored, startVisible);
+        failures++;
+    }
+    if (!DeleteFileW(state) || (mask && !DeleteFileW(content))) exit(2);
+}
+
 int main(void) {
     WCHAR temp[MAX_PATH], directory[MAX_PATH], path[WATCHDOG_PATH_CAPACITY];
     DWORD length = GetTempPathW(MAX_PATH, temp);
@@ -192,6 +208,10 @@ int main(void) {
     oversized[64] = '3';
     oversized[65] = '\0';
     check_damaged_journal("0", oversized, FALSE, "oversized content");
+
+    check_missing_content(NULL, TRUE, "legacy journal without a content mask");
+    check_missing_content("16", TRUE, "unsupported content bits");
+    check_missing_content("0", FALSE, "explicit empty mask");
 
     DWORD value = 0;
     save_state(path, " \t015\r\n");

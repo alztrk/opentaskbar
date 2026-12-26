@@ -507,6 +507,10 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
         state = 0;
     }
 
+    // Older journals have no content mask. Like the Rust restore path, try
+    // Start, the task list and the task band without treating a guess as proof.
+    DWORD reveal = contentLoaded ? content : (1u | 2u | 4u);
+
     // 3. Re-assert state and visibility with retries (defeats transient Explorer re-hides)
     for (int attempt = 0; attempt < 3; attempt++) {
         if (hPrimary != FindPrimaryTray()) return FALSE;
@@ -524,7 +528,7 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
 
         ObserveSecondaryTrays(hPrimary, TRUE);
-        PrimaryContent(hPrimary, content);
+        PrimaryContent(hPrimary, reveal);
 
         if (attempt < 2) Sleep(60);
     }
@@ -555,7 +559,7 @@ static BOOL RestoreNativeTaskbars(DWORD dockPid, int expectedSecondary) {
             if (hPrimary != FindPrimaryTray()) return FALSE;
             ShowWindow(hPrimary, SW_SHOW);
             ObserveSecondaryTrays(hPrimary, TRUE);
-            PrimaryContent(hPrimary, content);
+            PrimaryContent(hPrimary, reveal);
         }
         if (attempt < 2) Sleep(60);
     }
