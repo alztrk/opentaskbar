@@ -2170,6 +2170,12 @@ fn search_entries<'a>(
 }
 
 fn normalize_into(value: &str, out: &mut String) {
+    if value.is_ascii() {
+        let start = out.len();
+        out.push_str(value);
+        out[start..].make_ascii_lowercase();
+        return;
+    }
     for ch in value.chars() {
         match ch {
             'ı' | 'İ' | 'I' => out.push('i'),
