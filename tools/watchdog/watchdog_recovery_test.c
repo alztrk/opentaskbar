@@ -26,6 +26,14 @@ static BOOL startVisible;
 static unsigned rehideChecks;
 static int checks;
 static int stateWrites;
+static HWND hideDuringWait;
+
+static void test_sleep(DWORD ms) {
+    if (!hideDuringWait || !ms) return;
+    if (hideDuringWait == testStart) startVisible = FALSE;
+    if (hideDuringWait == testTray) testCloaked = 1;
+    if (hideDuringWait == testSecondary) secondaryCloaked = 1;
+}
 
 static LPCWSTR test_class(HWND hwnd) {
     if (hwnd == testSecondary) return L"Shell_SecondaryTrayWnd";
@@ -72,7 +80,7 @@ static UINT_PTR test_appbar_message(DWORD message, const APPBARDATA *data) {
 #define SHAppBarMessage(message, data) test_appbar_message(message, data)
 #define GetSystemMetrics(index) testDisplays
 #define RegisterWindowMessageW(name) 0
-#define Sleep(ms) ((void)0)
+#define Sleep(ms) test_sleep(ms)
 #define GetWindowRect(hwnd, rect) (*(rect) = testBar, TRUE)
 #define DwmGetWindowAttribute(hwnd, attr, out, size) \
     (*(DWORD *)(out) = (hwnd) == testSecondary ? secondaryCloaked : testCloaked, S_OK)
@@ -130,6 +138,26 @@ static void check_secondary(int displays, BOOL expected, const char *label) {
         failures++;
     }
     testDisplays = 1;
+}
+
+static void check_visible_fallback(BOOL damaged, HWND rehide, const char *label) {
+    WCHAR state[WATCHDOG_PATH_CAPACITY], content[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"taskbar-state.txt", state, WATCHDOG_PATH_CAPACITY) ||
+        !GetJournalPath(L"taskbar-content.txt", content, WATCHDOG_PATH_CAPACITY)) exit(2);
+    if (damaged) save_state(state, "0bad");
+    save_state(content, "3");
+    startVisible = FALSE;
+    stateWrites = 0;
+    hideDuringWait = rehide;
+    BOOL restored = RestoreNativeTaskbars(42, 1);
+    hideDuringWait = NULL;
+    if (restored != (rehide == NULL) || stateWrites || (!rehide && !startVisible)) {
+        fprintf(stderr, "FAIL: %s (restored=%d writes=%d Start=%d)\n",
+            label, restored, stateWrites, startVisible);
+        failures++;
+    }
+    testCloaked = secondaryCloaked = 0;
+    if ((damaged && !DeleteFileW(state)) || !DeleteFileW(content)) exit(2);
 }
 
 static void check_damaged_journal(const char *stateText, const char *contentText,
@@ -248,6 +276,12 @@ int main(void) {
     secondaryCloaked = 1;
     check_secondary(2, FALSE, "cloaked secondary cannot count as restored");
     secondaryCloaked = 0;
+    check_visible_fallback(FALSE, NULL, "visible tray with a stable Start");
+    check_visible_fallback(TRUE, NULL, "damaged state still allows a stable restore");
+    check_visible_fallback(FALSE, testStart, "Start hides again without state");
+    check_visible_fallback(TRUE, testStart, "Start hides again with damaged state");
+    check_visible_fallback(FALSE, testTray, "primary cloaks without state");
+    check_visible_fallback(TRUE, testSecondary, "secondary cloaks with damaged state");
     testSecondary = NULL;
 
     check_damaged_journal("5", "3", TRUE, "unknown state bits");
