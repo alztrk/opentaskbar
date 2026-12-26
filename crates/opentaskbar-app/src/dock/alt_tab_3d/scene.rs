@@ -10,7 +10,9 @@ use crate::platform::icon_cache;
 use opentaskbar_core::settings::AltTabStyle;
 use opentaskbar_shell::tracker::RunningWindow;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_SIZE_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED,
+    D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectComposition::{
@@ -89,6 +91,207 @@ fn icon(
             palette,
         )
     }
+}
+
+/// Captures the monitor hosting `hwnd` at 1/4 resolution into a top-down opaque BGRA buffer
+/// so Direct2D can run a fast GPU Gaussian blur uniformly on both Windows 10 and Windows 11.
+fn capture_monitor_downsampled(hwnd: usize) -> Option<(u32, u32, Vec<u8>)> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HALFTONE, MONITOR_DEFAULTTONEAREST,
+        MONITORINFO, MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject, SetBrushOrgEx,
+        SetStretchBltMode, StretchBlt,
+    };
+
+    // SAFETY: read-only GDI screen snapshot of the target monitor with every resource released.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &raw mut info) == 0 {
+            return None;
+        }
+        let r = info.rcMonitor;
+        let mon_w = r.right - r.left;
+        let mon_h = r.bottom - r.top;
+        if mon_w <= 0 || mon_h <= 0 {
+            return None;
+        }
+        let dst_w = (mon_w / 4).clamp(160, 640);
+        let dst_h = (mon_h / 4).clamp(90, 360);
+
+        let screen_dc = GetDC(std::ptr::null_mut());
+        if screen_dc.is_null() {
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return None;
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: dst_w,
+                biHeight: -dst_h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(
+            mem_dc,
+            &raw const bmi,
+            DIB_RGB_COLORS,
+            &raw mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if dib.is_null() || bits.is_null() {
+            DeleteDC(mem_dc);
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return None;
+        }
+        let old = SelectObject(mem_dc, dib);
+        SetStretchBltMode(mem_dc, HALFTONE);
+        let _ = SetBrushOrgEx(mem_dc, 0, 0, std::ptr::null_mut());
+        let ok = StretchBlt(
+            mem_dc, 0, 0, dst_w, dst_h, screen_dc, r.left, r.top, mon_w, mon_h, SRCCOPY,
+        ) != 0;
+
+        let out = if ok {
+            let len = (dst_w as usize) * (dst_h as usize) * 4;
+            let mut buf = std::slice::from_raw_parts(bits as *const u8, len).to_vec();
+            // Force opaque alpha so D2D GaussianBlur never treats desktop pixels as transparent.
+            for px in buf.as_chunks_mut::<4>().0 {
+                px[3] = 0xFF;
+            }
+            Some((dst_w as u32, dst_h as u32, buf))
+        } else {
+            None
+        };
+
+        SelectObject(mem_dc, old);
+        DeleteObject(dib);
+        DeleteDC(mem_dc);
+        ReleaseDC(std::ptr::null_mut(), screen_dc);
+        out
+    }
+}
+
+/// Builds the full-screen frosted-glass + dim backdrop surface using GPU D2D GaussianBlur.
+/// Works identically on Windows 10 and Windows 11 with graceful fallback to pure dim scrim.
+fn draw_backdrop_surface(
+    engine: &DcompEngine,
+    hwnd: usize,
+    is_dark: bool,
+) -> Result<(IDCompositionSurface, u32, u32)> {
+    let scrim_color = if is_dark {
+        color_rgba(8, 10, 16, 0.52)
+    } else {
+        color_rgba(16, 20, 28, 0.36)
+    };
+    if let Some((bw, bh, pixels)) = capture_monitor_downsampled(hwnd) {
+        let surf = engine.draw_surface(bw, bh, |dc, w, h| {
+            // SAFETY: bitmap, blur effect, and brush live strictly inside this draw callback.
+            unsafe {
+                let props = D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                };
+                if let Ok(bitmap) = dc.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: bw,
+                        height: bh,
+                    },
+                    Some(pixels.as_ptr().cast()),
+                    bw * 4,
+                    &raw const props,
+                ) {
+                    if let Ok(blur) = dc.CreateEffect(&CLSID_D2D1GaussianBlur) {
+                        blur.SetInput(0, &bitmap, true);
+                        let sigma: f32 = 7.5;
+                        let _ = blur.SetValue(
+                            D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+                            D2D1_PROPERTY_TYPE_UNKNOWN,
+                            &sigma.to_ne_bytes(),
+                        );
+                        // 1 = D2D1_BORDER_MODE_HARD (prevents transparent edge bleed).
+                        let border_mode: u32 = 1;
+                        let _ = blur.SetValue(
+                            D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32,
+                            D2D1_PROPERTY_TYPE_UNKNOWN,
+                            &border_mode.to_ne_bytes(),
+                        );
+                        if let Ok(output) = blur.GetOutput() {
+                            dc.DrawImage(
+                                &output,
+                                None,
+                                None,
+                                D2D1_INTERPOLATION_MODE_LINEAR,
+                                D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                            );
+                        }
+                    } else {
+                        let dst = D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: w,
+                            bottom: h,
+                        };
+                        dc.DrawBitmap(
+                            &bitmap,
+                            Some(&raw const dst),
+                            1.0,
+                            D2D1_INTERPOLATION_MODE_LINEAR,
+                            None,
+                            None,
+                        );
+                    }
+                }
+                let scrim = dc.CreateSolidColorBrush(std::ptr::from_ref(&scrim_color), None)?;
+                let rect = D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: w,
+                    bottom: h,
+                };
+                dc.FillRectangle(&raw const rect, &scrim);
+            }
+            Ok(())
+        })?;
+        return Ok((surf, bw, bh));
+    }
+
+    let surf = engine.draw_surface(4, 4, |dc, w, h| {
+        // SAFETY: brush lives inside this draw callback.
+        unsafe {
+            let scrim = dc.CreateSolidColorBrush(std::ptr::from_ref(&scrim_color), None)?;
+            let rect = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: w,
+                bottom: h,
+            };
+            dc.FillRectangle(&raw const rect, &scrim);
+        }
+        Ok(())
+    })?;
+    Ok((surf, 4, 4))
 }
 
 fn draw_desktop_icon_surface(
@@ -816,6 +1019,7 @@ struct ReflectiveBar {
 
 pub(super) struct Scene {
     engine: Rc<DcompEngine>,
+    backdrop: VisualNode,
     group: VisualNode,
     icon_px: u32,
     base: Option<IDCompositionSurface>,
@@ -904,6 +1108,15 @@ impl Scene {
         let palette = design::active_palette(is_dark);
         let accent = palette.accent;
         let icon_px = switcher_icon_px(dpi);
+
+        let (backdrop_surf, bw, bh) = draw_backdrop_surface(&engine, hwnd, is_dark)?;
+        let backdrop = child(&engine, &engine.root, Some(&backdrop_surf))?;
+        backdrop.set_transform(
+            width / bw.max(1) as f32,
+            height / bh.max(1) as f32,
+            0.0,
+            0.0,
+        );
 
         let group = child(&engine, &engine.root, None)?;
 
@@ -1150,6 +1363,7 @@ impl Scene {
         }
         Ok(Self {
             engine,
+            backdrop,
             group,
             icon_px,
             base,
@@ -1181,8 +1395,9 @@ impl Scene {
 
     pub fn set_root_opacity(&self, opacity: f32) -> Result<()> {
         let clamped = opacity.clamp(0.0, 1.0);
-        // SAFETY: group and root visuals belong to this engine.
+        // SAFETY: backdrop, group, and root visuals belong to this engine.
         unsafe {
+            self.backdrop.set_opacity(clamped);
             self.group.set_opacity(clamped);
             self.title_pill.set_opacity(clamped);
             self.title.set_opacity(clamped);
