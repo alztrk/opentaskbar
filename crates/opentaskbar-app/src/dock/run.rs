@@ -1056,6 +1056,23 @@ pub(crate) fn sync_replace_volume_osd(settings: &DockSettings) {
     REPLACE_VOLUME_OSD.store(replace_volume_osd_enabled(settings), Ordering::Relaxed);
 }
 
+/// Whether to install shell-wide `Shell_TrayWnd` interception
+/// (`live_tray::spy` and `taskbar_overlay::OverlayIconTap`).
+///
+/// Safe Mode skips them for isolation. When the native Windows taskbar stays
+/// visible (`replace_windows_taskbar = false` or `--no-hide-taskbar`),
+/// hijacking `Shell_TrayWnd`, broadcasting `TaskbarCreated` twice, and
+/// rewriting `TaskbandHWND` interfere with Explorer coexistence (#683); the
+/// dock falls back to UI Automation (`explorer_tray`) when the spy is absent,
+/// matching Store builds.
+#[must_use]
+pub(crate) const fn should_start_shell_interception(
+    shell_event_hooks: bool,
+    replacement_enabled: bool,
+) -> bool {
+    shell_event_hooks && replacement_enabled
+}
+
 /// Pure gate for the global `WH_KEYBOARD_LL` hook ([`win_key_hook`]): it is
 /// installed only while at least one of its consumers is enabled.
 // One explicit flag per consumer keeps the gate readable and each feature's
@@ -3044,9 +3061,18 @@ pub fn run(
     let ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
     // Outlives dock rebuilds so app overlays set earlier survive a display change; dropped
     // when `run` returns, before `end_replacement` brings the native taskbar back.
-    // Safe Mode installs no shell event hooks; the overlay tap owns a WinEvent
-    // hook on Explorer, so it is skipped there like the live tray spy.
-    let _overlay_tap = if !runtime.shell_event_hooks_enabled() {
+    // Safe Mode installs no shell event hooks. Coexistence mode
+    // (`replace_windows_taskbar = false` / `--no-hide-taskbar`) keeps
+    // Explorer's native taskbar visible, so skip `TaskbandHWND` redirection and
+    // the `Shell_TrayWnd` spy (#683); the dock falls back to `explorer_tray`.
+    let shell_interception = should_start_shell_interception(
+        runtime.shell_event_hooks_enabled(),
+        crate::taskbar_consent::replacement_enabled(),
+    );
+    let _overlay_tap = if !shell_interception {
+        opentaskbar_core::log::info(
+            "Shell interception skipped: native taskbar kept visible or Safe Mode active.",
+        );
         None
     } else {
         crate::platform::taskbar_overlay::OverlayIconTap::start(post_overlay_icons_changed)
@@ -3111,11 +3137,13 @@ pub fn run(
         // report their exact owner HWND, uID, GUID, callback message, and version.
         // Community builds only: Store builds compile the `Shell_TrayWnd` observer
         // out and resolve tray menus through `explorer_tray` (UI Automation).
-        // Safe Mode installs no shell event hooks: the spy owns WinEvent hooks
-        // and a forwarding window, so it is an indirect path around Safe Mode's
-        // isolation even though it is not a low-level input hook.
+        // Also skipped in Safe Mode and when keeping the native taskbar visible
+        // (`replace_windows_taskbar = false` / `--no-hide-taskbar`).
         #[cfg(not(feature = "store"))]
-        if runtime.shell_event_hooks_enabled() {
+        if should_start_shell_interception(
+            runtime.shell_event_hooks_enabled(),
+            crate::taskbar_consent::replacement_enabled(),
+        ) {
             crate::platform::live_tray::start();
         }
 
@@ -3991,6 +4019,15 @@ mod run_fix_tests {
         assert!(update_drag_active_docks(&mut docks, 1, false));
         assert!(!update_drag_active_docks(&mut docks, 2, false));
         assert_eq!(docks, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn shell_interception_requires_hooks_and_taskbar_replacement() {
+        use super::should_start_shell_interception;
+        assert!(!should_start_shell_interception(false, false));
+        assert!(!should_start_shell_interception(false, true));
+        assert!(!should_start_shell_interception(true, false));
+        assert!(should_start_shell_interception(true, true));
     }
 
     #[test]
