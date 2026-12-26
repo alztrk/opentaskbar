@@ -1199,25 +1199,19 @@ pub fn opencode_cli_file_token(home: Option<&Path>, local: Option<&Path>) -> Opt
     {
         return Some(token);
     }
-    let paths = [
-        // XDG_DATA_HOME is authoritative when the CLI is configured with it.
-        std::env::var_os("XDG_DATA_HOME")
-            .map(std::path::PathBuf::from)
-            .filter(|root| root.is_absolute())
-            .map(|root| root.join("opencode").join("auth.json")),
-        home.map(|h| h.join(".opencode").join("auth.json")),
-        home.map(|h| {
-            h.join(".local")
-                .join("share")
-                .join("opencode")
-                .join("auth.json")
-        }),
-        local.map(|l| l.join("opencode").join("auth.json")),
-    ];
-    paths.into_iter().flatten().find_map(|path| {
+    let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    opencode_token_from_files(home, local, xdg.as_deref())
+}
+
+fn opencode_token_from_files(
+    home: Option<&Path>,
+    local: Option<&Path>,
+    xdg: Option<&Path>,
+) -> Option<String> {
+    fn read_auth(dir: &Path) -> Option<serde_json::Value> {
         use std::io::Read as _;
         const MAX_AUTH_FILE_BYTES: u64 = 256 * 1024;
-        let file = std::fs::File::open(path).ok()?;
+        let file = std::fs::File::open(dir.join("auth.json")).ok()?;
         let mut text = String::new();
         file.take(MAX_AUTH_FILE_BYTES + 1)
             .read_to_string(&mut text)
@@ -1225,9 +1219,25 @@ pub fn opencode_cli_file_token(home: Option<&Path>, local: Option<&Path>) -> Opt
         if text.len() as u64 > MAX_AUTH_FILE_BYTES {
             return None;
         }
-        let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-        opencode_auth_token(&v)
-    })
+        serde_json::from_str(&text).ok()
+    }
+
+    let token_in = |dir: &Path| opencode_auth_token(&read_auth(dir)?);
+    // An explicit CLI data directory takes precedence over the default paths.
+    if let Some(root) = xdg.filter(|root| root.is_absolute())
+        && let Some(token) = token_in(&root.join("opencode"))
+    {
+        return Some(token);
+    }
+
+    // A stale ~/.opencode login must not mask Go in the CLI's default data
+    // directory. Keep the previous fallback order when that Go entry is absent.
+    let cli = home.and_then(|h| read_auth(&h.join(".local/share/opencode")));
+    cli.as_ref()
+        .and_then(|auth| opencode_provider_token(auth, "opencode-go"))
+        .or_else(|| token_in(&home?.join(".opencode")))
+        .or_else(|| cli.as_ref().and_then(opencode_auth_token))
+        .or_else(|| token_in(&local?.join("opencode")))
 }
 
 /// One OpenCode credential entry. OAuth access tokens are skipped once expired;
@@ -1263,7 +1273,13 @@ fn opencode_entry_token(entry: &serde_json::Value) -> Option<String> {
 /// top-level `token` / `access_token` shape. The array form exported by newer
 /// tooling is accepted without changing the object-form precedence.
 fn opencode_auth_token(v: &serde_json::Value) -> Option<String> {
-    const PROVIDERS: [&str; 3] = ["opencode-go", "opencode", "opencode-zen"];
+    ["opencode-go", "opencode", "opencode-zen"]
+        .into_iter()
+        .find_map(|provider| opencode_provider_token(v, provider))
+        .or_else(|| opencode_entry_token(v))
+}
+
+fn opencode_provider_token(v: &serde_json::Value, provider: &str) -> Option<String> {
     if let Some(items) = v.as_array() {
         fn provider_name(item: &serde_json::Value) -> &str {
             item.get("integrationID")
@@ -1271,19 +1287,12 @@ fn opencode_auth_token(v: &serde_json::Value) -> Option<String> {
                 .and_then(|value| value.as_str())
                 .unwrap_or_default()
         }
-        return PROVIDERS.iter().find_map(|provider| {
-            items
-                .iter()
-                .filter(|item| provider_name(item) == *provider)
-                .find_map(|item| opencode_entry_token(item.get("value").unwrap_or(item)))
-        });
+        return items
+            .iter()
+            .filter(|item| provider_name(item) == provider)
+            .find_map(|item| opencode_entry_token(item.get("value").unwrap_or(item)));
     }
-    let entries = v.as_object()?;
-    PROVIDERS
-        .iter()
-        .find_map(|provider| entries.get(*provider).and_then(opencode_entry_token))
-        // Legacy files kept a single token at the top level.
-        .or_else(|| opencode_entry_token(v))
+    opencode_entry_token(v.get(provider)?)
 }
 
 pub fn copilot_cli_file_token(home: Option<&Path>, local: Option<&Path>) -> Option<String> {
