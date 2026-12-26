@@ -604,6 +604,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         include_str!("model/helpers.rs"),
         include_str!("model/state.rs"),
         include_str!("plainui_theme.rs"),
+        include_str!("preview_studio.rs"),
         include_str!("render.rs"),
         include_str!("search_motion.rs"),
         include_str!("group_editor/catalog.rs"),
