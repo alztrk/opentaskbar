@@ -250,16 +250,7 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         "countdown" => &["CountdownDefaultMinutes"],
         id if widgets::telemetry::ai_provider_meta(id).is_some() => {
             use widgets::telemetry as ai;
-            if let Some(rings) = s
-                .extra
-                .get_mut("AiUsageRingOverrides")
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                rings.remove(widgets::canonical_widget_id(id));
-                if rings.is_empty() {
-                    s.extra.remove("AiUsageRingOverrides");
-                }
-            }
+            widgets::catalog_ops::set_ai_usage_ring_override(s, id, None);
             for key in [
                 ai::AI_SHOW_PERCENT_SETTING,
                 ai::AI_RESET_NOTIFY_SETTING,
@@ -948,6 +939,48 @@ mod tests {
             WidgetEditor::Widget("aiusage_opencode".to_owned()),
         );
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn reset_ai_provider_clears_legacy_ring_keys_without_affecting_siblings() {
+        use opentaskbar_core::settings::AiUsageRing;
+
+        for key in ["AiUsageRingOverrides", "ai_usage_ring_overrides"] {
+            let mut settings = DockSettings {
+                ai_usage_ring: AiUsageRing::Session,
+                ..Default::default()
+            };
+            settings.extra.insert(
+                key.into(),
+                serde_json::json!({
+                    "AiUsageOpenCode": "Weekly",
+                    "aiusage_opencode": "Weekly",
+                    "AiUsageClaude": "Highest"
+                }),
+            );
+            assert_eq!(
+                widgets::resolved_ai_usage_ring(&settings, "aiusage_opencode"),
+                AiUsageRing::Weekly
+            );
+            reset_widget_settings(
+                &mut settings,
+                WidgetEditor::Widget("aiusage_opencode".to_owned()),
+            );
+            assert_eq!(
+                widgets::resolved_ai_usage_ring(&settings, "aiusage_opencode"),
+                AiUsageRing::Session,
+                "{key}"
+            );
+            assert_eq!(
+                settings.extra[key],
+                serde_json::json!({"AiUsageClaude": "Highest"})
+            );
+            reset_widget_settings(
+                &mut settings,
+                WidgetEditor::Widget("aiusage_claude".to_owned()),
+            );
+            assert!(!settings.extra.contains_key(key));
+        }
     }
 
     #[test]
