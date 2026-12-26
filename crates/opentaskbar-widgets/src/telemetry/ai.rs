@@ -2105,6 +2105,21 @@ pub fn copilot_reset_text(root: &serde_json::Value) -> String {
     format_reset_from_ms_or_dash(copilot_reset_ms(root))
 }
 
+pub(super) fn copilot_window(root: &serde_json::Value) -> Option<AiWindowData> {
+    let rem = root
+        .get("quota_snapshots")?
+        .get("premium_interactions")?
+        .get("percent_remaining")?
+        .as_f64()?;
+    let reset_unix_ms = copilot_reset_ms(root);
+    Some(AiWindowData {
+        label: loc::t(loc::Key::AiUsageMonthly).to_owned(),
+        used: ((100.0 - rem) / 100.0).clamp(0.0, 1.0) as f32,
+        reset_text: format_reset_from_ms_or_dash(reset_unix_ms),
+        reset_unix_ms,
+    })
+}
+
 /// A usage share from an API that always reports whole percent (0–100), such as
 /// Claude's `utilization` and Codex's `used_percent`. Unlike [`parse_pct_01`] it
 /// never reads a value of 1 or less as a ratio, so 1% stays 1% instead of 100%.
@@ -2415,20 +2430,9 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
             }
             if let Some((200, body)) = response
                 && let Ok(root) = serde_json::from_str::<serde_json::Value>(&body)
-                && let Some(rem) = root
-                    .get("quota_snapshots")
-                    .and_then(|q| q.get("premium_interactions"))
-                    .and_then(|p| p.get("percent_remaining"))
-                    .and_then(|v| v.as_f64())
+                && let Some(window) = copilot_window(&root)
             {
-                let used = ((100.0 - rem) / 100.0).clamp(0.0, 1.0) as f32;
-                let reset = copilot_reset_text(&root);
-                snap.windows.push(AiWindowData {
-                    label: loc::t(loc::Key::AiUsageMonthly).to_owned(),
-                    used,
-                    reset_text: reset,
-                    reset_unix_ms: None,
-                });
+                snap.windows.push(window);
             }
         }
         "aiusage_cursor" => {
