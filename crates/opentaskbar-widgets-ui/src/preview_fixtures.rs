@@ -36,6 +36,9 @@ pub fn preview_studio_settings(source: &DockSettings) -> DockSettings {
     if settings.prayer_method.is_none() {
         settings.prayer_method = Some(13);
     }
+    if !settings.is_widget_enabled("prayer") {
+        settings.set_widget_enabled("prayer", true);
+    }
     settings
 }
 
@@ -160,24 +163,13 @@ pub fn sample_prayer_cache(settings: &DockSettings) -> PrayerCache {
             o: [offset_min; 6],
         }
     };
-    let cc = if settings.prayer_country.trim().is_empty() {
-        "TR".to_owned()
-    } else {
-        settings.prayer_country.trim().to_ascii_uppercase()
-    };
-    let city = if settings.prayer_city.trim().is_empty() {
-        "Ankara".to_owned()
-    } else {
-        settings.prayer_city.trim().to_owned()
-    };
-    let method = settings
-        .prayer_method
-        .unwrap_or_else(|| telemetry::auto_prayer_method(&cc));
+    let (cc, city) = settings.prayer_location().unwrap_or(("TR", "Ankara"));
+    let key = telemetry::PrayerRefreshKey::new(cc, city, settings.prayer_method_id());
     PrayerCache {
-        v: 1,
-        cc,
-        city,
-        m: method,
+        v: telemetry::PRAYER_CACHE_VERSION,
+        cc: key.country,
+        city: key.city,
+        m: key.method,
         tz: "Europe/Istanbul".to_owned(),
         days: [make_day(0), make_day(1)],
     }
@@ -413,10 +405,24 @@ mod tests {
     fn sample_prayer_cache_builds_two_valid_days() {
         let settings = preview_studio_settings(&DockSettings::default());
         let cache = sample_prayer_cache(&settings);
+        assert!(cache.is_valid());
         assert!(cache.days[0].is_valid());
         assert!(cache.days[1].is_valid());
         assert_eq!(cache.cc, "TR");
         assert_eq!(cache.city, "Ankara");
+
+        let mut istanbul_settings = settings;
+        "İstanbul".clone_into(&mut istanbul_settings.prayer_city);
+        let mut runtime = WidgetRuntime::default();
+        seed_preview_studio_runtime(&mut runtime, &istanbul_settings);
+        assert!(
+            runtime.prayer_cache(&istanbul_settings).is_some(),
+            "prayer_cache fingerprint mismatch for İstanbul"
+        );
+        assert!(
+            runtime.prayer_moment(&istanbul_settings).is_some(),
+            "prayer_moment failed for İstanbul"
+        );
     }
 
     #[test]
