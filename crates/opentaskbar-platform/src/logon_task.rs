@@ -68,6 +68,10 @@ const EXPLORER_WAIT_ATTEMPTS: u32 = 1_200; // 120 s
 /// disturb the shell's own startup. Fail-open: after this budget the dock
 /// starts anyway, exactly as before.
 const SHELL_CONTENT_WAIT_ATTEMPTS: u32 = 300; // 30 s
+/// Minimum Explorer uptime before a `--logon` launch starts intercepting or
+/// hiding `Shell_TrayWnd`, giving Explorer time to finish its `Run`, Startup
+/// folder, and UWP startup queue (#684; default Windows startup delay is 10 s).
+const EXPLORER_STARTUP_SETTLE: Duration = Duration::from_secs(15);
 
 pub(crate) fn escape_xml(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -395,6 +399,25 @@ pub fn should_continue_logon_launch() -> bool {
         log::warn(
             "Logon task launch: Explorer's taskbar content did not initialize within the bounded wait; continuing.",
         );
+    }
+    let explorer_age = opentaskbar_shell::native_tray::explorer_process_age();
+    let settle_wait = opentaskbar_shell::native_tray::startup_settle_remaining(
+        explorer_age,
+        EXPLORER_STARTUP_SETTLE,
+        true,
+    );
+    log::startup_mark(
+        "LogonSettleWait",
+        &[
+            (
+                "explorer_age_ms",
+                explorer_age.map_or_else(|| "unknown".to_owned(), |d| d.as_millis().to_string()),
+            ),
+            ("wait_ms", settle_wait.as_millis().to_string()),
+        ],
+    );
+    if !settle_wait.is_zero() {
+        thread::sleep(settle_wait);
     }
     true
 }

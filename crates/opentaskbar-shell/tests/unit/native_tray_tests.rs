@@ -294,6 +294,46 @@ fn interactive_shell_structure_is_initialized() {
     assert!(is_shell_initialized());
 }
 
+#[test]
+fn filetime_age_handles_valid_pre_epoch_and_skew() {
+    use std::time::Duration;
+    let base = 116_444_736_000_000_000_u64 + 10_000_000 * 1_700_000_000;
+    assert_eq!(
+        filetime_age(base, Duration::from_secs(1_700_000_012)),
+        Some(Duration::from_secs(12))
+    );
+    // Clock moved slightly backwards: clamp cleanly to zero.
+    assert_eq!(
+        filetime_age(base, Duration::from_secs(1_699_999_995)),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(filetime_age(0, Duration::from_secs(1_700_000_000)), None);
+    assert_eq!(filetime_age(100, Duration::from_secs(1_700_000_000)), None);
+}
+
+#[test]
+fn startup_settle_remaining_waits_only_while_explorer_is_young() {
+    use std::time::Duration;
+    let target = Duration::from_secs(15);
+    assert_eq!(
+        startup_settle_remaining(Some(Duration::from_secs(3)), target, true),
+        Duration::from_secs(12)
+    );
+    assert_eq!(
+        startup_settle_remaining(Some(Duration::from_secs(15)), target, true),
+        Duration::ZERO
+    );
+    assert_eq!(
+        startup_settle_remaining(Some(Duration::from_secs(120)), target, true),
+        Duration::ZERO
+    );
+    assert_eq!(startup_settle_remaining(None, target, true), target);
+    assert_eq!(
+        startup_settle_remaining(None, target, false),
+        Duration::ZERO
+    );
+}
+
 const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {
         left,

@@ -520,6 +520,85 @@ pub fn is_shell_initialized() -> bool {
         .is_some_and(structure_is_initialized)
 }
 
+/// 100 ns ticks between the Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01).
+const WINDOWS_TO_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
+
+/// Computes a process's age from its Windows `FILETIME` creation stamp and the
+/// current Unix time. Returns `None` when the stamp is zero or predates Unix
+/// epoch, and clamps clock skew to zero.
+#[must_use]
+pub fn filetime_age(
+    created_100ns: u64,
+    now_unix: std::time::Duration,
+) -> Option<std::time::Duration> {
+    let created_unix_100ns = created_100ns.checked_sub(WINDOWS_TO_UNIX_EPOCH_100NS)?;
+    if created_100ns == 0 {
+        return None;
+    }
+    let now_100ns = u64::try_from(now_unix.as_nanos() / 100).ok()?;
+    let elapsed_100ns = now_100ns.saturating_sub(created_unix_100ns);
+    Some(std::time::Duration::from_nanos(
+        elapsed_100ns.saturating_mul(100),
+    ))
+}
+
+/// Remaining settle time before touching `Shell_TrayWnd` during early sign-in.
+/// Returns zero once Explorer has been alive at least `target`. When the age
+/// cannot be queried, `fallback_on_unknown` chooses whether to wait the full
+/// `target` (used for `--logon` launches) or skip waiting (manual launches).
+#[must_use]
+pub const fn startup_settle_remaining(
+    explorer_age: Option<std::time::Duration>,
+    target: std::time::Duration,
+    fallback_on_unknown: bool,
+) -> std::time::Duration {
+    match explorer_age {
+        Some(age) => target.saturating_sub(age),
+        None if fallback_on_unknown => target,
+        None => std::time::Duration::ZERO,
+    }
+}
+
+/// Returns how long the current Explorer process owning `Shell_TrayWnd` has
+/// been running, or `None` if it cannot be queried.
+pub fn explorer_process_age() -> Option<std::time::Duration> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let pid = find()?.pid;
+    if pid == 0 {
+        return None;
+    }
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: read-only limited-information handle; closed before returning.
+    let ok = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let ok = GetProcessTimes(
+            handle,
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        );
+        CloseHandle(handle);
+        ok != 0
+    };
+    if !ok {
+        return None;
+    }
+    let created_100ns =
+        (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    filetime_age(created_100ns, now_unix)
+}
+
 /// Explorer's primary taskbar, skipping any `Shell_TrayWnd` the shell does not own.
 pub fn find() -> Option<TaskbarLease> {
     let mut cache = discovery_cache();
