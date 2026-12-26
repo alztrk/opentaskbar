@@ -1275,11 +1275,8 @@ fn owned_surface_draw_failure_drops_slot_and_recovers_with_fresh_surface() {
     let first_replaced = OwnedSurface::draw_into(&mut slot, &engine, 16, 16, |_dc| Ok(()))
         .expect("initial paint succeeds");
     assert!(first_replaced);
-    let original = slot
-        .as_ref()
-        .expect("slot holds surface")
-        .surface()
-        .as_raw();
+    // Retain the COM object so the allocator cannot reuse its address during recovery.
+    let original = slot.as_ref().expect("slot holds surface").surface().clone();
 
     let err = OwnedSurface::draw_into(&mut slot, &engine, 16, 16, |_dc| {
         Err(windows::core::Error::new(
@@ -1299,6 +1296,6 @@ fn owned_surface_draw_failure_drops_slot_and_recovers_with_fresh_surface() {
     assert!(recovered, "recovery must report a replacement surface");
     assert_ne!(
         slot.as_ref().expect("slot repopulated").surface().as_raw(),
-        original
+        original.as_raw()
     );
 }
