@@ -43,6 +43,8 @@ mod local_store;
 pub mod local_widgets;
 pub mod opencode;
 pub mod power_mode;
+#[doc(hidden)]
+pub mod preview_fixtures;
 pub mod registry;
 pub mod reminders;
 pub mod screen_time;

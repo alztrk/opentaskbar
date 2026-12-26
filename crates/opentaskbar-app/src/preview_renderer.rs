@@ -143,8 +143,13 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         is_dark: bool,
     ) -> Result<image::RgbaImage> {
         let engine = self.engine().as_ref().map_err(Clone::clone)?;
-        let runtime = crate::widgets::WidgetRuntime::default();
-        let spec = runtime.island_chip_spec(id, settings, is_dark);
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut runtime = crate::widgets::WidgetRuntime::default();
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        let spec = runtime.island_chip_spec(id, &preview_settings, is_dark);
         engine.paint_widget_chip_surface(
             &spec,
             width,
@@ -174,9 +179,14 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         use crate::dock::dynamic_island::{ClockDetailInputs, DetailInputs, build_detail_model};
 
         let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
         let mut runtime = crate::widgets::WidgetRuntime::default();
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
         let inputs = DetailInputs {
-            settings,
+            settings: &preview_settings,
             is_dark,
             width_dips: width,
             height_dips: height,
@@ -200,7 +210,8 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
     fn open_live_island(&self, id: &str, settings: &DockSettings, is_dark: bool) -> Result<()> {
         close_live_island_window();
         let selected_id = id.to_owned();
-        let mut preview_settings = settings.clone();
+        let mut preview_settings =
+            crate::widgets::preview_fixtures::preview_studio_settings(settings);
         preview_settings.dynamic_island_enable = true;
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_worker = stop.clone();
@@ -236,6 +247,10 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
                     }
                 }
                 let mut runtime_box = Box::new(crate::widgets::WidgetRuntime::default());
+                crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+                    &mut runtime_box,
+                    &preview_settings,
+                );
                 // SAFETY: `runtime_box` is heap-allocated so its address never changes,
                 // stays exclusively on this UI thread, and outlives `island.destroy()`.
                 let runtime =

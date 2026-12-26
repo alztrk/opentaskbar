@@ -807,6 +807,12 @@ impl WidgetRuntime {
         spec
     }
 
+    /// Public entry point used by Preview Studio to render the Prayer flyout
+    /// against an isolated fixture runtime.
+    pub fn prayer_flyout_spec(&self, settings: &DockSettings, is_dark: bool) -> FlyoutSpec {
+        self.prayer_flyout_for("prayer", settings, is_dark)
+    }
+
     pub(crate) fn prayer_flyout_for(
         &self,
         id: &str,

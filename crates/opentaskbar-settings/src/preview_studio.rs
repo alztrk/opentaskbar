@@ -421,7 +421,10 @@ fn matches_filter(filter: &str, parts: &[&str]) -> bool {
 }
 
 fn deterministic_flyout_catalog(settings: &DockSettings, is_dark: bool) -> Vec<FlyoutPreviewItem> {
-    let runtime = crate::widget_cards::preview_runtime(settings);
+    let preview_settings = widgets::preview_fixtures::preview_studio_settings(settings);
+    let mut runtime = crate::widget_cards::preview_runtime(&preview_settings);
+    widgets::preview_fixtures::seed_preview_studio_runtime(&mut runtime, &preview_settings);
+    let weather_cache = widgets::preview_fixtures::sample_weather_cache(&preview_settings);
     let reminders = widgets::reminders::ReminderBook::default();
     let calendar_spec = widgets::WidgetRuntime::build_calendar_spec_with_now(
         2026,
@@ -430,7 +433,7 @@ fn deterministic_flyout_catalog(settings: &DockSettings, is_dark: bool) -> Vec<F
         CalendarView::Days,
         &reminders,
         None,
-        settings,
+        &preview_settings,
         (2026, 12, 26),
         14,
         35,
@@ -481,9 +484,46 @@ fn deterministic_flyout_catalog(settings: &DockSettings, is_dark: bool) -> Vec<F
             spec: calendar_spec,
         },
         FlyoutPreviewItem {
+            id: "weather",
+            title: "Weather".to_owned(),
+            spec: widgets::WidgetRuntime::weather_spec(&weather_cache, &preview_settings, is_dark),
+        },
+        FlyoutPreviewItem {
+            id: "prayer",
+            title: "Prayer".to_owned(),
+            spec: runtime.prayer_flyout_spec(&preview_settings, is_dark),
+        },
+        FlyoutPreviewItem {
+            id: "twitch",
+            title: "Twitch".to_owned(),
+            spec: runtime.twitch_flyout_with_logins(&preview_settings).0,
+        },
+        FlyoutPreviewItem {
+            id: "kick",
+            title: "Kick".to_owned(),
+            spec: runtime
+                .kick_flyout_with_logins(&preview_settings, is_dark)
+                .0,
+        },
+        FlyoutPreviewItem {
+            id: "analytics-plausible",
+            title: "Plausible".to_owned(),
+            spec: runtime.build_analytics_spec("dev_plausible", &preview_settings, is_dark),
+        },
+        FlyoutPreviewItem {
+            id: "analytics-datafast",
+            title: "DataFast".to_owned(),
+            spec: runtime.build_analytics_spec("dev_datafast", &preview_settings, is_dark),
+        },
+        FlyoutPreviewItem {
+            id: "analytics-dub",
+            title: "Dub".to_owned(),
+            spec: runtime.build_analytics_spec("dev_dub", &preview_settings, is_dark),
+        },
+        FlyoutPreviewItem {
             id: "stats",
             title: "System Stats".to_owned(),
-            spec: runtime.build_stats_spec(settings, is_dark),
+            spec: runtime.build_stats_spec(&preview_settings, is_dark),
         },
         FlyoutPreviewItem {
             id: "storage",
@@ -757,6 +797,9 @@ struct FlyoutGroup {
 
 fn flyout_group_meta(item: &FlyoutPreviewItem) -> (&str, String, String) {
     match item.id {
+        "analytics-plausible" => ("analytics", "Analytics".to_owned(), "Plausible".to_owned()),
+        "analytics-datafast" => ("analytics", "Analytics".to_owned(), "DataFast".to_owned()),
+        "analytics-dub" => ("analytics", "Analytics".to_owned(), "Dub".to_owned()),
         "bluetooth-grid" => (
             "wireless-battery",
             "Wireless Battery".to_owned(),
