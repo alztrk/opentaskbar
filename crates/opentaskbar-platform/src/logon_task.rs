@@ -69,7 +69,7 @@ const EXPLORER_WAIT_ATTEMPTS: u32 = 1_200; // 120 s
 /// starts anyway, exactly as before.
 const SHELL_CONTENT_WAIT_ATTEMPTS: u32 = 300; // 30 s
 /// Minimum Explorer uptime before a `--logon` launch starts intercepting or
-/// hiding `Shell_TrayWnd`, giving Explorer time to finish its `Run`, Startup
+/// hiding the native taskbar, giving Explorer time to finish its `Run`, Startup
 /// folder, and UWP startup queue (#684; default Windows startup delay is 10 s).
 const EXPLORER_STARTUP_SETTLE: Duration = Duration::from_secs(15);
 
