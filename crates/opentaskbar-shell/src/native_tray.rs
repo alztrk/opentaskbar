@@ -775,10 +775,15 @@ fn tray_monitor(lease: &TaskbarLease) -> usize {
 /// Re-validated secondary taskbars; primary tray visibility alone is not enough
 /// to confirm that Explorer's full taskbar is back after a restart.
 pub fn find_secondary_leases() -> Vec<TaskbarLease> {
-    let mut cache = discovery_cache();
-    cache
+    find_secondary_leases_for_restore(0)
+}
+
+/// During restore Explorer may recreate trays one at a time, after the
+/// session's window event hook has stopped invalidating the cache.
+pub(crate) fn find_secondary_leases_for_restore(expected: usize) -> Vec<TaskbarLease> {
+    discovery_cache()
         .secondary
-        .resolve(TaskbarLease::is_valid, discover_secondary_leases)
+        .resolve(expected, TaskbarLease::is_valid, discover_secondary_leases)
 }
 
 /// Enumerates only windows of the secondary-tray class instead of walking every
@@ -831,10 +836,11 @@ impl<T> Default for ValidatedCache<T> {
 impl<T: Clone> ValidatedCache<T> {
     fn resolve(
         &mut self,
+        expected: usize,
         validate: impl Fn(&T) -> bool,
         discover: impl FnOnce() -> Vec<T>,
     ) -> Vec<T> {
-        if self.entries.is_empty() || !self.entries.iter().all(validate) {
+        if self.entries.len() < expected.max(1) || !self.entries.iter().all(validate) {
             self.entries = discover();
         }
         self.entries.clone()

@@ -272,7 +272,7 @@ fn secondary_tray_target() -> usize {
 pub(crate) fn secondary_trays_presented() -> bool {
     let expected = secondary_tray_target();
     expected == 0
-        || native_tray::find_secondary_leases()
+        || native_tray::find_secondary_leases_for_restore(expected)
             .iter()
             .filter(|tray| native_tray::tray_is_presented(tray))
             .count()
@@ -404,8 +404,9 @@ pub(crate) fn verify_restored_content_with(
                 RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
             );
         }
+        let expected = secondary_tray_target();
         let mut presented_secondaries = 0usize;
-        for secondary in native_tray::find_secondary_leases() {
+        for secondary in native_tray::find_secondary_leases_for_restore(expected) {
             if !secondary.is_valid() {
                 continue;
             }
@@ -420,7 +421,7 @@ pub(crate) fn verify_restored_content_with(
         }
         // Every secondary seen at takeover must be back. Comparing only against
         // the trays that exist now would accept a missing one.
-        let secondaries_ok = presented_secondaries >= secondary_tray_target();
+        let secondaries_ok = presented_secondaries >= expected;
         // SAFETY: checking the window we just revealed; `tray_is_presented`
         // also rejects a cloaked or off-monitor taskbar.
         let visible = content_ok && secondaries_ok && native_tray::tray_is_presented(&tray);
