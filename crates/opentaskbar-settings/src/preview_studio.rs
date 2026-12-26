@@ -5,6 +5,8 @@
 //! pages, and right-click context menus offscreen using the production painters
 //! without starting the dock, acquiring its mutex, hiding Explorer's taskbar,
 //! registering global hooks, starting telemetry workers, or saving settings.
+//! Every visual preview surface displays Dark and Light variants side by side
+//! so contrast, borders, and transparency can be compared directly.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -35,18 +37,28 @@ use crate::components::{
 };
 use crate::{PreviewStudioOptions, SettingsTeardownGuard, SettingsView, fit_settings_size};
 
-const STUDIO_MIN_W: f32 = 920.0;
-const STUDIO_MIN_H: f32 = 640.0;
-const STUDIO_DEFAULT_W: f32 = 1280.0;
-const STUDIO_DEFAULT_H: f32 = 820.0;
-const SIDEBAR_W: f32 = 232.0;
+const STUDIO_MIN_W: f32 = 960.0;
+const STUDIO_MIN_H: f32 = 660.0;
+const STUDIO_DEFAULT_W: f32 = 1440.0;
+const STUDIO_DEFAULT_H: f32 = 900.0;
+const SIDEBAR_W: f32 = 228.0;
 const ISLAND_PILL_H: f32 = 38.0;
 const ISLAND_CARD_W: f32 = 420.0;
 const ISLAND_CARD_H: f32 = 320.0;
-const MAX_CACHE_ENTRIES: usize = 192;
-const FRAME_RASTER_BUDGET: usize = 2;
+const MAX_CACHE_ENTRIES: usize = 384;
+const FRAME_RASTER_BUDGET: usize = 4;
 const PREVIEW_LOCALES: [&str; 5] = ["en-US", "tr-TR", "ar", "ja-JP", "de-DE"];
 const PREVIEW_SCALES: [f32; 3] = [1.0, 1.5, 2.0];
+
+// Dedicated neutral stage colors so Dark and Light previews always sit on an
+// accurate backdrop regardless of the host shell theme.
+const DARK_STAGE_BG: u32 = 0x1012_18ff;
+const DARK_STAGE_BORDER: u32 = 0x2a2f_3cff;
+const DARK_STAGE_TAG: u32 = 0x9aa4_b8ff;
+const LIGHT_STAGE_BG: u32 = 0xeeef_f4ff;
+const LIGHT_STAGE_BORDER: u32 = 0xd3d8_e3ff;
+const LIGHT_STAGE_TAG: u32 = 0x5962_75ff;
+
 const ISLAND_PREVIEW_IDS: [&str; 16] = [
     "clock",
     "media",
@@ -132,6 +144,82 @@ impl PreviewTab {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WidgetCategory {
+    TimeWeather,
+    System,
+    MediaControls,
+    Developer,
+    Ai,
+    Finance,
+    Productivity,
+    Custom,
+}
+
+impl WidgetCategory {
+    const ALL: [Self; 8] = [
+        Self::TimeWeather,
+        Self::System,
+        Self::MediaControls,
+        Self::Developer,
+        Self::Ai,
+        Self::Finance,
+        Self::Productivity,
+        Self::Custom,
+    ];
+
+    fn for_widget(id: &str) -> Self {
+        if id.starts_with("aiusage_") {
+            return Self::Ai;
+        }
+        if id.starts_with("dev_") {
+            return Self::Developer;
+        }
+        match id {
+            "clock" | "worldclock" | "prayer" | "stopwatch" | "countdown" | "focus"
+            | "screentime" | "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress"
+            | "awake" | "weather" => Self::TimeWeather,
+            "stats" | "storage" | "battery" | "bluetoothbattery" | "powermode" | "netspeed"
+            | "keyboard" | "screenshot" => Self::System,
+            "media" | "audio" | "brightness" | "quicksettings" | "twitch" | "kick"
+            | "social_youtube" | "social_twitch" | "social_kick" | "social_instagram"
+            | "social_x" => Self::MediaControls,
+            "githubactivity" | "gitstatus" => Self::Developer,
+            "currency" | "crypto" | "stockmarket" => Self::Finance,
+            "quicknotes" | "stickynotes" | "todo" | "filedrop" | "clipboardhistory" | "email" => {
+                Self::Productivity
+            }
+            _ => Self::Custom,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::TimeWeather => loc::t("WidgetCategoryTime"),
+            Self::System => loc::t("WidgetCategorySystem"),
+            Self::MediaControls => loc::t("WidgetCategoryMedia"),
+            Self::Developer => loc::t("WidgetCategoryDeveloper"),
+            Self::Ai => loc::t("WidgetCategoryAi"),
+            Self::Finance => loc::t("WidgetCategoryFinance"),
+            Self::Productivity => loc::t("WidgetCategoryProductivity"),
+            Self::Custom => "Custom",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::TimeWeather => "\u{E823}",
+            Self::System => "\u{E9D9}",
+            Self::MediaControls => "\u{EC4F}",
+            Self::Developer => "\u{E943}",
+            Self::Ai => "\u{E99A}",
+            Self::Finance => "\u{E9D2}",
+            Self::Productivity => "\u{E70B}",
+            Self::Custom => "\u{E71D}",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum PreviewStateKind {
     Idle,
     Hovered,
@@ -189,6 +277,49 @@ fn scale_index(scale: f32) -> usize {
         .map_or(0, |(idx, _)| idx)
 }
 
+fn format_display_label(raw: &str) -> String {
+    match raw {
+        "quicksettings" => "Quick Settings".to_owned(),
+        "screentime" => "Screen Time".to_owned(),
+        "bluetoothbattery" => "Bluetooth Battery".to_owned(),
+        "powermode" => "Power Mode".to_owned(),
+        "dayprogress" => "Day Progress".to_owned(),
+        "weekprogress" => "Week Progress".to_owned(),
+        "monthprogress" => "Month Progress".to_owned(),
+        "yearprogress" => "Year Progress".to_owned(),
+        "worldclock" => "World Clock".to_owned(),
+        "netspeed" => "Net Speed".to_owned(),
+        "systemstats" => "System Stats".to_owned(),
+        "quicknotes" => "Quick Notes".to_owned(),
+        "stickynotes" => "Sticky Notes".to_owned(),
+        "filedrop" => "File Drop".to_owned(),
+        "clipboardhistory" => "Clipboard History".to_owned(),
+        "stockmarket" => "Stock Market".to_owned(),
+        "githubactivity" => "GitHub Activity".to_owned(),
+        "gitstatus" => "Git Status".to_owned(),
+        "custom:preview-test" => "Custom Widget".to_owned(),
+        _ => raw
+            .replace("aiusage_", "AI ")
+            .replace("dev_", "")
+            .replace("social_", "")
+            .split(['_', '-', ' ', ':'])
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => {
+                        let mut out = first.to_uppercase().to_string();
+                        out.push_str(chars.as_str());
+                        out
+                    }
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct RenderCacheKey {
     surface: PreviewTab,
@@ -205,6 +336,48 @@ struct CachedSurface {
     width: f32,
     height: f32,
     image: Option<Arc<RenderImage>>,
+}
+
+struct SurfaceCache {
+    entries: HashMap<RenderCacheKey, CachedSurface>,
+    order: VecDeque<RenderCacheKey>,
+    capacity: usize,
+}
+
+impl SurfaceCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn get(&self, key: &RenderCacheKey) -> Option<&CachedSurface> {
+        self.entries.get(key)
+    }
+
+    fn insert(&mut self, key: RenderCacheKey, value: CachedSurface) {
+        if let std::collections::hash_map::Entry::Occupied(mut occupied) =
+            self.entries.entry(key.clone())
+        {
+            occupied.insert(value);
+            return;
+        }
+        while self.entries.len() >= self.capacity {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 struct FlyoutPreviewItem {
@@ -543,131 +716,36 @@ fn context_menu_catalog() -> Vec<ContextMenuPreviewItem> {
     ]
 }
 
-fn format_display_label(raw: &str) -> String {
-    match raw {
-        "quicksettings" => "Quick Settings".to_owned(),
-        "screentime" => "Screen Time".to_owned(),
-        "bluetoothbattery" => "Bluetooth Battery".to_owned(),
-        "powermode" => "Power Mode".to_owned(),
-        "dayprogress" => "Day Progress".to_owned(),
-        "netspeed" => "Net Speed".to_owned(),
-        "systemstats" => "System Stats".to_owned(),
-        _ => raw
-            .split(['_', '-', ' '])
-            .filter(|part| !part.is_empty())
-            .map(|part| {
-                let mut chars = part.chars();
-                match chars.next() {
-                    Some(first) => {
-                        let mut out = first.to_uppercase().to_string();
-                        out.push_str(chars.as_str());
-                        out
-                    }
-                    None => String::new(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
-    }
+struct DualWidgetSamples {
+    locale: String,
+    dark: Vec<crate::AppearanceSample>,
+    light: Vec<crate::AppearanceSample>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum StageBackdrop {
-    Auto,
-    Dark,
-    Light,
-}
-
-impl StageBackdrop {
-    const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Auto => loc::t("Automatic"),
-            Self::Dark => loc::t("Dark"),
-            Self::Light => loc::t("Light"),
-        }
-    }
-
-    fn bg(self, theme: &UiTheme) -> u32 {
-        match self {
-            Self::Auto => theme.surface_muted,
-            Self::Dark => 0x1012_18ff,
-            Self::Light => 0xecee_f3ff,
-        }
-    }
-
-    fn border(self, theme: &UiTheme) -> u32 {
-        match self {
-            Self::Auto => theme.separator,
-            Self::Dark => 0x2a2f_3cff,
-            Self::Light => 0xd1d6_e0ff,
-        }
-    }
-}
-
-struct SurfaceCache {
-    entries: HashMap<RenderCacheKey, CachedSurface>,
-    order: VecDeque<RenderCacheKey>,
-    capacity: usize,
-}
-
-impl SurfaceCache {
-    fn new(capacity: usize) -> Self {
-        Self {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-            capacity: capacity.max(1),
-        }
-    }
-
-    fn get(&self, key: &RenderCacheKey) -> Option<&CachedSurface> {
-        self.entries.get(key)
-    }
-
-    fn insert(&mut self, key: RenderCacheKey, value: CachedSurface) {
-        if let std::collections::hash_map::Entry::Occupied(mut occupied) =
-            self.entries.entry(key.clone())
-        {
-            occupied.insert(value);
-            return;
-        }
-        while self.entries.len() >= self.capacity {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            self.entries.remove(&oldest);
-        }
-        self.order.push_back(key.clone());
-        self.entries.insert(key, value);
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.entries.len()
-    }
+struct DualFlyoutCatalog {
+    locale: String,
+    dark: Vec<FlyoutPreviewItem>,
+    light: Vec<FlyoutPreviewItem>,
 }
 
 struct PreviewStudioView {
     tab: PreviewTab,
     settings: DockSettings,
-    is_dark: bool,
+    shell_is_dark: bool,
     scale: f32,
     locale: String,
     chrome: ChipChrome,
     interaction: PreviewStateKind,
-    stage_backdrop: StageBackdrop,
+    selected_category: Option<WidgetCategory>,
     filter: String,
     filter_focus: FocusHandle,
-    theme_focus: FocusHandle,
     scale_focus: FocusHandle,
-    stage_focus: FocusHandle,
     chrome_focus: FocusHandle,
     state_focus: FocusHandle,
     scroll: ScrollHandle,
     cache: SurfaceCache,
-    widget_samples_cache: Option<(bool, String, Vec<crate::AppearanceSample>)>,
-    flyout_catalog_cache: Option<(bool, String, Vec<FlyoutPreviewItem>)>,
+    widget_samples_cache: Option<DualWidgetSamples>,
+    flyout_catalog_cache: Option<DualFlyoutCatalog>,
     menu_catalog_cache: Option<(String, Vec<ContextMenuPreviewItem>)>,
     raster_scheduled: bool,
     status: String,
@@ -679,7 +757,7 @@ struct PreviewStudioView {
 
 impl PreviewStudioView {
     fn new(settings: DockSettings, options: PreviewStudioOptions, cx: &mut Context<Self>) -> Self {
-        let is_dark = match options
+        let shell_is_dark = match options
             .theme
             .as_deref()
             .map(str::to_ascii_lowercase)
@@ -706,22 +784,20 @@ impl PreviewStudioView {
             .unwrap_or(1.0);
         let tab = PreviewTab::from_cli(options.surface.as_deref());
         let filter = options.filter.unwrap_or_default();
-        let initial_theme = UiTheme::new(is_dark);
-        crate::plainui_theme::sync_global_theme(&initial_theme, is_dark);
+        let initial_theme = UiTheme::new(shell_is_dark);
+        crate::plainui_theme::sync_global_theme(&initial_theme, shell_is_dark);
         Self {
             tab,
             settings,
-            is_dark,
+            shell_is_dark,
             scale,
             locale,
             chrome: ChipChrome::Card,
             interaction: PreviewStateKind::Idle,
-            stage_backdrop: StageBackdrop::Auto,
+            selected_category: None,
             filter,
             filter_focus: cx.focus_handle(),
-            theme_focus: cx.focus_handle(),
             scale_focus: cx.focus_handle(),
-            stage_focus: cx.focus_handle(),
             chrome_focus: cx.focus_handle(),
             state_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -741,22 +817,32 @@ impl PreviewStudioView {
     fn ensure_widget_samples(&mut self) {
         let stale = !matches!(
             &self.widget_samples_cache,
-            Some((dark, loc_code, _)) if *dark == self.is_dark && *loc_code == self.locale
+            Some(cached) if cached.locale == self.locale
         );
         if stale {
-            let samples = crate::appearance_samples(&self.settings, self.is_dark);
-            self.widget_samples_cache = Some((self.is_dark, self.locale.clone(), samples));
+            let dark = crate::appearance_samples(&self.settings, true);
+            let light = crate::appearance_samples(&self.settings, false);
+            self.widget_samples_cache = Some(DualWidgetSamples {
+                locale: self.locale.clone(),
+                dark,
+                light,
+            });
         }
     }
 
     fn ensure_flyout_catalog(&mut self) {
         let stale = !matches!(
             &self.flyout_catalog_cache,
-            Some((dark, loc_code, _)) if *dark == self.is_dark && *loc_code == self.locale
+            Some(cached) if cached.locale == self.locale
         );
         if stale {
-            let items = deterministic_flyout_catalog(&self.settings, self.is_dark);
-            self.flyout_catalog_cache = Some((self.is_dark, self.locale.clone(), items));
+            let dark = deterministic_flyout_catalog(&self.settings, true);
+            let light = deterministic_flyout_catalog(&self.settings, false);
+            self.flyout_catalog_cache = Some(DualFlyoutCatalog {
+                locale: self.locale.clone(),
+                dark,
+                light,
+            });
         }
     }
 
@@ -789,15 +875,6 @@ impl PreviewStudioView {
         .detach();
     }
 
-    fn set_dark(&mut self, is_dark: bool, cx: &mut Context<Self>) {
-        if self.is_dark != is_dark {
-            self.is_dark = is_dark;
-            let theme = UiTheme::new(is_dark);
-            crate::plainui_theme::sync_global_theme(&theme, is_dark);
-            cx.notify();
-        }
-    }
-
     fn set_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
         if (self.scale - scale).abs() > f32::EPSILON {
             self.scale = scale;
@@ -827,42 +904,53 @@ impl PreviewStudioView {
         }
     }
 
-    fn set_stage_backdrop(&mut self, stage: StageBackdrop, cx: &mut Context<Self>) {
-        if self.stage_backdrop != stage {
-            self.stage_backdrop = stage;
+    fn set_category(&mut self, category: Option<WidgetCategory>, cx: &mut Context<Self>) {
+        if self.selected_category != category {
+            self.selected_category = category;
+            self.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             cx.notify();
         }
+    }
+
+    fn widget_matches_filter(&self, sample: &crate::AppearanceSample) -> bool {
+        let look_title = loc::t(sample.look);
+        let display_title = format_display_label(&sample.widget);
+        let category_label = WidgetCategory::for_widget(&sample.widget).label();
+        matches_filter(
+            &self.filter,
+            &[
+                &sample.widget,
+                &display_title,
+                sample.look,
+                look_title,
+                category_label,
+            ],
+        )
     }
 
     fn tab_count(&mut self, tab: PreviewTab) -> usize {
         match tab {
             PreviewTab::Widgets => {
                 self.ensure_widget_samples();
-                self.widget_samples_cache
-                    .as_ref()
-                    .map_or(0, |(_, _, samples)| {
-                        samples
-                            .iter()
-                            .filter(|sample| {
-                                let look_title = loc::t(sample.look);
-                                matches_filter(
-                                    &self.filter,
-                                    &[&sample.widget, sample.look, look_title],
-                                )
-                            })
-                            .count()
-                    })
+                let mut count = 0;
+                if let Some(samples) = self.widget_samples_cache.as_ref() {
+                    for sample in &samples.dark {
+                        if self.widget_matches_filter(sample) {
+                            count += 1;
+                        }
+                    }
+                }
+                count
             }
             PreviewTab::Flyouts => {
                 self.ensure_flyout_catalog();
-                self.flyout_catalog_cache
-                    .as_ref()
-                    .map_or(0, |(_, _, items)| {
-                        items
-                            .iter()
-                            .filter(|item| matches_filter(&self.filter, &[item.id, &item.title]))
-                            .count()
-                    })
+                self.flyout_catalog_cache.as_ref().map_or(0, |cached| {
+                    cached
+                        .dark
+                        .iter()
+                        .filter(|item| matches_filter(&self.filter, &[item.id, &item.title]))
+                        .count()
+                })
             }
             PreviewTab::DynamicIsland => ISLAND_PREVIEW_IDS
                 .iter()
@@ -913,7 +1001,7 @@ impl PreviewStudioView {
 
     fn open_isolated_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         let mut settings = self.settings.clone();
-        settings.theme = if self.is_dark {
+        settings.theme = if self.shell_is_dark {
             AppTheme::Dark
         } else {
             AppTheme::Light
@@ -964,22 +1052,21 @@ impl PreviewStudioView {
         .detach();
     }
 
-    fn cache_key(&self, id: &str, variant: &str) -> RenderCacheKey {
+    fn cache_key(&self, id: &str, variant: &str, is_dark: bool, interaction: u8) -> RenderCacheKey {
         RenderCacheKey {
             surface: self.tab,
             id: id.to_owned(),
             variant: variant.to_owned(),
-            is_dark: self.is_dark,
+            is_dark,
             scale_bits: self.scale.to_bits(),
             locale: self.locale.clone(),
             chrome: chrome_index(self.chrome) as u8,
-            interaction: self.interaction as u8,
+            interaction,
         }
     }
 
-    fn open_live_flyout(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    fn open_live_flyout(&mut self, id: &'static str, is_dark: bool, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
-        let is_dark = self.is_dark;
         let Some(item) = deterministic_flyout_catalog(&settings, is_dark)
             .into_iter()
             .find(|item| item.id == id)
@@ -990,6 +1077,7 @@ impl PreviewStudioView {
         let options = FlyoutOptions::default().with_edge(FlyoutEdge::Bottom);
         let (anchor_x, anchor_y) = active_monitor_anchor();
         let title = item.title.clone();
+        let theme_name = if is_dark { "dark" } else { "light" };
         let spawned = std::thread::Builder::new()
             .name("otb-preview-flyout".to_owned())
             .spawn(move || {
@@ -998,7 +1086,7 @@ impl PreviewStudioView {
                 );
             });
         match spawned {
-            Ok(_) => self.status = format!("Live flyout: {title}"),
+            Ok(_) => self.status = format!("Live flyout ({theme_name}): {title}"),
             Err(error) => {
                 self.status = format!("Failed: {error}");
                 opentaskbar_core::log::error(format!(
@@ -1009,9 +1097,8 @@ impl PreviewStudioView {
         cx.notify();
     }
 
-    fn open_live_menu(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    fn open_live_menu(&mut self, id: &'static str, is_dark: bool, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
-        let is_dark = self.is_dark;
         let Some(menu) = context_menu_catalog()
             .into_iter()
             .find(|item| item.id == id)
@@ -1020,13 +1107,14 @@ impl PreviewStudioView {
         };
         let border = BorderStyle::from_menu_settings(is_dark, &settings);
         let title = menu.title.clone();
+        let theme_name = if is_dark { "dark" } else { "light" };
         let spawned = std::thread::Builder::new()
             .name("otb-preview-menu".to_owned())
             .spawn(move || {
                 let _ = show_popup_menu_with_anchor(0, is_dark, &menu.entries, border, None);
             });
         match spawned {
-            Ok(_) => self.status = format!("Live menu: {title}"),
+            Ok(_) => self.status = format!("Live menu ({theme_name}): {title}"),
             Err(error) => {
                 self.status = format!("Failed: {error}");
                 opentaskbar_core::log::error(format!(
@@ -1037,16 +1125,17 @@ impl PreviewStudioView {
         cx.notify();
     }
 
-    fn open_live_island(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    fn open_live_island(&mut self, id: &'static str, is_dark: bool, cx: &mut Context<Self>) {
         let Some(renderer) = crate::preview_studio_renderer() else {
             loc::t("PreviewUnavailable").clone_into(&mut self.status);
             cx.notify();
             return;
         };
-        match renderer.open_live_island(id, &self.settings, self.is_dark) {
+        let theme_name = if is_dark { "dark" } else { "light" };
+        match renderer.open_live_island(id, &self.settings, is_dark) {
             Ok(()) => {
                 self.live_island_active = Some(id.to_owned());
-                self.status = format!("Live island: {id}");
+                self.status = format!("Live island ({theme_name}): {id}");
             }
             Err(error) => {
                 self.status = format!("Failed: {error}");
@@ -1067,6 +1156,60 @@ impl PreviewStudioView {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_widget_stage_image(
+        cache: &mut SurfaceCache,
+        renderer: Option<&std::sync::Arc<dyn crate::ChipPreviewRenderer>>,
+        key: RenderCacheKey,
+        chip: &crate::widget_cards::ChipSample,
+        scale: f32,
+        is_dark: bool,
+        interaction: PreviewStateKind,
+        border_color: Option<opentaskbar_design::Rgb>,
+        border_thickness: f32,
+        chrome: ChipChrome,
+        raster_remaining: &mut usize,
+        needs_more: &mut bool,
+        theme: &UiTheme,
+    ) -> AnyElement {
+        if let Some(existing) = cache.get(&key) {
+            return surface_image_element(existing, 252.0, 74.0, theme);
+        }
+        if *raster_remaining == 0 {
+            *needs_more = true;
+            return loading_surface_element(120.0, 32.0, is_dark);
+        }
+        *raster_remaining -= 1;
+        let image = renderer.and_then(|r| {
+            r.paint_widget_chip_with_state(
+                &chip.spec,
+                &chip.data,
+                chip.width,
+                chip.height,
+                scale,
+                is_dark,
+                interaction.to_interaction(),
+                border_color,
+                border_thickness,
+                chrome,
+            )
+            .ok()
+            .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+        });
+        cache.insert(
+            key.clone(),
+            CachedSurface {
+                width: chip.width * scale,
+                height: chip.height * scale,
+                image,
+            },
+        );
+        match cache.get(&key) {
+            Some(surface) => surface_image_element(surface, 252.0, 74.0, theme),
+            None => loading_surface_element(120.0, 32.0, is_dark),
+        }
+    }
+
     fn render_widgets_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_widget_samples();
         let border_color = self
@@ -1076,23 +1219,33 @@ impl PreviewStudioView {
             .and_then(opentaskbar_design::parse_hex_rgb);
         let border_thickness = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
         let renderer = crate::chip_preview_renderer();
-        let stage_bg = self.stage_backdrop.bg(theme);
-        let stage_border = self.stage_backdrop.border(theme);
         let mut raster_remaining = FRAME_RASTER_BUDGET;
         let mut needs_more = false;
-        let mut cards = Vec::new();
+        let mut category_counts = [0_usize; WidgetCategory::ALL.len()];
+        let mut grouped_cards: Vec<Vec<AnyElement>> =
+            (0..WidgetCategory::ALL.len()).map(|_| Vec::new()).collect();
+        let mut total_matching = 0_usize;
+
         let samples_bundle = self.widget_samples_cache.take();
-        if let Some((_, _, ref samples)) = samples_bundle {
-            for sample in samples {
-                let look_title = loc::t(sample.look);
-                let display_title = format_display_label(&sample.widget);
-                if !matches_filter(
-                    &self.filter,
-                    &[&sample.widget, &display_title, sample.look, look_title],
-                ) {
+        if let Some(ref bundle) = samples_bundle {
+            for (dark_sample, light_sample) in bundle.dark.iter().zip(bundle.light.iter()) {
+                if !self.widget_matches_filter(dark_sample) {
                     continue;
                 }
-                let card_token = format!("{}:{}", sample.widget, sample.look);
+                let category = WidgetCategory::for_widget(&dark_sample.widget);
+                let cat_idx = WidgetCategory::ALL
+                    .iter()
+                    .position(|c| *c == category)
+                    .unwrap_or(WidgetCategory::ALL.len() - 1);
+                category_counts[cat_idx] += 1;
+                total_matching += 1;
+                if self.selected_category.is_some_and(|sel| sel != category) {
+                    continue;
+                }
+
+                let look_title = loc::t(dark_sample.look);
+                let display_title = format_display_label(&dark_sample.widget);
+                let card_token = format!("{}:{}", dark_sample.widget, dark_sample.look);
                 let is_pressed = self.pressed_widget_card.as_deref() == Some(card_token.as_str());
                 let is_hovered = self.hovered_widget_card.as_deref() == Some(card_token.as_str());
                 let effective_interaction = if is_pressed {
@@ -1102,57 +1255,49 @@ impl PreviewStudioView {
                 } else {
                     self.interaction
                 };
-                let key = RenderCacheKey {
-                    surface: self.tab,
-                    id: sample.widget.clone(),
-                    variant: sample.look.to_owned(),
-                    is_dark: self.is_dark,
-                    scale_bits: self.scale.to_bits(),
-                    locale: self.locale.clone(),
-                    chrome: chrome_index(self.chrome) as u8,
-                    interaction: effective_interaction as u8,
-                };
-                let cached = if let Some(existing) = self.cache.get(&key) {
-                    Some(existing)
-                } else if raster_remaining > 0 {
-                    raster_remaining -= 1;
-                    let chip = &sample.live;
-                    let image = renderer.as_ref().and_then(|renderer| {
-                        renderer
-                            .paint_widget_chip_with_state(
-                                &chip.spec,
-                                &chip.data,
-                                chip.width,
-                                chip.height,
-                                self.scale,
-                                self.is_dark,
-                                effective_interaction.to_interaction(),
-                                border_color,
-                                border_thickness,
-                                self.chrome,
-                            )
-                            .ok()
-                            .map(|pixels| {
-                                Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
-                            })
-                    });
-                    self.cache.insert(
-                        key.clone(),
-                        CachedSurface {
-                            width: chip.width * self.scale,
-                            height: chip.height * self.scale,
-                            image,
-                        },
-                    );
-                    self.cache.get(&key)
-                } else {
-                    needs_more = true;
-                    None
-                };
-                let preview = match cached {
-                    Some(surface) => surface_image_element(surface, 304.0, 92.0, theme),
-                    None => loading_surface_element(120.0, 36.0, theme),
-                };
+                let dark_key = self.cache_key(
+                    &dark_sample.widget,
+                    dark_sample.look,
+                    true,
+                    effective_interaction as u8,
+                );
+                let light_key = self.cache_key(
+                    &light_sample.widget,
+                    light_sample.look,
+                    false,
+                    effective_interaction as u8,
+                );
+                let dark_el = Self::render_widget_stage_image(
+                    &mut self.cache,
+                    renderer.as_ref(),
+                    dark_key,
+                    &dark_sample.live,
+                    self.scale,
+                    true,
+                    effective_interaction,
+                    border_color,
+                    border_thickness,
+                    self.chrome,
+                    &mut raster_remaining,
+                    &mut needs_more,
+                    theme,
+                );
+                let light_el = Self::render_widget_stage_image(
+                    &mut self.cache,
+                    renderer.as_ref(),
+                    light_key,
+                    &light_sample.live,
+                    self.scale,
+                    false,
+                    effective_interaction,
+                    border_color,
+                    border_thickness,
+                    self.chrome,
+                    &mut raster_remaining,
+                    &mut needs_more,
+                    theme,
+                );
+
                 let hover_token = card_token.clone();
                 let press_token = card_token.clone();
                 let release_token = card_token.clone();
@@ -1163,10 +1308,11 @@ impl PreviewStudioView {
                 } else {
                     theme.border
                 };
-                cards.push(
+
+                grouped_cards[cat_idx].push(
                     div()
                         .id(SharedString::from(format!("widget-card-{card_token}")))
-                        .w(px(336.0))
+                        .w(px(556.0))
                         .p(px(14.0))
                         .rounded(px(12.0))
                         .bg(rgba(theme.surface))
@@ -1216,51 +1362,24 @@ impl PreviewStudioView {
                                 .gap(px(8.0))
                                 .child(
                                     div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
                                         .min_w_0()
-                                        .truncate()
-                                        .text_size(px(13.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgba(theme.text_primary))
-                                        .child(display_title),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px(px(8.0))
-                                        .py(px(2.0))
-                                        .rounded(px(999.0))
-                                        .bg(rgba(theme.surface_muted))
-                                        .border_1()
-                                        .border_color(rgba(theme.separator))
-                                        .text_size(px(11.0))
-                                        .text_color(rgba(theme.text_secondary))
-                                        .child(look_title.to_owned()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .h(px(96.0))
-                                .px(px(12.0))
-                                .rounded(px(10.0))
-                                .bg(rgba(stage_bg))
-                                .border_1()
-                                .border_color(rgba(stage_border))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(preview),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(rgba(theme.text_secondary))
-                                        .child(chrome_label(self.chrome)),
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(13.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgba(theme.text_primary))
+                                                .child(display_title),
+                                        )
+                                        .child(pill_badge(
+                                            look_title.to_owned(),
+                                            theme.surface_muted,
+                                            theme.separator,
+                                            theme.text_secondary,
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -1278,6 +1397,7 @@ impl PreviewStudioView {
                                         .child(effective_interaction.label()),
                                 ),
                         )
+                        .child(dual_stage_pair(dark_el, light_el, 88.0, 10.0))
                         .into_any_element(),
                 );
             }
@@ -1286,84 +1406,204 @@ impl PreviewStudioView {
         if needs_more {
             self.schedule_next_raster(cx);
         }
-        if cards.is_empty() {
-            return empty_filter_state(theme);
+
+        let mut category_chips = Vec::new();
+        category_chips.push(category_chip(
+            "cat-all",
+            loc::t("WidgetCategoryAll"),
+            total_matching,
+            self.selected_category.is_none(),
+            theme,
+            cx.listener(|this, _, _, cx| this.set_category(None, cx)),
+        ));
+        for (idx, category) in WidgetCategory::ALL.into_iter().enumerate() {
+            let count = category_counts[idx];
+            if count == 0 && self.selected_category != Some(category) {
+                continue;
+            }
+            category_chips.push(category_chip(
+                SharedString::from(format!("cat-{category:?}")),
+                category.label(),
+                count,
+                self.selected_category == Some(category),
+                theme,
+                cx.listener(move |this, _, _, cx| this.set_category(Some(category), cx)),
+            ));
         }
+
+        let mut sections = Vec::new();
+        for (idx, category) in WidgetCategory::ALL.into_iter().enumerate() {
+            let cards = std::mem::take(&mut grouped_cards[idx]);
+            if cards.is_empty() {
+                continue;
+            }
+            let count = cards.len();
+            sections.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon_glyph(category.glyph(), 14.0, theme.accent))
+                            .child(
+                                div()
+                                    .text_size(px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgba(theme.text_primary))
+                                    .child(category.label()),
+                            )
+                            .child(pill_badge(
+                                count.to_string(),
+                                theme.surface,
+                                theme.border,
+                                theme.text_secondary,
+                            ))
+                            .child(div().flex_1().h(px(1.0)).bg(rgba(theme.separator))),
+                    )
+                    .child(div().flex().flex_wrap().gap(px(14.0)).children(cards))
+                    .into_any_element(),
+            );
+        }
+
         div()
             .flex()
-            .flex_wrap()
-            .gap(px(14.0))
-            .children(cards)
+            .flex_col()
+            .gap(px(18.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .children(category_chips),
+            )
+            .child(if sections.is_empty() {
+                empty_filter_state(theme)
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.0))
+                    .children(sections)
+                    .into_any_element()
+            })
             .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_flyout_stage_image(
+        cache: &mut SurfaceCache,
+        key: RenderCacheKey,
+        spec: &FlyoutSpec,
+        is_dark: bool,
+        scale: f32,
+        raster_remaining: &mut usize,
+        needs_more: &mut bool,
+        theme: &UiTheme,
+    ) -> (Option<String>, AnyElement) {
+        if let Some(existing) = cache.get(&key) {
+            return (
+                Some(format!(
+                    "{}x{}px",
+                    existing.width as u32, existing.height as u32
+                )),
+                surface_image_element(existing, 340.0, 290.0, theme),
+            );
+        }
+        if *raster_remaining == 0 {
+            *needs_more = true;
+            return (None, loading_surface_element(220.0, 140.0, is_dark));
+        }
+        *raster_remaining -= 1;
+        let rendered =
+            render_flyout_spec_offscreen(spec, is_dark, scale).and_then(|(w, h, bgra)| {
+                let image = unpremultiply_bgra(w, h, bgra)?;
+                Some((
+                    w as f32,
+                    h as f32,
+                    Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
+                ))
+            });
+        let entry = match rendered {
+            Some((width, height, image)) => CachedSurface {
+                width,
+                height,
+                image: Some(image),
+            },
+            None => CachedSurface {
+                width: 240.0,
+                height: 80.0,
+                image: None,
+            },
+        };
+        cache.insert(key.clone(), entry);
+        match cache.get(&key) {
+            Some(surface) => (
+                Some(format!(
+                    "{}x{}px",
+                    surface.width as u32, surface.height as u32
+                )),
+                surface_image_element(surface, 340.0, 290.0, theme),
+            ),
+            None => (None, loading_surface_element(220.0, 140.0, is_dark)),
+        }
     }
 
     fn render_flyouts_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_flyout_catalog();
-        let stage_bg = self.stage_backdrop.bg(theme);
-        let stage_border = self.stage_backdrop.border(theme);
         let mut raster_remaining = FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut cards = Vec::new();
         let flyout_bundle = self.flyout_catalog_cache.take();
-        if let Some((_, _, ref items)) = flyout_bundle {
-            for item in items {
-                if !matches_filter(&self.filter, &[item.id, &item.title]) {
+        if let Some(ref bundle) = flyout_bundle {
+            for (dark_item, light_item) in bundle.dark.iter().zip(bundle.light.iter()) {
+                if !matches_filter(&self.filter, &[dark_item.id, &dark_item.title]) {
                     continue;
                 }
-                let item_id = item.id;
-                let key = self.cache_key(item.id, "flyout");
-                let cached = if let Some(existing) = self.cache.get(&key) {
-                    Some(existing)
-                } else if raster_remaining > 0 {
-                    raster_remaining -= 1;
-                    let rendered =
-                        render_flyout_spec_offscreen(&item.spec, self.is_dark, self.scale)
-                            .and_then(|(w, h, bgra)| {
-                                let image = unpremultiply_bgra(w, h, bgra)?;
-                                Some((
-                                    w as f32,
-                                    h as f32,
-                                    Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
-                                ))
-                            });
-                    let entry = match rendered {
-                        Some((width, height, image)) => CachedSurface {
-                            width,
-                            height,
-                            image: Some(image),
-                        },
-                        None => CachedSurface {
-                            width: 240.0,
-                            height: 80.0,
-                            image: None,
-                        },
-                    };
-                    self.cache.insert(key.clone(), entry);
-                    self.cache.get(&key)
-                } else {
-                    needs_more = true;
-                    None
-                };
-                let (size_label, preview) = match cached {
-                    Some(surface) => (
-                        format!("{}x{}px", surface.width as u32, surface.height as u32),
-                        surface_image_element(surface, 360.0, 300.0, theme),
-                    ),
-                    None => (
-                        "Rendering...".to_owned(),
-                        loading_surface_element(220.0, 140.0, theme),
-                    ),
-                };
-                let open_btn = button(
-                    SharedString::from(format!("open-flyout-{item_id}")),
+                let item_id = dark_item.id;
+                let dark_key = self.cache_key(item_id, "flyout", true, 0);
+                let light_key = self.cache_key(item_id, "flyout", false, 0);
+                let (dim_label, dark_el) = Self::render_flyout_stage_image(
+                    &mut self.cache,
+                    dark_key,
+                    &dark_item.spec,
+                    true,
+                    self.scale,
+                    &mut raster_remaining,
+                    &mut needs_more,
                     theme,
-                    loc::t("Open"),
-                    ButtonVariant::Primary,
-                    cx.listener(move |this, _, _, cx| this.open_live_flyout(item_id, cx)),
+                );
+                let (_, light_el) = Self::render_flyout_stage_image(
+                    &mut self.cache,
+                    light_key,
+                    &light_item.spec,
+                    false,
+                    self.scale,
+                    &mut raster_remaining,
+                    &mut needs_more,
+                    theme,
+                );
+                let open_dark_btn = button(
+                    SharedString::from(format!("open-flyout-dark-{item_id}")),
+                    theme,
+                    loc::t("Dark"),
+                    ButtonVariant::Secondary,
+                    cx.listener(move |this, _, _, cx| this.open_live_flyout(item_id, true, cx)),
+                );
+                let open_light_btn = button(
+                    SharedString::from(format!("open-flyout-light-{item_id}")),
+                    theme,
+                    loc::t("Light"),
+                    ButtonVariant::Secondary,
+                    cx.listener(move |this, _, _, cx| this.open_live_flyout(item_id, false, cx)),
                 );
                 cards.push(
                     div()
-                        .w(px(396.0))
+                        .w(px(760.0))
                         .p(px(14.0))
                         .rounded(px(12.0))
                         .bg(rgba(theme.surface))
@@ -1380,48 +1620,60 @@ impl PreviewStudioView {
                                 .gap(px(10.0))
                                 .child(
                                     div()
-                                        .min_w_0()
                                         .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
+                                        .items_center()
+                                        .gap(px(8.0))
                                         .child(
                                             div()
-                                                .truncate()
                                                 .text_size(px(14.0))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgba(theme.text_primary))
-                                                .child(item.title.clone()),
+                                                .child(dark_item.title.clone()),
                                         )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(rgba(theme.text_secondary))
-                                                .child(size_label),
-                                        ),
+                                        .when_some(dim_label, |row, dim| {
+                                            row.child(pill_badge(
+                                                dim,
+                                                theme.surface_muted,
+                                                theme.separator,
+                                                theme.text_secondary,
+                                            ))
+                                        }),
                                 )
-                                .child(open_btn),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(open_dark_btn)
+                                        .child(open_light_btn),
+                                ),
                         )
-                        .child(
+                        .child(dual_stage_pair(
                             div()
-                                .id(SharedString::from(format!("flyout-preview-{item_id}")))
+                                .id(SharedString::from(format!("flyout-dark-{item_id}")))
                                 .cursor_pointer()
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
-                                        this.open_live_flyout(item_id, cx);
+                                        this.open_live_flyout(item_id, true, cx);
                                     }),
                                 )
-                                .min_h(px(220.0))
-                                .p(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(rgba(stage_bg))
-                                .border_1()
-                                .border_color(rgba(stage_border))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(preview),
-                        )
+                                .child(dark_el)
+                                .into_any_element(),
+                            div()
+                                .id(SharedString::from(format!("flyout-light-{item_id}")))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.open_live_flyout(item_id, false, cx);
+                                    }),
+                                )
+                                .child(light_el)
+                                .into_any_element(),
+                            220.0,
+                            12.0,
+                        ))
                         .into_any_element(),
                 );
             }
@@ -1441,10 +1693,67 @@ impl PreviewStudioView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_island_surface(
+        cache: &mut SurfaceCache,
+        renderer: Option<&std::sync::Arc<dyn crate::PreviewStudioRenderer>>,
+        key: RenderCacheKey,
+        id: &str,
+        settings: &DockSettings,
+        is_card: bool,
+        is_dark: bool,
+        scale: f32,
+        raster_remaining: &mut usize,
+        needs_more: &mut bool,
+        theme: &UiTheme,
+    ) -> AnyElement {
+        let (logical_w, logical_h, max_w, max_h) = if is_card {
+            (ISLAND_CARD_W, ISLAND_CARD_H, 410.0, 290.0)
+        } else {
+            (180.0, ISLAND_PILL_H, 240.0, 52.0)
+        };
+        if let Some(existing) = cache.get(&key) {
+            return surface_image_element(existing, max_w, max_h, theme);
+        }
+        if *raster_remaining == 0 {
+            *needs_more = true;
+            return loading_surface_element(
+                if is_card { 280.0 } else { 140.0 },
+                if is_card { 180.0 } else { 32.0 },
+                is_dark,
+            );
+        }
+        *raster_remaining -= 1;
+        let image = renderer.and_then(|r| {
+            let result = if is_card {
+                r.paint_island_card(id, settings, logical_w, logical_h, scale, is_dark)
+            } else {
+                r.paint_island_pill(id, settings, logical_w, logical_h, scale, is_dark)
+            };
+            result
+                .ok()
+                .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+        });
+        cache.insert(
+            key.clone(),
+            CachedSurface {
+                width: logical_w * scale,
+                height: logical_h * scale,
+                image,
+            },
+        );
+        match cache.get(&key) {
+            Some(surface) => surface_image_element(surface, max_w, max_h, theme),
+            None => loading_surface_element(
+                if is_card { 280.0 } else { 140.0 },
+                if is_card { 180.0 } else { 32.0 },
+                is_dark,
+            ),
+        }
+    }
+
     fn render_island_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         let renderer = crate::preview_studio_renderer();
-        let stage_bg = self.stage_backdrop.bg(theme);
-        let stage_border = self.stage_backdrop.border(theme);
         let mut raster_remaining = FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut cards = Vec::new();
@@ -1453,77 +1762,65 @@ impl PreviewStudioView {
             if !matches_filter(&self.filter, &[id, &display_title]) {
                 continue;
             }
-            let pill_key = self.cache_key(id, "pill");
-            let pill_cached = if let Some(existing) = self.cache.get(&pill_key) {
-                Some(existing)
-            } else if raster_remaining > 0 {
-                raster_remaining -= 1;
-                let image = renderer.as_ref().and_then(|r| {
-                    r.paint_island_pill(
-                        id,
-                        &self.settings,
-                        180.0,
-                        ISLAND_PILL_H,
-                        self.scale,
-                        self.is_dark,
-                    )
-                    .ok()
-                    .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-                });
-                self.cache.insert(
-                    pill_key.clone(),
-                    CachedSurface {
-                        width: 180.0 * self.scale,
-                        height: ISLAND_PILL_H * self.scale,
-                        image,
-                    },
-                );
-                self.cache.get(&pill_key)
-            } else {
-                needs_more = true;
-                None
-            };
-            let pill_el = match pill_cached {
-                Some(surface) => surface_image_element(surface, 260.0, 56.0, theme),
-                None => loading_surface_element(140.0, 32.0, theme),
-            };
+            let pill_dark_key = self.cache_key(id, "pill", true, 0);
+            let pill_light_key = self.cache_key(id, "pill", false, 0);
+            let card_dark_key = self.cache_key(id, "card", true, 0);
+            let card_light_key = self.cache_key(id, "card", false, 0);
+            let pill_dark = Self::render_island_surface(
+                &mut self.cache,
+                renderer.as_ref(),
+                pill_dark_key,
+                id,
+                &self.settings,
+                false,
+                true,
+                self.scale,
+                &mut raster_remaining,
+                &mut needs_more,
+                theme,
+            );
+            let pill_light = Self::render_island_surface(
+                &mut self.cache,
+                renderer.as_ref(),
+                pill_light_key,
+                id,
+                &self.settings,
+                false,
+                false,
+                self.scale,
+                &mut raster_remaining,
+                &mut needs_more,
+                theme,
+            );
+            let card_dark = Self::render_island_surface(
+                &mut self.cache,
+                renderer.as_ref(),
+                card_dark_key,
+                id,
+                &self.settings,
+                true,
+                true,
+                self.scale,
+                &mut raster_remaining,
+                &mut needs_more,
+                theme,
+            );
+            let card_light = Self::render_island_surface(
+                &mut self.cache,
+                renderer.as_ref(),
+                card_light_key,
+                id,
+                &self.settings,
+                true,
+                false,
+                self.scale,
+                &mut raster_remaining,
+                &mut needs_more,
+                theme,
+            );
 
-            let card_key = self.cache_key(id, "card");
-            let card_cached = if let Some(existing) = self.cache.get(&card_key) {
-                Some(existing)
-            } else if raster_remaining > 0 {
-                raster_remaining -= 1;
-                let image = renderer.as_ref().and_then(|r| {
-                    r.paint_island_card(
-                        id,
-                        &self.settings,
-                        ISLAND_CARD_W,
-                        ISLAND_CARD_H,
-                        self.scale,
-                        self.is_dark,
-                    )
-                    .ok()
-                    .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-                });
-                self.cache.insert(
-                    card_key.clone(),
-                    CachedSurface {
-                        width: ISLAND_CARD_W * self.scale,
-                        height: ISLAND_CARD_H * self.scale,
-                        image,
-                    },
-                );
-                self.cache.get(&card_key)
-            } else {
-                needs_more = true;
-                None
-            };
-            let card_el = match card_cached {
-                Some(surface) => surface_image_element(surface, 420.0, 300.0, theme),
-                None => loading_surface_element(280.0, 180.0, theme),
-            };
             let is_active = self.live_island_active.as_deref() == Some(id);
-            let action_btn = if is_active {
+            let actions = if is_active {
                 button(
                     SharedString::from(format!("close-island-{id}")),
                     theme,
@@ -1533,19 +1830,30 @@ impl PreviewStudioView {
                 )
                 .into_any_element()
             } else {
-                button(
-                    SharedString::from(format!("open-island-{id}")),
-                    theme,
-                    loc::t("Open"),
-                    ButtonVariant::Primary,
-                    cx.listener(move |this, _, _, cx| this.open_live_island(id, cx)),
-                )
-                .into_any_element()
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(button(
+                        SharedString::from(format!("open-island-dark-{id}")),
+                        theme,
+                        loc::t("Dark"),
+                        ButtonVariant::Secondary,
+                        cx.listener(move |this, _, _, cx| this.open_live_island(id, true, cx)),
+                    ))
+                    .child(button(
+                        SharedString::from(format!("open-island-light-{id}")),
+                        theme,
+                        loc::t("Light"),
+                        ButtonVariant::Secondary,
+                        cx.listener(move |this, _, _, cx| this.open_live_island(id, false, cx)),
+                    ))
+                    .into_any_element()
             };
 
             cards.push(
                 div()
-                    .w(px(456.0))
+                    .w(px(908.0))
                     .p(px(14.0))
                     .rounded(px(12.0))
                     .bg(rgba(theme.surface))
@@ -1577,70 +1885,36 @@ impl PreviewStudioView {
                                             .child(display_title),
                                     )
                                     .when(is_active, |row| {
-                                        row.child(
-                                            div()
-                                                .px(px(7.0))
-                                                .py(px(2.0))
-                                                .rounded(px(999.0))
-                                                .bg(rgba(theme.accent_soft))
-                                                .text_size(px(11.0))
-                                                .text_color(rgba(theme.accent))
-                                                .child("Live"),
-                                        )
+                                        row.child(pill_badge(
+                                            "Live".to_owned(),
+                                            theme.accent_soft,
+                                            theme.accent,
+                                            theme.accent,
+                                        ))
                                     }),
                             )
-                            .child(action_btn),
+                            .child(actions),
                     )
-                    .child(
+                    .child(dual_stage_pair(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child("Pill"),
-                            )
-                            .child(
-                                div()
-                                    .h(px(64.0))
-                                    .px(px(12.0))
-                                    .rounded(px(10.0))
-                                    .bg(rgba(stage_bg))
-                                    .border_1()
-                                    .border_color(rgba(stage_border))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(pill_el),
-                            ),
-                    )
-                    .child(
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(pill_dark)
+                            .child(card_dark)
+                            .into_any_element(),
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgba(theme.text_secondary))
-                                    .child("Expanded"),
-                            )
-                            .child(
-                                div()
-                                    .min_h(px(240.0))
-                                    .p(px(12.0))
-                                    .rounded(px(10.0))
-                                    .bg(rgba(stage_bg))
-                                    .border_1()
-                                    .border_color(rgba(stage_border))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(card_el),
-                            ),
-                    )
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(pill_light)
+                            .child(card_light)
+                            .into_any_element(),
+                        320.0,
+                        14.0,
+                    ))
                     .into_any_element(),
             );
         }
@@ -1753,10 +2027,185 @@ impl PreviewStudioView {
             .into_any_element()
     }
 
+    fn render_menu_popup(
+        &self,
+        menu: &ContextMenuPreviewItem,
+        popup_theme: &UiTheme,
+        id_prefix: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu_id = menu.id;
+        let mut rows = Vec::new();
+        for (index, entry) in menu.entries.iter().enumerate() {
+            match entry {
+                MenuEntry::Separator => {
+                    rows.push(
+                        div()
+                            .my(px(4.0))
+                            .mx(px(8.0))
+                            .h(px(1.0))
+                            .bg(rgba(popup_theme.separator))
+                            .into_any_element(),
+                    );
+                }
+                MenuEntry::Item {
+                    icon,
+                    label,
+                    shortcut,
+                    destructive,
+                    ..
+                } => {
+                    let hovered = self.hovered_menu_row == Some((menu_id, index));
+                    let fg = if *destructive {
+                        popup_theme.destructive
+                    } else {
+                        popup_theme.text_primary
+                    };
+                    let bg = if hovered {
+                        if *destructive {
+                            popup_theme.destructive_soft
+                        } else {
+                            popup_theme.surface_hover
+                        }
+                    } else {
+                        0x0000_0000
+                    };
+                    let glyph = to_app_icon(*icon).map(glyph_for_icon);
+                    let row = div()
+                        .id(SharedString::from(format!(
+                            "menu-{id_prefix}-{menu_id}-{index}"
+                        )))
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(rgba(bg))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(14.0))
+                        .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
+                            if *is_hovered {
+                                this.hovered_menu_row = Some((menu_id, index));
+                            } else if this.hovered_menu_row == Some((menu_id, index)) {
+                                this.hovered_menu_row = None;
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .w(px(16.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when_some(glyph, |slot, g| {
+                                            slot.child(icon_glyph(g, 13.0, fg))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .text_color(rgba(fg))
+                                        .child(label.to_string()),
+                                ),
+                        )
+                        .when_some(shortcut.as_ref(), |r, sc| {
+                            r.child(
+                                div()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgba(popup_theme.surface_muted))
+                                    .text_size(px(11.0))
+                                    .text_color(rgba(popup_theme.text_secondary))
+                                    .child(sc.to_string()),
+                            )
+                        });
+                    rows.push(row.into_any_element());
+                }
+                MenuEntry::Submenu { icon, label, .. } => {
+                    let hovered = self.hovered_menu_row == Some((menu_id, index));
+                    let bg = if hovered {
+                        popup_theme.surface_hover
+                    } else {
+                        0x0000_0000
+                    };
+                    let glyph = to_app_icon(*icon).map(glyph_for_icon);
+                    rows.push(
+                        div()
+                            .id(SharedString::from(format!(
+                                "menu-{id_prefix}-{menu_id}-{index}"
+                            )))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgba(bg))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(14.0))
+                            .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
+                                if *is_hovered {
+                                    this.hovered_menu_row = Some((menu_id, index));
+                                } else if this.hovered_menu_row == Some((menu_id, index)) {
+                                    this.hovered_menu_row = None;
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .w(px(16.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .when_some(glyph, |slot, g| {
+                                                slot.child(icon_glyph(
+                                                    g,
+                                                    13.0,
+                                                    popup_theme.text_primary,
+                                                ))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(rgba(popup_theme.text_primary))
+                                            .child(label.to_string()),
+                                    ),
+                            )
+                            .child(icon_glyph("\u{E76C}", 11.0, popup_theme.text_secondary))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        div()
+            .w(px(268.0))
+            .p(px(6.0))
+            .rounded(px(10.0))
+            .bg(rgba(popup_theme.popover_bg))
+            .border_1()
+            .border_color(rgba(popup_theme.border))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .children(rows)
+            .into_any_element()
+    }
+
     fn render_menus_tab(&mut self, theme: &UiTheme, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_menu_catalog();
-        let stage_bg = self.stage_backdrop.bg(theme);
-        let stage_border = self.stage_backdrop.border(theme);
+        let dark_theme = UiTheme::new(true);
+        let light_theme = UiTheme::new(false);
         let mut cards = Vec::new();
         let menu_bundle = self.menu_catalog_cache.take();
         if let Some((_, ref menus)) = menu_bundle {
@@ -1765,165 +2214,25 @@ impl PreviewStudioView {
                     continue;
                 }
                 let menu_id = menu.id;
-                let mut rows = Vec::new();
-                for (index, entry) in menu.entries.iter().enumerate() {
-                    match entry {
-                        MenuEntry::Separator => {
-                            rows.push(
-                                div()
-                                    .my(px(4.0))
-                                    .mx(px(8.0))
-                                    .h(px(1.0))
-                                    .bg(rgba(theme.separator))
-                                    .into_any_element(),
-                            );
-                        }
-                        MenuEntry::Item {
-                            icon,
-                            label,
-                            shortcut,
-                            destructive,
-                            ..
-                        } => {
-                            let hovered = self.hovered_menu_row == Some((menu_id, index));
-                            let fg = if *destructive {
-                                theme.destructive
-                            } else {
-                                theme.text_primary
-                            };
-                            let bg = if hovered {
-                                if *destructive {
-                                    theme.destructive_soft
-                                } else {
-                                    theme.surface_hover
-                                }
-                            } else {
-                                0x0000_0000
-                            };
-                            let glyph = to_app_icon(*icon).map(glyph_for_icon);
-                            let row = div()
-                                .id(SharedString::from(format!("menu-{menu_id}-{index}")))
-                                .px(px(10.0))
-                                .py(px(6.0))
-                                .rounded(px(6.0))
-                                .bg(rgba(bg))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(16.0))
-                                .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
-                                    if *is_hovered {
-                                        this.hovered_menu_row = Some((menu_id, index));
-                                    } else if this.hovered_menu_row == Some((menu_id, index)) {
-                                        this.hovered_menu_row = None;
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(10.0))
-                                        .child(
-                                            div()
-                                                .w(px(16.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .when_some(glyph, |slot, g| {
-                                                    slot.child(icon_glyph(g, 13.0, fg))
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .text_color(rgba(fg))
-                                                .child(label.to_string()),
-                                        ),
-                                )
-                                .when_some(shortcut.as_ref(), |r, sc| {
-                                    r.child(
-                                        div()
-                                            .px(px(5.0))
-                                            .py(px(1.0))
-                                            .rounded(px(4.0))
-                                            .bg(rgba(theme.surface_muted))
-                                            .text_size(px(11.0))
-                                            .text_color(rgba(theme.text_secondary))
-                                            .child(sc.to_string()),
-                                    )
-                                });
-                            rows.push(row.into_any_element());
-                        }
-                        MenuEntry::Submenu { icon, label, .. } => {
-                            let hovered = self.hovered_menu_row == Some((menu_id, index));
-                            let bg = if hovered {
-                                theme.surface_hover
-                            } else {
-                                0x0000_0000
-                            };
-                            let glyph = to_app_icon(*icon).map(glyph_for_icon);
-                            rows.push(
-                                div()
-                                    .id(SharedString::from(format!("menu-{menu_id}-{index}")))
-                                    .px(px(10.0))
-                                    .py(px(6.0))
-                                    .rounded(px(6.0))
-                                    .bg(rgba(bg))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(16.0))
-                                    .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
-                                        if *is_hovered {
-                                            this.hovered_menu_row = Some((menu_id, index));
-                                        } else if this.hovered_menu_row == Some((menu_id, index)) {
-                                            this.hovered_menu_row = None;
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.0))
-                                            .child(
-                                                div()
-                                                    .w(px(16.0))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .when_some(glyph, |slot, g| {
-                                                        slot.child(icon_glyph(
-                                                            g,
-                                                            13.0,
-                                                            theme.text_primary,
-                                                        ))
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(13.0))
-                                                    .text_color(rgba(theme.text_primary))
-                                                    .child(label.to_string()),
-                                            ),
-                                    )
-                                    .child(icon_glyph("\u{E76C}", 11.0, theme.text_secondary))
-                                    .into_any_element(),
-                            );
-                        }
-                    }
-                }
-                let open_menu_btn = button(
-                    SharedString::from(format!("open-menu-{menu_id}")),
+                let dark_popup = self.render_menu_popup(menu, &dark_theme, "dark", cx);
+                let light_popup = self.render_menu_popup(menu, &light_theme, "light", cx);
+                let open_dark = button(
+                    SharedString::from(format!("open-menu-dark-{menu_id}")),
                     theme,
-                    loc::t("Open"),
+                    loc::t("Dark"),
                     ButtonVariant::Secondary,
-                    cx.listener(move |this, _, _, cx| this.open_live_menu(menu_id, cx)),
+                    cx.listener(move |this, _, _, cx| this.open_live_menu(menu_id, true, cx)),
+                );
+                let open_light = button(
+                    SharedString::from(format!("open-menu-light-{menu_id}")),
+                    theme,
+                    loc::t("Light"),
+                    ButtonVariant::Secondary,
+                    cx.listener(move |this, _, _, cx| this.open_live_menu(menu_id, false, cx)),
                 );
                 cards.push(
                     div()
-                        .w(px(304.0))
+                        .w(px(640.0))
                         .p(px(14.0))
                         .rounded(px(12.0))
                         .bg(rgba(theme.surface))
@@ -1931,7 +2240,7 @@ impl PreviewStudioView {
                         .border_color(rgba(theme.border))
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(px(12.0))
                         .child(
                             div()
                                 .flex()
@@ -1939,33 +2248,21 @@ impl PreviewStudioView {
                                 .justify_between()
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(14.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgba(theme.text_primary))
                                         .child(menu.title.clone()),
                                 )
-                                .child(open_menu_btn),
-                        )
-                        .child(
-                            div()
-                                .p(px(12.0))
-                                .rounded(px(10.0))
-                                .bg(rgba(stage_bg))
-                                .border_1()
-                                .border_color(rgba(stage_border))
                                 .child(
                                     div()
-                                        .p(px(6.0))
-                                        .rounded(px(10.0))
-                                        .bg(rgba(theme.popover_bg))
-                                        .border_1()
-                                        .border_color(rgba(theme.border))
                                         .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .children(rows),
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(open_dark)
+                                        .child(open_light),
                                 ),
                         )
+                        .child(dual_stage_pair(dark_popup, light_popup, 140.0, 14.0))
                         .into_any_element(),
                 );
             }
@@ -1985,7 +2282,7 @@ impl PreviewStudioView {
 
 impl gpui::Render for PreviewStudioView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::new(self.is_dark);
+        let theme = UiTheme::new(self.shell_is_dark);
         let active_count = self.tab_count(self.tab);
         let nav_items: Vec<AnyElement> = PreviewTab::ALL
             .into_iter()
@@ -2013,34 +2310,13 @@ impl gpui::Render for PreviewStudioView {
             })
             .collect();
 
-        let theme_owner = cx.entity().downgrade();
-        let theme_switch = segmented_track(
-            &theme,
-            vec![
-                segmented_item(
-                    &theme,
-                    self.is_dark,
-                    loc::t("Theme"),
-                    self.theme_focus.clone(),
-                    usize::from(!self.is_dark),
-                    [
-                        ("preview-dark", loc::t("Dark")),
-                        ("preview-light", loc::t("Light")),
-                    ],
-                    move |idx, _, cx| {
-                        let _ = theme_owner.update(cx, |this, cx| this.set_dark(idx == 0, cx));
-                    },
-                )
-                .into_any_element(),
-            ],
-        );
         let scale_owner = cx.entity().downgrade();
         let scale_switch = segmented_track(
             &theme,
             vec![
                 segmented_item(
                     &theme,
-                    self.is_dark,
+                    self.shell_is_dark,
                     loc::t("DockScale"),
                     self.scale_focus.clone(),
                     scale_index(self.scale),
@@ -2052,35 +2328,6 @@ impl gpui::Render for PreviewStudioView {
                     move |idx, _, cx| {
                         let _ = scale_owner.update(cx, |this, cx| {
                             this.set_scale(PREVIEW_SCALES[idx.min(PREVIEW_SCALES.len() - 1)], cx);
-                        });
-                    },
-                )
-                .into_any_element(),
-            ],
-        );
-        let stage_owner = cx.entity().downgrade();
-        let stage_switch = segmented_track(
-            &theme,
-            vec![
-                segmented_item(
-                    &theme,
-                    self.is_dark,
-                    loc::t("Appearance"),
-                    self.stage_focus.clone(),
-                    StageBackdrop::ALL
-                        .iter()
-                        .position(|s| *s == self.stage_backdrop)
-                        .unwrap_or(0),
-                    StageBackdrop::ALL
-                        .into_iter()
-                        .enumerate()
-                        .map(|(idx, s)| (format!("stage-{idx}"), s.label())),
-                    move |idx, _, cx| {
-                        let _ = stage_owner.update(cx, |this, cx| {
-                            this.set_stage_backdrop(
-                                StageBackdrop::ALL[idx.min(StageBackdrop::ALL.len() - 1)],
-                                cx,
-                            );
                         });
                     },
                 )
@@ -2110,7 +2357,7 @@ impl gpui::Render for PreviewStudioView {
         let filter_box = div()
             .id("preview-filter")
             .track_focus(&self.filter_focus)
-            .w(px(248.0))
+            .w(px(260.0))
             .h(px(34.0))
             .px(px(10.0))
             .rounded(px(8.0))
@@ -2175,7 +2422,7 @@ impl gpui::Render for PreviewStudioView {
                 vec![
                     segmented_item(
                         &theme,
-                        self.is_dark,
+                        self.shell_is_dark,
                         loc::t("Appearance"),
                         self.chrome_focus.clone(),
                         chrome_index(self.chrome),
@@ -2201,7 +2448,7 @@ impl gpui::Render for PreviewStudioView {
                 vec![
                     segmented_item(
                         &theme,
-                        self.is_dark,
+                        self.shell_is_dark,
                         loc::t("WidgetDetailState"),
                         self.state_focus.clone(),
                         self.interaction as usize,
@@ -2226,6 +2473,7 @@ impl gpui::Render for PreviewStudioView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
+                .child(toolbar_divider(&theme))
                 .child(chrome_switch)
                 .child(toolbar_divider(&theme))
                 .child(state_switch)
@@ -2240,12 +2488,9 @@ impl gpui::Render for PreviewStudioView {
         };
 
         let context_summary = format!(
-            "{}  |  {:.1}x  |  {}",
-            if self.is_dark {
-                loc::t("Dark")
-            } else {
-                loc::t("Light")
-            },
+            "{} + {}  |  {:.1}x  |  {}",
+            loc::t("Dark"),
+            loc::t("Light"),
             self.scale,
             self.locale,
         );
@@ -2378,18 +2623,12 @@ impl gpui::Render for PreviewStudioView {
                                                     .text_color(rgba(theme.text_primary))
                                                     .child(self.tab.label()),
                                             )
-                                            .child(
-                                                div()
-                                                    .px(px(8.0))
-                                                    .py(px(2.0))
-                                                    .rounded(px(999.0))
-                                                    .bg(rgba(theme.surface))
-                                                    .border_1()
-                                                    .border_color(rgba(theme.border))
-                                                    .text_size(px(11.0))
-                                                    .text_color(rgba(theme.text_secondary))
-                                                    .child(active_count.to_string()),
-                                            ),
+                                            .child(pill_badge(
+                                                active_count.to_string(),
+                                                theme.surface,
+                                                theme.border,
+                                                theme.text_secondary,
+                                            )),
                                     )
                                     .child(filter_box),
                             )
@@ -2399,11 +2638,7 @@ impl gpui::Render for PreviewStudioView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(px(10.0))
-                                    .child(theme_switch)
-                                    .child(toolbar_divider(&theme))
                                     .child(scale_switch)
-                                    .child(toolbar_divider(&theme))
-                                    .child(stage_switch)
                                     .child(toolbar_divider(&theme))
                                     .child(
                                         div()
@@ -2412,9 +2647,9 @@ impl gpui::Render for PreviewStudioView {
                                             .items_center()
                                             .gap(px(6.0))
                                             .children(locale_buttons),
-                                    ),
-                            )
-                            .when_some(widget_controls, gpui::ParentElement::child),
+                                    )
+                                    .when_some(widget_controls, gpui::ParentElement::child),
+                            ),
                     )
                     .child(
                         div()
@@ -2430,6 +2665,144 @@ impl gpui::Render for PreviewStudioView {
     }
 }
 
+fn dual_stage_pair(
+    dark_content: AnyElement,
+    light_content: AnyElement,
+    min_h: f32,
+    pad: f32,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_stretch()
+        .gap(px(10.0))
+        .child(stage_pane(
+            loc::t("Dark"),
+            DARK_STAGE_BG,
+            DARK_STAGE_BORDER,
+            DARK_STAGE_TAG,
+            min_h,
+            pad,
+            dark_content,
+        ))
+        .child(stage_pane(
+            loc::t("Light"),
+            LIGHT_STAGE_BG,
+            LIGHT_STAGE_BORDER,
+            LIGHT_STAGE_TAG,
+            min_h,
+            pad,
+            light_content,
+        ))
+        .into_any_element()
+}
+
+fn stage_pane(
+    label: &'static str,
+    bg: u32,
+    border: u32,
+    tag_color: u32,
+    min_h: f32,
+    pad: f32,
+    content: AnyElement,
+) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .min_h(px(min_h))
+        .p(px(pad))
+        .rounded(px(10.0))
+        .bg(rgba(bg))
+        .border_1()
+        .border_color(rgba(border))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgba(tag_color))
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(content),
+        )
+        .into_any_element()
+}
+
+fn pill_badge(label: String, bg: u32, border: u32, fg: u32) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded(px(999.0))
+        .bg(rgba(bg))
+        .border_1()
+        .border_color(rgba(border))
+        .text_size(px(11.0))
+        .text_color(rgba(fg))
+        .child(label)
+        .into_any_element()
+}
+
+fn category_chip(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    count: usize,
+    active: bool,
+    theme: &UiTheme,
+    on_click: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id.into())
+        .cursor_pointer()
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(999.0))
+        .bg(rgba(if active {
+            theme.accent_soft
+        } else {
+            theme.surface
+        }))
+        .border_1()
+        .border_color(rgba(if active { theme.accent } else { theme.border }))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .on_mouse_down(MouseButton::Left, on_click)
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(if active {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(rgba(if active {
+                    theme.accent
+                } else {
+                    theme.text_primary
+                }))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(rgba(if active {
+                    theme.accent
+                } else {
+                    theme.text_secondary
+                }))
+                .child(count.to_string()),
+        )
+        .into_any_element()
+}
+
 fn toolbar_divider(theme: &UiTheme) -> AnyElement {
     div()
         .w(px(1.0))
@@ -2438,14 +2811,19 @@ fn toolbar_divider(theme: &UiTheme) -> AnyElement {
         .into_any_element()
 }
 
-fn loading_surface_element(width: f32, height: f32, theme: &UiTheme) -> AnyElement {
+fn loading_surface_element(width: f32, height: f32, is_dark: bool) -> AnyElement {
+    let (bg, border) = if is_dark {
+        (0x1b1e_28ff, 0x2a2f_3cff)
+    } else {
+        (0xe2e5_ecff, 0xcfd4_dfff)
+    };
     div()
         .w(px(width))
         .h(px(height))
         .rounded(px(8.0))
-        .bg(rgba(theme.surface))
+        .bg(rgba(bg))
         .border_1()
-        .border_color(rgba(theme.separator))
+        .border_color(rgba(border))
         .into_any_element()
 }
 
@@ -2692,6 +3070,47 @@ mod tests {
     }
 
     #[test]
+    fn widget_categories_classify_known_widgets() {
+        assert_eq!(
+            WidgetCategory::for_widget("clock"),
+            WidgetCategory::TimeWeather
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("weather"),
+            WidgetCategory::TimeWeather
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("dayprogress"),
+            WidgetCategory::TimeWeather
+        );
+        assert_eq!(WidgetCategory::for_widget("stats"), WidgetCategory::System);
+        assert_eq!(
+            WidgetCategory::for_widget("media"),
+            WidgetCategory::MediaControls
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("aiusage_claude"),
+            WidgetCategory::Ai
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("dev_github_activity"),
+            WidgetCategory::Developer
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("crypto"),
+            WidgetCategory::Finance
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("todo"),
+            WidgetCategory::Productivity
+        );
+        assert_eq!(
+            WidgetCategory::for_widget("custom:preview-test"),
+            WidgetCategory::Custom
+        );
+    }
+
+    #[test]
     fn display_labels_expand_compact_identifiers() {
         assert_eq!(format_display_label("quicksettings"), "Quick Settings");
         assert_eq!(
@@ -2699,8 +3118,8 @@ mod tests {
             "Bluetooth Battery"
         );
         assert_eq!(format_display_label("dayprogress"), "Day Progress");
-        assert_eq!(format_display_label("net_speed"), "Net Speed");
-        assert_eq!(format_display_label("clock"), "Clock");
+        assert_eq!(format_display_label("aiusage_claude"), "AI Claude");
+        assert_eq!(format_display_label("custom:preview-test"), "Custom Widget");
     }
 
     #[test]
