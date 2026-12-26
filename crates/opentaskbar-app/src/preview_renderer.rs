@@ -6,7 +6,8 @@
 
 use std::cell::{OnceCell, RefCell};
 
-use opentaskbar_settings::ChipPreviewRenderer;
+use opentaskbar_core::settings::DockSettings;
+use opentaskbar_settings::{ChipPreviewRenderer, PreviewStudioRenderer};
 use opentaskbar_ui::chip_spec::{ChipChrome, ChipPaintData, WidgetChipSpec, WidgetInteraction};
 use windows::core::Result;
 
@@ -26,6 +27,15 @@ pub fn install() {
     opentaskbar_settings::install_chip_preview_renderer(std::sync::Arc::new(
         DockChipPreviewRenderer::new(),
     ));
+}
+
+/// Installs the dock-backed Dynamic Island renderer into Preview Studio,
+/// sharing one `DcompEngine` with [`ChipPreviewRenderer`].
+#[allow(clippy::arc_with_non_send_sync)]
+pub fn install_studio() {
+    let renderer = std::sync::Arc::new(DockChipPreviewRenderer::new());
+    opentaskbar_settings::install_chip_preview_renderer(renderer.clone());
+    opentaskbar_settings::install_preview_studio_renderer(renderer);
 }
 
 impl DockChipPreviewRenderer {
@@ -67,6 +77,33 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
         border_thickness: f32,
         chrome: ChipChrome,
     ) -> Result<image::RgbaImage> {
+        self.paint_widget_chip_with_state(
+            spec,
+            data,
+            width,
+            height,
+            scale,
+            is_dark,
+            WidgetInteraction::Idle,
+            border_color,
+            border_thickness,
+            chrome,
+        )
+    }
+
+    fn paint_widget_chip_with_state(
+        &self,
+        spec: &WidgetChipSpec,
+        data: &ChipPaintData,
+        width: f32,
+        height: f32,
+        scale: f32,
+        is_dark: bool,
+        interaction: WidgetInteraction,
+        border_color: Option<opentaskbar_design::Rgb>,
+        border_thickness: f32,
+        chrome: ChipChrome,
+    ) -> Result<image::RgbaImage> {
         let engine = self.engine();
         engine.as_ref().map_err(Clone::clone).and_then(|engine| {
             engine.paint_widget_chip_surface(
@@ -75,7 +112,7 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
                 height,
                 scale,
                 is_dark,
-                WidgetInteraction::Idle,
+                interaction,
                 border_color,
                 border_thickness,
                 chrome,
@@ -91,6 +128,191 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
         match self.engine() {
             Ok(engine) => engine.preview_chip_width(spec, width, height),
             Err(_) => width,
+        }
+    }
+}
+
+impl PreviewStudioRenderer for DockChipPreviewRenderer {
+    fn paint_island_pill(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        width: f32,
+        height: f32,
+        scale: f32,
+        is_dark: bool,
+    ) -> Result<image::RgbaImage> {
+        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let runtime = crate::widgets::WidgetRuntime::default();
+        let spec = runtime.island_chip_spec(id, settings, is_dark);
+        engine.paint_widget_chip_surface(
+            &spec,
+            width,
+            height,
+            scale,
+            is_dark,
+            WidgetInteraction::Idle,
+            None,
+            1.0,
+            ChipChrome::Bare,
+            &ChipPaintData::Live,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+    }
+
+    fn paint_island_card(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        width: f32,
+        height: f32,
+        scale: f32,
+        is_dark: bool,
+    ) -> Result<image::RgbaImage> {
+        use crate::dock::dynamic_island::{ClockDetailInputs, DetailInputs, build_detail_model};
+
+        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let mut runtime = crate::widgets::WidgetRuntime::default();
+        let inputs = DetailInputs {
+            settings,
+            is_dark,
+            width_dips: width,
+            height_dips: height,
+            maximized_progress: 0.0,
+            header_height_dips: 34.0,
+            bottom_inset: 16.0,
+            scroll_offset: 0.0,
+            notch_stats: false,
+            allow_open_full: false,
+            copied_clip: None,
+            media_scrub_ratio: None,
+            hovered_media_bar: false,
+            clock: ClockDetailInputs::default(),
+        };
+        let model = build_detail_model(&mut runtime, id, &inputs);
+        let spec = model.shown_spec();
+        let render = model.render(&spec, "", scale, is_dark, None, None, None);
+        engine.with_island_detail_paint(&render, |w, h, paint| engine.preview_pixels(w, h, paint))
+    }
+
+    fn open_live_island(&self, id: &str, settings: &DockSettings, is_dark: bool) -> Result<()> {
+        close_live_island_window();
+        let selected_id = id.to_owned();
+        let mut preview_settings = settings.clone();
+        preview_settings.dynamic_island_enable = true;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_worker = stop.clone();
+        let (tid_tx, tid_rx) = std::sync::mpsc::channel();
+        let spawn = std::thread::Builder::new()
+            .name("otb-preview-island".to_owned())
+            .spawn(move || {
+                use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    DispatchMessageW, GetMessageW, MSG, TranslateMessage,
+                };
+
+                // SAFETY: returns the calling OS thread id.
+                let tid = unsafe { GetCurrentThreadId() };
+                let _ = tid_tx.send(tid);
+                crate::dock::dynamic_island::register_island_class();
+                let monitors = opentaskbar_platform::monitors::enumerate_display_monitors();
+                let Some(monitor) = monitors
+                    .iter()
+                    .find(|m| m.is_primary)
+                    .or_else(|| monitors.first())
+                    .cloned()
+                else {
+                    opentaskbar_core::log::warn(
+                        "PreviewStudio: no display monitor for live island",
+                    );
+                    return;
+                };
+                let mut page_ids = vec![selected_id.clone()];
+                for neighbor in ["clock", "media", "weather", "quicksettings", "stats"] {
+                    if neighbor != selected_id {
+                        page_ids.push(neighbor.to_owned());
+                    }
+                }
+                let mut runtime_box = Box::new(crate::widgets::WidgetRuntime::default());
+                // SAFETY: `runtime_box` is heap-allocated so its address never changes,
+                // stays exclusively on this UI thread, and outlives `island.destroy()`.
+                let runtime =
+                    unsafe { crate::dock::dynamic_island::SharedRuntime::new(&mut runtime_box) };
+                let Some(mut island) = crate::dock::dynamic_island::DynamicIslandWindow::create(
+                    monitor,
+                    page_ids,
+                    &preview_settings,
+                    &monitors,
+                    is_dark,
+                    0,
+                    runtime,
+                    "preview-studio",
+                ) else {
+                    opentaskbar_core::log::error(
+                        "PreviewStudio: failed to create live DynamicIslandWindow",
+                    );
+                    return;
+                };
+                island.set_revealed(true);
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                while !stop_worker.load(std::sync::atomic::Ordering::Acquire) {
+                    // SAFETY: `msg` is initialized and owned by this loop; `WM_NULL` wakes us on stop.
+                    let status = unsafe { GetMessageW(&raw mut msg, std::ptr::null_mut(), 0, 0) };
+                    if status <= 0 {
+                        break;
+                    }
+                    if stop_worker.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    // SAFETY: dispatches the retrieved message on this thread.
+                    unsafe {
+                        TranslateMessage(&raw const msg);
+                        DispatchMessageW(&raw const msg);
+                    }
+                }
+                island.destroy();
+                drop(runtime_box);
+            });
+        if let Err(err) = spawn {
+            opentaskbar_core::log::error(format!(
+                "PreviewStudio: failed to spawn live island thread: {err}"
+            ));
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        if let Ok(tid) = tid_rx.recv_timeout(std::time::Duration::from_secs(2))
+            && let Ok(mut slot) = LIVE_ISLAND_STATE.lock()
+        {
+            *slot = Some((tid, stop));
+        }
+        Ok(())
+    }
+
+    fn close_live_island(&self) {
+        close_live_island_window();
+    }
+}
+
+static LIVE_ISLAND_STATE: std::sync::Mutex<
+    Option<(u32, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+> = std::sync::Mutex::new(None);
+
+fn close_live_island_window() {
+    let previous = LIVE_ISLAND_STATE
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some((tid, stop)) = previous {
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        // SAFETY: wakes `GetMessageW` on the live island preview thread.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                tid,
+                windows_sys::Win32::UI::WindowsAndMessaging::WM_NULL,
+                0,
+                0,
+            );
         }
     }
 }

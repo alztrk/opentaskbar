@@ -833,6 +833,41 @@ pub fn run() {
             design::fonts::release_inter_fonts();
             return;
         }
+        if let Some(preview) = launch.preview.clone() {
+            opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
+            let mut settings =
+                opentaskbar_core::settings::load_from(&opentaskbar_core::paths::settings_path());
+            if let Some(locale) = preview.locale.as_deref() {
+                locale.clone_into(&mut settings.language);
+            }
+            match preview
+                .theme
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("dark") => settings.theme = opentaskbar_core::settings::AppTheme::Dark,
+                Some("light") => settings.theme = opentaskbar_core::settings::AppTheme::Light,
+                _ => {}
+            }
+            opentaskbar_core::i18n::init(Some(&settings.language));
+            design::fonts::apply_settings(&settings);
+            let _ = platform::theme_packs::install_bundled();
+            apply_startup_context(&settings);
+            preview_renderer::install_studio();
+            opentaskbar_settings::run_preview_studio(
+                settings,
+                opentaskbar_settings::PreviewStudioOptions {
+                    surface: preview.surface,
+                    theme: preview.theme,
+                    locale: preview.locale,
+                    scale: preview.scale,
+                    filter: preview.filter,
+                },
+            );
+            design::fonts::release_inter_fonts();
+            return;
+        }
         if args.iter().any(|a| {
             a == ui::settings::SETTINGS_ARG
                 || a == "--settings-widget"

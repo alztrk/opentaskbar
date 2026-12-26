@@ -1243,6 +1243,10 @@ pub struct SettingsView {
     /// True while the native "discard unsaved changes?" dialog for a close
     /// request is open, so repeated X / Alt+F4 requests cannot stack dialogs.
     pub(crate) close_confirm_pending: bool,
+    /// When true, this window was opened from Preview Studio and must not
+    /// write `settings.json`, touch DPAPI secrets, register as the real
+    /// Settings single-instance window, or start background telemetry.
+    pub(crate) isolated_preview: bool,
     /// Generation guard and task for a held +/- stepper. No timer exists while idle.
     pub stepper_repeat_generation: u64,
     pub stepper_repeat_task: Option<gpui::Task<()>>,
