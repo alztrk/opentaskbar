@@ -413,11 +413,13 @@ impl Layout {
         if len == 0 {
             return None;
         }
-        let (cx, cy, r_inner, r_outer, slices) = self.radial_metrics(count, selected);
+        let (cx, cy, r_inner, _r_outer, slices) = self.radial_metrics(count, selected);
         let dx = x - cx;
         let dy = y - cy;
         let radius = dx.hypot(dy);
-        if radius < r_inner * 0.85 || radius > r_outer * 1.08 {
+        // Only exclude the center hub dead zone; the entire outer area extending
+        // from each pie wedge maps to that slice for effortless radial flicking.
+        if radius < r_inner * 0.85 {
             return None;
         }
         if slices == 1 {

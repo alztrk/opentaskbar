@@ -1029,6 +1029,7 @@ struct Session {
     windows: Vec<RunningWindow>,
     selected: usize,
     pressed_close: Option<(usize, u32)>,
+    last_mouse_pos: Option<(i16, i16)>,
     pending_closes: Vec<((usize, u32), Instant)>,
     scene: Option<Scene>,
     revealed: bool,
@@ -1153,6 +1154,7 @@ impl Session {
             windows,
             selected,
             pressed_close: None,
+            last_mouse_pos: None,
             pending_closes: Vec::new(),
             scene: None,
             revealed: false,
@@ -1799,6 +1801,36 @@ fn handle(
         }
         return Ok(None);
     }
+    if msg == WM_MOUSEMOVE {
+        let (ix, iy) = (l as i16, (l >> 16) as i16);
+        // Ignore the synthetic WM_MOUSEMOVE Windows emits when the overlay first
+        // appears under a stationary cursor; only follow genuine pointer motion.
+        match session.last_mouse_pos {
+            None => {
+                session.last_mouse_pos = Some((ix, iy));
+                return Ok(None);
+            }
+            Some((lx, ly)) if (ix - lx).abs() < 3 && (iy - ly).abs() < 3 => {
+                return Ok(None);
+            }
+            Some(_) => {
+                session.last_mouse_pos = Some((ix, iy));
+            }
+        }
+        let (x, y) = (f32::from(ix), f32::from(iy));
+        if let Some(idx) = session.hit(x, y)
+            && idx != session.selected
+            && idx < session.windows.len()
+        {
+            session.selected = idx;
+            session.spring = Spring::default();
+            if let Some(scene) = session.scene.as_mut() {
+                scene.focus(idx, &session.windows[idx])?;
+                scene.arrange(idx, 0.0)?;
+            }
+        }
+        return Ok(None);
+    }
     if msg == WM_LBUTTONDOWN {
         let (x, y) = (f32::from(l as i16), f32::from((l >> 16) as i16));
         session.pressed_close = session
@@ -1981,6 +2013,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 | WM_CLOSE
                 | WM_DISPLAYCHANGE
                 | WM_DPICHANGED
+                | WM_MOUSEMOVE
                 | WM_LBUTTONDOWN
                 | WM_LBUTTONUP
                 | WM_MBUTTONUP
