@@ -272,11 +272,14 @@ fn registry_icon_record_keeps_system32_apps_but_drops_helpers() {
     )
     .expect("normal tray app");
     assert!(!unpromoted.is_promoted);
+    assert!(!is_helper_executable(r"C:\Apps\Other-x86.exe"));
 
     for helper in [
         r"C:\Windows\explorer.exe",
         r"C:\Windows\System32\rundll32.exe",
         r"C:\Apps\OpenTaskBar.exe",
+        r"D:\Portable\OpenTaskbar-x86.exe",
+        r"D:\Portable\OpenTaskBar-X86.EXE,0",
         r"C:\Windows\SystemApps\Microsoft.Windows.Cortana_cw5n1h2txyewy\SearchHost.exe",
     ] {
         assert!(registry_icon_record(Some(helper), None, None, None, false, &folders).is_none());
