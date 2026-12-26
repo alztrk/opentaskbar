@@ -44,16 +44,19 @@ const SIDEBAR_W: f32 = 212.0;
 const ISLAND_PILL_H: f32 = 38.0;
 const ISLAND_CARD_W: f32 = 420.0;
 const ISLAND_CARD_H: f32 = 320.0;
-const MAX_CACHE_ENTRIES: usize = 2048;
-const WIDGET_FRAME_RASTER_BUDGET: usize = 16;
+const MAX_CACHE_ENTRIES: usize = 3072;
+const WIDGET_FRAME_RASTER_BUDGET: usize = 24;
 const LARGE_FRAME_RASTER_BUDGET: usize = 4;
-const WIDGET_ROW_H: f32 = 84.0;
 const WIDGET_SECTION_HEADER_H: f32 = 32.0;
-const WIDGET_SECTIONS_SPACING: f32 = 20.0;
-const WIDGET_OVERSCAN_PX: f32 = 640.0;
-const WIDGET_TOP_EST_H: f32 = 96.0;
+const WIDGET_SECTIONS_SPACING: f32 = 24.0;
+const WIDGET_CARD_GAP: f32 = 16.0;
+const WIDGET_OVERSCAN_PX: f32 = 900.0;
+const WIDGET_TOP_EST_H: f32 = 80.0;
 const SCROLL_SYNC_DELTA_PX: f32 = 48.0;
-const WIDGET_META_COL_W: f32 = 232.0;
+const VARIANT_TILE_W: f32 = 320.0;
+const VARIANT_TILE_STAGE_H: f32 = 56.0;
+const CHROME_STAGE_H: f32 = 60.0;
+const SCALE_LABEL_W: f32 = 44.0;
 const PREVIEW_LOCALES: [&str; 5] = ["en-US", "tr-TR", "ar", "ja-JP", "de-DE"];
 const PREVIEW_SCALES: [f32; 3] = [1.0, 1.5, 2.0];
 
@@ -712,6 +715,41 @@ struct DualWidgetSamples {
     light: Vec<crate::AppearanceSample>,
 }
 
+struct WidgetGroup {
+    widget: String,
+    category: WidgetCategory,
+    sample_indices: Vec<usize>,
+}
+
+fn group_widget_samples(samples: &[crate::AppearanceSample]) -> Vec<WidgetGroup> {
+    let mut groups: Vec<WidgetGroup> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    for (idx, sample) in samples.iter().enumerate() {
+        if let Some(&group_idx) = index_by_id.get(&sample.widget) {
+            groups[group_idx].sample_indices.push(idx);
+        } else {
+            let group_idx = groups.len();
+            index_by_id.insert(sample.widget.clone(), group_idx);
+            groups.push(WidgetGroup {
+                widget: sample.widget.clone(),
+                category: WidgetCategory::for_widget(&sample.widget),
+                sample_indices: vec![idx],
+            });
+        }
+    }
+    groups
+}
+
+fn estimate_widget_card_height(variant_count: usize) -> f32 {
+    let variant_rows = variant_count.max(1).div_ceil(3) as f32;
+    let variants_h = 20.0 + variant_rows * 80.0 + (variant_rows - 1.0).max(0.0) * 10.0;
+    let header_h = 26.0;
+    let chrome_h = 20.0 + 2.0 * 80.0 + 10.0;
+    let scales_h = 20.0 + (54.0 + 78.0 + 104.0) + 12.0;
+    let chrome_padding_and_gaps = 32.0 + 3.0 * 14.0 + 26.0;
+    header_h + variants_h + chrome_h + scales_h + chrome_padding_and_gaps
+}
+
 struct DualFlyoutCatalog {
     locale: String,
     dark: Vec<FlyoutPreviewItem>,
@@ -724,13 +762,12 @@ struct PreviewStudioView {
     shell_is_dark: bool,
     scale: f32,
     locale: String,
-    chrome: ChipChrome,
     interaction: PreviewStateKind,
     selected_category: Option<WidgetCategory>,
+    selected_looks: HashMap<String, usize>,
     filter: String,
     filter_focus: FocusHandle,
     scale_focus: FocusHandle,
-    chrome_focus: FocusHandle,
     state_focus: FocusHandle,
     scroll: ScrollHandle,
     cache: SurfaceCache,
@@ -785,13 +822,12 @@ impl PreviewStudioView {
             shell_is_dark,
             scale,
             locale,
-            chrome: ChipChrome::Card,
             interaction: PreviewStateKind::Idle,
             selected_category: None,
+            selected_looks: HashMap::new(),
             filter,
             filter_focus: cx.focus_handle(),
             scale_focus: cx.focus_handle(),
-            chrome_focus: cx.focus_handle(),
             state_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             cache: SurfaceCache::new(MAX_CACHE_ENTRIES),
@@ -907,13 +943,6 @@ impl PreviewStudioView {
         }
     }
 
-    fn set_chrome(&mut self, chrome: ChipChrome, cx: &mut Context<Self>) {
-        if self.chrome != chrome {
-            self.chrome = chrome;
-            cx.notify();
-        }
-    }
-
     fn set_interaction(&mut self, interaction: PreviewStateKind, cx: &mut Context<Self>) {
         if self.interaction != interaction {
             self.interaction = interaction;
@@ -964,15 +993,18 @@ impl PreviewStudioView {
         match tab {
             PreviewTab::Widgets => {
                 self.ensure_widget_samples();
-                let mut count = 0;
-                if let Some(samples) = self.widget_samples_cache.as_ref() {
-                    for sample in &samples.dark {
-                        if self.widget_matches_filter(sample) {
-                            count += 1;
-                        }
-                    }
-                }
-                count
+                let Some(samples) = self.widget_samples_cache.as_ref() else {
+                    return 0;
+                };
+                group_widget_samples(&samples.dark)
+                    .into_iter()
+                    .filter(|group| {
+                        group
+                            .sample_indices
+                            .iter()
+                            .any(|&idx| self.widget_matches_filter(&samples.dark[idx]))
+                    })
+                    .count()
             }
             PreviewTab::Flyouts => {
                 self.ensure_flyout_catalog();
@@ -1084,14 +1116,33 @@ impl PreviewStudioView {
     }
 
     fn cache_key(&self, id: &str, variant: &str, is_dark: bool, interaction: u8) -> RenderCacheKey {
+        self.cache_key_with(
+            id,
+            variant,
+            is_dark,
+            self.scale,
+            ChipChrome::Card,
+            interaction,
+        )
+    }
+
+    fn cache_key_with(
+        &self,
+        id: &str,
+        variant: &str,
+        is_dark: bool,
+        scale: f32,
+        chrome: ChipChrome,
+        interaction: u8,
+    ) -> RenderCacheKey {
         RenderCacheKey {
             surface: self.tab,
             id: id.to_owned(),
             variant: variant.to_owned(),
             is_dark,
-            scale_bits: self.scale.to_bits(),
+            scale_bits: scale.to_bits(),
             locale: self.locale.clone(),
-            chrome: chrome_index(self.chrome) as u8,
+            chrome: chrome_index(chrome) as u8,
             interaction,
         }
     }
@@ -1194,16 +1245,22 @@ impl PreviewStudioView {
         border_color: Option<opentaskbar_design::Rgb>,
         border_thickness: f32,
         chrome: ChipChrome,
+        max_w: f32,
+        max_h: f32,
         raster_remaining: &mut usize,
         needs_more: &mut bool,
         theme: &UiTheme,
     ) -> AnyElement {
         if let Some(existing) = cache.get(&key) {
-            return surface_image_element(existing, 380.0, 62.0, theme);
+            return surface_image_element(existing, max_w, max_h, theme);
         }
         if *raster_remaining == 0 {
             *needs_more = true;
-            return loading_surface_element(120.0, 32.0, is_dark);
+            return loading_surface_element(
+                (chip.width * scale).clamp(56.0, max_w),
+                (chip.height * scale).clamp(24.0, max_h),
+                is_dark,
+            );
         }
         *raster_remaining -= 1;
         let image = renderer.and_then(|r| {
@@ -1231,8 +1288,12 @@ impl PreviewStudioView {
             },
         );
         match cache.get(&key) {
-            Some(surface) => surface_image_element(surface, 380.0, 62.0, theme),
-            None => loading_surface_element(120.0, 32.0, is_dark),
+            Some(surface) => surface_image_element(surface, max_w, max_h, theme),
+            None => loading_surface_element(
+                (chip.width * scale).clamp(56.0, max_w),
+                (chip.height * scale).clamp(24.0, max_h),
+                is_dark,
+            ),
         }
     }
 
@@ -1253,7 +1314,7 @@ impl PreviewStudioView {
         let mut raster_remaining = WIDGET_FRAME_RASTER_BUDGET;
         let mut needs_more = false;
         let mut category_counts = [0_usize; WidgetCategory::ALL.len()];
-        let mut grouped_indices: Vec<Vec<usize>> =
+        let mut grouped_widgets: Vec<Vec<WidgetGroup>> =
             (0..WidgetCategory::ALL.len()).map(|_| Vec::new()).collect();
         let mut total_matching = 0_usize;
 
@@ -1271,222 +1332,550 @@ impl PreviewStudioView {
         let samples_bundle = self.widget_samples_cache.take();
         let mut sections = Vec::new();
         if let Some(ref bundle) = samples_bundle {
-            for (sample_idx, dark_sample) in bundle.dark.iter().enumerate() {
-                if !self.widget_matches_filter(dark_sample) {
+            for group in group_widget_samples(&bundle.dark) {
+                let matches = group
+                    .sample_indices
+                    .iter()
+                    .any(|&idx| self.widget_matches_filter(&bundle.dark[idx]));
+                if !matches {
                     continue;
                 }
-                let category = WidgetCategory::for_widget(&dark_sample.widget);
                 let cat_idx = WidgetCategory::ALL
                     .iter()
-                    .position(|c| *c == category)
+                    .position(|c| *c == group.category)
                     .unwrap_or(WidgetCategory::ALL.len() - 1);
                 category_counts[cat_idx] += 1;
                 total_matching += 1;
-                if self.selected_category.is_some_and(|sel| sel != category) {
+                if self
+                    .selected_category
+                    .is_some_and(|sel| sel != group.category)
+                {
                     continue;
                 }
-                grouped_indices[cat_idx].push(sample_idx);
+                grouped_widgets[cat_idx].push(group);
             }
 
             let mut y_cursor = WIDGET_TOP_EST_H;
             for (cat_idx, category) in WidgetCategory::ALL.into_iter().enumerate() {
-                let indices = &grouped_indices[cat_idx];
-                if indices.is_empty() {
+                let groups = &grouped_widgets[cat_idx];
+                if groups.is_empty() {
                     continue;
                 }
-                let section_count = indices.len();
-                let mut rows = Vec::new();
-                y_cursor += WIDGET_SECTION_HEADER_H;
-                for &sample_idx in indices {
-                    let row_top = y_cursor;
-                    let visible = row_is_visible(row_top, WIDGET_ROW_H, view_top, view_bottom);
+                let section_count = groups.len();
+                let mut cards = Vec::new();
+                y_cursor += WIDGET_SECTION_HEADER_H + 12.0;
+                for group in groups {
+                    let card_h = estimate_widget_card_height(group.sample_indices.len());
+                    let card_top = y_cursor;
+                    let visible = row_is_visible(card_top, card_h, view_top, view_bottom);
                     if visible {
-                        let dark_sample = &bundle.dark[sample_idx];
-                        let light_sample = &bundle.light[sample_idx];
-                        let look_title = loc::t(dark_sample.look);
-                        let display_title = format_display_label(&dark_sample.widget);
-                        let card_token = format!("{}:{}", dark_sample.widget, dark_sample.look);
-                        let is_pressed =
-                            self.pressed_widget_card.as_deref() == Some(card_token.as_str());
-                        let is_hovered =
-                            self.hovered_widget_card.as_deref() == Some(card_token.as_str());
-                        let effective_interaction = if is_pressed {
-                            PreviewStateKind::Pressed
-                        } else if is_hovered {
-                            PreviewStateKind::Hovered
-                        } else {
-                            self.interaction
+                        let widget_id = group.widget.clone();
+                        let display_title = format_display_label(&widget_id);
+                        let variant_count = group.sample_indices.len();
+                        let selected_pos = self
+                            .selected_looks
+                            .get(&widget_id)
+                            .copied()
+                            .unwrap_or(0)
+                            .min(variant_count.saturating_sub(1));
+                        let selected_sample_idx = group.sample_indices[selected_pos];
+                        let selected_dark = &bundle.dark[selected_sample_idx];
+                        let Some(selected_light) = bundle.light.get(selected_sample_idx) else {
+                            y_cursor += card_h + WIDGET_CARD_GAP;
+                            continue;
                         };
-                        let dark_key = self.cache_key(
-                            &dark_sample.widget,
-                            dark_sample.look,
-                            true,
-                            effective_interaction as u8,
-                        );
-                        let light_key = self.cache_key(
-                            &light_sample.widget,
-                            light_sample.look,
-                            false,
-                            effective_interaction as u8,
-                        );
-                        let dark_el = Self::render_widget_stage_image(
-                            &mut self.cache,
-                            renderer.as_ref(),
-                            dark_key,
-                            &dark_sample.live,
-                            self.scale,
-                            true,
-                            effective_interaction,
-                            border_color,
-                            border_thickness,
-                            self.chrome,
-                            &mut raster_remaining,
-                            &mut needs_more,
-                            theme,
-                        );
-                        let light_el = Self::render_widget_stage_image(
-                            &mut self.cache,
-                            renderer.as_ref(),
-                            light_key,
-                            &light_sample.live,
-                            self.scale,
-                            false,
-                            effective_interaction,
-                            border_color,
-                            border_thickness,
-                            self.chrome,
-                            &mut raster_remaining,
-                            &mut needs_more,
-                            theme,
-                        );
+                        let selected_look_title = loc::t(selected_dark.look);
 
-                        let hover_token = card_token.clone();
-                        let press_token = card_token.clone();
-                        let release_token = card_token.clone();
+                        // 1. Variants strip (all appearances at 1.0x Card)
+                        let mut variant_tiles = Vec::new();
+                        for (pos, &sample_idx) in group.sample_indices.iter().enumerate() {
+                            let dark_sample = &bundle.dark[sample_idx];
+                            let Some(light_sample) = bundle.light.get(sample_idx) else {
+                                continue;
+                            };
+                            let look_title = loc::t(dark_sample.look);
+                            let tile_token = format!("{widget_id}:{}", dark_sample.look);
+                            let is_selected = pos == selected_pos;
+                            let is_pressed =
+                                self.pressed_widget_card.as_deref() == Some(tile_token.as_str());
+                            let is_hovered =
+                                self.hovered_widget_card.as_deref() == Some(tile_token.as_str());
+                            let tile_interaction = if is_pressed {
+                                PreviewStateKind::Pressed
+                            } else if is_hovered {
+                                PreviewStateKind::Hovered
+                            } else {
+                                self.interaction
+                            };
+                            let dark_key = self.cache_key_with(
+                                &dark_sample.widget,
+                                dark_sample.look,
+                                true,
+                                1.0,
+                                ChipChrome::Card,
+                                tile_interaction as u8,
+                            );
+                            let light_key = self.cache_key_with(
+                                &light_sample.widget,
+                                light_sample.look,
+                                false,
+                                1.0,
+                                ChipChrome::Card,
+                                tile_interaction as u8,
+                            );
+                            let dark_el = Self::render_widget_stage_image(
+                                &mut self.cache,
+                                renderer.as_ref(),
+                                dark_key,
+                                &dark_sample.live,
+                                1.0,
+                                true,
+                                tile_interaction,
+                                border_color,
+                                border_thickness,
+                                ChipChrome::Card,
+                                146.0,
+                                48.0,
+                                &mut raster_remaining,
+                                &mut needs_more,
+                                theme,
+                            );
+                            let light_el = Self::render_widget_stage_image(
+                                &mut self.cache,
+                                renderer.as_ref(),
+                                light_key,
+                                &light_sample.live,
+                                1.0,
+                                false,
+                                tile_interaction,
+                                border_color,
+                                border_thickness,
+                                ChipChrome::Card,
+                                146.0,
+                                48.0,
+                                &mut raster_remaining,
+                                &mut needs_more,
+                                theme,
+                            );
+                            let hover_token = tile_token.clone();
+                            let press_token = tile_token.clone();
+                            let release_token = tile_token.clone();
+                            let select_widget_id = widget_id.clone();
 
-                        rows.push(
-                            div()
-                                .id(SharedString::from(format!("widget-row-{card_token}")))
-                                .w_full()
-                                .h(px(WIDGET_ROW_H))
-                                .px(px(6.0))
-                                .py(px(8.0))
-                                .border_b_1()
-                                .border_color(rgba(theme.separator))
-                                .when(is_hovered || is_pressed, |row| {
-                                    row.bg(rgba(theme.surface_hover))
-                                })
-                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                    if *hovered {
-                                        this.hovered_widget_card = Some(hover_token.clone());
-                                    } else {
-                                        if this.hovered_widget_card.as_deref()
-                                            == Some(hover_token.as_str())
-                                        {
-                                            this.hovered_widget_card = None;
+                            variant_tiles.push(
+                                div()
+                                    .id(SharedString::from(format!("variant-{tile_token}")))
+                                    .w(px(VARIANT_TILE_W))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(5.0))
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            this.hovered_widget_card = Some(hover_token.clone());
+                                        } else {
+                                            if this.hovered_widget_card.as_deref()
+                                                == Some(hover_token.as_str())
+                                            {
+                                                this.hovered_widget_card = None;
+                                            }
+                                            if this.pressed_widget_card.as_deref()
+                                                == Some(hover_token.as_str())
+                                            {
+                                                this.pressed_widget_card = None;
+                                            }
                                         }
-                                        if this.pressed_widget_card.as_deref()
-                                            == Some(hover_token.as_str())
-                                        {
-                                            this.pressed_widget_card = None;
-                                        }
-                                    }
-                                    cx.notify();
-                                }))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.pressed_widget_card = Some(press_token.clone());
                                         cx.notify();
-                                    }),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if this.pressed_widget_card.as_deref()
-                                            == Some(release_token.as_str())
-                                        {
-                                            this.pressed_widget_card = None;
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.pressed_widget_card = Some(press_token.clone());
+                                            this.selected_looks
+                                                .insert(select_widget_id.clone(), pos);
                                             cx.notify();
-                                        }
-                                    }),
-                                )
-                                .flex()
-                                .items_center()
-                                .gap(px(12.0))
-                                .child(
+                                        }),
+                                    )
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if this.pressed_widget_card.as_deref()
+                                                == Some(release_token.as_str())
+                                            {
+                                                this.pressed_widget_card = None;
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child(compact_stage_pair(
+                                        dark_el,
+                                        light_el,
+                                        VARIANT_TILE_STAGE_H,
+                                    ))
+                                    .child(
+                                        div()
+                                            .pb(px(4.0))
+                                            .border_b_2()
+                                            .border_color(rgba(if is_selected {
+                                                theme.accent
+                                            } else {
+                                                0x0000_0000
+                                            }))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(if is_selected {
+                                                        gpui::FontWeight::MEDIUM
+                                                    } else {
+                                                        gpui::FontWeight::NORMAL
+                                                    })
+                                                    .text_color(rgba(
+                                                        if is_selected || is_hovered || is_pressed {
+                                                            theme.text_primary
+                                                        } else {
+                                                            theme.text_secondary
+                                                        },
+                                                    ))
+                                                    .child(look_title),
+                                            )
+                                            .when(is_hovered || is_pressed, |row| {
+                                                row.child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgba(theme.accent))
+                                                        .child(tile_interaction.label()),
+                                                )
+                                            }),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
+
+                        // 2. Effects / chromes strip (selected variant in 2x2 grid)
+                        let mut chrome_rows = Vec::new();
+                        for pair in CHROME_OPTIONS.chunks(2) {
+                            let mut row_items = Vec::new();
+                            for &chrome in pair {
+                                let dark_key = self.cache_key_with(
+                                    &selected_dark.widget,
+                                    selected_dark.look,
+                                    true,
+                                    1.0,
+                                    chrome,
+                                    self.interaction as u8,
+                                );
+                                let light_key = self.cache_key_with(
+                                    &selected_light.widget,
+                                    selected_light.look,
+                                    false,
+                                    1.0,
+                                    chrome,
+                                    self.interaction as u8,
+                                );
+                                let dark_el = Self::render_widget_stage_image(
+                                    &mut self.cache,
+                                    renderer.as_ref(),
+                                    dark_key,
+                                    &selected_dark.live,
+                                    1.0,
+                                    true,
+                                    self.interaction,
+                                    border_color,
+                                    border_thickness,
+                                    chrome,
+                                    230.0,
+                                    52.0,
+                                    &mut raster_remaining,
+                                    &mut needs_more,
+                                    theme,
+                                );
+                                let light_el = Self::render_widget_stage_image(
+                                    &mut self.cache,
+                                    renderer.as_ref(),
+                                    light_key,
+                                    &selected_light.live,
+                                    1.0,
+                                    false,
+                                    self.interaction,
+                                    border_color,
+                                    border_thickness,
+                                    chrome,
+                                    230.0,
+                                    52.0,
+                                    &mut raster_remaining,
+                                    &mut needs_more,
+                                    theme,
+                                );
+                                row_items.push(
                                     div()
-                                        .w(px(WIDGET_META_COL_W))
-                                        .flex_shrink_0()
+                                        .flex_1()
                                         .min_w_0()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.0))
+                                        .gap(px(5.0))
+                                        .child(compact_stage_pair(
+                                            dark_el,
+                                            light_el,
+                                            CHROME_STAGE_H,
+                                        ))
                                         .child(
                                             div()
-                                                .truncate()
-                                                .text_size(px(13.0))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgba(theme.text_primary))
-                                                .child(display_title),
+                                                .text_size(px(11.0))
+                                                .text_color(rgba(theme.text_secondary))
+                                                .child(chrome_label(chrome)),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                            chrome_rows.push(
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(10.0))
+                                    .children(row_items)
+                                    .into_any_element(),
+                            );
+                        }
+
+                        // 3. Sizes / scales strip (selected variant at true relative sizes)
+                        let mut scale_rows = Vec::new();
+                        for scale in PREVIEW_SCALES {
+                            let row_h = (selected_dark.live.height * scale + 14.0).max(54.0);
+                            let max_w = (selected_dark.live.width * scale).max(240.0);
+                            let max_h = (selected_dark.live.height * scale).max(48.0);
+                            let dark_key = self.cache_key_with(
+                                &selected_dark.widget,
+                                selected_dark.look,
+                                true,
+                                scale,
+                                ChipChrome::Card,
+                                self.interaction as u8,
+                            );
+                            let light_key = self.cache_key_with(
+                                &selected_light.widget,
+                                selected_light.look,
+                                false,
+                                scale,
+                                ChipChrome::Card,
+                                self.interaction as u8,
+                            );
+                            let dark_el = Self::render_widget_stage_image(
+                                &mut self.cache,
+                                renderer.as_ref(),
+                                dark_key,
+                                &selected_dark.live,
+                                scale,
+                                true,
+                                self.interaction,
+                                border_color,
+                                border_thickness,
+                                ChipChrome::Card,
+                                max_w,
+                                max_h,
+                                &mut raster_remaining,
+                                &mut needs_more,
+                                theme,
+                            );
+                            let light_el = Self::render_widget_stage_image(
+                                &mut self.cache,
+                                renderer.as_ref(),
+                                light_key,
+                                &selected_light.live,
+                                scale,
+                                false,
+                                self.interaction,
+                                border_color,
+                                border_thickness,
+                                ChipChrome::Card,
+                                max_w,
+                                max_h,
+                                &mut raster_remaining,
+                                &mut needs_more,
+                                theme,
+                            );
+                            scale_rows.push(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .w(px(SCALE_LABEL_W))
+                                            .flex_shrink_0()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgba(theme.text_secondary))
+                                            .child(format!("{scale:.1}x")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(compact_stage_pair(dark_el, light_el, row_h)),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
+
+                        cards.push(
+                            div()
+                                .id(SharedString::from(format!("widget-card-{widget_id}")))
+                                .w_full()
+                                .p(px(16.0))
+                                .rounded(px(10.0))
+                                .bg(rgba(theme.surface))
+                                .border_1()
+                                .border_color(rgba(theme.border))
+                                .flex()
+                                .flex_col()
+                                .gap(px(14.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_baseline()
+                                        .justify_between()
+                                        .gap(px(12.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_baseline()
+                                                .gap(px(8.0))
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(14.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgba(theme.text_primary))
+                                                        .child(display_title),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(rgba(theme.text_secondary))
+                                                        .child(variant_count.to_string()),
+                                                ),
                                         )
                                         .child(
                                             div()
-                                                .truncate()
                                                 .text_size(px(11.0))
-                                                .text_color(rgba(if is_hovered || is_pressed {
-                                                    theme.accent
-                                                } else {
-                                                    theme.text_secondary
-                                                }))
-                                                .child(if is_pressed || is_hovered {
-                                                    format!(
-                                                        "{look_title} · {}",
-                                                        effective_interaction.label()
-                                                    )
-                                                } else {
-                                                    look_title.to_owned()
-                                                }),
+                                                .text_color(rgba(theme.text_secondary))
+                                                .child(selected_look_title),
                                         ),
                                 )
-                                .child(flat_stage_cell(DARK_STAGE_BG, 66.0, 8.0, dark_el))
-                                .child(flat_stage_cell(LIGHT_STAGE_BG, 66.0, 8.0, light_el))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(spec_strip_label(loc::t("Appearance"), theme))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap(px(10.0))
+                                                .children(variant_tiles),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .pt(px(12.0))
+                                        .border_t_1()
+                                        .border_color(rgba(theme.separator))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(spec_strip_label(
+                                            loc::t("ThemeCategoryEffects"),
+                                            theme,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(10.0))
+                                                .children(chrome_rows),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .pt(px(12.0))
+                                        .border_t_1()
+                                        .border_color(rgba(theme.separator))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(spec_strip_label(
+                                            loc::t("SectionDockSizeScale"),
+                                            theme,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(6.0))
+                                                .children(scale_rows),
+                                        ),
+                                )
                                 .into_any_element(),
                         );
                     } else {
-                        rows.push(div().w_full().h(px(WIDGET_ROW_H)).into_any_element());
+                        cards.push(div().w_full().h(px(card_h)).into_any_element());
                     }
-                    y_cursor += WIDGET_ROW_H;
+                    y_cursor += card_h + WIDGET_CARD_GAP;
                 }
                 y_cursor += WIDGET_SECTIONS_SPACING;
                 sections.push(
                     div()
                         .flex()
                         .flex_col()
+                        .gap(px(12.0))
                         .child(
                             div()
                                 .h(px(WIDGET_SECTION_HEADER_H))
-                                .px(px(6.0))
+                                .px(px(2.0))
                                 .border_b_1()
                                 .border_color(rgba(theme.border))
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .justify_between()
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgba(theme.text_primary))
-                                        .child(category.label()),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgba(theme.text_primary))
+                                                .child(category.label()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(rgba(theme.text_secondary))
+                                                .child(section_count.to_string()),
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgba(theme.text_secondary))
-                                        .child(section_count.to_string()),
+                                        .child(format!("{} / {}", loc::t("Dark"), loc::t("Light"))),
                                 ),
                         )
-                        .child(div().flex().flex_col().children(rows))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(WIDGET_CARD_GAP))
+                                .children(cards),
+                        )
                         .into_any_element(),
                 );
             }
@@ -1520,34 +1909,10 @@ impl PreviewStudioView {
             ));
         }
 
-        let column_header = div()
-            .px(px(6.0))
-            .py(px(6.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .child(div().w(px(WIDGET_META_COL_W)).flex_shrink_0())
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgba(theme.text_secondary))
-                    .child(loc::t("Dark")),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgba(theme.text_secondary))
-                    .child(loc::t("Light")),
-            );
-
         div()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(18.0))
             .child(
                 div()
                     .flex()
@@ -1565,10 +1930,63 @@ impl PreviewStudioView {
                     .flex()
                     .flex_col()
                     .gap(px(WIDGET_SECTIONS_SPACING))
-                    .child(column_header)
                     .children(sections)
                     .into_any_element()
             })
+            .into_any_element()
+    }
+
+    fn render_scrollbar_thumb(&self, cx: &mut Context<Self>) -> AnyElement {
+        let viewport_h = f32::from(self.scroll.bounds().size.height);
+        let max_scroll = f32::from(self.scroll.max_offset().y).max(0.0);
+        if viewport_h <= 1.0 || max_scroll <= 1.0 {
+            return div().size_full().into_any_element();
+        }
+        let content_h = viewport_h + max_scroll;
+        let track_h = (viewport_h - 12.0).max(1.0);
+        let thumb_h = (track_h * (viewport_h / content_h)).clamp(36.0, track_h);
+        let scroll_y = (-f32::from(self.scroll.offset().y)).clamp(0.0, max_scroll);
+        let ratio = scroll_y / max_scroll;
+        let thumb_top = (track_h - thumb_h) * ratio;
+        let thumb_color = if self.shell_is_dark {
+            0x7178_88cc
+        } else {
+            0x7b82_90bb
+        };
+        let track_bg = if self.shell_is_dark {
+            0xffff_ff0c
+        } else {
+            0x0000_000a
+        };
+        div()
+            .id("preview-studio-scrollbar-track")
+            .relative()
+            .w(px(8.0))
+            .h_full()
+            .rounded(px(999.0))
+            .bg(rgba(track_bg))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    let top = f32::from(this.scroll.bounds().origin.y) + 6.0;
+                    let rel = (f32::from(event.position.y) - top).clamp(0.0, track_h);
+                    let frac = (rel / track_h).clamp(0.0, 1.0);
+                    this.scroll
+                        .set_offset(gpui::point(px(0.0), px(-max_scroll * frac)));
+                    this.schedule_scroll_sync(cx);
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(thumb_top))
+                    .left_0()
+                    .right_0()
+                    .h(px(thumb_h))
+                    .rounded(px(999.0))
+                    .bg(rgba(thumb_color)),
+            )
             .into_any_element()
     }
 
@@ -2527,33 +2945,8 @@ impl gpui::Render for PreviewStudioView {
                 )
             });
 
+        let show_scale_switch = matches!(self.tab, PreviewTab::Flyouts | PreviewTab::DynamicIsland);
         let widget_controls = (self.tab == PreviewTab::Widgets).then(|| {
-            let chrome_owner = cx.entity().downgrade();
-            let chrome_switch = segmented_track(
-                &theme,
-                vec![
-                    segmented_item(
-                        &theme,
-                        self.shell_is_dark,
-                        loc::t("Appearance"),
-                        self.chrome_focus.clone(),
-                        chrome_index(self.chrome),
-                        CHROME_OPTIONS
-                            .into_iter()
-                            .enumerate()
-                            .map(|(idx, chrome)| (format!("chrome-{idx}"), chrome_label(chrome))),
-                        move |idx, _, cx| {
-                            let _ = chrome_owner.update(cx, |this, cx| {
-                                this.set_chrome(
-                                    CHROME_OPTIONS[idx.min(CHROME_OPTIONS.len() - 1)],
-                                    cx,
-                                );
-                            });
-                        },
-                    )
-                    .into_any_element(),
-                ],
-            );
             let state_owner = cx.entity().downgrade();
             let state_switch = segmented_track(
                 &theme,
@@ -2585,8 +2978,6 @@ impl gpui::Render for PreviewStudioView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
-                .child(toolbar_divider(&theme))
-                .child(chrome_switch)
                 .child(toolbar_divider(&theme))
                 .child(state_switch)
         });
@@ -2692,8 +3083,9 @@ impl gpui::Render for PreviewStudioView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(px(10.0))
-                                    .child(scale_switch)
-                                    .child(toolbar_divider(&theme))
+                                    .when(show_scale_switch, |row| {
+                                        row.child(scale_switch).child(toolbar_divider(&theme))
+                                    })
                                     .child(
                                         div()
                                             .flex()
@@ -2731,30 +3123,16 @@ impl gpui::Render for PreviewStudioView {
                             )
                             .child(
                                 div()
+                                    .id("preview-studio-scrollbar")
                                     .absolute()
-                                    .top(px(4.0))
-                                    .bottom(px(4.0))
-                                    .when(!rtl, gpui::Styled::right_0)
-                                    .when(rtl, gpui::Styled::left_0)
-                                    .child(
-                                        plainui::components::Scrollbar::vertical(
-                                            SharedString::from("preview-studio-scrollbar"),
-                                            self.scroll.clone(),
-                                        )
-                                        .visibility(
-                                            plainui::components::ScrollbarVisibility::Always,
-                                        )
-                                        .thickness(px(8.0))
-                                        .thumb_color(
-                                            crate::plainui_theme::rgba_u32_to_hsla(
-                                                if self.shell_is_dark {
-                                                    0x6a70_7fcc
-                                                } else {
-                                                    0x7e85_94bb
-                                                },
-                                            ),
-                                        ),
-                                    ),
+                                    .top(px(6.0))
+                                    .bottom(px(6.0))
+                                    .w(px(12.0))
+                                    .when(!rtl, |el| el.right(px(2.0)))
+                                    .when(rtl, |el| el.left(px(2.0)))
+                                    .flex()
+                                    .justify_center()
+                                    .child(self.render_scrollbar_thumb(cx)),
                             ),
                     ),
             )
@@ -2765,18 +3143,43 @@ fn row_is_visible(row_top: f32, row_height: f32, view_top: f32, view_bottom: f32
     row_top + row_height >= view_top && row_top <= view_bottom
 }
 
+fn compact_stage_pair(
+    dark_content: AnyElement,
+    light_content: AnyElement,
+    height: f32,
+) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .rounded(px(6.0))
+        .overflow_hidden()
+        .child(flat_stage_cell(DARK_STAGE_BG, height, 6.0, dark_content))
+        .child(flat_stage_cell(LIGHT_STAGE_BG, height, 6.0, light_content))
+        .into_any_element()
+}
+
+fn spec_strip_label(label: &'static str, theme: &UiTheme) -> AnyElement {
+    div()
+        .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgba(theme.text_secondary))
+        .child(label)
+        .into_any_element()
+}
+
 fn flat_stage_cell(bg: u32, height: f32, pad: f32, content: AnyElement) -> AnyElement {
     div()
         .flex_1()
         .min_w_0()
         .h(px(height))
         .px(px(pad))
-        .rounded(px(6.0))
-        .overflow_hidden()
         .bg(rgba(bg))
         .flex()
         .items_center()
         .justify_center()
+        .overflow_hidden()
         .child(content)
         .into_any_element()
 }
@@ -3210,5 +3613,36 @@ mod tests {
         assert!(row_is_visible(140.0, 84.0, 200.0, 800.0));
         assert!(row_is_visible(750.0, 84.0, 200.0, 800.0));
         assert!(!row_is_visible(850.0, 84.0, 200.0, 800.0));
+    }
+
+    #[test]
+    fn group_widget_samples_deduplicates_and_preserves_order() {
+        let settings = DockSettings::default();
+        let samples = crate::appearance_samples(&settings, true);
+        let groups = group_widget_samples(&samples);
+        assert!(!groups.is_empty());
+        assert!(groups.len() < samples.len());
+        let total_variants: usize = groups.iter().map(|g| g.sample_indices.len()).sum();
+        assert_eq!(total_variants, samples.len());
+        let unique_ids: std::collections::HashSet<&str> =
+            groups.iter().map(|g| g.widget.as_str()).collect();
+        assert_eq!(unique_ids.len(), groups.len());
+        for group in &groups {
+            assert_ne!(group.sample_indices, [] as [usize; 0]);
+            for &idx in &group.sample_indices {
+                assert_eq!(samples[idx].widget, group.widget);
+            }
+        }
+    }
+
+    #[test]
+    fn estimate_widget_card_height_grows_with_variant_rows() {
+        let h1 = estimate_widget_card_height(1);
+        let h3 = estimate_widget_card_height(3);
+        let h4 = estimate_widget_card_height(4);
+        let h7 = estimate_widget_card_height(7);
+        assert!((h1 - h3).abs() < f32::EPSILON);
+        assert!(h4 > h3);
+        assert!(h7 > h4);
     }
 }
