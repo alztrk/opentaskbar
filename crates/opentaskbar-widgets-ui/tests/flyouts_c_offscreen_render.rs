@@ -753,6 +753,7 @@ fn file_drop_fixture(populated: bool) -> FlyoutSpec {
 
 #[test]
 fn render_all_team_c_flyouts_offscreen() -> Result<(), String> {
+    let _theme_guard = opentaskbar_design::theme::theme_test_guard();
     let prev = loc::language();
     loc::set_language("tr-TR");
 
@@ -795,6 +796,25 @@ fn render_all_team_c_flyouts_offscreen() -> Result<(), String> {
         &clipboard_fixture(true),
         true,
     )?;
+
+    // Pin the DropZone's global AccentBrush so this golden does not inherit a host palette.
+    struct ResetAccentOverride;
+    impl Drop for ResetAccentOverride {
+        fn drop(&mut self) {
+            opentaskbar_design::theme::apply_token_overrides(
+                opentaskbar_design::tokens::TokenMap::new(),
+            );
+        }
+    }
+    let _reset_accent_override = ResetAccentOverride;
+    let mut accent_tokens = opentaskbar_design::tokens::TokenMap::new();
+    accent_tokens.insert(
+        "AccentBrush".to_owned(),
+        opentaskbar_design::tokens::TokenValue::Solid(opentaskbar_design::tokens::Rgba::from_rgb(
+            0, 255, 255,
+        )),
+    );
+    opentaskbar_design::theme::apply_token_overrides(accent_tokens);
     render_and_maybe_dump("06-filedrop-empty-dark", &file_drop_fixture(false), true)?;
     render_and_maybe_dump("06-filedrop-dark", &file_drop_fixture(true), true)?;
 
