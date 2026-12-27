@@ -79,20 +79,20 @@ const GOLDEN: &[Fingerprint] = &[
     (
         "01-quicksettings-dark",
         0x0af3_e1dd_5bea_4344,
-        (570, 665),
+        (570, 713),
         &[(1, 1, 1), (3, 3, 3), (3, 11, 15)],
     ),
     (
         "01-quicksettings-light",
         0x69f5_10dd_3422_44e4,
-        (570, 665),
+        (570, 713),
         &[(15, 15, 15), (0, 6, 10)],
     ),
     (
         "02-quicknetworkwifi-dark",
-        0x22b8_cf61_36f6_6576,
+        0xd45c_1225_5fec_e94c,
         (570, 701),
-        &[(1, 1, 1), (1, 2, 2)],
+        &[(1, 1, 1), (1, 2, 3)],
     ),
     (
         "02-quicknetworkwifi-expanded-dark",
@@ -108,8 +108,8 @@ const GOLDEN: &[Fingerprint] = &[
     ),
     (
         "04-audio-dark",
-        0xdb9b_aa71_362f_8431,
-        (570, 810),
+        0x5b03_f1f0_99c1_48e7,
+        (570, 666),
         &[(1, 1, 1), (3, 3, 3), (3, 11, 15)],
     ),
     (
@@ -128,13 +128,13 @@ const GOLDEN: &[Fingerprint] = &[
         "06-filedrop-empty-dark",
         0xdf18_cbfc_3eaa_9ac9,
         (570, 306),
-        &[(1, 1, 2), (1, 1, 1)],
+        &[(1, 2, 2), (1, 1, 1)],
     ),
     (
         "06-filedrop-dark",
         0x1a86_ace3_1f10_b4f3,
-        (570, 472),
-        &[(1, 1, 1), (1, 1, 2)],
+        (570, 486),
+        &[(1, 1, 1), (1, 2, 2)],
     ),
 ];
 
@@ -525,6 +525,7 @@ fn audio_fixture() -> FlyoutSpec {
                 mute_id: 1,
                 slider_id: 2,
                 icon: None,
+                icon_glyph: 0,
                 compact: false,
             },
             FlyoutBlock::AudioSliderSection {
@@ -536,6 +537,7 @@ fn audio_fixture() -> FlyoutSpec {
                 mute_id: 3,
                 slider_id: 4,
                 icon: None,
+                icon_glyph: 0,
                 compact: false,
             },
             FlyoutBlock::Separator,
@@ -554,6 +556,7 @@ fn audio_fixture() -> FlyoutSpec {
                 mute_id: 100,
                 slider_id: 101,
                 icon: icons.next(),
+                icon_glyph: 0xE774,
                 compact: true,
             },
             FlyoutBlock::AudioSliderSection {
@@ -565,6 +568,7 @@ fn audio_fixture() -> FlyoutSpec {
                 mute_id: 102,
                 slider_id: 103,
                 icon: icons.next(),
+                icon_glyph: 0xE774,
                 compact: true,
             },
             FlyoutBlock::AudioSliderSection {
@@ -576,6 +580,7 @@ fn audio_fixture() -> FlyoutSpec {
                 mute_id: 104,
                 slider_id: 105,
                 icon: icons.next(),
+                icon_glyph: 0xE774,
                 compact: true,
             },
             FlyoutBlock::AudioSliderSection {
@@ -587,6 +592,7 @@ fn audio_fixture() -> FlyoutSpec {
                 mute_id: 106,
                 slider_id: 107,
                 icon: icons.next(),
+                icon_glyph: 0xE774,
                 compact: true,
             },
         ],

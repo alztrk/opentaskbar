@@ -911,7 +911,7 @@ impl WidgetRuntime {
         self.youtube_panel(settings, configured)
     }
 
-    pub(super) fn youtube_panel(&self, settings: &DockSettings, configured: bool) -> FlyoutSpec {
+    pub(crate) fn youtube_panel(&self, settings: &DockSettings, configured: bool) -> FlyoutSpec {
         let grouped = |count| telemetry::format_grouped_count_for_locale(count, loc::language());
         let snap = self
             .social
@@ -926,11 +926,6 @@ impl WidgetRuntime {
             } else {
                 telemetry::format_social_compact_count(stats.subscriber_count)
             };
-            let subs_full = if stats.hidden_subscriber_count {
-                "–".to_owned()
-            } else {
-                grouped(stats.subscriber_count)
-            };
             blocks.push(FlyoutBlock::Hero {
                 value: subs_compact,
                 caption: Some(loc::t(loc::Key::SocialSubscribers).to_owned()),
@@ -939,20 +934,15 @@ impl WidgetRuntime {
                 large: true,
             });
             blocks.push(FlyoutBlock::MetricTiles(vec![
-                (loc::t(loc::Key::SocialSubscribers).to_owned(), subs_full),
                 (
                     loc::t(loc::Key::SocialTotalViews).to_owned(),
-                    telemetry::format_social_compact_count(stats.view_count),
+                    grouped(stats.view_count),
                 ),
                 (
                     loc::t(loc::Key::SocialVideos).to_owned(),
                     grouped(stats.video_count),
                 ),
             ]));
-            blocks.push(FlyoutBlock::StatRow {
-                label: Cow::Borrowed(loc::t(loc::Key::SocialTotalViews)),
-                value: grouped(stats.view_count),
-            });
             if let Some(err) = snap.error {
                 blocks.push(FlyoutBlock::Note(loc::t(err.status_key().cow())));
             }
@@ -997,7 +987,7 @@ impl WidgetRuntime {
             atmosphere: None,
             title: Cow::Owned(title),
             subtitle,
-            width_dips: 312.0,
+            width_dips: 350.0,
             blocks,
         }
     }
@@ -1020,7 +1010,7 @@ impl WidgetRuntime {
         self.follower_panel(platform, raw_handle, configured)
     }
 
-    pub(super) fn follower_panel(
+    pub(crate) fn follower_panel(
         &self,
         platform: telemetry::SocialFollowerPlatform,
         raw_handle: &str,
@@ -1044,19 +1034,15 @@ impl WidgetRuntime {
         let lang = loc::language();
         let mut blocks = Vec::new();
         if let Some(stats) = snap.data {
-            let primary_compact =
-                telemetry::format_social_compact_count_for_locale(stats.followers, lang);
             let primary_full = telemetry::format_grouped_count_for_locale(stats.followers, lang);
+            // Put real 24h delta right beside the hero follower count (V8 hierarchy).
+            let delta_meta = stats.delta_24h.and_then(telemetry::format_social_delta);
             blocks.push(FlyoutBlock::Hero {
-                value: primary_compact,
+                value: primary_full,
                 caption: Some(loc::t(platform.primary_label_key()).to_owned()),
-                right_meta: None,
+                right_meta: delta_meta,
                 centered: false,
                 large: true,
-            });
-            blocks.push(FlyoutBlock::StatRow {
-                label: loc::t(platform.primary_label_key().cow()),
-                value: primary_full,
             });
             if platform.has_following() {
                 let following_text = stats.following.map_or_else(
@@ -1066,13 +1052,6 @@ impl WidgetRuntime {
                 blocks.push(FlyoutBlock::StatRow {
                     label: Cow::Borrowed(loc::t(loc::Key::SocialFollowingShort)),
                     value: following_text,
-                });
-            }
-            // A 24h gain or loss; a zero delta shows nothing.
-            if let Some(delta_text) = stats.delta_24h.and_then(telemetry::format_social_delta) {
-                blocks.push(FlyoutBlock::StatRow {
-                    label: Cow::Borrowed(loc::t(loc::Key::SocialDelta24h)),
-                    value: delta_text,
                 });
             }
         } else {
@@ -1184,7 +1163,7 @@ impl WidgetRuntime {
         } else {
             (0x15u8, 0x80, 0x3d)
         };
-        let offline_color = (0x8bu8, 0x8b, 0x93);
+        let offline_color = opentaskbar_design::active_palette(is_dark).text_secondary;
         let to_row = |channel: &telemetry::KickChannelStatus| StreamFlyoutChannel {
             login: channel.slug.clone(),
             display_name: channel.display_name.clone(),
@@ -1449,7 +1428,48 @@ impl WidgetRuntime {
     }
 
     pub fn build_audio_mixer_spec(&self, is_dark: bool) -> FlyoutSpec {
+        if self.is_preview() {
+            return self.build_audio_mixer_spec_preview(is_dark);
+        }
         self.build_audio_mixer_spec_with_picker(is_dark, None)
+    }
+
+    /// Fail-closed preview variant of [`Self::build_audio_mixer_spec`] that reads
+    /// only in-memory `audio_vol`/`audio_muted` and deterministic synthetic sessions,
+    /// never touching COM or OS audio.
+    pub fn build_audio_mixer_spec_preview(&self, is_dark: bool) -> FlyoutSpec {
+        let mut audio = telemetry::AudioTelemetry::default();
+        audio.audio = (self.audio_vol, self.audio_muted);
+        audio.mic = Some((48, false));
+        audio.out_name = Some("Speakers · Realtek Audio".to_owned());
+        audio.in_name = Some("Microphone · Studio USB".to_owned());
+        let sessions = [
+            media_ext::AudioAppSession {
+                session_id: "preview-firefox".to_owned(),
+                app_name: "Firefox".to_owned(),
+                exe_path: None,
+                volume: 80,
+                muted: false,
+                icon_glyph: 0xE774,
+            },
+            media_ext::AudioAppSession {
+                session_id: "preview-steam".to_owned(),
+                app_name: "Steam".to_owned(),
+                exe_path: None,
+                volume: 45,
+                muted: false,
+                icon_glyph: 0xE7FC,
+            },
+            media_ext::AudioAppSession {
+                session_id: "preview-terminal".to_owned(),
+                app_name: "Windows Terminal".to_owned(),
+                exe_path: None,
+                volume: 100,
+                muted: false,
+                icon_glyph: 0xE756,
+            },
+        ];
+        Self::audio_panel(is_dark, None, &sessions, &audio)
     }
 
     pub fn build_audio_mixer_spec_with_picker(
@@ -1457,6 +1477,9 @@ impl WidgetRuntime {
         is_dark: bool,
         picker: Option<bool>,
     ) -> FlyoutSpec {
+        if self.is_preview() {
+            return self.build_audio_mixer_spec_preview(is_dark);
+        }
         let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Full, None);
         self.build_audio_mixer_spec_with_sessions(is_dark, picker, &audio.sessions)
     }
@@ -1469,6 +1492,11 @@ impl WidgetRuntime {
         picker: Option<bool>,
         sessions: &[media_ext::AudioAppSession],
     ) -> FlyoutSpec {
+        if self.is_preview() {
+            let mut audio = telemetry::AudioTelemetry::default();
+            audio.audio = (self.audio_vol, self.audio_muted);
+            return Self::audio_panel(is_dark, picker, sessions, &audio);
+        }
         let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None);
         Self::audio_panel(is_dark, picker, sessions, &audio)
     }
@@ -1515,6 +1543,7 @@ impl WidgetRuntime {
                 mute_id: 1,
                 slider_id: 2,
                 icon: None,
+                icon_glyph: 0,
                 compact: false,
             },
         ];
@@ -1529,6 +1558,7 @@ impl WidgetRuntime {
                 }
             }));
         }
+        blocks.push(FlyoutBlock::Separator);
         blocks.push(FlyoutBlock::AudioSliderSection {
             label: loc::t(loc::Key::AudioInput).to_owned(),
             device_name: in_name.clone(),
@@ -1548,6 +1578,7 @@ impl WidgetRuntime {
             mute_id: 3,
             slider_id: 4,
             icon: None,
+            icon_glyph: 0,
             compact: false,
         });
         if picker == Some(true) {
@@ -1562,15 +1593,15 @@ impl WidgetRuntime {
             }));
         }
         // Per-app rows are deduplicated in `diagnostics` and rendered as compact single-line
-        // mixer rows with real process icons under the Applications heading.
+        // mixer rows with real process icons (or session glyph fallbacks) under the Applications heading.
         if !sessions.is_empty() {
             blocks.push(FlyoutBlock::Separator);
-            blocks.push(FlyoutBlock::Spacer(6.0));
+            blocks.push(FlyoutBlock::Spacer(4.0));
             blocks.push(FlyoutBlock::StatRow {
                 label: Cow::Borrowed(loc::t(loc::Key::AudioApps)),
                 value: String::new(),
             });
-            blocks.push(FlyoutBlock::Spacer(14.0));
+            blocks.push(FlyoutBlock::Spacer(4.0));
             for (index, session) in sessions.iter().take(6).enumerate() {
                 let icon = session.exe_path.as_deref().and_then(|exe| {
                     opentaskbar_platform::icon_cache::cached_process_icon(exe).map(|raw| {
@@ -1594,6 +1625,7 @@ impl WidgetRuntime {
                     mute_id: 100 + index as u32 * 2,
                     slider_id: 101 + index as u32 * 2,
                     icon,
+                    icon_glyph: session.icon_glyph,
                     compact: true,
                 });
             }
@@ -1608,7 +1640,7 @@ impl WidgetRuntime {
             atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
-            width_dips: 380.0,
+            width_dips: 432.0,
             blocks,
         }
     }
@@ -2292,21 +2324,27 @@ impl WidgetRuntime {
             }
         }
 
+        if !snap.monitors.is_empty() {
+            blocks.push(FlyoutBlock::Separator);
+            blocks.push(FlyoutBlock::Spacer(8.0));
+        }
         if supported_count >= 2 {
-            blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
-                1,
-                loc::t(loc::Key::BrightnessLinkAll),
-                settings.brightness_unison(),
-            )]));
+            blocks.push(FlyoutBlock::ButtonBar(vec![
+                FlyoutButton::new(
+                    1,
+                    loc::t(loc::Key::BrightnessLinkAll),
+                    settings.brightness_unison(),
+                )
+                .with_full_width(true),
+            ]));
         }
         blocks.push(FlyoutBlock::ButtonBar(vec![
             FlyoutButton::new(2, loc::t(loc::Key::AiUsageRefresh), false).with_glyph(0xE72C),
-            FlyoutButton::new(3, loc::t(loc::Key::DisplayOpenSettings), false),
+            FlyoutButton::new(3, loc::t(loc::Key::DisplayOpenSettings), false).with_glyph(0xE7F4),
         ]));
 
         FlyoutSpec {
             atmosphere: None,
-
             title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 360.0,
@@ -2449,8 +2487,8 @@ impl WidgetRuntime {
 
     /// Expanded fixed-drives flyout for the Storage widget (`DriveType.Fixed && IsReady`),
     /// matching the gallery drive capacity list and inline Disk Cleanup toggle.
-    pub fn build_storage_spec(drives: &[telemetry::DriveSpace]) -> FlyoutSpec {
-        build_storage_gallery_spec(&StorageFlyoutState::new(drives.to_vec()), true)
+    pub fn build_storage_spec(drives: &[telemetry::DriveSpace], is_dark: bool) -> FlyoutSpec {
+        build_storage_gallery_spec(&StorageFlyoutState::new(drives.to_vec()), is_dark)
     }
 }
 

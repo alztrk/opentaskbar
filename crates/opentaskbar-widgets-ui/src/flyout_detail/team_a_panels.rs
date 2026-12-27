@@ -258,10 +258,18 @@ impl WidgetRuntime {
             .lock()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        let (_, used_gib, total_gib) = telemetry::sample_ram_info();
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get() as u64)
-            .unwrap_or(1);
+        let (_, used_gib, total_gib) = if self.is_preview() {
+            (self.ram_pct, 8.0, 16.0)
+        } else {
+            telemetry::sample_ram_info()
+        };
+        let cores = if self.is_preview() {
+            8
+        } else {
+            std::thread::available_parallelism()
+                .map(|n| n.get() as u64)
+                .unwrap_or(1)
+        };
         let temp_unit = weather_unit(settings);
         let gpu_visible = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
         let active_tab = if session.active_tab == StatsMetricTab::Gpu && !gpu_visible {
@@ -780,6 +788,12 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
             // chip: reclaimable space is painted as its own segment, not
             // subtracted from how full the drive is.
             let utilization = (used_ratio + reclaimable_ratio).clamp(0.0, 1.0);
+            let used_tone = storage_used_tone(&pal, utilization);
+            let reclaimable_tone = if used_tone == pal.warning {
+                pal.accent
+            } else {
+                tones.amber
+            };
             blocks.push(FlyoutBlock::DriveCapacity {
                 id: Some(STORAGE_DRIVE_BASE + idx as u32),
                 letter: format!("{letter}:"),
@@ -787,8 +801,8 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                 free_text: loc::t(loc::Key::StorageFreeSpace.arg(&format_storage_gb(free_gb))),
                 used_ratio,
                 reclaimable_ratio,
-                used_tone: storage_used_tone(&pal, utilization),
-                reclaimable_tone: tones.amber,
+                used_tone,
+                reclaimable_tone,
                 used_total_text: format!(
                     "{} / {}",
                     format_storage_gb(used_gb),

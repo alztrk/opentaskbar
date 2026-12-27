@@ -318,14 +318,12 @@ pub enum NetSpeedAppearance {
 
 impl NetSpeedAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 5] = [
         Self::Original,
         Self::Stacked,
         Self::Horizontal,
         Self::DirectionBars,
         Self::CompactColumns,
-        Self::FilledCapsule,
-        Self::SingleFocus,
     ];
 
     /// Resolves `Unknown` to [`Self::Original`].
@@ -570,11 +568,10 @@ pub enum StorageAppearance {
 
 impl StorageAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Original,
         Self::DriveBar,
         Self::RingGauge,
-        Self::CompactBadge,
         Self::SplitRatio,
         Self::MultiStrip,
         Self::FillCapsule,
@@ -744,13 +741,11 @@ pub enum WirelessBatteryAppearance {
 
 impl WirelessBatteryAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 4] = [
         Self::Classic,
-        Self::Ring,
         Self::RingPercent,
         Self::SingleFocus,
         Self::CompactColumns,
-        Self::FilledCapsule,
     ];
 
     /// Resolves `Unknown` to [`Self::Classic`].
@@ -794,24 +789,24 @@ impl WirelessBatteryAppearance {
     #[must_use]
     pub const fn label_key(self) -> &'static str {
         match self.resolved() {
-            Self::Classic | Self::Unknown => "WirelessBatteryAppearanceClassic",
-            Self::Ring => "WirelessBatteryAppearanceRing",
-            Self::RingPercent => "WirelessBatteryAppearanceRingPercent",
-            Self::SingleFocus => "WirelessBatteryAppearanceSingleFocus",
-            Self::CompactColumns => "WirelessBatteryAppearanceCompactColumns",
-            Self::FilledCapsule => "WirelessBatteryAppearanceFilledCapsule",
+            Self::Classic | Self::Unknown => "WirelessBatteryClassic",
+            Self::Ring => "WirelessBatteryRing",
+            Self::RingPercent => "WirelessBatteryRingPercent",
+            Self::SingleFocus => "WirelessBatterySingleFocus",
+            Self::CompactColumns => "WirelessBatteryCompactColumns",
+            Self::FilledCapsule => "WirelessBatteryFilledCapsule",
         }
     }
 
     #[must_use]
     pub const fn desc_key(self) -> &'static str {
         match self.resolved() {
-            Self::Classic | Self::Unknown => "WirelessBatteryAppearanceClassicDesc",
-            Self::Ring => "WirelessBatteryAppearanceRingDesc",
-            Self::RingPercent => "WirelessBatteryAppearanceRingPercentDesc",
-            Self::SingleFocus => "WirelessBatteryAppearanceSingleFocusDesc",
-            Self::CompactColumns => "WirelessBatteryAppearanceCompactColumnsDesc",
-            Self::FilledCapsule => "WirelessBatteryAppearanceFilledCapsuleDesc",
+            Self::Classic | Self::Unknown => "WirelessBatteryClassicDescription",
+            Self::Ring => "WirelessBatteryRingDescription",
+            Self::RingPercent => "WirelessBatteryRingPercentDescription",
+            Self::SingleFocus => "WirelessBatterySingleFocusDescription",
+            Self::CompactColumns => "WirelessBatteryCompactColumnsDescription",
+            Self::FilledCapsule => "WirelessBatteryFilledCapsuleDescription",
         }
     }
 }
@@ -1079,11 +1074,29 @@ pub enum DynamicIslandVisibilityMode {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DynamicIslandStyle {
-    #[default]
     Notch,
     Floating,
+    #[default]
+    Attached,
+}
+
+const fn default_legacy_dynamic_island_style() -> DynamicIslandStyle {
+    DynamicIslandStyle::Notch
+}
+
+fn deserialize_dynamic_island_style<'de, D>(deserializer: D) -> Result<DynamicIslandStyle, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(match raw.as_deref().map(str::trim) {
+        Some(s) if s.eq_ignore_ascii_case("Floating") => DynamicIslandStyle::Floating,
+        Some(s) if s.eq_ignore_ascii_case("Notch") => DynamicIslandStyle::Notch,
+        Some(s) if s.eq_ignore_ascii_case("Attached") => DynamicIslandStyle::Attached,
+        _ => DynamicIslandStyle::Attached,
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1205,12 +1218,11 @@ pub enum OpenCodeAppearance {
 
 impl OpenCodeAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Bars,
         Self::Focus,
         Self::Rings,
         Self::Columns,
-        Self::Capsules,
         Self::Reset,
     ];
 
@@ -2249,6 +2261,11 @@ pub struct DockSettings {
     #[serde(default = "default_true")]
     pub dynamic_island_use_theme: bool,
     #[serde(
+        default = "default_legacy_dynamic_island_style",
+        deserialize_with = "deserialize_dynamic_island_style"
+    )]
+    pub dynamic_island_style: DynamicIslandStyle,
+    #[serde(
         default,
         deserialize_with = "deserialize_null_default",
         skip_serializing_if = "HashMap::is_empty"
@@ -2457,6 +2474,12 @@ pub struct DockSettings {
     pub dock_height_percent: i32,
     pub wireless_battery_poll_seconds: i32,
     pub wireless_battery_low_threshold: i32,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_null_default"
+    )]
+    pub wireless_battery_device_alerts: BTreeMap<String, i32>,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub ignored_wireless_devices: Vec<String>,
     #[serde(deserialize_with = "deserialize_null_default")]
@@ -2708,6 +2731,7 @@ impl Default for DockSettings {
             dynamic_island_background_color: None,
             dynamic_island_opacity: default_dynamic_island_opacity(),
             dynamic_island_use_theme: true,
+            dynamic_island_style: DynamicIslandStyle::Attached,
             dynamic_island_widget_orders: HashMap::new(),
 
             show_clock_widget: false,
@@ -2793,6 +2817,7 @@ impl Default for DockSettings {
             dock_height_percent: 7,
             wireless_battery_poll_seconds: 30,
             wireless_battery_low_threshold: 0,
+            wireless_battery_device_alerts: BTreeMap::new(),
             ignored_wireless_devices: Vec::new(),
             wireless_device_aliases: BTreeMap::new(),
             wireless_battery_listen_only: false,

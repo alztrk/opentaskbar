@@ -15,22 +15,12 @@ use crate::atmosphere::{DayArcPhase, FocusMood, SurfaceAtmosphere};
 use crate::flyout::*;
 use opentaskbar_widgets::media_ambient::AmbientPalette;
 
-/// Gradient stops for the Team B panel surface: the exempt scene washes keep
-/// their `AmbientPalette` sky, everything else derives from the palette.
+/// Gradient stops for the Team B panel surface, always derived from the active palette.
 fn team_b_surface_stops(
-    spec: &FlyoutSpec,
-    scene: Option<(SurfaceAtmosphere, AmbientPalette)>,
+    _spec: &FlyoutSpec,
+    _scene: Option<(SurfaceAtmosphere, AmbientPalette)>,
     pal: &opentaskbar_design::Palette,
 ) -> [(f32, Rgb); 3] {
-    let _ = spec;
-    if let Some((_, sky)) = scene {
-        let wash = |rgb: Rgb| crate::atmosphere::lerp_rgb(pal.surface, rgb, 0.12);
-        return [
-            (0.0, wash(sky.colors[0])),
-            (0.52, wash(sky.colors[1])),
-            (1.0, wash(sky.colors[2])),
-        ];
-    }
     // Stock panels: a quiet vertical lift from the popup surface to the
     // elevated tile colour, so theme packs and accent overrides carry through.
     [(0.0, pal.surface), (0.52, pal.surface), (1.0, pal.elevated)]
@@ -1506,10 +1496,9 @@ pub(crate) fn paint_team_b_block(
             let bd = if active_buf.is_some() {
                 ctx.accent_color(ctx.blue, 1.0)
             } else {
-                D2D1_COLOR_F {
-                    a: ctx.line_col.a * alpha_mul,
-                    ..ctx.line_col
-                }
+                // Keep a subtle >= 3:1 outline while idle so the input boundary stays
+                // discoverable on both light and dark surfaces (WCAG 1.4.11).
+                d2d_rgba(ctx.palette.switch_off, alpha_mul)
             };
             d2d.fill_rrect_bordered(
                 box_l,
@@ -1522,7 +1511,7 @@ pub(crate) fn paint_team_b_block(
                     ..ctx.well_bg
                 },
                 bd,
-                if active_buf.is_some() { 1.5 } else { 0.0 },
+                if active_buf.is_some() { 1.5 } else { 1.0 },
             );
             let display = match active_buf {
                 Some(buf) => format!("{buf}|"),
