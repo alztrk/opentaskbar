@@ -252,32 +252,12 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
 
     match provider.as_str() {
         "aiusage_claude" | "claude" => {
-            let mut best: Option<(f32, String, Option<i64>)> = None;
-            for key in ["five_hour", "seven_day"] {
-                if let Some(w) = full_obj(&root, key)
-                    && let Some(used) = full_pct_100(w, &["utilization", "used_percent", "used"])
-                {
-                    let ms = parse_reset_ms(full_str(w, "resets_at").as_deref());
-                    let candidate = (used, key.to_owned(), ms);
-                    if best.as_ref().is_none_or(|b| candidate.0 >= b.0) {
-                        best = Some(candidate);
-                    }
-                }
-            }
-            if best.is_none()
-                && let Some(used) = full_pct_100(&root, &["utilization", "used_percent", "used"])
-            {
-                best = Some((used, "five_hour".to_owned(), None));
-            }
-            let (used, label, ms) = best?;
-            out.used = used;
-            out.label = if label == "five_hour" {
-                "5h".to_owned()
-            } else {
-                "7d".to_owned()
-            };
-            out.reset_unix_ms = ms;
-            out.reset_text = full_reset_from_ms(ms);
+            let best = super::ai::claude_windows(&root)
+                .reduce(|a, b| if b.used >= a.used { b } else { a })?;
+            out.used = best.used;
+            out.label = best.label;
+            out.reset_unix_ms = best.reset_unix_ms;
+            out.reset_text = full_reset_from_ms(best.reset_unix_ms);
             out.plan = full_plan_label(
                 full_str(&root, "plan")
                     .or_else(|| full_str(&root, "subscriptionType"))
@@ -297,7 +277,7 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
                     }
                 }
             }
-            out.limit_reached = used >= 1.0 || full_bool(&root, "limit_reached");
+            out.limit_reached = out.used >= 1.0 || full_bool(&root, "limit_reached");
             out.credits = full_num(&root, "credits");
         }
         "aiusage_codex" | "codex" => {

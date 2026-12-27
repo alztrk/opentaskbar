@@ -2137,6 +2137,27 @@ pub fn parse_pct_01(v: &serde_json::Value) -> Option<f32> {
     Some((ratio as f32).clamp(0.0, 1.0))
 }
 
+pub(super) fn claude_windows(root: &serde_json::Value) -> impl Iterator<Item = AiWindowData> {
+    let parse = |window: &serde_json::Value, label: &str| {
+        let used = full_pct_100(window, &["utilization", "used_percent", "used"])?;
+        let reset = window.get("resets_at").and_then(serde_json::Value::as_str);
+        Some(AiWindowData {
+            label: label.to_owned(),
+            used,
+            reset_text: reset
+                .map(format_reset_iso)
+                .unwrap_or_else(|| "–".to_owned()),
+            reset_unix_ms: parse_reset_ms(reset),
+        })
+    };
+    let mut session = parse(&root["five_hour"], "5h");
+    let weekly = parse(&root["seven_day"], "7d");
+    if session.is_none() && weekly.is_none() {
+        session = parse(root, "5h");
+    }
+    session.into_iter().chain(weekly)
+}
+
 /// Keep compact and detail views on the same provider units and reset clock.
 pub(super) fn opencode_windows(root: &serde_json::Value) -> impl Iterator<Item = AiWindowData> {
     let usage = full_obj(root, "usage").unwrap_or(root);
@@ -2310,22 +2331,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
             if let Some((200, body)) = response
                 && let Ok(root) = serde_json::from_str::<serde_json::Value>(&body)
             {
-                for (key, lbl) in [("five_hour", "5h"), ("seven_day", "7d")] {
-                    if let Some(obj) = root.get(key)
-                        && let Some(used) = obj.get("utilization").and_then(parse_pct_100)
-                    {
-                        let resets_at = obj.get("resets_at").and_then(|v| v.as_str());
-                        let reset = resets_at
-                            .map(format_reset_iso)
-                            .unwrap_or_else(|| "–".to_owned());
-                        snap.windows.push(AiWindowData {
-                            label: lbl.to_owned(),
-                            used,
-                            reset_text: reset,
-                            reset_unix_ms: parse_reset_ms(resets_at),
-                        });
-                    }
-                }
+                snap.windows.extend(claude_windows(&root));
             }
         }
         "aiusage_codex" => {
