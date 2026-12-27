@@ -268,6 +268,23 @@ impl ReminderBook {
         Ok(id)
     }
 
+    /// Replaces the text of an existing calendar note without changing its date or ID.
+    pub fn edit_note(&mut self, id: u64, text: &str) -> Result<bool, AddError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AddError::EmptyText);
+        }
+        let Some(note) = self
+            .reminders
+            .iter_mut()
+            .find(|entry| entry.id == id && entry.kind == EntryKind::Note)
+        else {
+            return Ok(false);
+        };
+        text.clone_into(&mut note.text);
+        Ok(true)
+    }
+
     pub fn remove(&mut self, id: u64) -> bool {
         let before = self.reminders.len();
         self.reminders.retain(|r| r.id != id);
@@ -437,6 +454,15 @@ impl ReminderService {
     ) -> Result<std::io::Result<()>, AddError> {
         self.file.get().add_note(date, text)?;
         Ok(self.save())
+    }
+
+    pub fn edit_note(&mut self, id: u64, text: &str) -> Result<std::io::Result<bool>, AddError> {
+        let edited = self.file.get().edit_note(id, text)?;
+        if edited {
+            Ok(self.save().map(|()| true))
+        } else {
+            Ok(Ok(false))
+        }
     }
 
     pub fn remove(&mut self, id: u64) -> std::io::Result<()> {

@@ -347,6 +347,7 @@ impl DynamicIslandWindow {
             self.maximized = false;
             self.maximize_motion.jump(0.0);
             self.maximize_last_tick = None;
+            self.quick_settings_view = crate::widgets::island_system::QuickSettingsView::Home;
             clear_detail(&mut self.detail_transition);
             self.close_clock_notes_drawer();
             self.restore_expanded_focus();

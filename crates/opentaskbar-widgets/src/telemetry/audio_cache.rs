@@ -68,10 +68,17 @@ pub struct AudioTelemetry {
     pub out_name: Option<String>,
     /// Friendly name of the default capture device.
     pub in_name: Option<String>,
+    /// Active render endpoints, enumerated on the audio worker.
+    pub output_devices: Vec<opentaskbar_platform::core_audio::AudioDevice>,
+    /// Active capture endpoints, enumerated on the audio worker.
+    pub input_devices: Vec<opentaskbar_platform::core_audio::AudioDevice>,
+    /// Whether the last detail-tier fetch completed, including an empty result.
+    pub devices_ready: bool,
     /// Deduplicated per-app mixer rows.
     pub sessions: Vec<AudioAppSession>,
     state_at: Option<Instant>,
     detail_at: Option<Instant>,
+    devices_at: Option<Instant>,
     sessions_at: Option<Instant>,
 }
 
@@ -81,6 +88,8 @@ pub struct FetchedAudio {
     pub mic: Option<(u32, bool)>,
     pub out_name: Option<String>,
     pub in_name: Option<String>,
+    pub output_devices: Option<Vec<opentaskbar_platform::core_audio::AudioDevice>>,
+    pub input_devices: Option<Vec<opentaskbar_platform::core_audio::AudioDevice>>,
     pub sessions: Vec<AudioAppSession>,
 }
 
@@ -152,12 +161,19 @@ impl AudioCacheCore {
     }
 
     fn stale(&self, kind: AudioFetch, now: Instant) -> bool {
-        let at = match kind {
-            AudioFetch::State => self.snapshot.state_at,
-            AudioFetch::Detail => self.snapshot.detail_at,
-            AudioFetch::Full => self.snapshot.sessions_at,
+        let stale = |at: Option<Instant>| {
+            at.is_none_or(|at| now.saturating_duration_since(at) >= ttl(kind))
         };
-        at.is_none_or(|at| now.saturating_duration_since(at) >= ttl(kind))
+        match kind {
+            AudioFetch::State => stale(self.snapshot.state_at),
+            AudioFetch::Detail => {
+                stale(self.snapshot.detail_at)
+                    || self.snapshot.devices_at.is_none_or(|at| {
+                        now.saturating_duration_since(at) >= ttl(AudioFetch::Detail)
+                    })
+            }
+            AudioFetch::Full => stale(self.snapshot.sessions_at),
+        }
     }
 
     /// Publishes a finished fetch as the current snapshot. Returns the drained
@@ -172,6 +188,12 @@ impl AudioCacheCore {
             snapshot.mic = data.mic;
             snapshot.out_name = data.out_name;
             snapshot.in_name = data.in_name;
+            if let (Some(outputs), Some(inputs)) = (data.output_devices, data.input_devices) {
+                snapshot.output_devices = outputs;
+                snapshot.input_devices = inputs;
+                snapshot.devices_ready = true;
+                snapshot.devices_at = Some(now);
+            }
             snapshot.detail_at = Some(now);
         }
         if kind == AudioFetch::Full {
@@ -212,13 +234,45 @@ impl AudioCacheCore {
         self.snapshot = Arc::new(snapshot);
     }
 
+    /// Optimistically patches one cached per-app volume after a queued write.
+    pub fn note_session_volume(&mut self, session_id: &str, volume: u32) -> bool {
+        let mut snapshot = (*self.snapshot).clone();
+        let Some(session) = snapshot
+            .sessions
+            .iter_mut()
+            .find(|session| session.session_id == session_id)
+        else {
+            return false;
+        };
+        session.volume = volume.min(100);
+        self.snapshot = Arc::new(snapshot);
+        true
+    }
+
+    /// Optimistically patches the mute state of one cached per-app session.
+    pub fn note_session_mute(&mut self, session_id: &str, muted: bool) -> bool {
+        let mut snapshot = (*self.snapshot).clone();
+        let Some(session) = snapshot
+            .sessions
+            .iter_mut()
+            .find(|session| session.session_id == session_id)
+        else {
+            return false;
+        };
+        session.muted = muted;
+        self.snapshot = Arc::new(snapshot);
+        true
+    }
+
     /// Forces the next request of every tier to claim a refresh (the default
     /// device changed).
     pub fn invalidate(&mut self) {
         let mut snapshot = (*self.snapshot).clone();
         snapshot.state_at = None;
         snapshot.detail_at = None;
+        snapshot.devices_at = None;
         snapshot.sessions_at = None;
+        snapshot.devices_ready = false;
         self.snapshot = Arc::new(snapshot);
     }
 
@@ -290,6 +344,16 @@ pub(crate) fn note_mic_state(mic: Option<(u32, bool)>) {
     lock().note_mic(mic, Instant::now());
 }
 
+/// Optimistically updates a known per-app session while its write is queued.
+pub fn note_audio_app_volume_optimistic(session_id: &str, volume: u32) -> bool {
+    lock().note_session_volume(session_id, volume)
+}
+
+/// Optimistically updates a known per-app mute state while its write is queued.
+pub fn note_audio_app_mute_optimistic(session_id: &str, muted: bool) -> bool {
+    lock().note_session_mute(session_id, muted)
+}
+
 fn spawn_fetch(kind: AudioFetch) {
     let submitted = super::worker_pool::submit(Box::new(move || run_fetch(kind)));
     if submitted.is_err() {
@@ -333,6 +397,14 @@ fn fetch_audio(kind: AudioFetch) -> FetchedAudio {
             super::audio::default_audio_device_name(true),
         )
     };
+    let (output_devices, input_devices) = if kind == AudioFetch::Detail {
+        (
+            Some(opentaskbar_platform::core_audio::list_devices(false)),
+            Some(opentaskbar_platform::core_audio::list_devices(true)),
+        )
+    } else {
+        (None, None)
+    };
     let sessions = if kind == AudioFetch::Full {
         crate::media_ext::list_app_sessions()
     } else {
@@ -343,6 +415,8 @@ fn fetch_audio(kind: AudioFetch) -> FetchedAudio {
         mic,
         out_name,
         in_name,
+        output_devices,
+        input_devices,
         sessions,
     }
 }
@@ -358,6 +432,8 @@ mod tests {
             mic: Some((50, false)),
             out_name: Some("Speakers".to_owned()),
             in_name: Some("Mic".to_owned()),
+            output_devices: Some(Vec::new()),
+            input_devices: Some(Vec::new()),
             sessions: Vec::new(),
         }
     }
@@ -374,6 +450,96 @@ mod tests {
         assert!(matches!(
             core.request(AudioFetch::State, None, now),
             AudioClaim::Fresh
+        ));
+    }
+
+    #[test]
+    fn app_volume_optimism_updates_only_the_matching_cached_session() {
+        let mut core = AudioCacheCore::default();
+        let mut snapshot = data((40, false));
+        snapshot.sessions.push(crate::media_ext::AudioAppSession {
+            session_id: "27:firefox".to_owned(),
+            app_name: "Firefox".to_owned(),
+            exe_path: None,
+            volume: 42,
+            muted: false,
+            icon_glyph: 0,
+        });
+        core.publish(AudioFetch::Full, snapshot, Instant::now());
+
+        assert!(core.note_session_volume("27:firefox", 117));
+        assert_eq!(core.snapshot.sessions[0].volume, 100);
+        assert!(!core.note_session_volume("missing", 10));
+        assert_eq!(core.snapshot.sessions[0].volume, 100);
+    }
+
+    #[test]
+    fn app_mute_optimism_updates_only_the_matching_cached_session() {
+        let mut core = AudioCacheCore::default();
+        let mut snapshot = data((40, false));
+        snapshot.sessions.push(crate::media_ext::AudioAppSession {
+            session_id: "27:firefox".to_owned(),
+            app_name: "Firefox".to_owned(),
+            exe_path: None,
+            volume: 42,
+            muted: false,
+            icon_glyph: 0,
+        });
+        core.publish(AudioFetch::Full, snapshot, Instant::now());
+
+        assert!(core.note_session_mute("27:firefox", true));
+        assert!(core.snapshot.sessions[0].muted);
+        assert!(!core.note_session_mute("missing", true));
+        assert!(core.snapshot.sessions[0].muted);
+    }
+
+    #[test]
+    fn a_full_session_fetch_does_not_mark_an_unfetched_device_list_ready() {
+        let mut core = AudioCacheCore::default();
+        let now = Instant::now();
+        let mut snapshot = data((40, false));
+        snapshot.output_devices = None;
+        snapshot.input_devices = None;
+        core.publish(AudioFetch::Full, snapshot, now);
+
+        assert!(!core.snapshot.devices_ready);
+        assert!(matches!(
+            core.request(AudioFetch::Detail, None, now),
+            AudioClaim::Start(AudioFetch::Detail)
+        ));
+    }
+
+    #[test]
+    fn device_list_readiness_tracks_detail_fetch_and_invalidation() {
+        let mut core = AudioCacheCore::default();
+        let now = Instant::now();
+        let mut snapshot = data((40, false));
+        snapshot.output_devices = Some(vec![("render-1".into(), "Speakers".into())]);
+        snapshot.input_devices = Some(vec![("capture-1".into(), "Mic".into())]);
+        core.publish(AudioFetch::Detail, snapshot, now);
+
+        assert!(core.snapshot.devices_ready);
+        assert_eq!(core.snapshot.output_devices.len(), 1);
+        assert_eq!(core.snapshot.input_devices.len(), 1);
+
+        core.invalidate();
+        assert!(!core.snapshot.devices_ready);
+    }
+
+    #[test]
+    fn a_full_session_refresh_does_not_extend_the_device_list_ttl() {
+        let mut core = AudioCacheCore::default();
+        let now = Instant::now();
+        core.publish(AudioFetch::Detail, data((40, false)), now);
+
+        let mut full = data((41, false));
+        full.output_devices = None;
+        full.input_devices = None;
+        core.publish(AudioFetch::Full, full, now + Duration::from_secs(4));
+
+        assert!(matches!(
+            core.request(AudioFetch::Detail, None, now + Duration::from_secs(6)),
+            AudioClaim::Start(AudioFetch::Detail)
         ));
     }
 

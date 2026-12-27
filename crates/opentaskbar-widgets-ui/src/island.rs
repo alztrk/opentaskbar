@@ -255,6 +255,75 @@ pub fn order_ai_windows(
     ordered
 }
 
+pub fn ai_provider_has_quota_periods(provider_id: &str) -> bool {
+    matches!(
+        canonical_widget_id(provider_id),
+        "aiusage_claude"
+            | "aiusage_codex"
+            | "aiusage_opencode"
+            | "aiusage_copilot"
+            | "aiusage_cursor"
+            | "aiusage_ollama"
+    )
+}
+
+/// Quota periods shown in the Dynamic Island. OpenCode has three stable periods;
+/// a missing API period stays unavailable instead of borrowing another reading.
+pub fn ai_island_quota_periods(
+    provider_id: &str,
+    windows: &[telemetry::AiWindowData],
+    ring: AiUsageRing,
+    now_secs: u64,
+) -> Vec<IslandAiQuotaPeriod> {
+    if !ai_provider_has_quota_periods(provider_id) {
+        return Vec::new();
+    }
+    if canonical_widget_id(provider_id) == "aiusage_opencode" {
+        return [
+            (
+                loc::t(loc::Key::AiUsageRingSession).to_owned(),
+                &["1h", "5h", "session"][..],
+            ),
+            (
+                loc::t(loc::Key::AiUsageRingWeekly).to_owned(),
+                &["7d", "weekly"][..],
+            ),
+            (
+                loc::t(loc::Key::AiUsageMonthly).to_owned(),
+                &["30d", "monthly"][..],
+            ),
+        ]
+        .into_iter()
+        .map(|(label, aliases)| {
+            let translated_label = label.to_ascii_lowercase();
+            let window = windows.iter().find(|window| {
+                let value = window.label.trim().to_ascii_lowercase();
+                aliases.iter().any(|alias| value == *alias) || value == translated_label
+            });
+            IslandAiQuotaPeriod {
+                label,
+                used: window
+                    .map(|window| window.used)
+                    .filter(|used| used.is_finite())
+                    .map(|used| used.clamp(0.0, 1.0)),
+                reset_text: window
+                    .map_or_else(String::new, |window| window.live_reset_text(now_secs)),
+            }
+        })
+        .collect();
+    }
+
+    order_ai_windows(windows, ring)
+        .into_iter()
+        .take(3)
+        .map(|window| IslandAiQuotaPeriod {
+            label: ai_period_label(&window.label),
+            used: window.used.is_finite().then(|| window.used.clamp(0.0, 1.0)),
+            reset_text: window.live_reset_text(now_secs),
+        })
+        .collect()
+}
+
 /// The typed `weather_unit` field is the single authority for the temperature
 /// unit: chip, flyout and tooltip all read it, and the Settings page writes it.
 /// Legacy `extra` copies are migrated onto the typed field and retired on load
@@ -460,7 +529,10 @@ impl WidgetRuntime {
 
     pub fn cached_audio_detail(&mut self) -> (Option<String>, Option<(u32, bool)>) {
         if self.is_preview() {
-            return (None, None);
+            return self
+                .audio_detail_cache
+                .as_ref()
+                .map_or((None, None), |cache| (cache.out_name.clone(), cache.mic));
         }
         // Claim a background Detail fetch without activating COM on the UI thread;
         // serve the last published snapshot immediately.
@@ -468,9 +540,17 @@ impl WidgetRuntime {
         self.audio_detail_cache = Some(AudioDetailCache {
             checked: Instant::now(),
             out_name: snap.out_name.clone(),
+            in_name: snap.in_name.clone(),
             mic: snap.mic,
         });
         (snap.out_name.clone(), snap.mic)
+    }
+
+    pub fn cached_audio_input_name(&mut self) -> Option<String> {
+        let _ = self.cached_audio_detail();
+        self.audio_detail_cache
+            .as_ref()
+            .and_then(|cache| cache.in_name.clone())
     }
 
     pub fn cached_keyboard_layouts(&mut self) -> Vec<(isize, String, String)> {
@@ -522,18 +602,20 @@ impl WidgetRuntime {
             .unwrap_or_default();
         let full = self.ai_full_detail(ai.id);
         let ring = resolved_ai_usage_ring(settings, ai.id);
-        let ordered = order_ai_windows(&snap.windows, ring);
-
         let detected = snap.has_cred || self.cached_ai_provider_detected(ai.id);
+        let now_secs = self.now_unix_secs();
+        let periods = if ai.id == "aiusage_opencode" && !detected && snap.windows.is_empty() {
+            Vec::new()
+        } else {
+            ai_island_quota_periods(ai.id, &snap.windows, ring, now_secs)
+        };
         let headline = if let Some(bal) = &snap.balance_text {
             bal.clone()
-        } else if let Some(w) = ordered.first() {
+        } else if let Some(period) = periods.iter().find(|period| period.used.is_some()) {
             format!(
                 "{} · {}",
-                ai_period_label(&w.label),
-                format_percent(
-                    (opentaskbar_design::remaining_quota_ratio(w.used) * 100.0).round() as u32
-                )
+                period.label,
+                format_percent((period.used.unwrap_or_default() * 100.0).round() as u32)
             )
         } else if detected {
             loc::t(loc::Key::AiUsageConfigured).to_owned()
@@ -547,25 +629,20 @@ impl WidgetRuntime {
             .or_else(|| snap.plan.clone())
             .unwrap_or_else(|| ai.name.to_owned());
 
-        let now_secs = self.now_unix_secs();
-        let mut rows: Vec<IslandDetailRow> = ordered
+        let mut rows: Vec<IslandDetailRow> = periods
             .iter()
-            .take(4)
-            .map(|w| {
-                let pct = format_percent(
-                    (opentaskbar_design::remaining_quota_ratio(w.used) * 100.0).round() as u32,
+            .map(|period| {
+                let pct = period.used.map_or_else(
+                    || loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+                    |used| format_percent((used * 100.0).round() as u32),
                 );
-                let reset = w.live_reset_text(now_secs);
+                let reset = &period.reset_text;
                 let val = if reset.trim().is_empty() || reset == "–" {
                     pct
                 } else {
                     format!("{pct} · {reset}")
                 };
-                Self::island_detail_row(
-                    ai_period_label(&w.label),
-                    val,
-                    Some(opentaskbar_design::remaining_quota_ratio(w.used)),
-                )
+                Self::island_detail_row(period.label.clone(), val, period.used)
             })
             .collect();
 
@@ -598,8 +675,15 @@ impl WidgetRuntime {
         }
         // The card shows four rows; enabled extras replace the last ones.
         let extra = crate::insights::ai::detail_rows(self, ai.id, settings);
-        rows.truncate(4_usize.saturating_sub(extra.len()).max(1));
-        rows.extend(extra);
+        if ai.id == "aiusage_opencode" && detected {
+            // OpenCode's three real periods are required together; an optional insight
+            // may use only the remaining fourth row.
+            rows.truncate(3);
+            rows.extend(extra.into_iter().take(1));
+        } else {
+            rows.truncate(4_usize.saturating_sub(extra.len()).max(1));
+            rows.extend(extra);
+        }
         rows.truncate(4);
 
         IslandDetailSpec {
@@ -608,6 +692,7 @@ impl WidgetRuntime {
             headline,
             subtitle,
             rows,
+            ai_quota: (!periods.is_empty()).then_some(periods),
             actions: vec![
                 Self::island_detail_action("refresh", loc::t(loc::Key::AiUsageRefresh), true),
                 Self::island_detail_action(
@@ -856,6 +941,7 @@ impl WidgetRuntime {
             headline,
             subtitle,
             rows,
+            ai_quota: None,
             actions,
             has_full_flyout: widget_has_flyout(analytics.id),
             stats: None,
@@ -1171,6 +1257,7 @@ impl WidgetRuntime {
             headline,
             subtitle,
             rows,
+            ai_quota: None,
             actions,
             has_full_flyout,
             stats: None,
@@ -3091,7 +3178,7 @@ impl WidgetRuntime {
         spec.rows.truncate(4);
         let max_actions = if matches!(
             id,
-            "email" | "todo" | "filedrop" | "keyboard" | "screenshot"
+            "email" | "todo" | "filedrop" | "keyboard" | "screenshot" | "quicksettings"
         ) {
             10
         } else {
@@ -3116,9 +3203,73 @@ impl WidgetRuntime {
         settings: &DockSettings,
     ) -> bool {
         match (id, action_id) {
+            ("quicksettings", "wifi") => {
+                self.wifi_on = !self.wifi_on;
+                self.radio_loading = false;
+                true
+            }
+            ("quicksettings", "bluetooth") => {
+                self.bluetooth_on = !self.bluetooth_on;
+                self.radio_loading = false;
+                true
+            }
+            ("quicksettings", "quick_battery_saver") => self
+                .quick_settings_preview_battery_saver
+                .as_mut()
+                .is_some_and(|enabled| {
+                    *enabled = !*enabled;
+                    true
+                }),
+            ("quicksettings", "quick_focus") => self
+                .quick_settings_preview_focus
+                .as_mut()
+                .is_some_and(|enabled| {
+                    *enabled = !*enabled;
+                    true
+                }),
+            ("quicksettings", "quick_airplane") => self
+                .quick_settings_preview_airplane
+                .as_mut()
+                .is_some_and(|enabled| {
+                    *enabled = !*enabled;
+                    true
+                }),
+            ("powermode", "efficiency") => {
+                self.quick_settings_preview_power_mode =
+                    Some(opentaskbar_platform::power_mode::PowerMode::BestEfficiency);
+                self.quick_settings_preview_power_mode.is_some()
+            }
+            ("powermode", "balanced") => {
+                self.quick_settings_preview_power_mode =
+                    Some(opentaskbar_platform::power_mode::PowerMode::Balanced);
+                self.quick_settings_preview_power_mode.is_some()
+            }
+            ("powermode", "performance") => {
+                self.quick_settings_preview_power_mode =
+                    Some(opentaskbar_platform::power_mode::PowerMode::BestPerformance);
+                self.quick_settings_preview_power_mode.is_some()
+            }
+            ("quicksettings", "nightlight") => {
+                self.night_light_on = !self.night_light_on;
+                true
+            }
             ("audio", "mute") => {
                 self.audio_muted = !self.audio_muted;
                 self.tooltip_text = None;
+                true
+            }
+            ("audio", "input_mute") => {
+                let cache = self
+                    .audio_detail_cache
+                    .get_or_insert_with(|| AudioDetailCache {
+                        checked: Instant::now(),
+                        out_name: Some("Speakers · Realtek Audio".to_owned()),
+                        in_name: Some("Microphone · Studio USB".to_owned()),
+                        mic: Some((48, false)),
+                    });
+                if let Some((volume, muted)) = cache.mic {
+                    cache.mic = Some((volume, !muted));
+                }
                 true
             }
             ("audio", "vol_down") => {
@@ -3648,9 +3799,17 @@ impl WidgetRuntime {
                 true
             }
             ("audio", "mute") => {
-                toggle_audio_mute();
-                if !self.is_preview() {
-                    (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
+                crate::flyout_detail::queue_audio_master_mute();
+                (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
+                self.tooltip_text = None;
+                true
+            }
+            ("audio", "input_mute") => {
+                if !crate::flyout_detail::queue_audio_mic_mute() {
+                    return false;
+                }
+                if let Some(cache) = &mut self.audio_detail_cache {
+                    cache.mic = telemetry::audio_snapshot_peek().mic;
                 }
                 self.tooltip_text = None;
                 true

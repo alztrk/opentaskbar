@@ -851,6 +851,18 @@ fn composed_metrics(id: &str, base: &WidgetChipSpec) -> Vec<ComposedMetric> {
                 vec![metric(label, value, shown, Vec::new())]
             },
         ),
+        WidgetChipSpec::AiIslandQuota { rows, .. } => rows
+            .iter()
+            .take(MAX_COMPOSED_METRICS)
+            .map(|(label, used, _, _)| {
+                let value = (*used)
+                    .filter(|ratio| ratio.is_finite())
+                    .map_or_else(unavailable, |ratio| {
+                        format_percent(u32::from(ratio_to_percent(ratio)))
+                    });
+                metric(label, value, *used, Vec::new())
+            })
+            .collect(),
         WidgetChipSpec::AiOpenCode {
             columns,
             appearance,

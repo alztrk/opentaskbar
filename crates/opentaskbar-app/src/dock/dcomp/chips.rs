@@ -18,6 +18,7 @@ mod text;
 pub(crate) mod weather;
 pub(crate) mod wireless_battery;
 
+pub(crate) use self::chip_marks::QuotaRingStyle;
 pub use self::geometry::*;
 pub use self::ghost::*;
 pub use self::helpers::*;

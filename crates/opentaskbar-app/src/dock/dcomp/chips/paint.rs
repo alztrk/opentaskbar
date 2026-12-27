@@ -636,6 +636,7 @@ fn vertical_widget_summary(
             None,
         ),
         WidgetChipSpec::AiDual { .. }
+        | WidgetChipSpec::AiIslandQuota { .. }
         | WidgetChipSpec::AiStyled { .. }
         | WidgetChipSpec::Styled { .. }
         | WidgetChipSpec::AiOpenCode { .. }
@@ -2240,6 +2241,61 @@ impl DcompEngine {
                             draw_text(reset_txt, &fmt_10_r, mrect(rl.max(reset_l_min), y1, rr, y2), &p_brush);
                         }
                     }
+                }
+                WidgetChipSpec::AiIslandQuota {
+                    provider_id,
+                    brand_color,
+                    rows,
+                } => {
+                    draw_brand(
+                        provider_id,
+                        mrect(10.0, cy - 8.0, 26.0, cy + 8.0),
+                        brand_color.unwrap_or(pal.text_primary),
+                    )?;
+                    let (ring_left, ring_right) = mspan(width_dips - 32.0, width_dips - 6.0);
+                    let ring_center = Vector2 {
+                        X: (ring_left + ring_right) * 0.5,
+                        Y: cy,
+                    };
+                    let rings =
+                        [pal.accent, pal.widget_blue, pal.success].map(|color| tone.rgb(color));
+                    for (index, (_, used, _, _)) in rows.iter().take(3).enumerate() {
+                        self.draw_quota_ring(
+                            dc,
+                            ring_center,
+                            [12.0, 8.0, 4.0][index],
+                            if index == 2 { 1.6 } else { 2.0 },
+                            *used,
+                            QuotaRingStyle {
+                                track: tone.rgb(pal.text_secondary),
+                                fill: rings[index],
+                                high_contrast: forced_colors,
+                            },
+                        )?;
+                    }
+                    let readout_right = width_dips - 39.0;
+                    let name = crate::widgets::telemetry::ai_provider_meta(provider_id)
+                        .map_or("AI", |provider| provider.short);
+                    draw_text(
+                        name,
+                        &fmt_10_b_l,
+                        mrect(38.0, cy - 11.0, readout_right, cy),
+                        &p_brush,
+                    );
+                    let usage_text = rows
+                        .iter()
+                        .find_map(|row| row.1.filter(|used| used.is_finite()))
+                        .map_or_else(|| "–".to_owned(), |used| {
+                            crate::widgets::format_percent(
+                                (used.clamp(0.0, 1.0) * 100.0).round() as u32,
+                            )
+                        });
+                    draw_text(
+                        &usage_text,
+                        &fmt_10_b_l,
+                        mrect(38.0, cy, readout_right, cy + 11.0),
+                        &s_brush,
+                    );
                 }
                 WidgetChipSpec::AiStyled {
                     base,
@@ -6102,6 +6158,7 @@ impl DcompEngine {
                     )?;
                 }
                 WidgetChipSpec::AiDual { .. }
+                | WidgetChipSpec::AiIslandQuota { .. }
                 | WidgetChipSpec::AiStyled { .. }
                 | WidgetChipSpec::AiOpenCode { .. }
                 | WidgetChipSpec::AiCopilot { .. }

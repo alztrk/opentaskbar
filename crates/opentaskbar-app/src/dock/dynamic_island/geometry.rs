@@ -3035,6 +3035,8 @@ pub(crate) struct IslandSystemLayout {
     pub(crate) title: DipRect,
     /// List rows: wireless devices, drives or busiest processes.
     pub(crate) rows: Vec<DipRect>,
+    /// Section captions inside Quick Settings radio detail views.
+    pub(crate) section_headers: Vec<DipRect>,
     /// Stats metric tiles.
     pub(crate) tiles: Vec<DipRect>,
     /// Column captions above the process rows.
@@ -3043,6 +3045,10 @@ pub(crate) struct IslandSystemLayout {
     pub(crate) chart: Option<DipRect>,
     /// Large readings: download/upload blocks, timer clock or day percent.
     pub(crate) values: Vec<DipRect>,
+    /// Vertical Quick Settings page indicators, in page order.
+    pub(crate) page_dots: Vec<DipRect>,
+    /// Compact application mixer rows.
+    pub(crate) apps: Vec<DipRect>,
     /// Caption above the audio output dropdown.
     pub(crate) caption: Option<DipRect>,
     pub(crate) sliders: Vec<IslandSliderLayout>,
@@ -3069,6 +3075,7 @@ pub(crate) fn system_slider_action_index(
 }
 
 /// Quick Settings actions retain their semantic order in both reading directions.
+#[cfg(test)]
 pub(crate) fn quick_tile_buttons(
     left: f32,
     right: f32,
@@ -3098,6 +3105,15 @@ pub(crate) fn quick_tile_buttons(
     .map(|(l, t, r, b)| {
         let (l, r) = opentaskbar_ui::direction::mirror_span(direction, left, right, l, r);
         (l, t, r, b)
+    })
+}
+
+fn quick_grid_tiles(left: f32, right: f32, top: f32) -> [DipRect; 3] {
+    let gap = 7.0;
+    let width = ((right - left - gap * 2.0) / 3.0).max(1.0);
+    std::array::from_fn(|index| {
+        let l = left + index as f32 * (width + gap);
+        (l, top, l + width, top + 44.0)
     })
 }
 
@@ -3212,32 +3228,305 @@ pub(crate) fn island_system_detail_layout(
                 .values
                 .push((values_l, y + block_h * 0.5 + 4.0, r, y + block_h));
         }
-        SystemCard::Audio(_) => {
+        SystemCard::Audio(audio) => {
+            buttons.push((
+                system.title.2 - 28.0,
+                system.title.1 - 2.0,
+                system.title.2,
+                system.title.3 + 2.0,
+            ));
             system.caption = Some((l, y, r, y + 16.0));
-            buttons.push((l, y + 22.0, r, y + 58.0));
-            y += 72.0;
+            buttons.push((l, y + 16.0, r, y + 42.0));
+            y += 44.0;
+            system.values.push((l, y, r, y + 16.0));
+            buttons.push((l, y + 16.0, r - 34.0, y + 42.0));
+            if audio.microphone.is_some() {
+                buttons.push((r - 28.0, y + 16.0, r, y + 42.0));
+            }
+            y += 44.0;
             system.sliders.push(IslandSliderLayout {
                 kind: SystemSlider::Volume,
                 label: (l, y, r, y + 18.0),
-                track: (l, y + 26.0, r, y + 50.0),
+                track: (l, y + 18.0, r, y + 36.0),
             });
+            y += 40.0;
+            if audio.microphone.is_some() {
+                system.sliders.push(IslandSliderLayout {
+                    kind: SystemSlider::Microphone,
+                    label: (l, y, r, y + 18.0),
+                    track: (l, y + 18.0, r, y + 36.0),
+                });
+                y += 40.0;
+            }
+            if !audio.applications.is_empty() {
+                system.row_header = Some((l, y, r, y + 16.0));
+                y += 18.0;
+                for (index, _) in audio.applications.iter().take(3).enumerate() {
+                    let top = y + index as f32 * 22.0;
+                    system.apps.push((l, top, r, top + 22.0));
+                    system.values.push((r - 32.0, top, r, top + 22.0));
+                    system.sliders.push(IslandSliderLayout {
+                        kind: SystemSlider::Application(index as u8),
+                        label: (l + 28.0, top, l + (w * 0.43), top + 22.0),
+                        track: (l + (w * 0.47), top + 5.0, r - 36.0, top + 17.0),
+                    });
+                }
+            }
         }
         SystemCard::Quick(quick) => {
-            let tiles = quick_tile_buttons(l, r, y, opentaskbar_ui::direction::direction());
-            y = tiles[5].3 + 14.0;
-            buttons.extend(tiles);
-            let mut push_slider = |kind| {
-                system.sliders.push(IslandSliderLayout {
-                    kind,
-                    label: (l, y, r, y + 18.0),
-                    track: (l, y + 22.0, r, y + 58.0),
-                });
-                y += 68.0;
-            };
-            if quick.brightness.is_some() {
-                push_slider(SystemSlider::Brightness);
+            if quick.view != crate::widgets::island_system::QuickSettingsView::Home {
+                let back = (l, y, l + 42.0, y + 34.0);
+                let toggle = (r - 92.0, y, r, y + 34.0);
+                system.tiles.extend([back, toggle]);
+                buttons.extend([back, toggle]);
+                let mut detail_y = y + 42.0;
+                let action_row = |top: f32, l: f32, r: f32| (l, top, r, top + 34.0);
+                match quick.view {
+                    crate::widgets::island_system::QuickSettingsView::Wifi => {
+                        let connected = quick
+                            .wifi_panel
+                            .networks
+                            .iter()
+                            .take(6)
+                            .find(|network| network.connected);
+                        if connected.is_some() {
+                            system
+                                .section_headers
+                                .push((l, detail_y, r, detail_y + 18.0));
+                            detail_y += 22.0;
+                            let row = (l, detail_y, r, detail_y + 42.0);
+                            system.rows.push(row);
+                            buttons.push(row);
+                            detail_y += 46.0;
+
+                            let disconnect = action_row(detail_y, l, r);
+                            system.tiles.push(disconnect);
+                            buttons.push(disconnect);
+                            detail_y += 40.0;
+                        }
+                        if quick.wifi.on {
+                            system
+                                .section_headers
+                                .push((l, detail_y, r, detail_y + 18.0));
+                            detail_y += 22.0;
+                            let available_count = quick
+                                .wifi_panel
+                                .networks
+                                .iter()
+                                .take(6)
+                                .filter(|network| !network.connected)
+                                .count();
+                            if quick.wifi_panel.status
+                                == crate::widgets::island_system::QuickNetworkStatus::AccessDenied
+                                || quick.wifi_panel.status
+                                    == crate::widgets::island_system::QuickNetworkStatus::Loading
+                                || available_count == 0
+                            {
+                                system.row_header = Some((l, detail_y, r, detail_y + 34.0));
+                                detail_y += 40.0;
+                            }
+                            if quick.wifi_panel.status
+                                == crate::widgets::island_system::QuickNetworkStatus::AccessDenied
+                            {
+                                let location = action_row(detail_y, l, r);
+                                system.tiles.push(location);
+                                buttons.push(location);
+                                detail_y += 40.0;
+                            } else {
+                                for _ in 0..available_count {
+                                    let row = (l, detail_y, r, detail_y + 42.0);
+                                    system.rows.push(row);
+                                    buttons.push(row);
+                                    detail_y += 46.0;
+                                }
+                            }
+                        } else {
+                            system.row_header = Some((l, detail_y, r, detail_y + 34.0));
+                            detail_y += 40.0;
+                        }
+                        let footer_action_count = usize::from(quick.wifi_panel.refresh_available)
+                            + usize::from(quick.wifi_panel.settings_available);
+                        if footer_action_count == 2 {
+                            let gap = 6.0;
+                            let half = ((r - l - gap) * 0.5).max(1.0);
+                            for index in 0..2 {
+                                let left = l + index as f32 * (half + gap);
+                                let rect = (left, detail_y, left + half, detail_y + 34.0);
+                                system.tiles.push(rect);
+                                buttons.push(rect);
+                            }
+                            detail_y += 40.0;
+                        } else if footer_action_count == 1 {
+                            let rect = action_row(detail_y, l, r);
+                            system.tiles.push(rect);
+                            buttons.push(rect);
+                            detail_y += 40.0;
+                        }
+                        if let Some(status) = &quick.wifi_panel.message
+                            && !status.is_empty()
+                        {
+                            system.values.push((l, detail_y, r, detail_y + 24.0));
+                        }
+                    }
+                    crate::widgets::island_system::QuickSettingsView::Bluetooth => {
+                        if !quick.bluetooth.on {
+                            system.row_header = Some((l, detail_y, r, detail_y + 34.0));
+                        } else {
+                            let connected_count = quick
+                                .bluetooth_panel
+                                .devices
+                                .iter()
+                                .take(6)
+                                .filter(|device| device.connected)
+                                .count();
+                            let paired_count = quick
+                                .bluetooth_panel
+                                .devices
+                                .iter()
+                                .take(6)
+                                .filter(|device| !device.connected)
+                                .count();
+                            if connected_count > 0 {
+                                system
+                                    .section_headers
+                                    .push((l, detail_y, r, detail_y + 18.0));
+                                detail_y += 22.0;
+                                for _ in 0..connected_count {
+                                    let row = (l, detail_y, r, detail_y + 42.0);
+                                    system.rows.push(row);
+                                    buttons.push(row);
+                                    detail_y += 46.0;
+                                }
+                            }
+                            if paired_count > 0 {
+                                system
+                                    .section_headers
+                                    .push((l, detail_y, r, detail_y + 18.0));
+                                detail_y += 22.0;
+                                for _ in 0..paired_count {
+                                    let row = (l, detail_y, r, detail_y + 42.0);
+                                    system.rows.push(row);
+                                    buttons.push(row);
+                                    detail_y += 46.0;
+                                }
+                            } else if matches!(
+                                quick.bluetooth_panel.status,
+                                crate::widgets::island_system::QuickNetworkStatus::Loading
+                                    | crate::widgets::island_system::QuickNetworkStatus::Unavailable
+                            ) || connected_count == 0
+                            {
+                                system.row_header = Some((l, detail_y, r, detail_y + 34.0));
+                                detail_y += 40.0;
+                            }
+                            if quick.bluetooth_panel.manage_available {
+                                let gap = 6.0;
+                                let half = ((r - l - gap) * 0.5).max(1.0);
+                                for index in 0..2 {
+                                    let left = l + index as f32 * (half + gap);
+                                    let rect = (left, detail_y, left + half, detail_y + 34.0);
+                                    system.tiles.push(rect);
+                                    buttons.push(rect);
+                                }
+                            }
+                        }
+                    }
+                    crate::widgets::island_system::QuickSettingsView::Home => {}
+                }
+            } else {
+                let page_right = (r - 24.0).max(l + 120.0);
+                let tiles = quick_grid_tiles(l, page_right, y);
+                system.tiles.extend(tiles);
+                let page_dot_x = (r - 12.0).max(page_right + 4.0);
+                system.page_dots = (0..3)
+                    .map(|index| {
+                        let center_y = y + 8.0 + index as f32 * 18.0;
+                        (
+                            page_dot_x - 9.0,
+                            center_y - 8.0,
+                            page_dot_x + 9.0,
+                            center_y + 8.0,
+                        )
+                    })
+                    .collect();
+                match quick.page {
+                    crate::widgets::island_system::QuickSettingsPage::Connectivity => {
+                        let tile_width = tiles[0].2 - tiles[0].0;
+                        let split_width = 28.0_f32.min(tile_width * 0.24);
+                        for tile in tiles.iter().take(2) {
+                            let main_right = tile.2 - split_width;
+                            let (main_l, main_r) = opentaskbar_ui::direction::mirror_span(
+                                opentaskbar_ui::direction::direction(),
+                                tile.0,
+                                tile.2,
+                                tile.0,
+                                main_right,
+                            );
+                            let (more_l, more_r) = opentaskbar_ui::direction::mirror_span(
+                                opentaskbar_ui::direction::direction(),
+                                tile.0,
+                                tile.2,
+                                main_right,
+                                tile.2,
+                            );
+                            buttons.push((main_l, tile.1, main_r, tile.3));
+                            buttons.push((more_l, tile.1, more_r, tile.3));
+                        }
+                        buttons.push(tiles[2]);
+                    }
+                    crate::widgets::island_system::QuickSettingsPage::DisplaySound
+                    | crate::widgets::island_system::QuickSettingsPage::System => {
+                        buttons.extend(tiles);
+                    }
+                }
+                y = tiles[0].3 + 14.0;
+                if quick.page == crate::widgets::island_system::QuickSettingsPage::System
+                    && quick.power_mode_supported
+                {
+                    let mode_right = page_right;
+                    let mode_width = ((mode_right - l - 8.0) / 3.0).max(1.0);
+                    for index in 0..3 {
+                        let left = l + index as f32 * (mode_width + 4.0);
+                        let (left, right) = opentaskbar_ui::direction::mirror_span(
+                            opentaskbar_ui::direction::direction(),
+                            l,
+                            mode_right,
+                            left,
+                            left + mode_width,
+                        );
+                        let rect = (left, y, right, y + 34.0);
+                        system.values.push(rect);
+                        buttons.push(rect);
+                    }
+                    y += 42.0;
+                } else if quick.page != crate::widgets::island_system::QuickSettingsPage::System {
+                    y += 2.0;
+                    let mut push_slider = |kind| {
+                        system.sliders.push(IslandSliderLayout {
+                            kind,
+                            label: (l, y, page_right, y + 18.0),
+                            track: (l, y + 22.0, page_right, y + 48.0),
+                        });
+                        y += 58.0;
+                    };
+                    match quick.page {
+                        crate::widgets::island_system::QuickSettingsPage::Connectivity => {
+                            push_slider(SystemSlider::Volume);
+                        }
+                        crate::widgets::island_system::QuickSettingsPage::DisplaySound => {
+                            if quick.microphone.is_some() {
+                                push_slider(SystemSlider::Microphone);
+                            }
+                        }
+                        crate::widgets::island_system::QuickSettingsPage::System => {}
+                    }
+                    if quick.brightness.is_some() {
+                        push_slider(SystemSlider::Brightness);
+                    }
+                }
+                buttons.extend(system.page_dots.iter().copied());
+                system.values.shrink_to_fit();
+                let _ = y;
             }
-            push_slider(SystemSlider::Opacity);
         }
         SystemCard::Timer { countdown, .. } => {
             let button_w = ((w - 8.0) * 0.5).min(128.0);

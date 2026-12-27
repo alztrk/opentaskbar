@@ -349,6 +349,25 @@ impl DynamicIslandWindow {
             self.wheel_page(if delta > 0 { -1 } else { 1 });
             return;
         }
+        let quick_slider_hovered = self.hovered_action.is_some_and(|index| {
+            self.detail_layout.as_ref().is_some_and(|layout| {
+                let slider_count = layout
+                    .system
+                    .as_ref()
+                    .map_or(0, |system| system.sliders.len());
+                index >= layout.buttons.len() && index < layout.buttons.len() + slider_count
+            })
+        });
+        if self.island.expanded
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "quicksettings")
+            && self.slider_drag.is_none()
+            && !quick_slider_hovered
+        {
+            self.move_quick_settings_page(if delta < 0 { 1 } else { -1 });
+            return;
+        }
         let Some(wid) = self.current_widget_id().map(str::to_owned) else {
             return;
         };
@@ -579,6 +598,25 @@ impl DynamicIslandWindow {
             && self.pressed_btn.is_none()
             && self.pressed_action.is_none()
             && self.pressed_chip.is_none()
+            && self.pressed_quick.is_none()
+            && self.slider_drag.is_none()
+            && self.hit_media_progress_ratio(mx, my).is_none()
+            && self.island.expanded
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "quicksettings")
+            && (my_px - self.drag_start_y).abs() > 28.0 * dpi
+            && (my_px - self.drag_start_y).abs() > (mx_px - self.drag_start_x).abs() * 1.2
+        {
+            self.quick_settings_swipe = true;
+            self.move_quick_settings_page(if my_px < self.drag_start_y { 1 } else { -1 });
+            return;
+        }
+
+        if self.pointer_down
+            && self.pressed_btn.is_none()
+            && self.pressed_action.is_none()
+            && self.pressed_chip.is_none()
             && self.hit_media_progress_ratio(mx, my).is_none()
             && self.groups.len() > 1
             && (mx_px - self.drag_start_x).abs() > 6.0 * dpi
@@ -777,6 +815,7 @@ impl DynamicIslandWindow {
                     self.render_all();
                 }
                 ClockDrawerTarget::Add => self.commit_clock_note(),
+                ClockDrawerTarget::EditNote(idx) => self.edit_clock_note_at(idx),
                 ClockDrawerTarget::DeleteNote(idx) => self.delete_clock_note(idx),
             }
             return;
@@ -816,6 +855,7 @@ impl DynamicIslandWindow {
             return;
         }
         self.drag_start_x = mx_px;
+        self.drag_start_y = my_px;
         self.drag_start_page = self.current_page;
         if let Some((idx, _)) = self.hit_chip(mx, my) {
             self.pressed_chip = Some(idx);
@@ -850,7 +890,9 @@ impl DynamicIslandWindow {
             || self.pressed_action.is_some();
         self.pointer_down = false;
         self.is_dragging = false;
+        self.quick_settings_swipe = false;
         self.drag_start_x = 0.0;
+        self.drag_start_y = 0.0;
         self.pressed_btn = None;
         self.pressed_chip = None;
         self.pressed_action = None;
@@ -919,6 +961,12 @@ impl DynamicIslandWindow {
             return;
         }
         self.release_owned_capture();
+        if self.quick_settings_swipe {
+            self.quick_settings_swipe = false;
+            self.drag_start_x = 0.0;
+            self.drag_start_y = 0.0;
+            return;
+        }
         match self.current_presentation() {
             Presentation::Overlay => {
                 let pressed = self.pressed_overlay_btn.take();
@@ -1535,9 +1583,12 @@ impl DynamicIslandWindow {
         if rect_contains(drawer.input_rect, mx, my) {
             return Some(ClockDrawerTarget::Input);
         }
-        for (idx, &(_, del_rect)) in drawer.note_chips.iter().enumerate() {
+        for (idx, &(chip_rect, del_rect)) in drawer.note_chips.iter().enumerate() {
             if rect_contains(del_rect, mx, my) {
                 return Some(ClockDrawerTarget::DeleteNote(idx));
+            }
+            if rect_contains(chip_rect, mx, my) {
+                return Some(ClockDrawerTarget::EditNote(idx));
             }
         }
         None
@@ -1574,6 +1625,7 @@ impl DynamicIslandWindow {
         }
         self.clock_selected_day = Some(day);
         self.clock_note_draft.clear();
+        self.clock_note_editing_id = None;
         self.set_clock_note_input_focused(true);
         self.position_window();
         self.apply_glass_config();
@@ -1585,6 +1637,7 @@ impl DynamicIslandWindow {
     pub(crate) fn close_clock_notes_drawer(&mut self) {
         let was_open = self.clock_selected_day.take().is_some();
         self.clock_note_draft.clear();
+        self.clock_note_editing_id = None;
         self.clock_hovered_drawer_target = None;
         self.clock_note_ids.clear();
         self.set_clock_note_input_focused(false);
@@ -1625,16 +1678,56 @@ impl DynamicIslandWindow {
         if text.is_empty() {
             return;
         }
-        if let Ok(save_res) = self.runtime.get().reminders.add_note(day, &text) {
-            if let Err(err) = save_res {
-                opentaskbar_core::log::warn(format!(
-                    "Could not persist Dynamic Island calendar note: {err}"
-                ));
-            }
-            self.clock_note_draft.clear();
-            self.detail_key.clear();
-            self.render_all();
+        let result = if let Some(id) = self.clock_note_editing_id {
+            self.runtime.get().reminders.edit_note(id, &text)
+        } else {
+            self.runtime
+                .get()
+                .reminders
+                .add_note(day, &text)
+                .map(|save| save.map(|()| true))
+        };
+        match result {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => return,
+            Ok(Err(err)) => opentaskbar_core::log::warn(format!(
+                "Could not persist Dynamic Island calendar note: {err}"
+            )),
+            Err(_) => return,
         }
+        self.clock_note_draft.clear();
+        self.clock_note_editing_id = None;
+        self.detail_key.clear();
+        self.render_all();
+    }
+
+    pub(crate) fn edit_clock_note_at(&mut self, index: usize) {
+        let Some(id) = self.clock_note_ids.get(index).copied() else {
+            return;
+        };
+        self.edit_clock_note(id);
+    }
+
+    pub(crate) fn edit_clock_note(&mut self, id: u64) {
+        let Some(day) = self.clock_selected_day else {
+            return;
+        };
+        let text = self
+            .runtime
+            .get()
+            .reminders
+            .book()
+            .on_day(day)
+            .find(|note| note.id == id && note.kind == widgets::reminders::EntryKind::Note)
+            .map(|note| note.text.clone());
+        let Some(text) = text else {
+            return;
+        };
+        self.clock_note_editing_id = Some(id);
+        self.clock_note_draft = text;
+        self.set_clock_note_input_focused(true);
+        self.detail_key.clear();
+        self.render_all();
     }
 
     pub(crate) fn delete_clock_note(&mut self, idx: usize) {
@@ -1645,6 +1738,10 @@ impl DynamicIslandWindow {
             opentaskbar_core::log::warn(format!(
                 "Could not remove Dynamic Island calendar note: {err}"
             ));
+        }
+        if self.clock_note_editing_id == Some(id) {
+            self.clock_note_editing_id = None;
+            self.clock_note_draft.clear();
         }
         self.detail_key.clear();
         self.render_all();

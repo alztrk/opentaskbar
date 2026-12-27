@@ -3962,7 +3962,17 @@ impl DcompEngine {
                             let drc = local(*del_r);
                             let radius = ((crc.bottom - crc.top) * 0.5).min(11.0);
                             dc.FillRoundedRectangle(&rounded(crc, radius), &chip_bg);
-                            dc.DrawRoundedRectangle(&rounded(crc, radius), &chip_border, 0.8, None);
+                            let edit_hov = clock.hovered_edit_note == Some(idx);
+                            let editing = clock.editing_note_id == Some(entry.id);
+                            if edit_hov {
+                                dc.FillRoundedRectangle(&rounded(crc, radius), &hover_day_brush);
+                            }
+                            dc.DrawRoundedRectangle(
+                                &rounded(crc, radius),
+                                if editing { &accent_brush } else { &chip_border },
+                                if editing { 1.2 } else { 0.8 },
+                                None,
+                            );
                             let dot_x = crc.left + 8.0;
                             let dot_y = (crc.top + crc.bottom) * 0.5;
                             dc.FillEllipse(
@@ -5273,6 +5283,118 @@ impl DcompEngine {
                             | IslandDevBody::GitHubColumns { .. } => {}
                         }
                 }
+            } else if let Some(periods) = r
+                .spec
+                .ai_quota
+                .as_ref()
+                .filter(|periods| !periods.is_empty())
+            {
+                    draw_text(
+                        &r.spec.title,
+                        &fmt_title,
+                        local((
+                            layout.title.0,
+                            layout.title.1,
+                            layout.panel.2 - 14.0,
+                            layout.title.3,
+                        )),
+                        &s_brush,
+                    );
+                    let body_left = layout.title.0;
+                    let body_right = layout.panel.2 - 14.0;
+                    let body_top = layout.title.3 + 5.0;
+                    let body_bottom = layout
+                        .buttons
+                        .first()
+                        .map_or(layout.panel.3 - 12.0, |button| button.1 - 8.0);
+                    let body_width = (body_right - body_left).max(1.0);
+                    let body_height = (body_bottom - body_top).max(1.0);
+                    let legend_width = (body_width * 0.44).clamp(80.0, 144.0).min(body_width);
+                    let outer_radius = ((body_width - legend_width - 14.0) * 0.5)
+                        .min(body_height * 0.44)
+                        .max(10.0);
+                    let center = Vector2 {
+                        X: body_left + outer_radius - pl,
+                        Y: (body_top + body_bottom) * 0.5 - pt,
+                    };
+                    let ring_target =
+                        dc.cast::<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>()?;
+                    let ring_colors = [pal.accent, pal.widget_blue, pal.success];
+                    let count = periods.len().clamp(1, 3);
+                    let row_height = body_height / count as f32;
+                    for (index, period) in periods.iter().take(count).enumerate() {
+                        self.draw_quota_ring(
+                            &ring_target,
+                            center,
+                            outer_radius * [1.0, 0.70, 0.40][index],
+                            (outer_radius * 0.16).clamp(1.5, 8.0),
+                            period.used,
+                            crate::dock::dcomp::QuotaRingStyle {
+                                track: ink,
+                                fill: ring_colors[index],
+                                high_contrast: r.system_colors.is_some(),
+                            },
+                        )?;
+
+                        let row_top = body_top + index as f32 * row_height;
+                        let legend_left = body_left + outer_radius * 2.0 + 14.0;
+                        let legend_rect = local((
+                            legend_left,
+                            row_top,
+                            body_right,
+                            (row_top + row_height).min(body_bottom),
+                        ));
+                        let dot = D2D1_ELLIPSE {
+                            point: Vector2 {
+                                X: legend_rect.left + 4.0,
+                                Y: legend_rect.top + 8.0,
+                            },
+                            radiusX: 3.0,
+                            radiusY: 3.0,
+                        };
+                        scratch.SetColor(&color_rgba(
+                            ring_colors[index].0,
+                            ring_colors[index].1,
+                            ring_colors[index].2,
+                            1.0,
+                        ));
+                        dc.FillEllipse(&dot, &scratch);
+                        draw_text(
+                            &period.label,
+                            &fmt_label,
+                            opentaskbar_design::d2d::d2d_rect(
+                                legend_rect.left + 12.0,
+                                legend_rect.top,
+                                legend_rect.right,
+                                legend_rect.top + 16.0,
+                            ),
+                            &s_brush,
+                        );
+                        let value = period.used.map_or_else(
+                            || loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+                            |used| {
+                                let percent = crate::widgets::format_percent(
+                                    (used.clamp(0.0, 1.0) * 100.0).round() as u32,
+                                );
+                                if period.reset_text.is_empty() || period.reset_text == "–" {
+                                    percent
+                                } else {
+                                    format!("{percent} · {}", period.reset_text)
+                                }
+                            },
+                        );
+                        draw_text(
+                            &value,
+                            &fmt_value,
+                            opentaskbar_design::d2d::d2d_rect(
+                                legend_rect.left + 12.0,
+                                legend_rect.top + 14.0,
+                                legend_rect.right,
+                                legend_rect.bottom,
+                            ),
+                            &p_brush,
+                        );
+                    }
             } else {
                 draw_text(&r.spec.title, &fmt_title, local(layout.title), &s_brush);
                 // Long status headlines step down in size before they are cut off.

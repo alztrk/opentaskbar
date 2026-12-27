@@ -6,7 +6,7 @@
 //! set of app-coupled modules (`theme_packs`, `update`, `win32`).
 
 pub use opentaskbar_platform::{
-    command_bridge, core_audio, explorer_tray, hud_monitor, jumplist, live_tray, logon_task,
+    command_bridge, explorer_tray, hud_monitor, jumplist, live_tray, logon_task,
     notification_listener, pins, power_mode, privacy_dots, radio, render_mode, shell_files,
     shell_shortcuts_ex, start_menu_state, startup_registration, taskbar_overlay,
     taskbar_pin_monitor, toast, tray_host, update, uri_protocol, volume_watch, win32_ex,

@@ -466,6 +466,38 @@ impl WidgetRuntime {
                 heatmap_strip: None,
             };
         }
+        if let Some(ai) = telemetry::ai_provider_meta(canonical) {
+            let snap = self
+                .ai_usage
+                .lock()
+                .ok()
+                .and_then(|cache| cache.providers.get(ai.id).cloned())
+                .unwrap_or_default();
+            let has_island_quota = ai_provider_has_quota_periods(ai.id)
+                && (!snap.windows.is_empty() || (ai.id == "aiusage_opencode" && snap.has_cred));
+            if has_island_quota {
+                let pal = opentaskbar_design::active_palette(is_dark);
+                let colors = [pal.accent, pal.widget_blue, pal.success];
+                let now_secs = self.now_unix_secs();
+                let rows = ai_island_quota_periods(
+                    ai.id,
+                    &snap.windows,
+                    resolved_ai_usage_ring(settings, ai.id),
+                    now_secs,
+                )
+                .into_iter()
+                .enumerate()
+                .map(|(index, period)| {
+                    (period.label, period.used, colors[index], period.reset_text)
+                })
+                .collect();
+                return WidgetChipSpec::AiIslandQuota {
+                    provider_id: ai.id,
+                    brand_color: Some(ai_provider_color_for_theme(ai.id, is_dark)),
+                    rows,
+                };
+            }
+        }
         match canonical {
             "gitstatus" => self.gitstatus_dev_pill(id),
             "githubactivity" => self.githubactivity_dev_pill(id),

@@ -125,6 +125,7 @@ pub struct IslandClockDetail {
     pub selected_day_heading: String,
     pub selected_day_notes: Vec<IslandClockNoteEntry>,
     pub note_draft: String,
+    pub editing_note_id: Option<u64>,
     pub note_input_focused: bool,
     pub note_placeholder: String,
     pub note_empty_label: String,
@@ -134,6 +135,7 @@ pub struct IslandClockDetail {
     pub hovered_close: bool,
     pub hovered_input: bool,
     pub hovered_add: bool,
+    pub hovered_edit_note: Option<usize>,
     pub hovered_delete_note: Option<usize>,
 }
 

@@ -198,7 +198,7 @@ fn missing_version_name_uses_capitalized_stem() {
     assert_eq!(friendly_name(r"Z:\missing\vmtoolsd.exe"), "Vmtoolsd");
     // Cached per path (case-insensitively) without changing the answer.
     assert_eq!(friendly_name(r"Z:\MISSING\VMTOOLSD.EXE"), "Vmtoolsd");
-    assert_eq!(stem_name(""), "App");
+    assert_eq!(stem_name(""), loc::t(loc::Key::TrayAppNameFallback));
 }
 
 fn icon(path: &str, name: &str, guid: Option<&str>) -> TrayIconInfo {

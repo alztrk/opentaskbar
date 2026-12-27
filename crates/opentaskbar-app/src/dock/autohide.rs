@@ -2613,13 +2613,18 @@ mod tests {
         use std::io::{BufRead, BufReader, Write};
         use std::process::{Command, Stdio};
         use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
-        use windows_sys::Win32::Foundation::SIZE;
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, HANDLE, SIZE, WAIT_ABANDONED, WAIT_OBJECT_0,
+        };
         use windows_sys::Win32::Graphics::Gdi::{
             AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
             CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
             SelectObject,
         };
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::System::Threading::{
+            CreateMutexW, ReleaseMutex, WaitForSingleObject,
+        };
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
             GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, PM_REMOVE,
@@ -2647,6 +2652,35 @@ mod tests {
             // SAFETY: delegates all other messages to DefWindowProcW.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+
+        struct DesktopWindowTestLock(HANDLE);
+
+        impl Drop for DesktopWindowTestLock {
+            fn drop(&mut self) {
+                // SAFETY: this guard owns the mutex handle and acquired the mutex.
+                unsafe {
+                    let _ = ReleaseMutex(self.0);
+                    let _ = CloseHandle(self.0);
+                }
+            }
+        }
+
+        // Independent lib-test processes exercise HWND hit testing at the same
+        // desktop coordinates. Serialize this OS-level section across processes.
+        let mutex_name = opentaskbar_core::wide("Local\\OpenTaskbar.AutoHideCrossProcessTest");
+        // SAFETY: the mutex name is NUL-terminated and no custom attributes are used.
+        let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
+        assert!(!mutex.is_null(), "create desktop-window test mutex");
+        // SAFETY: `mutex` is a valid handle returned by CreateMutexW.
+        let wait = unsafe { WaitForSingleObject(mutex, 30_000) };
+        if wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED {
+            // SAFETY: the mutex was created above and was not acquired.
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+            panic!("acquire desktop-window test mutex timed out or failed: {wait}");
+        }
+        let _desktop_lock = DesktopWindowTestLock(mutex);
 
         let Ok(exe) = std::env::current_exe() else {
             return;

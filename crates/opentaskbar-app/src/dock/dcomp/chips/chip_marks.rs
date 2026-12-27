@@ -26,6 +26,13 @@ pub(super) struct ChipMarkInks<'a> {
     pub media: Option<(&'a crate::widgets::MediaChipHint, super::ChipTone)>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct QuotaRingStyle {
+    pub track: Rgb,
+    pub fill: Rgb,
+    pub high_contrast: bool,
+}
+
 /// Highlights the button under the pointer or the keyboard focus.
 ///
 /// # Safety
@@ -902,5 +909,89 @@ impl DcompEngine {
             dc.DrawGeometry(&path, brush, stroke, Some(&self.round_stroke));
         }
         Ok(())
+    }
+
+    /// Paints a quota arc over its track. Missing readings preserve the track,
+    /// while finite readings are clamped to the reported 0–100% range.
+    ///
+    /// # Safety
+    /// `dc` must be the live render target of the current draw call.
+    pub(crate) unsafe fn draw_quota_ring(
+        &self,
+        dc: &ID2D1RenderTarget,
+        center: Vector2,
+        radius: f32,
+        stroke: f32,
+        used: Option<f32>,
+        style: QuotaRingStyle,
+    ) -> Result<()> {
+        let track = unsafe {
+            dc.CreateSolidColorBrush(
+                &color_rgba(
+                    style.track.0,
+                    style.track.1,
+                    style.track.2,
+                    if style.high_contrast { 0.9 } else { 0.48 },
+                ),
+                None,
+            )?
+        };
+        unsafe {
+            dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: center,
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &track,
+                stroke,
+                None,
+            );
+        }
+
+        let Some(sweep) = quota_ring_sweep(used) else {
+            return Ok(());
+        };
+        if sweep <= 0.0 {
+            return Ok(());
+        }
+        let fill = unsafe {
+            dc.CreateSolidColorBrush(
+                &color_rgba(style.fill.0, style.fill.1, style.fill.2, 1.0),
+                None,
+            )?
+        };
+        unsafe {
+            self.stroke_arc(
+                dc,
+                center,
+                radius,
+                stroke,
+                (-std::f32::consts::FRAC_PI_2, sweep),
+                &fill,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn quota_ring_sweep(used: Option<f32>) -> Option<f32> {
+    let used = used?;
+    used.is_finite()
+        .then(|| used.clamp(0.0, 1.0) * std::f32::consts::TAU)
+}
+
+#[cfg(test)]
+mod quota_ring_tests {
+    use super::quota_ring_sweep;
+
+    #[test]
+    fn quota_ring_sweep_preserves_missing_zero_full_and_overflow_states() {
+        assert_eq!(quota_ring_sweep(None), None);
+        assert_eq!(quota_ring_sweep(Some(f32::NAN)), None);
+        assert_eq!(quota_ring_sweep(Some(0.0)), Some(0.0));
+        assert_eq!(quota_ring_sweep(Some(1.0)), Some(std::f32::consts::TAU));
+        assert_eq!(quota_ring_sweep(Some(1.5)), Some(std::f32::consts::TAU));
+        assert_eq!(quota_ring_sweep(Some(-0.5)), Some(0.0));
     }
 }

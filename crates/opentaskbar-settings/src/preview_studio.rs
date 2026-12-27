@@ -4534,7 +4534,7 @@ mod tests {
     fn group_flyout_items_groups_related_variants_and_preserves_order() {
         let settings = DockSettings::default();
         let items = deterministic_flyout_catalog(&settings, true);
-        assert_eq!(items.len(), 50);
+        assert_eq!(items.len(), 51);
         for required in [
             "quicksettings",
             "currency",
@@ -4545,6 +4545,7 @@ mod tests {
             "todo",
             "filedrop",
             "clipboardhistory",
+            "clipboardhistory-media",
             "stickynotes",
             "gitstatus",
             "githubactivity",

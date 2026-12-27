@@ -1010,6 +1010,12 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
                 temperature: Some("54°C".into()),
                 history: vec![0.1, 0.2],
             },
+            StatsMetric {
+                label: "RAM".into(),
+                value: "8/16 GB".into(),
+                temperature: None,
+                history: vec![0.3, 0.4],
+            },
         ],
         app_label: "App".into(),
         cpu_label: "CPU".into(),
@@ -1024,6 +1030,11 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
                 icon: None,
                 value: "8%".into(),
             },
+            ProcessRow {
+                name: "Terminal".into(),
+                icon: None,
+                value: "5%".into(),
+            },
         ]),
     });
     let stats_layout = island_system_detail_layout(
@@ -1034,10 +1045,16 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
     let sys = stats_layout.system.as_ref().unwrap();
-    assert_eq!(sys.tiles.len(), 2);
+    assert_eq!(sys.tiles.len(), 3);
     assert!(sys.tiles[0].2 < sys.tiles[1].0);
-    assert_eq!(sys.rows.len(), 2);
+    assert_eq!(sys.rows.len(), 3);
     assert!(sys.row_header.is_some());
+    assert!(
+        sys.rows.last().unwrap().3 <= stats_layout.panel.3,
+        "last CPU process row {:?} must fit inside the expanded panel {:?}",
+        sys.rows.last(),
+        stats_layout.panel
+    );
     let maximized = island_system_detail_layout(
         &stats_card,
         360.0,
@@ -1074,9 +1091,20 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     let audio_card = SystemCard::Audio(AudioCard {
         device_label: "Output".into(),
         device: "Speakers".into(),
+        input_device_label: "Input".into(),
+        input_device: "Microphone".into(),
         volume_label: "Volume".into(),
         volume: 64,
         muted: false,
+        microphone: Some((48, false)),
+        applications: vec![crate::widgets::island_system::AudioAppRow {
+            session_id: "27:firefox".to_owned(),
+            name: "Firefox".to_owned(),
+            volume: 73,
+            muted: false,
+            glyph: 'F',
+            icon: None,
+        }],
     });
     let audio_layout = island_system_detail_layout(
         &audio_card,
@@ -1085,26 +1113,44 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         MEDIA_EXPANDED_HEADER_DIPS + audio_card.expanded_height(),
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
-    assert_eq!(audio_layout.buttons.len(), 1);
+    assert_eq!(audio_layout.buttons.len(), 4);
     let audio_sys = audio_layout.system.as_ref().unwrap();
-    assert_eq!(audio_sys.sliders.len(), 1);
+    assert_eq!(audio_sys.sliders.len(), 3);
     assert_eq!(audio_sys.sliders[0].kind, SystemSlider::Volume);
+    assert_eq!(audio_sys.sliders[1].kind, SystemSlider::Microphone);
+    assert_eq!(audio_sys.sliders[2].kind, SystemSlider::Application(0));
+    assert_eq!(audio_sys.apps.len(), 1);
+    assert!(audio_sys.apps[0].3 <= audio_layout.panel.3);
 
     let tile = |label: &'static str, on: bool| QuickTile {
         glyph: "",
         label,
         on,
     };
-    let quick_card = SystemCard::Quick(QuickCard {
+    let quick_card = SystemCard::Quick(Box::new(QuickCard {
+        page: crate::widgets::island_system::QuickSettingsPage::Connectivity,
+        view: crate::widgets::island_system::QuickSettingsView::Home,
         wifi: tile("Wi-Fi", true),
         bluetooth: tile("Bluetooth", true),
         night_light: tile("Night light", false),
         do_not_disturb: tile("Do not disturb", false),
+        mute: tile("Mute", false),
+        keep_awake: tile("Keep awake", false),
+        battery_saver: tile("Battery saver", false),
+        focus: tile("Focus", false),
+        airplane: tile("Airplane mode", false),
+        volume: 64,
+        muted: false,
+        microphone: Some((48, false)),
+        power_mode: opentaskbar_platform::power_mode::PowerMode::Balanced,
+        power_mode_supported: false,
+        wifi_panel: crate::widgets::island_system::QuickWifiPanel::default(),
+        bluetooth_panel: crate::widgets::island_system::QuickBluetoothPanel::default(),
         brightness_label: "Brightness",
         brightness: Some(72),
         opacity_label: "Opacity",
         opacity: 96,
-    });
+    }));
     let quick_layout = island_system_detail_layout(
         &quick_card,
         360.0,
@@ -1112,14 +1158,125 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         MEDIA_EXPANDED_HEADER_DIPS + quick_card.expanded_height(),
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
-    // 2 split tiles (4 buttons) + 2 standard tiles = 6 buttons.
-    assert_eq!(quick_layout.buttons.len(), 6);
+    // 2 split tiles, one standard tile, and three page navigation controls.
+    assert_eq!(quick_layout.buttons.len(), 8);
     assert!((quick_layout.buttons[0].2 - quick_layout.buttons[1].0).abs() < 0.01);
     assert!((quick_layout.buttons[2].2 - quick_layout.buttons[3].0).abs() < 0.01);
     let quick_sys = quick_layout.system.as_ref().unwrap();
     assert_eq!(quick_sys.sliders.len(), 2);
-    assert_eq!(quick_sys.sliders[0].kind, SystemSlider::Brightness);
-    assert_eq!(quick_sys.sliders[1].kind, SystemSlider::Opacity);
+    assert_eq!(quick_sys.sliders[0].kind, SystemSlider::Volume);
+    assert_eq!(quick_sys.sliders[1].kind, SystemSlider::Brightness);
+
+    let SystemCard::Quick(mut display_sound) = quick_card.clone() else {
+        unreachable!();
+    };
+    display_sound.page = crate::widgets::island_system::QuickSettingsPage::DisplaySound;
+    let display_layout = island_system_detail_layout(
+        &SystemCard::Quick(display_sound),
+        360.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS + quick_card.expanded_height(),
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+    );
+    assert_eq!(display_layout.buttons.len(), 6);
+    let display_sys = display_layout.system.as_ref().unwrap();
+    assert_eq!(display_sys.sliders.len(), 2);
+    assert_eq!(display_sys.sliders[0].kind, SystemSlider::Microphone);
+    assert_eq!(display_sys.sliders[1].kind, SystemSlider::Brightness);
+    assert!(display_sys.sliders[0].track.2 <= display_sys.page_dots[0].0);
+
+    let SystemCard::Quick(mut system) = quick_card.clone() else {
+        unreachable!();
+    };
+    system.page = crate::widgets::island_system::QuickSettingsPage::System;
+    let system_layout = island_system_detail_layout(
+        &SystemCard::Quick(system),
+        360.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS + quick_card.expanded_height(),
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+    );
+    assert_eq!(system_layout.buttons.len(), 6);
+    assert_eq!(system_layout.system.as_ref().unwrap().sliders.len(), 0);
+
+    let SystemCard::Quick(mut wifi_detail) = quick_card.clone() else {
+        unreachable!();
+    };
+    wifi_detail.view = crate::widgets::island_system::QuickSettingsView::Wifi;
+    wifi_detail.wifi_panel.networks = vec![
+        crate::widgets::island_system::QuickWifiNetworkRow {
+            name: "Studio".to_owned(),
+            detail: "5 GHz".to_owned(),
+            signal_bars: 5,
+            secured: true,
+            connected: true,
+            can_connect_without_password: true,
+        },
+        crate::widgets::island_system::QuickWifiNetworkRow {
+            name: "Guest".to_owned(),
+            detail: "Open".to_owned(),
+            signal_bars: 3,
+            secured: false,
+            connected: false,
+            can_connect_without_password: true,
+        },
+    ];
+    wifi_detail.wifi_panel.message = Some("Could not connect".to_owned());
+    let wifi_detail = SystemCard::Quick(wifi_detail);
+    let wifi_layout = island_system_detail_layout(
+        &wifi_detail,
+        360.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS + wifi_detail.expanded_height(),
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+    );
+    let wifi_sys = wifi_layout.system.as_ref().unwrap();
+    assert_eq!(wifi_layout.buttons.len(), 5);
+    assert_eq!(wifi_sys.tiles.len(), 3);
+    assert_eq!(wifi_sys.rows.len(), 2);
+    assert_eq!(wifi_sys.values.len(), 1);
+    assert!(wifi_sys.rows.iter().all(|row| row.3 <= wifi_layout.panel.3));
+    assert_eq!(wifi_sys.page_dots.len(), 0);
+
+    let SystemCard::Quick(mut bluetooth_detail) = quick_card else {
+        unreachable!();
+    };
+    bluetooth_detail.view = crate::widgets::island_system::QuickSettingsView::Bluetooth;
+    bluetooth_detail.bluetooth_panel.devices = vec![
+        crate::widgets::island_system::QuickBluetoothDeviceRow {
+            name: "Headphones".to_owned(),
+            detail: "Connected".to_owned(),
+            glyph: 0xE7F5,
+            battery: Some(82),
+            connected: true,
+        },
+        crate::widgets::island_system::QuickBluetoothDeviceRow {
+            name: "Mouse".to_owned(),
+            detail: "Paired".to_owned(),
+            glyph: 0xE962,
+            battery: None,
+            connected: false,
+        },
+    ];
+    let bluetooth_detail = SystemCard::Quick(bluetooth_detail);
+    let bluetooth_layout = island_system_detail_layout(
+        &bluetooth_detail,
+        360.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS + bluetooth_detail.expanded_height(),
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+    );
+    let bluetooth_sys = bluetooth_layout.system.as_ref().unwrap();
+    assert_eq!(bluetooth_layout.buttons.len(), 4);
+    assert_eq!(bluetooth_sys.tiles.len(), 2);
+    assert_eq!(bluetooth_sys.rows.len(), 2);
+    assert!(
+        bluetooth_sys
+            .rows
+            .iter()
+            .all(|row| row.3 <= bluetooth_layout.panel.3)
+    );
+    assert_eq!(bluetooth_sys.page_dots.len(), 0);
 
     assert_eq!(island_detail_scroll_offset(50.0, 100.0, f32::NAN), 50.0);
     assert_eq!(island_detail_scroll_offset(50.0, 100.0, 80.0), 100.0);
@@ -1174,6 +1331,33 @@ fn quick_settings_buttons_follow_reading_direction_in_action_order() {
         assert!(rtl[4].0 > rtl[5].2);
         assert!(rtl[4].1 > rtl[0].3);
     }
+}
+
+#[test]
+fn quick_settings_page_steps_clamp_and_follow_connectivity_display_system_order() {
+    use crate::widgets::island_system::QuickSettingsPage;
+
+    assert_eq!(
+        QuickSettingsPage::Connectivity.step(1),
+        QuickSettingsPage::DisplaySound
+    );
+    assert_eq!(
+        QuickSettingsPage::DisplaySound.step(1),
+        QuickSettingsPage::System
+    );
+    assert_eq!(QuickSettingsPage::System.step(1), QuickSettingsPage::System);
+    assert_eq!(
+        QuickSettingsPage::Connectivity.step(-1),
+        QuickSettingsPage::Connectivity
+    );
+    assert_eq!(
+        QuickSettingsPage::System.step(isize::MIN),
+        QuickSettingsPage::Connectivity
+    );
+    assert_eq!(
+        QuickSettingsPage::Connectivity.step(isize::MAX),
+        QuickSettingsPage::System
+    );
 }
 
 #[test]
@@ -2986,6 +3170,7 @@ fn detail_inputs(settings: &DockSettings, day: Option<(i32, u32, u32)>) -> Detai
         clock: ClockDetailInputs {
             selected_day: day,
             note_draft: "",
+            editing_note_id: None,
             note_input_focused: false,
             hovered_day: None,
             focused_day: None,

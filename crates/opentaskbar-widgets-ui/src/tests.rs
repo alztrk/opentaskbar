@@ -1516,7 +1516,7 @@ fn ai_usage_ring_recognizes_legacy_period_values_before_the_unknown_fallback() {
 
 #[test]
 fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
-    let runtime = WidgetRuntime::default();
+    let mut runtime = WidgetRuntime::default();
     {
         let mut guard = runtime.ai_usage.lock().unwrap();
         guard.providers.insert(
@@ -1601,15 +1601,31 @@ fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
     assert_eq!(highest_cols[0].0, ai_period_label("30d"));
     let left: Vec<_> = highest_cols.iter().map(|column| column.1.clone()).collect();
     assert_eq!(left[0], format_percent(10));
-    // The island keeps the same card, so both show what is left of every quota.
-    let WidgetChipSpec::AiOpenCode {
-        columns: island_cols,
+    // The island uses V4's nested rings, independently of the dock appearance.
+    let WidgetChipSpec::AiIslandQuota {
+        rows: island_rows,
+        provider_id,
         ..
     } = runtime.island_chip_spec("aiusage_opencode", &settings, true)
     else {
-        panic!("expected AiOpenCode");
+        panic!("expected the Dynamic Island quota rows");
     };
-    assert_eq!(island_cols, highest_cols);
+    assert_eq!(provider_id, "aiusage_opencode");
+    assert_eq!(
+        island_rows
+            .iter()
+            .map(|row| row.0.as_str())
+            .collect::<Vec<_>>(),
+        [
+            loc::t(loc::Key::AiUsageRingSession),
+            loc::t(loc::Key::AiUsageRingWeekly),
+            loc::t(loc::Key::AiUsageMonthly),
+        ]
+    );
+    assert_eq!(
+        island_rows.iter().map(|row| row.1).collect::<Vec<_>>(),
+        [Some(0.15), Some(0.45), Some(0.90)]
+    );
 
     // Per-provider override in settings.extra["AiUsageRingOverrides"] wins over global.
     settings.extra.insert(
@@ -1628,6 +1644,150 @@ fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
         panic!("expected AiDual");
     };
     assert_eq!(overridden_rows[0].0, "5h");
+
+    let detail = runtime.build_ai_island_detail(
+        telemetry::ai_provider_meta("aiusage_opencode").expect("OpenCode metadata"),
+        &settings,
+    );
+    assert_eq!(
+        detail
+            .rows
+            .iter()
+            .take(3)
+            .map(|row| row.label.as_ref())
+            .collect::<Vec<_>>(),
+        [
+            loc::t(loc::Key::AiUsageRingSession),
+            loc::t(loc::Key::AiUsageRingWeekly),
+            loc::t(loc::Key::AiUsageMonthly),
+        ]
+    );
+    assert_eq!(detail.rows[0].progress, Some(0.15));
+}
+
+#[test]
+fn island_opencode_quota_rows_keep_all_periods_and_mark_missing_monthly_unavailable() {
+    let mut runtime = WidgetRuntime::default();
+    runtime.ai_usage.lock().unwrap().providers.insert(
+        "aiusage_opencode".to_owned(),
+        telemetry::AiUsageSnapshot {
+            windows: vec![
+                telemetry::AiWindowData {
+                    label: "5h".to_owned(),
+                    used: 0.0,
+                    reset_text: "2h".to_owned(),
+                    reset_unix_ms: None,
+                },
+                telemetry::AiWindowData {
+                    label: "7d".to_owned(),
+                    used: 0.42,
+                    reset_text: "5d".to_owned(),
+                    reset_unix_ms: None,
+                },
+            ],
+            has_cred: true,
+            ..Default::default()
+        },
+    );
+
+    let WidgetChipSpec::AiIslandQuota { rows, .. } =
+        runtime.island_chip_spec("aiusage_opencode", &DockSettings::default(), true)
+    else {
+        panic!("expected the Dynamic Island quota rows");
+    };
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].1, Some(0.0));
+    assert_eq!(rows[1].1, Some(0.42));
+    assert_eq!(rows[2].0, loc::t(loc::Key::AiUsageMonthly));
+    assert_eq!(rows[2].1, None);
+    assert_eq!(rows[2].3, "");
+
+    let detail = runtime.build_ai_island_detail(
+        telemetry::ai_provider_meta("aiusage_opencode").expect("OpenCode metadata"),
+        &DockSettings::default(),
+    );
+    assert_eq!(detail.rows.len(), 3);
+    assert_eq!(detail.rows[2].label, loc::t(loc::Key::AiUsageMonthly));
+    assert_eq!(
+        detail.rows[2].value,
+        loc::t(loc::Key::SystemDataUnavailable)
+    );
+    assert_eq!(detail.rows[2].progress, None);
+
+    let empty_runtime = WidgetRuntime::default();
+    empty_runtime.ai_usage.lock().unwrap().providers.insert(
+        "aiusage_opencode".to_owned(),
+        telemetry::AiUsageSnapshot {
+            has_cred: true,
+            ..Default::default()
+        },
+    );
+    let empty_spec =
+        empty_runtime.island_chip_spec("aiusage_opencode", &DockSettings::default(), true);
+    assert_eq!(empty_spec.empty_quota_provider(), None);
+    let WidgetChipSpec::AiIslandQuota { rows, .. } = empty_spec else {
+        panic!("expected the unavailable OpenCode quota rings");
+    };
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| row.1.is_none()));
+}
+
+#[test]
+fn island_ai_quota_details_reject_non_finite_usage_without_showing_zero() {
+    let spec = WidgetChipSpec::AiIslandQuota {
+        provider_id: "aiusage_claude",
+        brand_color: None,
+        rows: vec![(
+            "5h".to_owned(),
+            Some(f32::NAN),
+            opentaskbar_design::active_palette(true).accent,
+            String::new(),
+        )],
+    };
+    assert_eq!(
+        spec.details_lines()[0].1,
+        loc::t(loc::Key::SystemDataUnavailable)
+    );
+}
+
+#[test]
+fn island_ai_quota_does_not_turn_balance_providers_into_progress_rings() {
+    let runtime = WidgetRuntime::default();
+    runtime.ai_usage.lock().unwrap().providers.insert(
+        "aiusage_openrouter".to_owned(),
+        telemetry::AiUsageSnapshot {
+            windows: vec![telemetry::AiWindowData {
+                label: "30d".to_owned(),
+                used: 0.8,
+                reset_text: String::new(),
+                reset_unix_ms: None,
+            }],
+            balance_text: Some("$12.00".to_owned()),
+            credit_ratio: Some(0.6),
+            has_cred: true,
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(
+        ai_island_quota_periods(
+            "aiusage_openrouter",
+            &[telemetry::AiWindowData {
+                label: "30d".to_owned(),
+                used: 0.8,
+                reset_text: String::new(),
+                reset_unix_ms: None,
+            }],
+            AiUsageRing::Highest,
+            0,
+        )
+        .len(),
+        0
+    );
+    assert!(matches!(
+        runtime.island_chip_spec("aiusage_openrouter", &DockSettings::default(), true),
+        WidgetChipSpec::AiBalance { .. }
+    ));
 }
 
 #[test]
@@ -3249,12 +3409,13 @@ fn stream_headers_distinguish_pending_and_failed_requests_from_offline_channels(
         } else {
             loc::Key::AiUsageStatusLoading
         });
-        for (spec, logins) in [
+        for (spec, logins, primary_login) in [
             runtime.twitch_flyout_with_logins(&settings),
             runtime.kick_flyout_with_logins(&settings, false),
         ] {
             assert_eq!(spec.title, "");
             assert_eq!(logins, Vec::<String>::new());
+            assert_eq!(primary_login, None);
             assert!(matches!(&spec.blocks[0], FlyoutBlock::HeroHeader {
                 subtitle: Some(text), right_value: None, ..
             } if text == status));
@@ -3295,15 +3456,16 @@ fn twitch_flyout_builds_clickable_live_and_offline_rows_with_followers() {
             },
         ];
     }
-    let (spec, row_logins) = runtime.twitch_flyout_with_logins(&settings);
+    let (spec, row_logins, primary_login) = runtime.twitch_flyout_with_logins(&settings);
     assert_eq!(spec.atmosphere, None);
-    assert_eq!(row_logins, vec!["alpha".to_owned(), "beta".to_owned()]);
+    assert_eq!(primary_login.as_deref(), Some("alpha"));
+    assert_eq!(row_logins, vec!["beta".to_owned()]);
     assert!(matches!(
         &spec.blocks[0],
         FlyoutBlock::HeroHeader {
-            right_value: Some(value),
+            right_value: None,
             ..
-        } if value == "1"
+        }
     ));
     let rows: Vec<(u32, String, Option<String>, Option<String>)> = spec
         .blocks
@@ -3319,18 +3481,31 @@ fn twitch_flyout_builds_clickable_live_and_offline_rows_with_followers() {
             _ => None,
         })
         .collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, 100);
-    assert_eq!(rows[0].1, "Alpha");
-    assert_eq!(
-        rows[0].2.as_deref(),
-        Some(format!("Valorant · {} · Ranked", format_twitch_followers(4_800_000)).as_str())
-    );
-    assert_eq!(rows[0].3.as_deref(), Some("12.4K"));
-    assert_eq!(rows[1].0, 101);
-    assert_eq!(rows[1].1, "Beta");
-    assert_eq!(rows[1].2, None);
-    assert_eq!(rows[1].3.as_deref(), Some("950K"));
+    assert_eq!(rows[0].1, "Beta");
+    assert_eq!(rows[0].2, None);
+    assert_eq!(rows[0].3.as_deref(), Some("950K"));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Hero {
+            value,
+            caption: Some(caption),
+            ..
+        } if value == "Ranked" && caption == "Alpha · Valorant"
+    )));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::MetricColumns(columns)
+            if columns == &vec![
+                (loc::t(loc::Key::ChipLookViewers).to_owned(), "12.4K".to_owned()),
+                (loc::t(loc::Key::SocialFollowerShort).to_owned(), "4.8M".to_owned()),
+            ]
+    )));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::ButtonBar(buttons) if buttons.iter().any(|button| button.id == 3)
+    )));
 }
 
 #[test]
@@ -3377,15 +3552,26 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
         twitch_chip(&runtime, &settings),
         (0, true, "4.8M".to_owned())
     );
-    let (offline_flyout, offline_logins) = runtime.twitch_flyout_with_logins(&settings);
-    assert_eq!(offline_logins, vec!["elraenn".to_owned()]);
+    let (offline_flyout, offline_logins, primary_login) =
+        runtime.twitch_flyout_with_logins(&settings);
+    assert_eq!(offline_logins, Vec::<String>::new());
+    assert_eq!(primary_login.as_deref(), Some("elraenn"));
     assert!(matches!(
         &offline_flyout.blocks[0],
         FlyoutBlock::HeroHeader {
-            right_value: Some(value),
+            right_value: None,
             ..
-        } if value == "4.8M"
+        }
     ));
+    assert!(offline_flyout.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Hero {
+            value,
+            caption: None,
+            right_meta: None,
+            ..
+        } if value == loc::t(loc::Key::TwitchOfflineSection)
+    )));
     let offline_tooltip = runtime.build_hover_tooltip("twitch", None, &settings);
     assert!(offline_tooltip.contains("Elraenn"));
     assert!(offline_tooltip.contains("4.8M"));
@@ -3413,7 +3599,7 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
             viewers: 14_200,
             viewers_unknown: false,
             followers: Some(4_800_000),
-            started_at_unix: None,
+            started_at_unix: Some(runtime.now_unix_secs_i64() - 6_300),
             avatar_url: None,
         }];
     }
@@ -3421,14 +3607,26 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
         twitch_chip(&runtime, &settings),
         (1, true, "● 14.2K".to_owned())
     );
-    let (live_flyout, _) = runtime.twitch_flyout_with_logins(&settings);
+    let (live_flyout, _, primary_login) = runtime.twitch_flyout_with_logins(&settings);
+    assert_eq!(primary_login.as_deref(), Some("elraenn"));
     assert!(matches!(
         &live_flyout.blocks[0],
         FlyoutBlock::HeroHeader {
-            right_value: Some(value),
+            right_value: None,
             ..
-        } if value == "14.2K"
+        }
     ));
+    assert!(live_flyout.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Hero {
+            value,
+            caption: Some(caption),
+            right_meta: Some(right_meta),
+            ..
+        } if value == "Just chatting"
+            && caption == "Elraenn · Just Chatting"
+            && right_meta.contains("1h 45m")
+    )));
     let live_tooltip = runtime.build_hover_tooltip("twitch", None, &settings);
     assert!(live_tooltip.contains("● 14.2K"));
     assert!(live_tooltip.contains("4.8M"));
@@ -4335,9 +4533,17 @@ fn kick_flyout_renders_live_and_clickable_offline_rows_with_followers() {
             },
         ];
     }
-    let (spec, slugs) = runtime.kick_flyout_with_logins(&settings, true);
+    let (spec, slugs, primary_slug) = runtime.kick_flyout_with_logins(&settings, true);
     assert_eq!(spec.atmosphere, None);
-    assert_eq!(slugs, vec!["xqc".to_owned(), "elraenn".to_owned()]);
+    assert_eq!(primary_slug.as_deref(), Some("xqc"));
+    assert_eq!(slugs, vec!["elraenn".to_owned()]);
+    assert!(matches!(
+        &spec.blocks[0],
+        FlyoutBlock::HeroHeader {
+            right_value: None,
+            ..
+        }
+    ));
     let rows: Vec<(u32, String, Option<String>, Option<String>)> = spec
         .blocks
         .iter()
@@ -4352,22 +4558,26 @@ fn kick_flyout_renders_live_and_clickable_offline_rows_with_followers() {
             _ => None,
         })
         .collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, 100);
-    assert_eq!(rows[0].1, "xQc");
-    assert!(
-        rows[0]
-            .2
-            .as_deref()
-            .is_some_and(|s| s.contains("Just Chatting")
-                && s.contains("1.9M")
-                && s.contains("BIG STREAM"))
-    );
-    assert_eq!(rows[0].3.as_deref(), Some("7.7K"));
-
-    assert_eq!(rows[1].0, 101);
-    assert_eq!(rows[1].1, "Elraenn");
-    assert_eq!(rows[1].3.as_deref(), Some("1.5M"));
+    assert_eq!(rows[0].1, "Elraenn");
+    assert_eq!(rows[0].3.as_deref(), Some("1.5M"));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Hero {
+            value,
+            caption: Some(caption),
+            ..
+        } if value == "BIG STREAM" && caption == "xQc · Just Chatting"
+    )));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::MetricColumns(columns)
+            if columns == &vec![
+                (loc::t(loc::Key::ChipLookViewers).to_owned(), "7.7K".to_owned()),
+                (loc::t(loc::Key::SocialFollowerShort).to_owned(), "1.9M".to_owned()),
+            ]
+    )));
 }
 
 #[test]
@@ -4406,11 +4616,13 @@ fn kick_chip_and_single_channel_hero_show_viewers_or_followers() {
         }];
     }
     let spec = runtime.kick_flyout_with_logins(&settings, true).0;
-    let hero_right = spec.blocks.iter().find_map(|b| match b {
-        FlyoutBlock::HeroHeader { right_value, .. } => right_value.clone(),
-        _ => None,
-    });
-    assert_eq!(hero_right.as_deref(), Some("1.5M"));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::MetricColumns(columns)
+            if columns == &vec![
+                (loc::t(loc::Key::SocialFollowerShort).to_owned(), "1.5M".to_owned()),
+            ]
+    )));
 
     let island = runtime.island_detail_spec("kick", &settings);
     assert_eq!(island.headline, "1.5M");
@@ -4743,6 +4955,222 @@ fn period_progress_widgets_render_chips_flyouts_and_island_cards() {
             "{id}"
         );
     }
+}
+
+#[test]
+fn quick_settings_island_pages_keep_their_actions_and_audio_card_has_both_device_selectors() {
+    use island_system::{QuickSettingsPage, SystemCard};
+
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::for_preview(&settings);
+    crate::preview_fixtures::seed_preview_studio_runtime(&mut runtime, &settings);
+    for page in QuickSettingsPage::ALL {
+        let Some((spec, SystemCard::Quick(card))) =
+            runtime.island_system_detail_page("quicksettings", &settings, page)
+        else {
+            panic!("Quick Settings page should produce its native card");
+        };
+        assert_eq!(card.page, page);
+        let expected = match page {
+            QuickSettingsPage::Connectivity => 8,
+            QuickSettingsPage::DisplaySound => 6,
+            QuickSettingsPage::System if card.power_mode_supported => 9,
+            QuickSettingsPage::System => 6,
+        };
+        assert_eq!(spec.actions.len(), expected);
+        for index in 0..3 {
+            assert!(
+                spec.actions
+                    .iter()
+                    .any(|action| action.id == format!("quick_page:{index}"))
+            );
+        }
+    }
+
+    let Some((spec, SystemCard::Audio(audio))) = runtime.island_system_detail("audio", &settings)
+    else {
+        panic!("Audio widget should produce its native mixer card");
+    };
+    assert_eq!(
+        spec.actions
+            .iter()
+            .map(|action| action.id.as_str())
+            .collect::<Vec<_>>(),
+        ["mute", "output_device", "input_device", "input_mute"]
+    );
+    assert_eq!(
+        audio
+            .applications
+            .iter()
+            .map(|app| app.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Firefox", "Spotify", "Windows Terminal"]
+    );
+    runtime.set_island_app_volume("preview:firefox", 22);
+    let Some((_, SystemCard::Audio(updated_audio))) =
+        runtime.island_system_detail("audio", &settings)
+    else {
+        panic!("Audio preview card should remain available after an in-memory edit");
+    };
+    assert_eq!(updated_audio.applications[0].volume, 22);
+}
+
+#[test]
+fn preview_quick_settings_system_controls_are_isolated_and_interactive() {
+    use island_system::{QuickSettingsPage, SystemCard};
+
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::for_preview(&settings);
+    crate::preview_fixtures::seed_preview_studio_runtime(&mut runtime, &settings);
+
+    let Some((spec, SystemCard::Quick(card))) =
+        runtime.island_system_detail_page("quicksettings", &settings, QuickSettingsPage::System)
+    else {
+        panic!("Preview Studio should expose the deterministic System page");
+    };
+    assert!(card.power_mode_supported);
+    assert!(card.battery_saver.on);
+    assert!(!card.focus.on);
+    assert!(!card.airplane.on);
+    assert!(
+        spec.actions
+            .iter()
+            .any(|action| action.id == "quick_battery_saver")
+    );
+    assert!(spec.actions.iter().any(|action| action.id == "quick_focus"));
+    assert!(
+        spec.actions
+            .iter()
+            .any(|action| action.id == "quick_airplane")
+    );
+
+    for action in ["quick_battery_saver", "quick_focus", "quick_airplane"] {
+        assert!(runtime.handle_island_detail_action("quicksettings", action, &settings));
+    }
+    assert!(runtime.handle_island_detail_action("powermode", "performance", &settings));
+
+    let Some((_, SystemCard::Quick(card))) =
+        runtime.island_system_detail_page("quicksettings", &settings, QuickSettingsPage::System)
+    else {
+        panic!("Preview Studio should retain the System page after fixture actions");
+    };
+    assert!(!card.battery_saver.on);
+    assert!(card.focus.on);
+    assert!(card.airplane.on);
+    assert_eq!(
+        card.power_mode,
+        opentaskbar_platform::power_mode::PowerMode::BestPerformance
+    );
+}
+
+#[test]
+fn island_network_detail_panels_use_isolated_preview_data_and_actions() {
+    use island_system::{QuickSettingsPage, QuickSettingsView, SystemCard};
+
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::for_preview(&settings);
+    crate::preview_fixtures::seed_preview_studio_runtime(&mut runtime, &settings);
+
+    let Some((wifi_spec, SystemCard::Quick(wifi))) = runtime.island_system_detail_view(
+        "quicksettings",
+        &settings,
+        QuickSettingsPage::Connectivity,
+        QuickSettingsView::Wifi,
+    ) else {
+        panic!("Wi-Fi detail should use the native Quick Settings card");
+    };
+    assert_eq!(wifi_spec.title, loc::t(loc::Key::WiFi));
+    assert_eq!(wifi.wifi_panel.networks.len(), 3);
+    assert!(
+        wifi.wifi_panel
+            .networks
+            .iter()
+            .any(|network| network.name == "Studio Wi-Fi" && network.connected)
+    );
+    assert!(
+        wifi_spec
+            .actions
+            .iter()
+            .any(|action| action.id == "quick_wifi_disconnect")
+    );
+    assert!(
+        wifi_spec
+            .actions
+            .iter()
+            .any(|action| action.id == "quick_wifi_network:2")
+    );
+
+    runtime.connect_island_quick_wifi(1);
+    let Some((_, SystemCard::Quick(wifi))) = runtime.island_system_detail_view(
+        "quicksettings",
+        &settings,
+        QuickSettingsPage::Connectivity,
+        QuickSettingsView::Wifi,
+    ) else {
+        panic!("Wi-Fi preview should remain available after a local connection");
+    };
+    assert!(
+        wifi.wifi_panel
+            .networks
+            .iter()
+            .any(|network| network.name == "Guest network" && network.connected)
+    );
+    runtime.disconnect_island_quick_wifi();
+    let Some((_, SystemCard::Quick(wifi))) = runtime.island_system_detail_view(
+        "quicksettings",
+        &settings,
+        QuickSettingsPage::Connectivity,
+        QuickSettingsView::Wifi,
+    ) else {
+        panic!("Wi-Fi preview should remain available after a local disconnect");
+    };
+    assert!(
+        wifi.wifi_panel
+            .networks
+            .iter()
+            .all(|network| !network.connected)
+    );
+
+    let Some((bluetooth_spec, SystemCard::Quick(bluetooth))) = runtime.island_system_detail_view(
+        "quicksettings",
+        &settings,
+        QuickSettingsPage::Connectivity,
+        QuickSettingsView::Bluetooth,
+    ) else {
+        panic!("Bluetooth detail should use the native Quick Settings card");
+    };
+    assert_eq!(bluetooth_spec.title, loc::t(loc::Key::Bluetooth));
+    assert_eq!(bluetooth.bluetooth_panel.devices.len(), 2);
+    assert!(
+        bluetooth
+            .bluetooth_panel
+            .devices
+            .iter()
+            .any(|device| device.name == "Studio headphones" && device.connected)
+    );
+    assert!(
+        bluetooth
+            .bluetooth_panel
+            .devices
+            .iter()
+            .any(|device| device.name == "Travel mouse" && !device.connected)
+    );
+    runtime.activate_island_quick_bluetooth_device(1);
+    let Some((_, SystemCard::Quick(bluetooth))) = runtime.island_system_detail_view(
+        "quicksettings",
+        &settings,
+        QuickSettingsPage::Connectivity,
+        QuickSettingsView::Bluetooth,
+    ) else {
+        panic!("Bluetooth preview should remain available after a local device toggle");
+    };
+    assert!(
+        bluetooth
+            .bluetooth_panel
+            .devices
+            .iter()
+            .any(|device| device.name == "Travel mouse" && device.connected)
+    );
 }
 
 #[test]

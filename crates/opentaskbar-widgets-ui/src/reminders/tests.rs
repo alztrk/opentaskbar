@@ -160,6 +160,25 @@ fn json_round_trip_keeps_every_field() {
 }
 
 #[test]
+fn calendar_note_edit_preserves_date_and_id_and_rejects_missing_or_empty_edits() {
+    let mut book = ReminderBook::default();
+    let id = book.add_note(DAY, "  Draft  ").expect("create note");
+
+    assert_eq!(book.edit_note(id, "  Final text  "), Ok(true));
+    let note = book.on_day(DAY).next().expect("edited note");
+    assert_eq!(
+        (note.id, note.kind, note.text.as_str()),
+        (id, EntryKind::Note, "Final text")
+    );
+    assert_eq!(book.edit_note(id + 1, "missing"), Ok(false));
+    assert_eq!(book.edit_note(id, "  "), Err(AddError::EmptyText));
+
+    let parsed = ReminderBook::from_json(&book.to_json()).expect("persist edited note");
+    let restarted = parsed.on_day(DAY).next().expect("note after restart");
+    assert_eq!((restarted.id, restarted.text.as_str()), (id, "Final text"));
+}
+
+#[test]
 fn from_json_rejects_other_files_and_skips_bad_entries() {
     assert_eq!(ReminderBook::from_json("not json"), None);
     assert_eq!(ReminderBook::from_json("[1, 2]"), None);
@@ -199,6 +218,39 @@ fn service_persists_across_restarts() {
         .collect();
     assert_eq!(kept, ["birthday"]);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn service_persists_calendar_note_edits_and_preview_edits_stay_in_memory() {
+    let path = temp_file("note-edit");
+    let mut service = ReminderService::with_path(path.clone());
+    service.add_note(DAY, "first").unwrap().unwrap();
+    let id = service.book().on_day(DAY).next().expect("saved note").id;
+    assert!(service.edit_note(id, "updated").unwrap().unwrap());
+
+    let mut restarted = ReminderService::with_path(path.clone());
+    assert_eq!(
+        restarted
+            .book()
+            .on_day(DAY)
+            .next()
+            .map(|note| note.text.as_str()),
+        Some("updated")
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+    let mut preview = ReminderService::in_memory(ReminderBook::default());
+    preview.add_note(DAY, "preview").unwrap().unwrap();
+    let id = preview.book().on_day(DAY).next().expect("preview note").id;
+    assert!(preview.edit_note(id, "isolated update").unwrap().unwrap());
+    assert_eq!(
+        preview
+            .book()
+            .on_day(DAY)
+            .next()
+            .map(|note| note.text.as_str()),
+        Some("isolated update")
+    );
 }
 
 #[test]

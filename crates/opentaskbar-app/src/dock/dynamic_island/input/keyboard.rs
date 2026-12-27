@@ -223,6 +223,14 @@ impl DynamicIslandWindow {
             Presentation::Full => {
                 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
                 if self.island.expanded
+                    && self
+                        .current_widget_id()
+                        .is_some_and(|id| registry::canonical_widget_id(id) == "quicksettings")
+                    && matches!(vk, VK_DOWN | VK_UP)
+                    && self.focused_system_slider().is_none()
+                {
+                    self.move_quick_settings_page(if vk == VK_DOWN { 1 } else { -1 });
+                } else if self.island.expanded
                     && matches!(vk, VK_DOWN | VK_UP)
                     && let Some((_, max_scroll)) = self
                         .detail_layout
@@ -296,6 +304,9 @@ impl DynamicIslandWindow {
                                 self.render_all();
                             }
                             ClockDrawerTarget::Add => self.commit_clock_note(),
+                            ClockDrawerTarget::EditNote(index) => {
+                                self.edit_clock_note_at(index);
+                            }
                             ClockDrawerTarget::DeleteNote(index) => {
                                 if let Some(start) = self.clock_drawer_start() {
                                     self.hovered_action = Some(start + 2);
@@ -365,7 +376,7 @@ impl DynamicIslandWindow {
             .map_or(0, |drawer| {
                 drawer.note_chips.len().min(self.clock_note_ids.len())
             });
-        3 + visible
+        3 + visible * 2
     }
 
     pub(crate) fn focused_clock_drawer(&self) -> Option<ClockDrawerTarget> {
@@ -379,7 +390,14 @@ impl DynamicIslandWindow {
             0 => ClockDrawerTarget::Close,
             1 => ClockDrawerTarget::Input,
             2 => ClockDrawerTarget::Add,
-            _ => ClockDrawerTarget::DeleteNote(index - 3),
+            _ => {
+                let note_index = (index - 3) / 2;
+                if (index - 3).is_multiple_of(2) {
+                    ClockDrawerTarget::EditNote(note_index)
+                } else {
+                    ClockDrawerTarget::DeleteNote(note_index)
+                }
+            }
         })
     }
 
@@ -389,6 +407,9 @@ impl DynamicIslandWindow {
             ClockDrawerTarget::Close => AccessibleClockAction::Close,
             ClockDrawerTarget::Input => AccessibleClockAction::Input,
             ClockDrawerTarget::Add => AccessibleClockAction::Add,
+            ClockDrawerTarget::EditNote(index) => {
+                AccessibleClockAction::Edit(*self.clock_note_ids.get(index)?)
+            }
             ClockDrawerTarget::DeleteNote(index) => {
                 AccessibleClockAction::Delete(*self.clock_note_ids.get(index)?)
             }
@@ -485,6 +506,14 @@ impl DynamicIslandWindow {
         }
         if self.view_mode() == IslandViewMode::Maximized {
             self.set_maximized(false);
+            return;
+        }
+        if self.quick_settings_view != widgets::island_system::QuickSettingsView::Home
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "quicksettings")
+        {
+            self.set_quick_settings_view(widgets::island_system::QuickSettingsView::Home);
             return;
         }
         // Escape collapses the in-place details panel (shared state machine).

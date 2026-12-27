@@ -19,6 +19,7 @@ use opentaskbar_core::settings::SurfaceBackground;
 pub(crate) struct ClockDetailInputs<'a> {
     pub(crate) selected_day: Option<(i32, u32, u32)>,
     pub(crate) note_draft: &'a str,
+    pub(crate) editing_note_id: Option<u64>,
     pub(crate) note_input_focused: bool,
     pub(crate) hovered_day: Option<u32>,
     pub(crate) focused_day: Option<u32>,
@@ -285,6 +286,7 @@ fn clock_detail(
         selected_day_heading,
         selected_day_notes,
         note_draft: clock.note_draft.to_owned(),
+        editing_note_id: clock.editing_note_id,
         note_input_focused: clock.note_input_focused,
         note_placeholder: loc::t(loc::Key::CalendarAddNote).to_owned(),
         note_empty_label: loc::t(loc::Key::StickyNotesNone).to_owned(),
@@ -294,6 +296,10 @@ fn clock_detail(
         hovered_close: clock.hovered_drawer_target == Some(ClockDrawerTarget::Close),
         hovered_input: clock.hovered_drawer_target == Some(ClockDrawerTarget::Input),
         hovered_add: clock.hovered_drawer_target == Some(ClockDrawerTarget::Add),
+        hovered_edit_note: match clock.hovered_drawer_target {
+            Some(ClockDrawerTarget::EditNote(idx)) => Some(idx),
+            _ => None,
+        },
         hovered_delete_note: match clock.hovered_drawer_target {
             Some(ClockDrawerTarget::DeleteNote(idx)) => Some(idx),
             _ => None,
@@ -750,7 +756,7 @@ impl DetailModel {
         if let Some(ref clock) = self.clock {
             let _ = write!(
                 key,
-                "|clock={}|{}|{}|{}|{}|{}-{}-{}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}",
+                "|clock={}|{}|{}|{}|{}|{}-{}-{}|{}|{}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}",
                 clock.time_text,
                 clock.date_text,
                 clock.tz_label,
@@ -764,6 +770,7 @@ impl DetailModel {
                 clock.selected_day,
                 clock.selected_day_notes,
                 clock.note_draft,
+                clock.editing_note_id,
                 clock.note_input_focused,
                 clock.hovered_day,
                 clock.focused_day,
@@ -875,6 +882,7 @@ mod maximized_tests {
             headline: String::new(),
             subtitle: String::new(),
             rows: Vec::new(),
+            ai_quota: None,
             actions: Vec::new(),
             has_full_flyout: false,
             stats: None,

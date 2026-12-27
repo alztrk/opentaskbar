@@ -601,11 +601,19 @@ impl FlyoutState<'_> {
                         } else {
                             TextAlign::Start
                         };
-                        let right_limit = if right_meta.is_some() {
-                            pad_f + content_wf - sf(68.0)
-                        } else {
-                            pad_f + content_wf
-                        };
+                        let meta_pill_width = right_meta.as_ref().map(|meta| {
+                            (d2d.measure_text_width(
+                                meta,
+                                sf(10.5),
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                false,
+                            ) + sf(12.0))
+                            .max(sf(64.0))
+                            .min(content_wf * 0.42)
+                        });
+                        let right_limit = meta_pill_width.map_or(pad_f + content_wf, |width| {
+                            pad_f + content_wf - width - sf(4.0)
+                        });
                         let right_limit = right_limit
                             - cell_width
                             - hero_motif(d2d, right_limit, yf + val_h as f32 * 0.5);
@@ -619,7 +627,7 @@ impl FlyoutState<'_> {
                             true,
                         );
                         if let Some(meta) = right_meta {
-                            let pill_w = sf(64.0).min(content_wf * 0.35);
+                            let pill_w = meta_pill_width.unwrap_or_else(|| sf(64.0));
                             let pill_h = sf(22.0);
                             let pl = pad_f + content_wf - pill_w;
                             let pt_y = yf + ((val_h as f32) - pill_h) * 0.5;

@@ -99,6 +99,7 @@ pub fn set_default_device(id: &str) -> bool {
     if id.trim().is_empty() {
         return false;
     }
+    let _com = ComGuard::new();
     let wide = windows::core::HSTRING::from(id);
     unsafe {
         let Ok(policy) =
@@ -151,6 +152,7 @@ fn enumerator() -> Option<IMMDeviceEnumerator> {
 
 /// All active audio endpoints. `(endpoint_id, friendly_name)` sorted with the default first.
 pub fn list_devices(is_recording: bool) -> Vec<AudioDevice> {
+    let _com = ComGuard::new();
     fn collect(flow: EDataFlow) -> Vec<AudioDevice> {
         let Some(en) = enumerator() else {
             return Vec::new();

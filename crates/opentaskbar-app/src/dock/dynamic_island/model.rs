@@ -496,6 +496,10 @@ pub struct DynamicIslandWindow {
     /// Pages: `Paged` = one widget each, `Strip` = packed widget indices.
     pub(crate) groups: Vec<Vec<usize>>,
     pub(crate) current_page: usize,
+    /// Selected page inside the expanded Quick Settings Control Center.
+    pub(crate) quick_settings_page: crate::widgets::island_system::QuickSettingsPage,
+    /// Wi-Fi/Bluetooth detail view nested inside the selected Control Center page.
+    pub(crate) quick_settings_view: crate::widgets::island_system::QuickSettingsView,
     /// Widget (index inside the current page) whose details the expanded card shows.
     pub(crate) focus_slot: usize,
     /// Stable widget id selected when expanded details were opened.
@@ -512,7 +516,9 @@ pub struct DynamicIslandWindow {
     pub(crate) pointer_down: bool,
     pub(crate) is_dragging: bool,
     pub(crate) drag_start_x: f32,
+    pub(crate) drag_start_y: f32,
     pub(crate) drag_start_page: usize,
+    pub(crate) quick_settings_swipe: bool,
     /// Manager key (`FOLLOW_MOUSE_KEY` or a lowercased device name) used to
     /// persist this island's custom landing spot.
     pub(crate) position_key: String,
@@ -550,6 +556,7 @@ pub struct DynamicIslandWindow {
     pub(crate) clock_calendar: Option<(i32, u32, widgets::telemetry::CalendarGridInfo)>,
     pub(crate) clock_hovered_day: Option<u32>,
     pub(crate) clock_note_draft: String,
+    pub(crate) clock_note_editing_id: Option<u64>,
     pub(crate) clock_note_input_focused: bool,
     pub(crate) clock_note_ids: Vec<u64>,
     pub(crate) clock_hovered_drawer_target: Option<ClockDrawerTarget>,
@@ -722,6 +729,7 @@ pub(crate) enum ClockDrawerTarget {
     Close,
     Input,
     Add,
+    EditNote(usize),
     DeleteNote(usize),
 }
 

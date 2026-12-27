@@ -92,6 +92,7 @@ impl WidgetRuntime {
             headline: "–".to_owned(),
             subtitle: loc::t(status).to_owned(),
             rows: Vec::new(),
+            ai_quota: None,
             actions: vec![Self::island_detail_action(
                 "refresh",
                 loc::t(loc::Key::AiUsageRefresh),
@@ -228,6 +229,7 @@ impl WidgetRuntime {
                 },
                 subtitle: subtitle.into_owned(),
                 rows: Vec::new(),
+                ai_quota: None,
                 actions,
                 // Currency has no flyout to open; markets, stocks and crypto keep theirs.
                 has_full_flyout: widget_has_flyout(id),

@@ -62,6 +62,47 @@ impl DockChipPreviewRenderer {
         }
         engine
     }
+
+    #[cfg(test)]
+    fn paint_quick_settings_detail(
+        &self,
+        settings: &DockSettings,
+        view: crate::widgets::island_system::QuickSettingsView,
+        width: f32,
+        scale: f32,
+        is_dark: bool,
+    ) -> Result<image::RgbaImage> {
+        use crate::dock::dynamic_island::island_system_detail_layout;
+        use crate::widgets::island_system::{QuickSettingsPage, SystemCard};
+
+        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        let Some((spec, card @ SystemCard::Quick(_))) = runtime.island_system_detail_view(
+            "quicksettings",
+            &preview_settings,
+            QuickSettingsPage::Connectivity,
+            view,
+        ) else {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        };
+        let height = 34.0 + card.expanded_height();
+        let layout = island_system_detail_layout(&card, width, 34.0, height, 16.0);
+        engine.paint_island_system_preview_to(
+            &card,
+            &spec,
+            &layout,
+            scale,
+            is_dark,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+    }
 }
 
 impl ChipPreviewRenderer for DockChipPreviewRenderer {
@@ -172,6 +213,18 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
             &preview_settings,
         );
         runtime.set_preview_battery(Some(battery.to_battery_info()));
+        if let Some(pill) = runtime.island_system_pill(id, &preview_settings) {
+            return engine.paint_system_pill_surface(
+                &pill,
+                width,
+                height,
+                scale,
+                is_dark,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            );
+        }
         let spec = runtime.island_chip_spec(id, &preview_settings, is_dark);
         engine.paint_widget_chip_surface(
             &spec,
@@ -221,7 +274,9 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         is_dark: bool,
         battery: crate::widgets::BatteryPreviewState,
     ) -> Result<image::RgbaImage> {
-        use crate::dock::dynamic_island::{ClockDetailInputs, DetailInputs, build_detail_model};
+        use crate::dock::dynamic_island::{
+            ClockDetailInputs, DetailInputs, build_detail_model, island_system_detail_layout,
+        };
 
         let engine = self.engine().as_ref().map_err(Clone::clone)?;
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
@@ -231,6 +286,20 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
             &preview_settings,
         );
         runtime.set_preview_battery(Some(battery.to_battery_info()));
+        if let Some((spec, card)) = runtime.island_system_detail(id, &preview_settings) {
+            let height = height.max(34.0 + card.expanded_height());
+            let layout = island_system_detail_layout(&card, width, 34.0, height, 16.0);
+            return engine.paint_island_system_preview_to(
+                &card,
+                &spec,
+                &layout,
+                scale,
+                is_dark,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            );
+        }
         let inputs = DetailInputs {
             settings: &preview_settings,
             is_dark,
@@ -937,6 +1006,512 @@ mod tests {
                     "island pill pixels drifted or leaked settings for {id} (dark={is_dark})"
                 );
             }
+            for view in [
+                crate::widgets::island_system::QuickSettingsView::Wifi,
+                crate::widgets::island_system::QuickSettingsView::Bluetooth,
+            ] {
+                let detail_clean = renderer
+                    .paint_quick_settings_detail(&clean, view, 420.0, 1.0, is_dark)
+                    .expect("clean Quick Settings network detail render");
+                let detail_poisoned = renderer
+                    .paint_quick_settings_detail(&poisoned, view, 420.0, 1.0, is_dark)
+                    .expect("poisoned Quick Settings network detail render");
+                assert_eq!(
+                    detail_clean.as_raw(),
+                    detail_poisoned.as_raw(),
+                    "Quick Settings preview leaked personal settings for {view:?} (dark={is_dark})"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn system_widget_preview_uses_the_live_expanded_card_renderer() {
+        let _theme_guard = crate::design::theme::theme_test_guard();
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+        let preview = renderer
+            .paint_island_card("stats", &settings, 420.0, 320.0, 1.0, true)
+            .expect("live System Stats card render");
+
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        let inputs = crate::dock::dynamic_island::DetailInputs {
+            settings: &preview_settings,
+            is_dark: true,
+            width_dips: 420.0,
+            height_dips: 320.0,
+            maximized_progress: 0.0,
+            header_height_dips: 34.0,
+            bottom_inset: 16.0,
+            scroll_offset: 0.0,
+            notch_stats: false,
+            allow_open_full: false,
+            copied_clip: None,
+            media_scrub_ratio: None,
+            hovered_media_bar: false,
+            clock: crate::dock::dynamic_island::ClockDetailInputs::default(),
+        };
+        let model = crate::dock::dynamic_island::build_detail_model(&mut runtime, "stats", &inputs);
+        let spec = model.shown_spec();
+        let render = model.render(&spec, "", 1.0, true, None, None, None);
+        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let generic = engine
+            .with_island_detail_paint(&render, |width, height, paint| {
+                engine.preview_pixels(width, height, paint)
+            })
+            .expect("generic fallback card render");
+
+        assert_ne!(
+            preview.as_raw(),
+            generic.as_raw(),
+            "Preview Studio must not substitute the generic rows for a live SystemCard"
+        );
+    }
+
+    #[test]
+    fn system_widget_pill_preview_uses_the_live_compact_renderer() {
+        let _theme_guard = crate::design::theme::theme_test_guard();
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+        let preview = renderer
+            .paint_island_pill("quicksettings", &settings, 384.0, 38.0, 1.0, true)
+            .expect("live Quick Settings pill render");
+
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        let generic_spec = runtime.island_chip_spec("quicksettings", &preview_settings, true);
+        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let generic = engine
+            .paint_widget_chip_surface(
+                &generic_spec,
+                384.0,
+                38.0,
+                1.0,
+                true,
+                WidgetInteraction::Idle,
+                None,
+                1.0,
+                ChipChrome::Bare,
+                &ChipPaintData::Live,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            )
+            .expect("generic fallback pill render");
+
+        assert_ne!(
+            preview.as_raw(),
+            generic.as_raw(),
+            "Preview Studio must not substitute the dock chip for a live SystemPill"
+        );
+    }
+
+    #[test]
+    fn every_system_widget_preview_matches_its_live_island_renderers() {
+        let _theme_guard = crate::design::theme::theme_test_guard();
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let ids = [
+            "bluetoothbattery",
+            "storage",
+            "stats",
+            "netspeed",
+            "audio",
+            "quicksettings",
+            "focus",
+            "stopwatch",
+            "countdown",
+            "dayprogress",
+            "weekprogress",
+            "monthprogress",
+            "yearprogress",
+        ];
+
+        for id in ids {
+            let pill = runtime
+                .island_system_pill(id, &preview_settings)
+                .unwrap_or_else(|| panic!("missing SystemPill for {id}"));
+            let expected_pill = engine
+                .paint_system_pill_surface(
+                    &pill,
+                    384.0,
+                    38.0,
+                    1.0,
+                    true,
+                    |engine, width, height, paint| {
+                        engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                    },
+                )
+                .expect("direct SystemPill render");
+            let preview_pill = renderer
+                .paint_island_pill(id, &settings, 384.0, 38.0, 1.0, true)
+                .expect("Preview Studio SystemPill render");
+            assert_eq!(
+                preview_pill.as_raw(),
+                expected_pill.as_raw(),
+                "compact preview diverged from the live island for {id}"
+            );
+
+            let (spec, card) = runtime
+                .island_system_detail(id, &preview_settings)
+                .unwrap_or_else(|| panic!("missing SystemCard for {id}"));
+            let card_height = 320.0_f32.max(34.0 + card.expanded_height());
+            let layout = crate::dock::dynamic_island::island_system_detail_layout(
+                &card,
+                420.0,
+                34.0,
+                card_height,
+                16.0,
+            );
+            let expected_card = engine
+                .paint_island_system_preview_to(
+                    &card,
+                    &spec,
+                    &layout,
+                    1.0,
+                    true,
+                    |engine, width, height, paint| {
+                        engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                    },
+                )
+                .expect("direct SystemCard render");
+            let preview_card = renderer
+                .paint_island_card(id, &settings, 420.0, 320.0, 1.0, true)
+                .expect("Preview Studio SystemCard render");
+            assert_eq!(
+                preview_card.as_raw(),
+                expected_card.as_raw(),
+                "expanded preview diverged from the live island for {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn dump_dynamic_island_gallery() {
+        use std::fmt::Write as _;
+
+        let Some(output_dir) = std::env::var_os("OPENTASKBAR_DUMP_ISLAND_GALLERY") else {
+            return;
+        };
+        let output_dir = std::path::PathBuf::from(output_dir);
+        std::fs::create_dir_all(&output_dir).expect("create Island gallery directory");
+        let _locale = PreviewLocale::new("en-US");
+        let _font_guard = opentaskbar_design::fonts::lock_font_size();
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+        let ids: Vec<_> = crate::widgets::registry::builtin_catalog_ids().collect();
+        assert_eq!(ids.len(), 62, "review the gallery when the catalog changes");
+        let review_ids = [
+            "clock",
+            "weather",
+            "stats",
+            "netspeed",
+            "battery",
+            "brightness",
+            "audio",
+            "quicksettings",
+            "bluetoothbattery",
+            "aiusage_claude",
+            "aiusage_codex",
+            "aiusage_opencode",
+        ];
+        let mut manifest = String::from("theme\tlocale\tscale\tmode\twidget\tfile\tpixels\n");
+
+        let mut save = |theme: &str,
+                        locale: &str,
+                        scale: f32,
+                        mode: &str,
+                        id: &str,
+                        background: opentaskbar_design::Rgb,
+                        mut pixels: image::RgbaImage| {
+            // D2D readback is straight-alpha BGRA. Composite against the Island
+            // surface before writing an opaque PNG for visual review.
+            for pixel in pixels.pixels_mut() {
+                pixel.0.swap(0, 2);
+                let alpha = u16::from(pixel[3]);
+                for (channel, bg) in [(0, background.0), (1, background.1), (2, background.2)] {
+                    pixel[channel] = ((u16::from(pixel[channel]) * alpha
+                        + u16::from(bg) * (255 - alpha))
+                        / 255) as u8;
+                }
+                pixel[3] = 255;
+            }
+            let scale_name = scale.to_string().replace('.', "_");
+            let name = format!("{theme}-{locale}-{mode}-{scale_name}x-{id}.png");
+            pixels
+                .save(output_dir.join(&name))
+                .expect("save Island review image");
+            let _ = writeln!(
+                manifest,
+                "{theme}\t{locale}\t{scale}\t{mode}\t{id}\t{name}\t{}x{}",
+                pixels.width(),
+                pixels.height()
+            );
+        };
+
+        for (theme, is_dark) in [("dark", true), ("light", false)] {
+            let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
+            for id in &ids {
+                save(
+                    theme,
+                    "en-US",
+                    1.0,
+                    "compact",
+                    id,
+                    background,
+                    renderer
+                        .paint_island_pill(id, &settings, 420.0, 38.0, 1.0, is_dark)
+                        .unwrap_or_else(|err| panic!("render compact {id}: {err}")),
+                );
+                save(
+                    theme,
+                    "en-US",
+                    1.0,
+                    "expanded",
+                    id,
+                    background,
+                    renderer
+                        .paint_island_card(id, &settings, 420.0, 320.0, 1.0, is_dark)
+                        .unwrap_or_else(|err| panic!("render expanded {id}: {err}")),
+                );
+            }
+            for (view_name, view) in [
+                (
+                    "wifi-detail",
+                    crate::widgets::island_system::QuickSettingsView::Wifi,
+                ),
+                (
+                    "bluetooth-detail",
+                    crate::widgets::island_system::QuickSettingsView::Bluetooth,
+                ),
+            ] {
+                for scale in [1.0, 1.5, 2.0] {
+                    save(
+                        theme,
+                        "en-US",
+                        scale,
+                        "expanded",
+                        view_name,
+                        background,
+                        renderer
+                            .paint_quick_settings_detail(&settings, view, 420.0, scale, is_dark)
+                            .unwrap_or_else(|err| panic!("render {view_name} at {scale}x: {err}")),
+                    );
+                }
+            }
+            for id in review_ids {
+                for scale in [1.5, 2.0] {
+                    save(
+                        theme,
+                        "en-US",
+                        scale,
+                        "compact",
+                        id,
+                        background,
+                        renderer
+                            .paint_island_pill(id, &settings, 420.0, 38.0, scale, is_dark)
+                            .unwrap_or_else(|err| panic!("render compact {id} at {scale}x: {err}")),
+                    );
+                    save(
+                        theme,
+                        "en-US",
+                        scale,
+                        "expanded",
+                        id,
+                        background,
+                        renderer
+                            .paint_island_card(id, &settings, 420.0, 320.0, scale, is_dark)
+                            .unwrap_or_else(|err| {
+                                panic!("render expanded {id} at {scale}x: {err}")
+                            }),
+                    );
+                }
+            }
+        }
+
+        opentaskbar_core::i18n::set_language("tr-TR");
+        let background = crate::dock::dynamic_island::island_fill_rgb(&settings, true);
+        for id in review_ids {
+            save(
+                "dark",
+                "tr-TR",
+                1.0,
+                "compact",
+                id,
+                background,
+                renderer
+                    .paint_island_pill(id, &settings, 420.0, 38.0, 1.0, true)
+                    .unwrap_or_else(|err| panic!("render compact {id} in tr-TR: {err}")),
+            );
+            save(
+                "dark",
+                "tr-TR",
+                1.0,
+                "expanded",
+                id,
+                background,
+                renderer
+                    .paint_island_card(id, &settings, 420.0, 320.0, 1.0, true)
+                    .unwrap_or_else(|err| panic!("render expanded {id} in tr-TR: {err}")),
+            );
+        }
+        for (view_name, view) in [
+            (
+                "wifi-detail",
+                crate::widgets::island_system::QuickSettingsView::Wifi,
+            ),
+            (
+                "bluetooth-detail",
+                crate::widgets::island_system::QuickSettingsView::Bluetooth,
+            ),
+        ] {
+            save(
+                "dark",
+                "tr-TR",
+                1.0,
+                "expanded",
+                view_name,
+                background,
+                renderer
+                    .paint_quick_settings_detail(&settings, view, 420.0, 1.0, true)
+                    .unwrap_or_else(|err| panic!("render {view_name} in tr-TR: {err}")),
+            );
+        }
+        opentaskbar_core::i18n::set_language("en-US");
+
+        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        for (theme, is_dark) in [("dark", true), ("light", false)] {
+            let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
+            for (style_name, style) in [
+                (
+                    "attached",
+                    opentaskbar_core::settings::DynamicIslandStyle::Attached,
+                ),
+                (
+                    "floating",
+                    opentaskbar_core::settings::DynamicIslandStyle::Floating,
+                ),
+            ] {
+                if let Some(pixels) =
+                    renderer.paint_island_style_frame(style, &settings, 440.0, 208.0, 1.0, is_dark)
+                {
+                    save(
+                        theme,
+                        "en-US",
+                        1.0,
+                        style_name,
+                        "chrome",
+                        background,
+                        pixels.expect("render Island chrome"),
+                    );
+                }
+            }
+
+            let preview_settings =
+                crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+            let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+            crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+                &mut runtime,
+                &preview_settings,
+            );
+            let inputs = crate::dock::dynamic_island::DetailInputs {
+                settings: &preview_settings,
+                is_dark,
+                width_dips: 420.0,
+                height_dips: 320.0,
+                maximized_progress: 0.0,
+                header_height_dips: 34.0,
+                bottom_inset: 16.0,
+                scroll_offset: 0.0,
+                notch_stats: false,
+                allow_open_full: false,
+                copied_clip: None,
+                media_scrub_ratio: None,
+                hovered_media_bar: false,
+                clock: crate::dock::dynamic_island::ClockDetailInputs {
+                    selected_day: Some((2026, 12, 26)),
+                    ..Default::default()
+                },
+            };
+            let model =
+                crate::dock::dynamic_island::build_detail_model(&mut runtime, "clock", &inputs);
+            let spec = model.shown_spec();
+            let render = model.render(&spec, "", 1.0, is_dark, None, None, None);
+            let calendar = engine
+                .with_island_detail_paint(&render, |width, height, paint| {
+                    engine.preview_pixels(width, height, paint)
+                })
+                .expect("render calendar note drawer");
+            save(
+                theme,
+                "en-US",
+                1.0,
+                "calendar-notes",
+                "clock",
+                background,
+                calendar,
+            );
+
+            for page in crate::widgets::island_system::QuickSettingsPage::ALL {
+                let page_name = match page {
+                    crate::widgets::island_system::QuickSettingsPage::Connectivity => {
+                        "quicksettings-connectivity"
+                    }
+                    crate::widgets::island_system::QuickSettingsPage::DisplaySound => {
+                        "quicksettings-display-sound"
+                    }
+                    crate::widgets::island_system::QuickSettingsPage::System => {
+                        "quicksettings-system"
+                    }
+                };
+                let (spec, card) = runtime
+                    .island_system_detail_page("quicksettings", &preview_settings, page)
+                    .expect("render each Quick Settings page");
+                let height = (34.0 + card.expanded_height()).max(320.0);
+                let layout = crate::dock::dynamic_island::island_system_detail_layout(
+                    &card, 420.0, 34.0, height, 16.0,
+                );
+                let pixels = engine
+                    .paint_island_system_preview_to(
+                        &card,
+                        &spec,
+                        &layout,
+                        1.0,
+                        is_dark,
+                        |engine, width, height, paint| {
+                            engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                        },
+                    )
+                    .expect("render Quick Settings page");
+                save(
+                    theme,
+                    "en-US",
+                    1.0,
+                    "quick-settings-pages",
+                    page_name,
+                    background,
+                    pixels,
+                );
+            }
+        }
+
+        std::fs::write(output_dir.join("manifest.tsv"), manifest)
+            .expect("write Island gallery manifest");
     }
 }

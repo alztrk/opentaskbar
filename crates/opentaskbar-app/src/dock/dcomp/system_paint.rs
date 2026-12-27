@@ -8,7 +8,8 @@ use crate::dock::dynamic_island::{IslandDetailLayout, pill_split_rects, quick_pi
 use crate::ui::flyout::FlyoutIcon;
 use crate::widgets::IslandDetailSpec;
 use crate::widgets::island_system::{
-    ProcessList, SystemCard, SystemPill, SystemSlider, WirelessRow, glyph, speaker_glyph,
+    ProcessList, QuickNetworkStatus, SystemCard, SystemPill, SystemSlider, WirelessRow, glyph,
+    speaker_glyph,
 };
 use opentaskbar_core::settings::PeriodProgressChipMode;
 
@@ -16,6 +17,16 @@ type Rect = (f32, f32, f32, f32);
 
 const PILL_PAD: f32 = 10.0;
 const PILL_SPARK_W: f32 = 44.0;
+
+struct WifiRowStyle<'a> {
+    hovered: &'a dyn Fn(usize) -> bool,
+    pressed: &'a dyn Fn(usize) -> bool,
+    dir: opentaskbar_ui::direction::Direction,
+    fg: opentaskbar_design::Rgb,
+    muted: opentaskbar_design::Rgb,
+    accent: opentaskbar_design::Rgb,
+    palette: opentaskbar_design::Palette,
+}
 
 fn card_glyph(card: &SystemCard, widget_id: &str) -> &'static str {
     match card {
@@ -34,10 +45,99 @@ fn card_glyph(card: &SystemCard, widget_id: &str) -> &'static str {
     }
 }
 
+fn paint_wifi_network_row(
+    ink: &Ink<'_>,
+    row: Rect,
+    network: &crate::widgets::island_system::QuickWifiNetworkRow,
+    action_index: usize,
+    style: &WifiRowStyle<'_>,
+) -> Result<()> {
+    unsafe {
+        ink.button(
+            row,
+            10.0,
+            network.connected,
+            (style.hovered)(action_index),
+            (style.pressed)(action_index),
+        )?;
+        if !network.connected {
+            ink.outline(row, 10.0, style.palette.border_rgb, 0.8)?;
+        }
+        let (name_left, name_right) = opentaskbar_ui::direction::mirror_span(
+            style.dir,
+            row.0,
+            row.2,
+            row.0 + 10.0,
+            row.2 - 58.0,
+        );
+        ink.text(
+            &network.name,
+            12.0,
+            network.connected,
+            1,
+            (name_left, row.1 + 2.0, name_right, row.1 + 20.0),
+            if network.connected {
+                style.palette.selected_fg
+            } else {
+                style.fg
+            },
+            0.98,
+        )?;
+        ink.text(
+            &network.detail,
+            10.0,
+            false,
+            1,
+            (name_left, row.1 + 20.0, name_right, row.3 - 2.0),
+            style.muted,
+            0.92,
+        )?;
+        let (signal_left, signal_right) = opentaskbar_ui::direction::mirror_span(
+            style.dir,
+            row.0,
+            row.2,
+            row.2 - 43.0,
+            row.2 - 8.0,
+        );
+        let signal_width = signal_right - signal_left;
+        for bar in 0..5 {
+            let bar_height = 3.0 + bar as f32 * 2.0;
+            let left = signal_left + bar as f32 * (signal_width / 5.0);
+            let bar_rect = (
+                left,
+                row.3 - 8.0 - bar_height,
+                left + signal_width / 7.0,
+                row.3 - 8.0,
+            );
+            ink.fill(
+                bar_rect,
+                1.5,
+                if bar < network.signal_bars as usize {
+                    style.accent
+                } else {
+                    style.muted
+                },
+                if bar < network.signal_bars as usize {
+                    0.94
+                } else {
+                    0.3
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Interaction state of the expanded card's buttons.
 pub(crate) struct SystemCardState {
     pub hovered: Option<usize>,
     pub pressed: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SystemCardPaintOptions {
+    pub dpi: f32,
+    pub is_dark: bool,
 }
 
 impl DcompEngine {
@@ -51,15 +151,41 @@ impl DcompEngine {
         is_dark: bool,
         state: &SystemCardState,
     ) -> Result<IDCompositionSurface> {
+        self.paint_island_system_surface_to(
+            card,
+            spec,
+            layout,
+            SystemCardPaintOptions { dpi, is_dark },
+            state,
+            |engine, width, height, paint| engine.draw_surface(width, height, |dc, _, _| paint(dc)),
+        )
+    }
+
+    /// Paints the same System & Controls card into an arbitrary D2D target.
+    pub(crate) fn paint_island_system_surface_to<R>(
+        &self,
+        card: &SystemCard,
+        spec: &IslandDetailSpec,
+        layout: &IslandDetailLayout,
+        options: SystemCardPaintOptions,
+        state: &SystemCardState,
+        target: impl FnOnce(
+            &DcompEngine,
+            u32,
+            u32,
+            &mut dyn FnMut(&ID2D1RenderTarget) -> Result<()>,
+        ) -> Result<R>,
+    ) -> Result<R> {
+        let is_dark = options.is_dark;
         let pal = design::active_palette(is_dark);
-        let dpi = dpi.max(0.5);
+        let dpi = options.dpi.max(0.5);
         let (pl, pt, pr, pb) = layout.panel;
         let w_px = ((pr - pl).max(1.0) * dpi).ceil() as u32;
         let h_px = ((pb - pt).max(1.0) * dpi).ceil() as u32;
         let Some(sys) = layout.system.as_ref() else {
             return Err(windows::Win32::Foundation::E_INVALIDARG.into());
         };
-        self.draw_surface(w_px, h_px, |dc, _, _| unsafe {
+        self.draw_chip_to(target, w_px, h_px, |dc| unsafe {
             let prev = set_dpi_transform(dc, dpi);
             let ink = Ink::new(self, dc, (pl, pt), is_dark)?;
             let fg = pal.text_primary;
@@ -70,6 +196,11 @@ impl DcompEngine {
 
             let dir = opentaskbar_ui::direction::direction();
             let title = sys.title;
+            let title_right = if matches!(card, SystemCard::Audio(_)) {
+                title.2 - 32.0
+            } else {
+                title.2
+            };
             let (t_gl, t_gr) = opentaskbar_ui::direction::mirror_span(
                 dir,
                 title.0,
@@ -82,7 +213,7 @@ impl DcompEngine {
                 title.0,
                 title.2,
                 title.0 + 26.0,
-                title.2,
+                title_right,
             );
             ink.glyph(
                 card_glyph(card, &spec.widget_id),
@@ -103,6 +234,15 @@ impl DcompEngine {
 
             let hovered = |i: usize| state.hovered == Some(i);
             let pressed = |i: usize| state.pressed == Some(i);
+            let wifi_style = WifiRowStyle {
+                hovered: &hovered,
+                pressed: &pressed,
+                dir,
+                fg,
+                muted,
+                accent,
+                palette: pal,
+            };
 
             match card {
                 SystemCard::Wireless { devices, empty } => {
@@ -299,14 +439,23 @@ impl DcompEngine {
                     }
                 }
                 SystemCard::Audio(audio) => {
+                    if let Some(&mute) = layout.buttons.first() {
+                        ink.button(mute, 8.0, audio.muted, hovered(0), pressed(0))?;
+                        let mute_glyph = if audio.muted {
+                            glyph::SPEAKER_MUTED
+                        } else {
+                            glyph::SPEAKER
+                        };
+                        ink.glyph(mute_glyph, mute, 13.0, fg, 0.95)?;
+                    }
                     if let Some(caption) = sys.caption {
                         ink.text(&audio.device_label, 12.0, false, 1, caption, muted, 0.92)?;
                     }
-                    if let Some(&drop) = layout.buttons.first() {
+                    if let Some(&drop) = layout.buttons.get(1) {
                         let md = |l: f32, r: f32| {
                             opentaskbar_ui::direction::mirror_span(dir, drop.0, drop.2, l, r)
                         };
-                        ink.button(drop, 10.0, false, hovered(0), pressed(0))?;
+                        ink.button(drop, 10.0, false, hovered(1), pressed(1))?;
                         ink.outline(drop, 10.0, pal.border_rgb, 0.8)?;
                         let (sl, sr) = md(drop.0 + 10.0, drop.0 + 28.0);
                         ink.glyph(
@@ -335,9 +484,77 @@ impl DcompEngine {
                             0.9,
                         )?;
                     }
+                    if let (Some(&caption), Some(&drop)) =
+                        (sys.values.first(), layout.buttons.get(2))
+                    {
+                        ink.text(
+                            &audio.input_device_label,
+                            12.0,
+                            false,
+                            1,
+                            caption,
+                            muted,
+                            0.92,
+                        )?;
+                        let md = |l: f32, r: f32| {
+                            opentaskbar_ui::direction::mirror_span(dir, drop.0, drop.2, l, r)
+                        };
+                        ink.button(drop, 10.0, false, hovered(2), pressed(2))?;
+                        ink.outline(drop, 10.0, pal.border_rgb, 0.8)?;
+                        let (sl, sr) = md(drop.0 + 10.0, drop.0 + 28.0);
+                        ink.glyph("\u{E720}", (sl, drop.1, sr, drop.3), 15.0, fg, 0.92)?;
+                        let (tl, tr) = md(drop.0 + 36.0, drop.2 - 32.0);
+                        ink.text(
+                            &audio.input_device,
+                            13.0,
+                            false,
+                            1,
+                            (tl, drop.1, tr, drop.3),
+                            fg,
+                            0.98,
+                        )?;
+                        let (cl, cr) = md(drop.2 - 28.0, drop.2 - 10.0);
+                        ink.glyph(
+                            glyph::CHEVRON_DOWN,
+                            (cl, drop.1, cr, drop.3),
+                            11.0,
+                            muted,
+                            0.9,
+                        )?;
+                    }
+                    if let (Some((_, mic_muted)), Some(&mic_mute)) =
+                        (audio.microphone, layout.buttons.get(3))
+                    {
+                        ink.button(mic_mute, 8.0, mic_muted, hovered(3), pressed(3))?;
+                        ink.glyph(
+                            "\u{E720}",
+                            mic_mute,
+                            13.0,
+                            if mic_muted { pal.selected_fg } else { fg },
+                            0.95,
+                        )?;
+                    }
                     for (index, slider) in sys.sliders.iter().enumerate() {
-                        let value = if audio.muted { 0 } else { audio.volume };
-                        ink.text(&audio.volume_label, 13.0, false, 1, slider.label, fg, 0.98)?;
+                        let (label, value, is_muted, slider_glyph) = match slider.kind {
+                            SystemSlider::Volume => (
+                                audio.volume_label.as_str(),
+                                audio.volume.min(100),
+                                audio.muted,
+                                glyph::SPEAKER,
+                            ),
+                            SystemSlider::Microphone => {
+                                let (volume, mic_muted) = audio.microphone.unwrap_or((0, true));
+                                (
+                                    loc::t(loc::Key::AudioInput),
+                                    volume.min(100),
+                                    mic_muted,
+                                    "\u{E720}",
+                                )
+                            }
+                            _ => continue,
+                        };
+                        let value = if is_muted { 0 } else { value };
+                        ink.text(label, 13.0, false, 1, slider.label, fg, 0.98)?;
                         ink.text(
                             &crate::widgets::format_percent(value),
                             13.0,
@@ -347,80 +564,96 @@ impl DcompEngine {
                             fg,
                             0.98,
                         )?;
-                        paint_thumb_slider(&ink, slider.track, value as f32 / 100.0, accent)?;
+                        paint_pill_slider(&ink, slider.track, value as f32 / 100.0, slider_glyph)?;
                         if hovered(layout.buttons.len() + index) {
                             ink.outline(slider.track, 10.0, accent, 1.0)?;
                         }
                     }
-                }
-                SystemCard::Quick(quick) => {
-                    let tiles = [&quick.wifi, &quick.bluetooth];
-                    for (tile_index, tile) in tiles.into_iter().enumerate() {
-                        let main_i = tile_index * 2;
-                        let (Some(&main), Some(&more)) =
-                            (layout.buttons.get(main_i), layout.buttons.get(main_i + 1))
-                        else {
-                            continue;
-                        };
-                        let whole = (main.0.min(more.0), main.1, main.2.max(more.2), main.3);
-                        let main_span = |left, right| {
-                            opentaskbar_ui::direction::mirror_span(dir, main.0, main.2, left, right)
-                        };
-                        ink.button(whole, 12.0, tile.on, false, false)?;
-                        if !tile.on {
-                            ink.outline(whole, 12.0, pal.border_rgb, 0.8)?;
-                        }
-                        let ink_c = if tile.on { pal.selected_fg } else { fg };
-                        for (i, rect) in [(main_i, main), (main_i + 1, more)] {
-                            if hovered(i) || pressed(i) {
-                                ink.fill(rect, 12.0, ink_c, if pressed(i) { 0.16 } else { 0.08 })?;
-                            }
-                        }
-                        let divider = if dir.is_rtl() { more.2 } else { more.0 };
-                        ink.vline(divider, more.1 + 8.0, more.3 - 8.0, ink_c, 0.28)?;
-                        let (glyph_left, glyph_right) = main_span(main.0 + 10.0, main.0 + 28.0);
-                        ink.glyph(
-                            tile.glyph,
-                            (glyph_left, main.1, glyph_right, main.3),
-                            15.0,
-                            ink_c,
-                            0.95,
-                        )?;
-                        let (text_left, text_right) = main_span(main.0 + 34.0, main.2 - 4.0);
+                    if let Some(header) = sys.row_header {
                         ink.text(
-                            tile.label,
-                            13.0,
+                            loc::t(loc::Key::AudioApps),
+                            12.0,
                             true,
                             1,
-                            (text_left, main.1, text_right, main.3),
-                            ink_c,
-                            0.98,
-                        )?;
-                        ink.glyph(
-                            opentaskbar_ui::direction::glyph(glyph::CHEVRON_RIGHT),
-                            more,
-                            10.0,
-                            ink_c,
-                            0.9,
+                            header,
+                            muted,
+                            0.96,
                         )?;
                     }
-                    for (offset, tile) in [&quick.night_light, &quick.do_not_disturb]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let i = 4 + offset;
-                        let Some(&rect) = layout.buttons.get(i) else {
+                    for (index, app) in audio.applications.iter().take(3).enumerate() {
+                        let (Some(&row), Some(slider)) = (
+                            sys.apps.get(index),
+                            sys.sliders.iter().find(|slider| {
+                                slider.kind == SystemSlider::Application(index as u8)
+                            }),
+                        ) else {
                             continue;
                         };
-                        ink.button(rect, 12.0, tile.on, hovered(i), pressed(i))?;
+                        let icon_rect = (row.0 + 2.0, row.1 + 3.0, row.0 + 18.0, row.3 - 3.0);
+                        let icon_painted = if let Some(icon) = &app.icon {
+                            ink.icon(icon, icon_rect)?
+                        } else {
+                            false
+                        };
+                        if !icon_painted {
+                            ink.glyph(&app.glyph.to_string(), icon_rect, 14.0, fg, 0.92)?;
+                        }
+                        let (name_left, name_right) = opentaskbar_ui::direction::mirror_span(
+                            dir,
+                            row.0,
+                            row.2,
+                            slider.label.0,
+                            slider.label.2,
+                        );
+                        ink.text(
+                            &app.name,
+                            11.0,
+                            false,
+                            1,
+                            (name_left, slider.label.1, name_right, slider.label.3),
+                            fg,
+                            0.96,
+                        )?;
+                        let value = if app.muted { 0 } else { app.volume.min(100) };
+                        let value_rect = sys.values.get(index + 1).copied().unwrap_or(row);
+                        let display_value = if app.muted {
+                            loc::t(loc::Key::AudioMuted).to_owned()
+                        } else {
+                            crate::widgets::format_percent(value)
+                        };
+                        ink.text(&display_value, 10.0, true, 2, value_rect, muted, 0.96)?;
+                        paint_thumb_slider(&ink, slider.track, value as f32 / 100.0, accent)?;
+                        if let Some(slider_index) =
+                            sys.sliders.iter().position(|item| item.kind == slider.kind)
+                            && hovered(layout.buttons.len() + slider_index)
+                        {
+                            ink.outline(slider.track, 6.0, accent, 0.9)?;
+                        }
+                    }
+                }
+                SystemCard::Quick(quick) => {
+                    let draw_tile = |tile: &crate::widgets::island_system::QuickTile,
+                                     action_index: usize,
+                                     rect: Rect|
+                     -> Result<()> {
+                        ink.button(
+                            rect,
+                            12.0,
+                            tile.on,
+                            hovered(action_index),
+                            pressed(action_index),
+                        )?;
                         if !tile.on {
                             ink.outline(rect, 12.0, pal.border_rgb, 0.8)?;
                         }
                         let ink_c = if tile.on { pal.selected_fg } else { fg };
-                        let span = |left, right| {
-                            opentaskbar_ui::direction::mirror_span(dir, rect.0, rect.2, left, right)
-                        };
-                        let (glyph_left, glyph_right) = span(rect.0 + 10.0, rect.0 + 28.0);
+                        let (glyph_left, glyph_right) = opentaskbar_ui::direction::mirror_span(
+                            dir,
+                            rect.0,
+                            rect.2,
+                            rect.0 + 8.0,
+                            rect.0 + 24.0,
+                        );
                         ink.glyph(
                             tile.glyph,
                             (glyph_left, rect.1, glyph_right, rect.3),
@@ -428,48 +661,595 @@ impl DcompEngine {
                             ink_c,
                             0.95,
                         )?;
-                        let (text_left, text_right) = span(rect.0 + 34.0, rect.2 - 6.0);
+                        let (text_left, text_right) = opentaskbar_ui::direction::mirror_span(
+                            dir,
+                            rect.0,
+                            rect.2,
+                            rect.0 + 30.0,
+                            rect.2 - 3.0,
+                        );
                         ink.text(
                             tile.label,
-                            13.0,
+                            10.0,
                             true,
                             1,
                             (text_left, rect.1, text_right, rect.3),
                             ink_c,
                             0.98,
-                        )?;
-                    }
-                    for (index, slider) in sys.sliders.iter().enumerate() {
-                        let (label, value, ratio, glyph_s) = match slider.kind {
-                            SystemSlider::Brightness => {
-                                let value = quick.brightness.unwrap_or(0);
-                                (
-                                    &quick.brightness_label,
-                                    value,
-                                    f32::from(value) / 100.0,
-                                    glyph::BRIGHTNESS,
-                                )
+                        )
+                    };
+                    let draw_detail_control =
+                        |rect: Rect,
+                         action_index: usize,
+                         glyph_text: &str,
+                         label: &str,
+                         on: bool| {
+                            ink.button(
+                                rect,
+                                10.0,
+                                on,
+                                hovered(action_index),
+                                pressed(action_index),
+                            )?;
+                            if !on {
+                                ink.outline(rect, 10.0, pal.border_rgb, 0.8)?;
                             }
-                            _ => (
-                                &quick.opacity_label,
-                                quick.opacity,
-                                (f32::from(quick.opacity) - 20.0) / 80.0,
-                                glyph::OPACITY,
-                            ),
+                            let color = if on { pal.selected_fg } else { fg };
+                            let (glyph_left, glyph_right) = opentaskbar_ui::direction::mirror_span(
+                                dir,
+                                rect.0,
+                                rect.2,
+                                rect.0 + 8.0,
+                                rect.0 + 26.0,
+                            );
+                            ink.glyph(
+                                glyph_text,
+                                (glyph_left, rect.1, glyph_right, rect.3),
+                                14.0,
+                                color,
+                                0.96,
+                            )?;
+                            let (text_left, text_right) = opentaskbar_ui::direction::mirror_span(
+                                dir,
+                                rect.0,
+                                rect.2,
+                                rect.0 + 32.0,
+                                rect.2 - 8.0,
+                            );
+                            ink.text(
+                                label,
+                                11.0,
+                                on,
+                                1,
+                                (text_left, rect.1, text_right, rect.3),
+                                color,
+                                0.98,
+                            )
                         };
-                        ink.text(label, 13.0, false, 1, slider.label, fg, 0.98)?;
-                        ink.text(
-                            &crate::widgets::format_percent(u32::from(value)),
-                            13.0,
-                            true,
-                            2,
-                            slider.label,
-                            fg,
-                            0.98,
-                        )?;
-                        paint_pill_slider(&ink, slider.track, ratio, glyph_s)?;
-                        if hovered(layout.buttons.len() + index) {
-                            ink.outline(slider.track, 10.0, accent, 1.0)?;
+                    if quick.view == crate::widgets::island_system::QuickSettingsView::Wifi {
+                        if let Some(&back) = sys.tiles.first() {
+                            draw_detail_control(
+                                back,
+                                0,
+                                opentaskbar_ui::direction::glyph(glyph::CHEVRON_LEFT),
+                                "",
+                                false,
+                            )?;
+                        }
+                        if let Some(&toggle) = sys.tiles.get(1) {
+                            draw_detail_control(
+                                toggle,
+                                1,
+                                glyph::WIFI,
+                                if quick.wifi.on {
+                                    loc::t(loc::Key::QuickOn)
+                                } else {
+                                    loc::t(loc::Key::QuickOff)
+                                },
+                                quick.wifi.on,
+                            )?;
+                        }
+                        let mut action_index = 2;
+                        let mut tile_index = 2;
+                        let mut row_index = 0;
+                        let mut section_index = 0;
+                        let mut network_rows: Vec<_> =
+                            quick.wifi_panel.networks.iter().take(6).collect();
+                        network_rows.sort_by_key(|network| !network.connected);
+                        let has_connected = network_rows
+                            .first()
+                            .is_some_and(|network| network.connected);
+                        if has_connected {
+                            if let Some(&header) = sys.section_headers.get(section_index) {
+                                ink.text(
+                                    loc::t(loc::Key::QuickConnected),
+                                    10.5,
+                                    true,
+                                    1,
+                                    header,
+                                    muted,
+                                    0.96,
+                                )?;
+                            }
+                            section_index += 1;
+                            if let (Some(network), Some(row)) =
+                                (network_rows.first(), sys.rows.first().copied())
+                            {
+                                paint_wifi_network_row(
+                                    &ink,
+                                    row,
+                                    network,
+                                    action_index,
+                                    &wifi_style,
+                                )?;
+                                action_index += 1;
+                                row_index += 1;
+                            }
+                            if let Some(&disconnect) = sys.tiles.get(tile_index) {
+                                draw_detail_control(
+                                    disconnect,
+                                    action_index,
+                                    glyph::WIFI,
+                                    loc::t(loc::Key::QuickDisconnect),
+                                    false,
+                                )?;
+                            }
+                            tile_index += 1;
+                            action_index += 1;
+                        }
+                        if quick.wifi.on {
+                            if let Some(&header) = sys.section_headers.get(section_index) {
+                                ink.text(
+                                    loc::t(loc::Key::QuickAvailableNetworks),
+                                    10.5,
+                                    true,
+                                    1,
+                                    header,
+                                    muted,
+                                    0.96,
+                                )?;
+                            }
+                            if let Some(status_rect) = sys.row_header {
+                                let label = if quick.wifi_panel.radio_loading
+                                    || quick.wifi_panel.status == QuickNetworkStatus::Loading
+                                {
+                                    loc::t(loc::Key::QuickLoading)
+                                } else if quick.wifi_panel.status
+                                    == QuickNetworkStatus::AccessDenied
+                                {
+                                    loc::t(loc::Key::QuickWifiLocationRequired)
+                                } else {
+                                    loc::t(loc::Key::QuickNoNetworks)
+                                };
+                                ink.text(label, 12.0, false, 1, status_rect, muted, 0.98)?;
+                            }
+                            if quick.wifi_panel.status == QuickNetworkStatus::AccessDenied {
+                                if let Some(&location) = sys.tiles.get(tile_index) {
+                                    draw_detail_control(
+                                        location,
+                                        action_index,
+                                        "\u{E713}",
+                                        loc::t(loc::Key::QuickOpenLocationSettings),
+                                        false,
+                                    )?;
+                                }
+                                tile_index += 1;
+                                action_index += 1;
+                            } else {
+                                for network in
+                                    network_rows.iter().filter(|network| !network.connected)
+                                {
+                                    if let Some(row) = sys.rows.get(row_index).copied() {
+                                        paint_wifi_network_row(
+                                            &ink,
+                                            row,
+                                            network,
+                                            action_index,
+                                            &wifi_style,
+                                        )?;
+                                    }
+                                    action_index += 1;
+                                    row_index += 1;
+                                }
+                            }
+                            if quick.wifi_panel.refresh_available
+                                && let Some(&refresh) = sys.tiles.get(tile_index)
+                            {
+                                draw_detail_control(
+                                    refresh,
+                                    action_index,
+                                    "\u{E72C}",
+                                    loc::t(loc::Key::AiUsageRefresh),
+                                    false,
+                                )?;
+                                tile_index += 1;
+                                action_index += 1;
+                            }
+                            if quick.wifi_panel.settings_available
+                                && let Some(&settings) = sys.tiles.get(tile_index)
+                            {
+                                draw_detail_control(
+                                    settings,
+                                    action_index,
+                                    glyph::CHEVRON_RIGHT,
+                                    loc::t(loc::Key::NetworkSettings),
+                                    false,
+                                )?;
+                            }
+                        } else if let Some(status_rect) = sys.row_header {
+                            let label = if quick.wifi_panel.radio_loading {
+                                loc::t(loc::Key::QuickLoading)
+                            } else {
+                                loc::t(loc::Key::QuickWifiOff)
+                            };
+                            ink.text(label, 12.0, false, 1, status_rect, muted, 0.98)?;
+                        }
+                        if let (Some(status), Some(&rect)) =
+                            (&quick.wifi_panel.message, sys.values.first())
+                        {
+                            ink.text(status, 10.5, false, 1, rect, muted, 0.96)?;
+                        }
+                    } else if quick.view
+                        == crate::widgets::island_system::QuickSettingsView::Bluetooth
+                    {
+                        if let Some(&back) = sys.tiles.first() {
+                            draw_detail_control(
+                                back,
+                                0,
+                                opentaskbar_ui::direction::glyph(glyph::CHEVRON_LEFT),
+                                "",
+                                false,
+                            )?;
+                        }
+                        if let Some(&toggle) = sys.tiles.get(1) {
+                            draw_detail_control(
+                                toggle,
+                                1,
+                                glyph::BLUETOOTH,
+                                if quick.bluetooth.on {
+                                    loc::t(loc::Key::QuickOn)
+                                } else {
+                                    loc::t(loc::Key::QuickOff)
+                                },
+                                quick.bluetooth.on,
+                            )?;
+                        }
+                        let mut action_index = 2;
+                        let mut section_index = 0;
+                        if let Some(status_rect) = sys.row_header {
+                            let label = if !quick.bluetooth.on {
+                                loc::t(loc::Key::QuickBluetoothOff)
+                            } else if quick.bluetooth_panel.radio_loading {
+                                loc::t(loc::Key::QuickLoading)
+                            } else {
+                                match quick.bluetooth_panel.status {
+                                    QuickNetworkStatus::Loading => loc::t(loc::Key::QuickLoading),
+                                    QuickNetworkStatus::Unavailable => {
+                                        loc::t(loc::Key::SystemDataUnavailable)
+                                    }
+                                    QuickNetworkStatus::Ready
+                                    | QuickNetworkStatus::Disabled
+                                    | QuickNetworkStatus::AccessDenied => {
+                                        loc::t(loc::Key::BluetoothNoDevices)
+                                    }
+                                }
+                            };
+                            ink.text(label, 12.0, false, 1, status_rect, muted, 0.98)?;
+                        }
+                        let mut devices: Vec<_> =
+                            quick.bluetooth_panel.devices.iter().take(6).collect();
+                        devices.sort_by_key(|device| !device.connected);
+                        let connected_count =
+                            devices.iter().filter(|device| device.connected).count();
+                        if connected_count > 0
+                            && let Some(&header) = sys.section_headers.get(section_index)
+                        {
+                            ink.text(
+                                loc::t(loc::Key::QuickBluetoothConnectedDevices),
+                                10.5,
+                                true,
+                                1,
+                                header,
+                                muted,
+                                0.96,
+                            )?;
+                            section_index += 1;
+                        }
+                        let paired_count = devices.len().saturating_sub(connected_count);
+                        if paired_count > 0
+                            && let Some(&header) = sys.section_headers.get(section_index)
+                        {
+                            ink.text(
+                                loc::t(loc::Key::BluetoothDevices),
+                                10.5,
+                                true,
+                                1,
+                                header,
+                                muted,
+                                0.96,
+                            )?;
+                        }
+                        for (device, row) in devices.iter().zip(sys.rows.iter().copied()) {
+                            let action = action_index;
+                            ink.button(
+                                row,
+                                10.0,
+                                device.connected,
+                                hovered(action),
+                                pressed(action),
+                            )?;
+                            if !device.connected {
+                                ink.outline(row, 10.0, pal.border_rgb, 0.8)?;
+                            }
+                            let device_glyph = char::from_u32(u32::from(device.glyph))
+                                .map_or_else(|| "\u{E8D4}".to_owned(), |glyph| glyph.to_string());
+                            ink.glyph(
+                                &device_glyph,
+                                (row.0 + 8.0, row.1, row.0 + 30.0, row.3),
+                                15.0,
+                                fg,
+                                0.94,
+                            )?;
+                            ink.text(
+                                &device.name,
+                                11.5,
+                                device.connected,
+                                1,
+                                (row.0 + 34.0, row.1 + 1.0, row.2 - 28.0, row.1 + 20.0),
+                                fg,
+                                0.98,
+                            )?;
+                            ink.text(
+                                &device.detail,
+                                10.0,
+                                false,
+                                1,
+                                (row.0 + 34.0, row.1 + 20.0, row.2 - 28.0, row.3 - 1.0),
+                                muted,
+                                0.92,
+                            )?;
+                            ink.glyph(
+                                opentaskbar_ui::direction::glyph(glyph::CHEVRON_RIGHT),
+                                (row.2 - 24.0, row.1, row.2 - 6.0, row.3),
+                                12.0,
+                                muted,
+                                0.82,
+                            )?;
+                            action_index += 1;
+                        }
+                        if quick.bluetooth_panel.manage_available && quick.bluetooth.on {
+                            if let Some(&add) = sys.tiles.get(2) {
+                                draw_detail_control(
+                                    add,
+                                    action_index,
+                                    glyph::CHEVRON_RIGHT,
+                                    loc::t(loc::Key::QuickBluetoothAddDevice),
+                                    false,
+                                )?;
+                            }
+                            action_index += 1;
+                            if let Some(&manage) = sys.tiles.get(3) {
+                                draw_detail_control(
+                                    manage,
+                                    action_index,
+                                    glyph::CHEVRON_RIGHT,
+                                    loc::t(loc::Key::QuickBluetoothSettings),
+                                    false,
+                                )?;
+                            }
+                        }
+                    } else if quick.page
+                        == crate::widgets::island_system::QuickSettingsPage::Connectivity
+                    {
+                        for (tile_index, tile) in
+                            [&quick.wifi, &quick.bluetooth].into_iter().enumerate()
+                        {
+                            let main_index = tile_index * 2;
+                            let (Some(&main), Some(&more), Some(&tile_rect)) = (
+                                layout.buttons.get(main_index),
+                                layout.buttons.get(main_index + 1),
+                                sys.tiles.get(tile_index),
+                            ) else {
+                                continue;
+                            };
+                            let whole = tile_rect;
+                            ink.button(whole, 12.0, tile.on, false, false)?;
+                            if !tile.on {
+                                ink.outline(whole, 12.0, pal.border_rgb, 0.8)?;
+                            }
+                            let ink_c = if tile.on { pal.selected_fg } else { fg };
+                            for (index, rect) in [(main_index, main), (main_index + 1, more)] {
+                                if hovered(index) || pressed(index) {
+                                    ink.fill(
+                                        rect,
+                                        12.0,
+                                        ink_c,
+                                        if pressed(index) { 0.16 } else { 0.08 },
+                                    )?;
+                                }
+                            }
+                            let divider = if dir.is_rtl() { more.2 } else { more.0 };
+                            ink.vline(divider, more.1 + 8.0, more.3 - 8.0, ink_c, 0.28)?;
+                            let (glyph_left, glyph_right) = opentaskbar_ui::direction::mirror_span(
+                                dir,
+                                main.0,
+                                main.2,
+                                main.0 + 8.0,
+                                main.0 + 24.0,
+                            );
+                            ink.glyph(
+                                tile.glyph,
+                                (glyph_left, main.1, glyph_right, main.3),
+                                15.0,
+                                ink_c,
+                                0.95,
+                            )?;
+                            let (text_left, text_right) = opentaskbar_ui::direction::mirror_span(
+                                dir,
+                                main.0,
+                                main.2,
+                                main.0 + 30.0,
+                                main.2 - 3.0,
+                            );
+                            ink.text(
+                                tile.label,
+                                10.0,
+                                true,
+                                1,
+                                (text_left, main.1, text_right, main.3),
+                                ink_c,
+                                0.98,
+                            )?;
+                            ink.glyph(
+                                opentaskbar_ui::direction::glyph(glyph::CHEVRON_RIGHT),
+                                more,
+                                10.0,
+                                ink_c,
+                                0.9,
+                            )?;
+                        }
+                        if let Some(&rect) = sys.tiles.get(2) {
+                            draw_tile(&quick.night_light, 4, rect)?;
+                        }
+                    } else if quick.page
+                        == crate::widgets::island_system::QuickSettingsPage::DisplaySound
+                    {
+                        for (index, tile) in [&quick.mute, &quick.night_light, &quick.keep_awake]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            if let Some(&rect) = sys.tiles.get(index) {
+                                draw_tile(tile, index, rect)?;
+                            }
+                        }
+                    } else {
+                        for (index, tile) in [&quick.battery_saver, &quick.focus, &quick.airplane]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            if let Some(&rect) = sys.tiles.get(index) {
+                                draw_tile(tile, index, rect)?;
+                            }
+                        }
+                        if quick.power_mode_supported {
+                            let modes = [
+                                (
+                                    opentaskbar_platform::power_mode::PowerMode::BestEfficiency,
+                                    loc::t(loc::Key::PowerModeShortEfficiency),
+                                ),
+                                (
+                                    opentaskbar_platform::power_mode::PowerMode::Balanced,
+                                    loc::t(loc::Key::PowerModeShortBalanced),
+                                ),
+                                (
+                                    opentaskbar_platform::power_mode::PowerMode::BestPerformance,
+                                    loc::t(loc::Key::PowerModeShortPerformance),
+                                ),
+                            ];
+                            for (index, (mode, label)) in modes.into_iter().enumerate() {
+                                let Some(&rect) = sys.values.get(index) else {
+                                    continue;
+                                };
+                                let selected = mode == quick.power_mode;
+                                ink.button(
+                                    rect,
+                                    8.0,
+                                    selected,
+                                    hovered(index + 3),
+                                    pressed(index + 3),
+                                )?;
+                                if !selected {
+                                    ink.outline(rect, 8.0, pal.border_rgb, 0.8)?;
+                                }
+                                ink.text(
+                                    label,
+                                    12.0,
+                                    selected,
+                                    1,
+                                    rect,
+                                    if selected { pal.selected_fg } else { fg },
+                                    0.98,
+                                )?;
+                            }
+                        }
+                    }
+                    if quick.view == crate::widgets::island_system::QuickSettingsView::Home {
+                        let dot_start = layout.buttons.len().saturating_sub(sys.page_dots.len());
+                        for (index, rect) in sys.page_dots.iter().copied().enumerate() {
+                            let action_index = dot_start + index;
+                            let active = index == quick.page.index();
+                            let dot = if active {
+                                (rect.0 + 6.0, rect.1, rect.2 - 6.0, rect.3)
+                            } else {
+                                (rect.0 + 6.0, rect.1 + 6.0, rect.2 - 6.0, rect.3 - 6.0)
+                            };
+                            ink.fill(
+                                dot,
+                                if active { 6.0 } else { 3.0 },
+                                if active { accent } else { muted },
+                                if active {
+                                    1.0
+                                } else if hovered(action_index) || pressed(action_index) {
+                                    0.78
+                                } else {
+                                    0.46
+                                },
+                            )?;
+                        }
+                        for (index, slider) in sys.sliders.iter().enumerate() {
+                            let (label, value, muted_value, ratio, slider_glyph) = match slider.kind
+                            {
+                                SystemSlider::Volume => (
+                                    loc::t(loc::Key::AudioOutput),
+                                    quick.volume.min(100),
+                                    quick.muted,
+                                    quick.volume.min(100) as f32 / 100.0,
+                                    glyph::SPEAKER,
+                                ),
+                                SystemSlider::Microphone => {
+                                    let (value, is_muted) = quick.microphone.unwrap_or((0, true));
+                                    (
+                                        loc::t(loc::Key::AudioInput),
+                                        value.min(100),
+                                        is_muted,
+                                        if is_muted {
+                                            0.0
+                                        } else {
+                                            value.min(100) as f32 / 100.0
+                                        },
+                                        "\u{E720}",
+                                    )
+                                }
+                                SystemSlider::Brightness => {
+                                    let value = quick.brightness.unwrap_or(0);
+                                    (
+                                        quick.brightness_label,
+                                        u32::from(value),
+                                        false,
+                                        f32::from(value) / 100.0,
+                                        glyph::BRIGHTNESS,
+                                    )
+                                }
+                                SystemSlider::Opacity => (
+                                    quick.opacity_label,
+                                    u32::from(quick.opacity),
+                                    false,
+                                    (f32::from(quick.opacity) - 20.0) / 80.0,
+                                    glyph::OPACITY,
+                                ),
+                                SystemSlider::Application(_) => continue,
+                            };
+                            let display_value = if muted_value {
+                                loc::t(loc::Key::AudioMuted).to_owned()
+                            } else {
+                                crate::widgets::format_percent(value)
+                            };
+                            ink.text(label, 13.0, false, 1, slider.label, fg, 0.98)?;
+                            ink.text(&display_value, 13.0, true, 2, slider.label, fg, 0.98)?;
+                            paint_pill_slider(&ink, slider.track, ratio, slider_glyph)?;
+                            if hovered(layout.buttons.len() + index) {
+                                ink.outline(slider.track, 10.0, accent, 1.0)?;
+                            }
                         }
                     }
                 }
@@ -587,6 +1367,34 @@ impl DcompEngine {
             dc.SetTransform(&raw const prev);
             Ok(())
         })
+    }
+
+    /// Paints an idle System & Controls card for the isolated Preview Studio.
+    pub(crate) fn paint_island_system_preview_to<R>(
+        &self,
+        card: &SystemCard,
+        spec: &IslandDetailSpec,
+        layout: &IslandDetailLayout,
+        dpi: f32,
+        is_dark: bool,
+        target: impl FnOnce(
+            &DcompEngine,
+            u32,
+            u32,
+            &mut dyn FnMut(&ID2D1RenderTarget) -> Result<()>,
+        ) -> Result<R>,
+    ) -> Result<R> {
+        self.paint_island_system_surface_to(
+            card,
+            spec,
+            layout,
+            SystemCardPaintOptions { dpi, is_dark },
+            &SystemCardState {
+                hovered: None,
+                pressed: None,
+            },
+            target,
+        )
     }
 
     /// Paints a compact System & Controls capsule directly onto an active D2D context

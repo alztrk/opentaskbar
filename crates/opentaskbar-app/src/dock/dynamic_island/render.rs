@@ -227,6 +227,8 @@ impl DynamicIslandWindow {
             chip_widths: Vec::new(),
             groups: Vec::new(),
             current_page: 0,
+            quick_settings_page: widgets::island_system::QuickSettingsPage::Connectivity,
+            quick_settings_view: widgets::island_system::QuickSettingsView::Home,
             focus_slot: 0,
             expanded_focus_id: None,
             detail_scroll_offset: 0.0,
@@ -238,7 +240,9 @@ impl DynamicIslandWindow {
             pointer_down: false,
             is_dragging: false,
             drag_start_x: 0.0,
+            drag_start_y: 0.0,
             drag_start_page: 0,
+            quick_settings_swipe: false,
             position_key: position_key.to_owned(),
             hovered_btn: None,
             hovered_media_bar: false,
@@ -258,6 +262,7 @@ impl DynamicIslandWindow {
             clock_calendar: None,
             clock_hovered_day: None,
             clock_note_draft: String::new(),
+            clock_note_editing_id: None,
             clock_note_input_focused: false,
             clock_note_ids: Vec::new(),
             clock_hovered_drawer_target: None,
@@ -1329,10 +1334,12 @@ impl DynamicIslandWindow {
                 Some((id, height))
             });
         self.system_card = id.and_then(|id| {
-            let (spec, card) = self
-                .runtime
-                .get()
-                .island_system_detail(&id, &self.settings)?;
+            let (spec, card) = self.runtime.get().island_system_detail_view(
+                &id,
+                &self.settings,
+                self.quick_settings_page,
+                self.quick_settings_view,
+            )?;
             Some((id, spec, card))
         });
         if let Some(before) = before
@@ -2239,6 +2246,7 @@ impl DynamicIslandWindow {
             clock: ClockDetailInputs {
                 selected_day: self.clock_selected_day,
                 note_draft: &self.clock_note_draft,
+                editing_note_id: self.clock_note_editing_id,
                 note_input_focused: self.clock_note_input_focused,
                 hovered_day: self.clock_hovered_day,
                 focused_day: if self.clock_note_input_focused {

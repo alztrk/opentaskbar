@@ -39,6 +39,7 @@ pub(crate) enum AccessibleClockAction {
     Close,
     Input,
     Add,
+    Edit(u64),
     Delete(u64),
 }
 
@@ -93,6 +94,7 @@ pub(crate) enum AccessibleName {
     ClockClose,
     ClockInput,
     ClockAdd,
+    ClockEdit,
     ClockDelete,
     Detail,
 }
@@ -123,6 +125,7 @@ impl AccessibleName {
             Self::ClockClose => Cow::Borrowed(loc::t(loc::Key::Close)),
             Self::ClockInput => Cow::Borrowed(loc::t(loc::Key::CalendarAddNote)),
             Self::ClockAdd => Cow::Borrowed(loc::t(loc::Key::ReminderSave)),
+            Self::ClockEdit => Cow::Borrowed(loc::t(loc::Key::Edit)),
             Self::ClockDelete => Cow::Borrowed(loc::t(loc::Key::StickyNoteDelete)),
             Self::Detail => Cow::Borrowed(""),
         }
@@ -165,13 +168,48 @@ fn detail_action_identity(
 fn system_action_checked(card: &widgets::island_system::SystemCard, action: &str) -> Option<bool> {
     use widgets::island_system::SystemCard;
 
+    if let SystemCard::Audio(audio) = card {
+        return match action {
+            "mute" => Some(audio.muted),
+            "input_mute" => audio.microphone.map(|(_, muted)| muted),
+            _ => None,
+        };
+    }
     let SystemCard::Quick(quick) = card else {
         return None;
     };
     match action {
         "wifi" => Some(quick.wifi.on),
         "bluetooth" => Some(quick.bluetooth.on),
+        "quick_wifi_toggle" => Some(quick.wifi.on),
+        "quick_bluetooth_toggle" => Some(quick.bluetooth.on),
+        network if network.starts_with("quick_wifi_network:") => network
+            .strip_prefix("quick_wifi_network:")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| quick.wifi_panel.networks.get(index))
+            .map(|network| network.connected),
+        device if device.starts_with("quick_bluetooth_device:") => device
+            .strip_prefix("quick_bluetooth_device:")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| quick.bluetooth_panel.devices.get(index))
+            .map(|device| device.connected),
         "nightlight" => Some(quick.night_light.on),
+        "quick_mute" => Some(quick.muted),
+        "quick_keep_awake" => Some(quick.keep_awake.on),
+        "quick_power_efficiency" => {
+            Some(quick.power_mode == opentaskbar_platform::power_mode::PowerMode::BestEfficiency)
+        }
+        "quick_power_balanced" => {
+            Some(quick.power_mode == opentaskbar_platform::power_mode::PowerMode::Balanced)
+        }
+        "quick_power_performance" => {
+            Some(quick.power_mode == opentaskbar_platform::power_mode::PowerMode::BestPerformance)
+        }
+        page if page.starts_with("quick_page:") => page
+            .strip_prefix("quick_page:")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(widgets::island_system::QuickSettingsPage::from_index)
+            .map(|page| page == quick.page),
         // The notification action opens Windows Settings.
         _ => None,
     }
@@ -767,6 +805,17 @@ fn slider_identity(
         (SystemSlider::Volume, SystemCard::Audio(audio)) => {
             ("volume_slider", audio.volume_label.as_str())
         }
+        (SystemSlider::Microphone, SystemCard::Audio(audio)) => {
+            ("microphone_slider", audio.input_device_label.as_str())
+        }
+        (SystemSlider::Application(index), SystemCard::Audio(audio)) => {
+            let app = audio.applications.get(usize::from(index))?;
+            return Some((
+                "app_volume_slider",
+                app.name.as_str(),
+                app.volume.min(100) as u8,
+            ));
+        }
         (SystemSlider::Brightness, SystemCard::Quick(quick)) => {
             ("brightness_slider", quick.brightness_label)
         }
@@ -1221,19 +1270,23 @@ impl DynamicIslandWindow {
                     drawer.add_btn,
                 ),
             ];
-            let deletes =
-                drawer
-                    .note_chips
-                    .iter()
-                    .zip(&self.clock_note_ids)
-                    .map(|((_, rect), &id)| {
+            let note_controls = drawer.note_chips.iter().zip(&self.clock_note_ids).flat_map(
+                |((chip, delete), &id)| {
+                    [
+                        (
+                            AccessibleClockAction::Edit(id),
+                            AccessibleName::ClockEdit,
+                            (chip.0, chip.1, delete.0, chip.3),
+                        ),
                         (
                             AccessibleClockAction::Delete(id),
                             AccessibleName::ClockDelete,
-                            *rect,
-                        )
-                    });
-            for (action, name, rect) in controls.into_iter().chain(deletes) {
+                            *delete,
+                        ),
+                    ]
+                },
+            );
+            for (action, name, rect) in controls.into_iter().chain(note_controls) {
                 elements.push(AccessibleElement {
                     token: 0,
                     target: AccessibleTarget::ClockDrawer(day, action),
@@ -1569,6 +1622,7 @@ impl DynamicIslandWindow {
                         self.render_all();
                     }
                     AccessibleClockAction::Add => self.commit_clock_note(),
+                    AccessibleClockAction::Edit(id) => self.edit_clock_note(id),
                     AccessibleClockAction::Delete(id) => {
                         if let Some(index) = self.clock_note_ids.iter().position(|&note| note == id)
                         {
@@ -2676,27 +2730,124 @@ mod tests {
             label: "",
             on,
         };
-        let card = SystemCard::Quick(QuickCard {
+        let card = SystemCard::Quick(Box::new(QuickCard {
+            page: widgets::island_system::QuickSettingsPage::Connectivity,
+            view: widgets::island_system::QuickSettingsView::Home,
             wifi: tile(true),
             bluetooth: tile(false),
             night_light: tile(true),
             do_not_disturb: tile(false),
+            mute: tile(false),
+            keep_awake: tile(false),
+            battery_saver: tile(false),
+            focus: tile(false),
+            airplane: tile(false),
+            volume: 0,
+            muted: true,
+            microphone: None,
+            power_mode: opentaskbar_platform::power_mode::PowerMode::Balanced,
+            power_mode_supported: false,
+            wifi_panel: widgets::island_system::QuickWifiPanel {
+                networks: vec![widgets::island_system::QuickWifiNetworkRow {
+                    name: "Studio".into(),
+                    detail: "Connected".into(),
+                    signal_bars: 4,
+                    secured: true,
+                    connected: true,
+                    can_connect_without_password: true,
+                }],
+                ..Default::default()
+            },
+            bluetooth_panel: widgets::island_system::QuickBluetoothPanel {
+                devices: vec![widgets::island_system::QuickBluetoothDeviceRow {
+                    name: "Headphones".into(),
+                    detail: "Connected".into(),
+                    glyph: 0xE7F5,
+                    battery: Some(82),
+                    connected: true,
+                }],
+                ..Default::default()
+            },
             brightness_label: "",
             brightness: None,
             opacity_label: "",
             opacity: 100,
-        });
+        }));
         assert_eq!(system_action_checked(&card, "wifi"), Some(true));
         assert_eq!(system_action_checked(&card, "bluetooth"), Some(false));
+        assert_eq!(
+            system_action_checked(&card, "quick_wifi_network:0"),
+            Some(true)
+        );
+        assert_eq!(
+            system_action_checked(&card, "quick_bluetooth_device:0"),
+            Some(true)
+        );
         assert_eq!(system_action_checked(&card, "nightlight"), Some(true));
+        assert_eq!(system_action_checked(&card, "quick_page:0"), Some(true));
+        assert_eq!(system_action_checked(&card, "quick_page:1"), Some(false));
         for action in ["wifi_more", "bluetooth_more", "dnd", "open_flyout"] {
             assert_eq!(system_action_checked(&card, action), None);
         }
+        let audio = SystemCard::Audio(widgets::island_system::AudioCard {
+            device_label: "Output".into(),
+            device: "Speakers".into(),
+            input_device_label: "Input".into(),
+            input_device: "Microphone".into(),
+            volume_label: "Volume".into(),
+            volume: 60,
+            muted: true,
+            microphone: Some((44, false)),
+            applications: Vec::new(),
+        });
+        assert_eq!(system_action_checked(&audio, "mute"), Some(true));
+        assert_eq!(system_action_checked(&audio, "input_mute"), Some(false));
         let timer = SystemCard::Timer {
             clock: String::new(),
             countdown: None,
         };
         assert_eq!(system_action_checked(&timer, "wifi"), None);
+    }
+
+    #[test]
+    fn audio_input_and_application_sliders_expose_their_names() {
+        let audio = widgets::island_system::AudioCard {
+            device_label: "Output".into(),
+            device: "Speakers".into(),
+            input_device_label: "Microphone".into(),
+            input_device: "Studio USB".into(),
+            volume_label: "Volume".into(),
+            volume: 60,
+            muted: false,
+            microphone: Some((44, false)),
+            applications: vec![
+                widgets::island_system::AudioAppRow {
+                    session_id: "27:firefox".into(),
+                    name: "Firefox".into(),
+                    volume: 72,
+                    muted: false,
+                    glyph: 'F',
+                    icon: None,
+                },
+                widgets::island_system::AudioAppRow {
+                    session_id: "31:music".into(),
+                    name: "Music Player".into(),
+                    volume: 31,
+                    muted: false,
+                    glyph: 'M',
+                    icon: None,
+                },
+            ],
+        };
+        let card = widgets::island_system::SystemCard::Audio(audio);
+        assert_eq!(
+            slider_identity(SystemSlider::Microphone, &card),
+            Some(("microphone_slider", "Microphone", 44))
+        );
+        assert_eq!(
+            slider_identity(SystemSlider::Application(1), &card),
+            Some(("app_volume_slider", "Music Player", 31))
+        );
     }
 
     #[test]
@@ -2787,6 +2938,7 @@ mod tests {
             headline: String::new(),
             subtitle: String::new(),
             rows: Vec::new(),
+            ai_quota: None,
             actions,
             has_full_flyout: true,
             stats: None,

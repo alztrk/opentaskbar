@@ -28,7 +28,10 @@ pub(crate) fn slider_percent(kind: SystemSlider, ratio: f32) -> u8 {
                 island_system::MIN_ISLAND_OPACITY,
             )) + ratio * (100.0 - island_system::MIN_ISLAND_OPACITY as f32 * 100.0)
         }
-        SystemSlider::Volume | SystemSlider::Brightness => ratio * 100.0,
+        SystemSlider::Volume
+        | SystemSlider::Microphone
+        | SystemSlider::Brightness
+        | SystemSlider::Application(_) => ratio * 100.0,
     };
     percent.round().clamp(0.0, 100.0) as u8
 }
@@ -42,7 +45,10 @@ pub(crate) fn slider_ratio(kind: SystemSlider, percent: u8) -> f32 {
             ));
             ((f32::from(percent) - minimum) / (100.0 - minimum)).clamp(0.0, 1.0)
         }
-        SystemSlider::Volume | SystemSlider::Brightness => f32::from(percent) / 100.0,
+        SystemSlider::Volume
+        | SystemSlider::Microphone
+        | SystemSlider::Brightness
+        | SystemSlider::Application(_) => f32::from(percent) / 100.0,
     }
 }
 
@@ -54,6 +60,29 @@ pub(crate) fn slider_value(kind: SystemSlider, card: &island_system::SystemCard)
         } else {
             audio.volume.min(100) as u8
         }),
+        (SystemSlider::Microphone, island_system::SystemCard::Audio(audio)) => {
+            audio.microphone.map(
+                |(volume, muted)| {
+                    if muted { 0 } else { volume.min(100) as u8 }
+                },
+            )
+        }
+        (SystemSlider::Application(index), island_system::SystemCard::Audio(audio)) => audio
+            .applications
+            .get(usize::from(index))
+            .map(|app| app.volume.min(100) as u8),
+        (SystemSlider::Volume, island_system::SystemCard::Quick(quick)) => Some(if quick.muted {
+            0
+        } else {
+            quick.volume.min(100) as u8
+        }),
+        (SystemSlider::Microphone, island_system::SystemCard::Quick(quick)) => {
+            quick.microphone.map(
+                |(volume, muted)| {
+                    if muted { 0 } else { volume.min(100) as u8 }
+                },
+            )
+        }
         (SystemSlider::Brightness, island_system::SystemCard::Quick(quick)) => quick.brightness,
         (SystemSlider::Opacity, island_system::SystemCard::Quick(quick)) => Some(quick.opacity),
         _ => None,
@@ -95,6 +124,69 @@ pub(crate) fn quick_pill_hit(width: f32, height: f32, x: f32, y: f32) -> Option<
 }
 
 impl DynamicIslandWindow {
+    pub(crate) fn move_quick_settings_page(&mut self, delta: isize) -> bool {
+        if !self.island.expanded
+            || self.quick_settings_view != island_system::QuickSettingsView::Home
+            || self
+                .current_widget_id()
+                .is_none_or(|id| registry::canonical_widget_id(id) != "quicksettings")
+        {
+            return false;
+        }
+        self.set_quick_settings_page(self.quick_settings_page.step(delta));
+        true
+    }
+
+    fn set_quick_settings_page(&mut self, page: island_system::QuickSettingsPage) {
+        if page == self.quick_settings_page {
+            return;
+        }
+        let direction = (page.index() as i32 - self.quick_settings_page.index() as i32).signum();
+        self.start_detail_transition(direction);
+        self.quick_settings_page = page;
+        self.quick_settings_view = island_system::QuickSettingsView::Home;
+        self.hovered_action = None;
+        self.pressed_action = None;
+        self.detail_key.clear();
+        self.chrome_key.clear();
+        self.refresh_system_card();
+        self.render_all();
+        self.update_fast_tick();
+    }
+
+    pub(crate) fn set_quick_settings_view(&mut self, view: island_system::QuickSettingsView) {
+        if view == self.quick_settings_view {
+            return;
+        }
+        if !self.island.expanded {
+            self.quick_settings_view = view;
+            if view != island_system::QuickSettingsView::Home {
+                self.runtime.get().start_island_quick_network_scan();
+            }
+            self.set_expanded(true);
+            self.refresh_system_card();
+            self.render_all();
+            return;
+        }
+        let direction = if view == island_system::QuickSettingsView::Home {
+            -1
+        } else {
+            1
+        };
+        self.start_detail_transition(direction);
+        self.quick_settings_view = view;
+        self.hovered_action = None;
+        self.pressed_action = None;
+        self.detail_key.clear();
+        self.chrome_key.clear();
+        if view != island_system::QuickSettingsView::Home {
+            self.runtime.get().start_island_quick_network_scan();
+        }
+        self.refresh_system_card();
+        self.render_all();
+        self.update_fast_tick();
+    }
+
     /// Keyboard traversal places sliders after the card's buttons.
     pub(crate) fn focused_system_slider(&self) -> Option<SystemSlider> {
         if !self.island.expanded || self.current_presentation() != Presentation::Full {
@@ -192,6 +284,9 @@ impl DynamicIslandWindow {
                         .set_island_brightness(percent, &self.settings);
                 }
             }
+            SystemSlider::Microphone => {
+                self.runtime.get().set_island_mic_volume(u32::from(percent));
+            }
             SystemSlider::Opacity => {
                 let opacity = island_system::opacity_from_percent(percent);
                 if (self.settings.dynamic_island_opacity - opacity).abs() < f64::EPSILON {
@@ -200,6 +295,25 @@ impl DynamicIslandWindow {
                 self.settings.dynamic_island_opacity = opacity;
                 self.chrome_key.clear();
                 self.apply_glass_config();
+            }
+            SystemSlider::Application(index) => {
+                let session_id = self
+                    .system_card
+                    .as_mut()
+                    .and_then(|(_, _, card)| match card {
+                        island_system::SystemCard::Audio(audio) => {
+                            audio.applications.get_mut(usize::from(index)).map(|app| {
+                                app.volume = u32::from(percent);
+                                app.session_id.clone()
+                            })
+                        }
+                        _ => None,
+                    });
+                if let Some(session_id) = session_id {
+                    self.runtime
+                        .get()
+                        .set_island_app_volume(&session_id, u32::from(percent));
+                }
             }
         }
         self.detail_key.clear();
@@ -224,9 +338,141 @@ impl DynamicIslandWindow {
     /// Detail actions the window handles itself; `true` when `action_id` was one.
     pub(crate) fn dispatch_window_action(&mut self, action_id: &str) -> bool {
         match action_id {
-            "wifi_more" => self.open_flyout_unchecked("quicknetworkwifi"),
-            "bluetooth_more" => self.open_flyout_unchecked("quicknetworkbt"),
+            "wifi_more" => self.set_quick_settings_view(island_system::QuickSettingsView::Wifi),
+            "bluetooth_more" => {
+                self.set_quick_settings_view(island_system::QuickSettingsView::Bluetooth);
+            }
+            "quick_network_back" => {
+                self.set_quick_settings_view(island_system::QuickSettingsView::Home);
+            }
+            "quick_wifi_toggle" => {
+                self.runtime.get().handle_island_detail_action(
+                    "quicksettings",
+                    "wifi",
+                    &self.settings,
+                );
+                self.runtime.get().start_island_quick_network_scan();
+                self.runtime.get().tick(&self.settings);
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_bluetooth_toggle" => {
+                self.runtime.get().handle_island_detail_action(
+                    "quicksettings",
+                    "bluetooth",
+                    &self.settings,
+                );
+                self.runtime.get().start_island_quick_network_scan();
+                self.runtime.get().tick(&self.settings);
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_wifi_disconnect" => {
+                self.runtime.get().disconnect_island_quick_wifi();
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_wifi_refresh" => {
+                self.runtime.get().refresh_island_quick_wifi_scan();
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_wifi_location" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:privacy-location".to_owned());
+            }
+            "quick_wifi_settings" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:network-wifi".to_owned());
+            }
+            "quick_bluetooth_add" | "quick_bluetooth_manage" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:bluetooth".to_owned());
+            }
+            action if action.starts_with("quick_wifi_network:") => {
+                let Some(index) = action
+                    .strip_prefix("quick_wifi_network:")
+                    .and_then(|value| value.parse::<usize>().ok())
+                else {
+                    return false;
+                };
+                self.runtime.get().connect_island_quick_wifi(index);
+                self.refresh_system_card();
+                self.render_all();
+            }
+            action if action.starts_with("quick_bluetooth_device:") => {
+                let Some(index) = action
+                    .strip_prefix("quick_bluetooth_device:")
+                    .and_then(|value| value.parse::<usize>().ok())
+                else {
+                    return false;
+                };
+                self.runtime
+                    .get()
+                    .activate_island_quick_bluetooth_device(index);
+                self.refresh_system_card();
+                self.render_all();
+            }
             "output_device" => self.show_output_device_menu(),
+            "input_device" => self.show_input_device_menu(),
+            action if action.starts_with("quick_page:") => {
+                let Some(page) = action
+                    .strip_prefix("quick_page:")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .and_then(island_system::QuickSettingsPage::from_index)
+                else {
+                    return false;
+                };
+                self.set_quick_settings_page(page);
+            }
+            "quick_mute" => {
+                self.runtime
+                    .get()
+                    .handle_island_detail_action("audio", "mute", &self.settings);
+                self.runtime.get().tick(&self.settings);
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_keep_awake" => {
+                self.runtime
+                    .get()
+                    .handle_island_detail_action("awake", "toggle", &self.settings);
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_battery_saver" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:batterysaver".to_owned());
+            }
+            "quick_focus" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:quiethours".to_owned());
+            }
+            "quick_airplane" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:network-airplanemode".to_owned());
+            }
+            "quick_power_efficiency" => {
+                self.runtime.get().handle_island_detail_action(
+                    "powermode",
+                    "efficiency",
+                    &self.settings,
+                );
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_power_balanced" => {
+                self.runtime.get().handle_island_detail_action(
+                    "powermode",
+                    "balanced",
+                    &self.settings,
+                );
+                self.refresh_system_card();
+                self.render_all();
+            }
+            "quick_power_performance" => {
+                self.runtime.get().handle_island_detail_action(
+                    "powermode",
+                    "performance",
+                    &self.settings,
+                );
+                self.refresh_system_card();
+                self.render_all();
+            }
             _ => return false,
         }
         true
@@ -251,10 +497,52 @@ impl DynamicIslandWindow {
 
     /// Default output device picker for the expanded Audio card.
     fn show_output_device_menu(&mut self) {
-        if self.preview_mode {
-            return;
-        }
-        let devices = widgets::audio_output_devices();
+        self.show_audio_device_menu(false);
+    }
+
+    /// Default input device picker for the expanded Audio card.
+    fn show_input_device_menu(&mut self) {
+        self.show_audio_device_menu(true);
+    }
+
+    fn show_audio_device_menu(&mut self, input: bool) {
+        let devices = if self.preview_mode {
+            if input {
+                vec![
+                    (
+                        "preview-mic-0".to_owned(),
+                        "Microphone · Studio USB".to_owned(),
+                    ),
+                    (
+                        "preview-mic-1".to_owned(),
+                        "Microphone · Realtek".to_owned(),
+                    ),
+                ]
+            } else {
+                vec![
+                    (
+                        "preview-out-0".to_owned(),
+                        "Speakers · Realtek Audio".to_owned(),
+                    ),
+                    ("preview-out-1".to_owned(), "Headphones · USB".to_owned()),
+                ]
+            }
+        } else {
+            let runtime = self.runtime.get();
+            let notify = runtime.notify_data_ready_cb.clone().map(|callback| {
+                std::sync::Arc::new(move || callback()) as widgets::telemetry::AudioNotify
+            });
+            let snapshot =
+                widgets::telemetry::audio_snapshot(widgets::telemetry::AudioFetch::Detail, notify);
+            if !snapshot.devices_ready {
+                return;
+            }
+            if input {
+                snapshot.input_devices.clone()
+            } else {
+                snapshot.output_devices.clone()
+            }
+        };
         if devices.is_empty() {
             return;
         }
@@ -283,12 +571,32 @@ impl DynamicIslandWindow {
         };
         self.flyout_open = false;
         self.resume_modal_timers();
-        if let Some((device_id, _)) = chosen
+        if let Some((device_id, device_name)) = chosen
             .and_then(|id| usize::try_from(id).ok()?.checked_sub(1))
             .and_then(|index| devices.get(index))
         {
-            crate::platform::core_audio::set_default_device(device_id);
-            self.runtime.get().invalidate_audio_detail();
+            if self.preview_mode {
+                let runtime = self.runtime.get();
+                let cache =
+                    runtime
+                        .audio_detail_cache
+                        .get_or_insert_with(|| widgets::AudioDetailCache {
+                            checked: std::time::Instant::now(),
+                            out_name: Some("Speakers · Realtek Audio".to_owned()),
+                            in_name: Some("Microphone · Studio USB".to_owned()),
+                            mic: Some((48, false)),
+                        });
+                if input {
+                    cache.in_name = Some(device_name.clone());
+                } else {
+                    cache.out_name = Some(device_name.clone());
+                }
+            } else if widgets::queue_audio_default_device(
+                device_id.clone(),
+                self.runtime.get().notify_data_ready_cb.clone(),
+            ) {
+                self.runtime.get().invalidate_audio_detail();
+            }
         }
         self.detail_key.clear();
         self.render_all();

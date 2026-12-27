@@ -1934,6 +1934,7 @@ pub(super) fn island_from_data(
         } else {
             data.and_then(subtitle).unwrap_or_default()
         },
+        ai_quota: None,
         stats: None,
         live: None,
         productivity: None,

@@ -658,6 +658,13 @@ pub enum WidgetChipSpec {
         /// Percent column drawn beside each bar.
         percent: opentaskbar_widgets::telemetry::AiPercentMode,
     },
+    /// Dynamic Island quota-pill data. Each row is one independently reported
+    /// period; `None` remains unavailable and is never rendered as zero.
+    AiIslandQuota {
+        provider_id: &'static str,
+        brand_color: Option<Rgb>,
+        rows: Vec<AiQuotaRow>,
+    },
     /// Opt-in look of a dock chip. `base` is the unchanged spec of the widget, so the
     /// Dynamic Island, tooltips and vertical docks keep their existing path.
     Styled {
@@ -994,6 +1001,7 @@ impl WidgetChipSpec {
                 | Self::PowerMode { .. }
                 | Self::Styled { .. }
                 | Self::AiStyled { .. }
+                | Self::AiIslandQuota { .. }
                 | Self::SystemStats { .. }
                 | Self::NetSpeed { .. }
                 | Self::Storage { .. }
@@ -1155,6 +1163,23 @@ impl WidgetChipSpec {
         } = self
         {
             crate::ai_style::write_cache_key(base, *appearance, *show_reset, out);
+            return;
+        }
+        if let Self::AiIslandQuota {
+            provider_id,
+            brand_color,
+            rows,
+        } = self
+        {
+            let _ = write!(out, "AiIslandQuota|{provider_id}|{brand_color:?}");
+            for (label, used, color, reset) in rows {
+                let permille = (*used)
+                    .filter(|ratio| ratio.is_finite())
+                    .map_or(u32::MAX, |ratio| {
+                        (ratio.clamp(0.0, 1.0) * 1000.0).round() as u32
+                    });
+                let _ = write!(out, "|{label}:{permille}:{color:?}:{reset}");
+            }
             return;
         }
         if let Self::AiOpenCode {
@@ -1666,6 +1691,28 @@ impl WidgetChipSpec {
                     line(name, format!("{pct} · {reset}"))
                 })
                 .collect(),
+            Self::AiIslandQuota { rows, .. } => rows
+                .iter()
+                .map(|(name, used, _, reset)| {
+                    let pct = (*used).filter(|value| value.is_finite()).map_or_else(
+                        || {
+                            opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::SystemDataUnavailable,
+                            )
+                            .to_owned()
+                        },
+                        |value| format_percent((value.clamp(0.0, 1.0) * 100.0).round() as u32),
+                    );
+                    line(
+                        name,
+                        if reset.is_empty() {
+                            pct
+                        } else {
+                            format!("{pct} · {reset}")
+                        },
+                    )
+                })
+                .collect(),
             Self::AiStyled { base, .. } | Self::Styled { base, .. } => base.details_lines(),
             Self::AiOpenCode { columns, .. } => columns
                 .iter()
@@ -1939,6 +1986,7 @@ impl WidgetChipSpec {
             return Some(42.0 + measure("–", 12.0, true, false)?);
         }
         match self {
+            Self::AiIslandQuota { .. } => Some(218.0),
             Self::AiBalance {
                 name, value_text, ..
             } => Some(

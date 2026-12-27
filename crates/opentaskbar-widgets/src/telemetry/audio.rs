@@ -222,6 +222,24 @@ pub fn toggle_audio_mute() {
     remember_audio_state((vol, next_muted));
 }
 
+/// Sets output mute to a specific state, suitable for coalesced background
+/// writes where repeating a toggle would not preserve the final UI value.
+pub fn set_audio_mute(muted: bool) {
+    let _com = AudioComGuard::new();
+    let Some(ep) = cached_render_endpoint() else {
+        return;
+    };
+    let _ = unsafe { ep.SetMute(muted, std::ptr::null()) };
+    let volume = unsafe {
+        (ep.GetMasterVolumeLevelScalar()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0)
+            * 100.0)
+            .round() as u32
+    };
+    remember_audio_state((volume, muted));
+}
+
 fn remember_audio_state(state: (u32, bool)) {
     CACHED_AUDIO_STATE.with(|memo| memo.store(state));
     super::audio_cache::note_audio_state(state);
@@ -236,6 +254,15 @@ pub fn note_audio_volume_optimistic(pct: u32) {
     remember_audio_state((clamped, next_muted));
 }
 
+/// Optimistically flips output mute and returns the requested state while the
+/// caller schedules the actual Core Audio write off the UI thread.
+pub fn note_audio_mute_optimistic() -> bool {
+    let (volume, muted) = super::audio_cache::audio_snapshot_peek().audio;
+    let next_muted = !muted;
+    remember_audio_state((volume, next_muted));
+    next_muted
+}
+
 /// Immediately updates the cached mic volume/mute so slider UIs repaint
 /// optimistically while the Core Audio write completes off the UI thread.
 pub fn note_mic_volume_optimistic(pct: u32) {
@@ -245,6 +272,15 @@ pub fn note_mic_volume_optimistic(pct: u32) {
         .is_some_and(|(_, muted)| muted);
     let next_muted = if clamped > 0 { false } else { prev_muted };
     super::audio_cache::note_mic_state(Some((clamped, next_muted)));
+}
+
+/// Optimistically flips microphone mute, returning `None` when there is no
+/// capture endpoint.
+pub fn note_mic_mute_optimistic() -> Option<(u32, bool)> {
+    let (volume, muted) = super::audio_cache::audio_snapshot_peek().mic?;
+    let next = (volume, !muted);
+    super::audio_cache::note_mic_state(Some(next));
+    Some(next)
 }
 
 pub fn set_mic_volume(pct: u32) {
@@ -283,6 +319,23 @@ pub fn toggle_mic_mute() {
         (vol, !muted)
     };
     super::audio_cache::note_mic_state(Some((vol, next_muted)));
+}
+
+/// Sets microphone mute to a specific state for coalesced worker writes.
+pub fn set_mic_mute(muted: bool) {
+    let _com = AudioComGuard::new();
+    let Some(ep) = cached_capture_endpoint() else {
+        return;
+    };
+    let volume = unsafe {
+        let _ = ep.SetMute(muted, std::ptr::null());
+        (ep.GetMasterVolumeLevelScalar()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0)
+            * 100.0)
+            .round() as u32
+    };
+    super::audio_cache::note_mic_state(Some((volume, muted)));
 }
 
 struct MtaGuard(bool);

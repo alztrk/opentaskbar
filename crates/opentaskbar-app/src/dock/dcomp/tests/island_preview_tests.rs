@@ -175,6 +175,7 @@ fn detail_fixture() -> IslandDetailSpec {
                 progress: None,
             },
         ],
+        ai_quota: None,
         actions: vec![IslandDetailAction {
             id: "details".to_owned(),
             label: "Details".into(),
@@ -331,6 +332,81 @@ fn render_variants() -> Vec<(&'static str, image::RgbaImage)> {
         );
         image::imageops::overlay(&mut composite, &pixels, 0, 0);
         images.push((name, composite));
+    }
+    images
+}
+
+fn render_ai_quota_variants() -> Vec<(String, image::RgbaImage)> {
+    let _guard = design::theme::theme_test_guard();
+    let engine = DcompEngine::for_previews().expect("headless preview engine");
+    let mut spec = detail_fixture();
+    spec.widget_id = "aiusage_opencode".to_owned();
+    spec.title = "OpenCode".to_owned();
+    spec.ai_quota = Some(vec![
+        crate::widgets::IslandAiQuotaPeriod {
+            label: "Session".to_owned(),
+            used: Some(0.32),
+            reset_text: "1h 20m".to_owned(),
+        },
+        crate::widgets::IslandAiQuotaPeriod {
+            label: "Weekly".to_owned(),
+            used: Some(0.67),
+            reset_text: "4d".to_owned(),
+        },
+        crate::widgets::IslandAiQuotaPeriod {
+            label: "Monthly".to_owned(),
+            used: None,
+            reset_text: String::new(),
+        },
+    ]);
+    let layout = island_detail_layout(440.0, 34.0, 246.0, spec.rows.len(), spec.actions.len());
+    let mut images = Vec::new();
+    for (name, is_dark, system_colors) in [
+        ("quota-dark", true, None),
+        ("quota-light", false, None),
+        (
+            "quota-high-contrast",
+            true,
+            Some(((255, 255, 255), (0, 0, 0))),
+        ),
+    ] {
+        for (scale, dpi) in [("1x", 1.0), ("1_5x", 1.5), ("2x", 2.0)] {
+            let render = IslandDetailRender {
+                spec: &spec,
+                layout: &layout,
+                dpi,
+                is_dark,
+                system_colors,
+                hovered_button: None,
+                pressed_button: None,
+                open_full_label: "",
+                media: None,
+                prayer: None,
+                clock: None,
+                weather: None,
+                stats: None,
+                quotes: None,
+                live: None,
+                pack7: None,
+            };
+            let mut pixels = engine
+                .with_island_detail_paint(&render, |width, height, paint| {
+                    engine.preview_pixels(width, height, paint)
+                })
+                .expect("render AI quota detail");
+            assert!(pixels.pixels().any(|pixel| pixel[3] != 0));
+            for pixel in pixels.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            let fill = island_fill_rgb(&DockSettings::default(), is_dark);
+            let mut composite = image::RgbaImage::from_pixel(
+                pixels.width(),
+                pixels.height(),
+                image::Rgba([fill.0, fill.1, fill.2, 255]),
+            );
+            image::imageops::overlay(&mut composite, &pixels, 0, 0);
+            images.push((format!("{name}-{scale}"), composite));
+        }
     }
     images
 }
@@ -520,6 +596,35 @@ fn island_detail_painter_renders_both_layouts_in_both_modes() {
     }
     assert_ne!(images[0].1, images[1].1);
     assert_ne!(images[2].1, images[3].1);
+}
+
+#[test]
+fn island_ai_quota_rings_render_in_dark_light_and_high_contrast() {
+    let images = render_ai_quota_variants();
+    assert_eq!(images.len(), 9);
+    assert_ne!(images[0].1, images[1].1);
+    assert_ne!(images[0].1, images[6].1);
+}
+
+#[test]
+#[ignore = "Exports DirectComposition quota-ring review images to .reports/79-native-design-takeover/native"]
+fn export_island_ai_quota_review_variants() {
+    let common_dir = std::process::Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .expect("locate repository");
+    assert!(common_dir.status.success());
+    let common_dir = String::from_utf8(common_dir.stdout).expect("Git path is UTF-8");
+    let report_dir = std::path::Path::new(common_dir.trim())
+        .parent()
+        .expect("repository directory")
+        .join(".reports/79-native-design-takeover/native/ai-quota");
+    std::fs::create_dir_all(&report_dir).expect("create quota review directory");
+    for (name, pixels) in render_ai_quota_variants() {
+        pixels
+            .save(report_dir.join(format!("{name}.png")))
+            .expect("save quota review image");
+    }
 }
 
 #[test]

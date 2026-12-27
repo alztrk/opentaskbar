@@ -33,6 +33,13 @@ pub struct IslandDetailRow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct IslandAiQuotaPeriod {
+    pub label: String,
+    pub used: Option<f32>,
+    pub reset_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct IslandDetailAction {
     pub id: String,
     pub label: std::borrow::Cow<'static, str>,
@@ -182,6 +189,8 @@ pub struct IslandDetailSpec {
     pub headline: String,
     pub subtitle: String,
     pub rows: Vec<IslandDetailRow>,
+    /// Independent quota periods for the Dynamic Island's nested ring card.
+    pub ai_quota: Option<Vec<IslandAiQuotaPeriod>>,
     pub actions: Vec<IslandDetailAction>,
     pub has_full_flyout: bool,
     pub stats: Option<IslandStatsDetail>,
@@ -208,6 +217,7 @@ pub struct IslandEmptyState {
 pub struct AudioDetailCache {
     pub checked: Instant,
     pub out_name: Option<String>,
+    pub in_name: Option<String>,
     pub mic: Option<(u32, bool)>,
 }
 
@@ -604,6 +614,17 @@ pub struct WidgetRuntime {
     pub net_session_since: Option<u32>,
     pub audio_vol: u32,
     pub audio_muted: bool,
+    /// Preview-only application mixer values; never sourced from live sessions.
+    pub audio_app_volume_overrides: std::collections::HashMap<String, u32>,
+    /// Preview-only connected Wi-Fi fixture; never sourced from the live adapter.
+    pub quick_settings_preview_wifi: Option<String>,
+    /// Preview-only Bluetooth fixture connections; never sourced from Windows.
+    pub quick_settings_preview_bluetooth: std::collections::HashMap<String, bool>,
+    /// Preview-only Control Center tile states; `None` outside Preview Studio.
+    pub quick_settings_preview_battery_saver: Option<bool>,
+    pub quick_settings_preview_focus: Option<bool>,
+    pub quick_settings_preview_airplane: Option<bool>,
+    pub quick_settings_preview_power_mode: Option<opentaskbar_platform::power_mode::PowerMode>,
     /// Accumulated wheel delta for 120-delta = 5% volume steps.
     pub volume_wheel_remainder: i32,
     pub stopwatch_running: bool,
@@ -1543,6 +1564,14 @@ impl WidgetRuntime {
             net_session_since: None,
             audio_vol: 50,
             audio_muted: false,
+            audio_app_volume_overrides: std::collections::HashMap::new(),
+            quick_settings_preview_wifi: is_preview.then(|| "Studio Wi-Fi".to_owned()),
+            quick_settings_preview_bluetooth: std::collections::HashMap::new(),
+            quick_settings_preview_battery_saver: is_preview.then_some(true),
+            quick_settings_preview_focus: is_preview.then_some(false),
+            quick_settings_preview_airplane: is_preview.then_some(false),
+            quick_settings_preview_power_mode: is_preview
+                .then_some(opentaskbar_platform::power_mode::PowerMode::Balanced),
             volume_wheel_remainder: 0,
             stopwatch_running: false,
             stopwatch_secs: 0,

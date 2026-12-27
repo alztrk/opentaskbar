@@ -477,6 +477,7 @@ mod tests {
             headline: String::new(),
             subtitle: String::new(),
             rows: Vec::new(),
+            ai_quota: None,
             actions: labels
                 .iter()
                 .map(|label| crate::widgets::IslandDetailAction {

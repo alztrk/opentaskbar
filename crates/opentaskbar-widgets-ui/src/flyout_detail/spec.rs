@@ -175,11 +175,12 @@ struct StreamFlyoutChannel {
     followers: Option<u64>,
     title: String,
     viewers: Option<u64>,
+    started_at_unix: Option<i64>,
 }
 
-/// Shared Twitch/Kick flyout builder. Live rows are followed by offline rows,
-/// mapped to unified action row IDs `100..` alongside the exact login snapshot,
-/// avoiding TOCTOU mismatches if a poll completes while the flyout is open.
+/// Shared Twitch/Kick flyout builder. The selected channel is presented in the hero,
+/// while other live/offline rows map to action IDs `100..` alongside their exact login
+/// snapshot, avoiding TOCTOU mismatches if a poll completes while the flyout is open.
 #[allow(clippy::too_many_arguments)]
 fn stream_flyout_with_logins<FC, FL>(
     empty_status: Option<loc::Key>,
@@ -187,16 +188,18 @@ fn stream_flyout_with_logins<FC, FL>(
     offline: Vec<StreamFlyoutChannel>,
     primary: Option<StreamFlyoutChannel>,
     live_count: u16,
+    now_unix: i64,
     title_key: &str,
     live_now_key: &str,
     all_offline_key: &str,
     offline_section_key: &str,
+    channels_section_key: &str,
     hero_color: (u8, u8, u8),
     live_color: (u8, u8, u8),
     offline_color: (u8, u8, u8),
     format_count: FC,
     followers_label: FL,
-) -> (FlyoutSpec, Vec<String>)
+) -> (FlyoutSpec, Vec<String>, Option<String>)
 where
     FC: Fn(u64) -> String,
     FL: Fn(u64) -> String,
@@ -209,21 +212,99 @@ where
     } else {
         loc::t(all_offline_key).to_owned()
     };
-    let right_value = match primary {
-        _ if empty_status.is_some() => None,
-        Some(channel) if channel.is_live => channel.viewers.map(&format_count),
-        Some(channel) => channel.followers.map(&format_count),
-        None => Some(live_count.to_string()),
-    };
+    let primary_metric = primary
+        .as_ref()
+        .or_else(|| live.first())
+        .or_else(|| offline.first());
+    let primary_login = empty_status
+        .is_none()
+        .then(|| primary_metric.map(|channel| channel.login.clone()))
+        .flatten();
     let mut blocks = vec![FlyoutBlock::HeroHeader {
         glyph: 0xE93E,
         glyph_color: hero_color,
         title: loc::t(title_key.cow()),
         subtitle: Some(status),
-        right_value,
+        right_value: None,
     }];
+    if let Some(channel) = primary_metric {
+        let title = if channel.is_live && !channel.title.is_empty() {
+            channel.title.clone()
+        } else if channel.is_live {
+            channel.display_name.clone()
+        } else {
+            loc::t(offline_section_key.cow()).into_owned()
+        };
+        let duration = channel.started_at_unix.map(|started_at| {
+            l10n_format::format_duration_short(
+                loc::language(),
+                crate::live_card::elapsed_since(Some(started_at), now_unix).unwrap_or(0),
+            )
+        });
+        let right_meta = channel.is_live.then(|| {
+            duration.map_or_else(
+                || loc::t(loc::Key::MediaLive).to_owned(),
+                |duration| format!("{} · {duration}", loc::t(loc::Key::MediaLive)),
+            )
+        });
+        let caption = if channel.is_live {
+            let channel_name = if channel.display_name.is_empty() {
+                channel.login.as_str()
+            } else {
+                channel.display_name.as_str()
+            };
+            match (channel_name.is_empty(), channel.category.is_empty()) {
+                (false, false) => Some(format!("{channel_name} · {}", channel.category)),
+                (false, true) => Some(channel_name.to_owned()),
+                (true, false) => Some(channel.category.clone()),
+                (true, true) => None,
+            }
+        } else {
+            None
+        };
+        blocks.push(FlyoutBlock::Hero {
+            value: title,
+            caption,
+            centered: false,
+            large: false,
+            right_meta,
+        });
+        if empty_status.is_none() {
+            let mut metrics = Vec::with_capacity(2);
+            if channel.is_live
+                && let Some(viewers) = channel.viewers
+            {
+                metrics.push((
+                    loc::t(loc::Key::ChipLookViewers).to_owned(),
+                    format_count(viewers),
+                ));
+            }
+            if let Some(followers) = channel.followers {
+                metrics.push((
+                    loc::t(loc::Key::SocialFollowerShort).to_owned(),
+                    format_count(followers),
+                ));
+            }
+            if !metrics.is_empty() {
+                blocks.push(FlyoutBlock::MetricColumns(metrics));
+            }
+        }
+    }
     if empty_status.is_none() {
-        for channel in &live {
+        let other_live: Vec<_> = live
+            .iter()
+            .filter(|channel| Some(channel.login.as_str()) != primary_login.as_deref())
+            .collect();
+        let other_offline: Vec<_> = offline
+            .iter()
+            .filter(|channel| Some(channel.login.as_str()) != primary_login.as_deref())
+            .collect();
+        if !other_live.is_empty() || !other_offline.is_empty() {
+            blocks.push(FlyoutBlock::SectionHeading(Cow::Owned(
+                loc::t(channels_section_key.cow()).into_owned(),
+            )));
+        }
+        for channel in other_live {
             let id = 100 + row_logins.len() as u32;
             row_logins.push(channel.login.clone());
             let mut parts: Vec<String> = Vec::with_capacity(3);
@@ -246,13 +327,13 @@ where
                 badge: channel.viewers.map(&format_count),
             });
         }
-        if !offline.is_empty() {
+        if !other_offline.is_empty() {
             blocks.push(FlyoutBlock::Separator);
             blocks.push(FlyoutBlock::StatRow {
                 label: loc::t(offline_section_key.cow()),
-                value: offline.len().to_string(),
+                value: other_offline.len().to_string(),
             });
-            for channel in &offline {
+            for channel in other_offline {
                 let id = 100 + row_logins.len() as u32;
                 row_logins.push(channel.login.clone());
                 blocks.push(FlyoutBlock::GlyphActionRow {
@@ -267,10 +348,14 @@ where
         }
     }
     blocks.push(FlyoutBlock::Separator);
-    blocks.push(FlyoutBlock::ButtonBar(vec![
+    let mut buttons = vec![
         refresh_button(),
         FlyoutButton::new(2, loc::t(loc::Key::Settings), false).with_glyph(0xE713),
-    ]));
+    ];
+    if primary_login.is_some() {
+        buttons.push(FlyoutButton::new(3, loc::t(loc::Key::Open), true).with_glyph(0xE8A7));
+    }
+    blocks.push(FlyoutBlock::ButtonBar(buttons));
     (
         FlyoutSpec {
             atmosphere: None,
@@ -280,6 +365,7 @@ where
             blocks,
         },
         row_logins,
+        primary_login,
     )
 }
 
@@ -1101,7 +1187,10 @@ impl WidgetRuntime {
     /// Builds the Twitch flyout alongside the exact snapshot of clickable channel logins
     /// (live rows followed by offline rows) mapped to unified action row IDs `100..`,
     /// avoiding TOCTOU mismatches if a poll completes while the flyout is open.
-    pub fn twitch_flyout_with_logins(&self, settings: &DockSettings) -> (FlyoutSpec, Vec<String>) {
+    pub fn twitch_flyout_with_logins(
+        &self,
+        settings: &DockSettings,
+    ) -> (FlyoutSpec, Vec<String>, Option<String>) {
         let channels = twitch_channels(settings);
         let cache = self
             .twitch
@@ -1117,6 +1206,7 @@ impl WidgetRuntime {
             followers: channel.followers,
             title: channel.title.clone(),
             viewers: (!channel.viewers_unknown).then_some(channel.viewers),
+            started_at_unix: channel.started_at_unix,
             is_live: channel.is_live,
         };
         let primary = twitch_single_channel(&channels, &cache).map(to_row);
@@ -1131,10 +1221,12 @@ impl WidgetRuntime {
             cache.offline_channels().map(to_row).collect(),
             primary,
             live_count,
+            self.now_unix_secs_i64(),
             "WidgetTwitch",
             "TwitchLiveNow",
             "TwitchAllOffline",
             "TwitchOfflineSection",
+            "TwitchChannelsLabel",
             live_color,
             live_color,
             (0x8b, 0x8b, 0x93),
@@ -1150,7 +1242,7 @@ impl WidgetRuntime {
         &self,
         settings: &DockSettings,
         is_dark: bool,
-    ) -> (FlyoutSpec, Vec<String>) {
+    ) -> (FlyoutSpec, Vec<String>, Option<String>) {
         let channels = kick_channels(settings);
         let cache = self
             .kick
@@ -1171,6 +1263,7 @@ impl WidgetRuntime {
             followers: channel.followers,
             title: channel.title.clone(),
             viewers: (!channel.viewers_unknown).then_some(channel.viewers),
+            started_at_unix: channel.started_at_unix,
             is_live: channel.is_live,
         };
         let primary = if channels.len() == 1 {
@@ -1189,10 +1282,12 @@ impl WidgetRuntime {
             cache.offline_channels().map(to_row).collect(),
             primary,
             live_count,
+            self.now_unix_secs_i64(),
             "WidgetKick",
             "KickLiveNow",
             "KickAllOffline",
             "KickOfflineSection",
+            "KickChannelsLabel",
             if live_count > 0 {
                 live_color
             } else {
@@ -1548,15 +1643,14 @@ impl WidgetRuntime {
             },
         ];
         if picker == Some(false) {
-            let devices = audio_output_devices();
-            blocks.extend(devices.iter().take(100).enumerate().map(|(i, (_, name))| {
-                FlyoutBlock::BadgeRow {
+            blocks.extend(audio.output_devices.iter().take(100).enumerate().map(
+                |(i, (_, name))| FlyoutBlock::BadgeRow {
                     id: 200 + i as u32,
                     code: "\u{E7F5}".to_owned(),
                     title: name.clone(),
                     active: name.eq_ignore_ascii_case(&out_name),
-                }
-            }));
+                },
+            ));
         }
         blocks.push(FlyoutBlock::Separator);
         blocks.push(FlyoutBlock::AudioSliderSection {
@@ -1582,15 +1676,14 @@ impl WidgetRuntime {
             compact: false,
         });
         if picker == Some(true) {
-            let devices = audio_input_devices();
-            blocks.extend(devices.iter().take(100).enumerate().map(|(i, (_, name))| {
-                FlyoutBlock::BadgeRow {
+            blocks.extend(audio.input_devices.iter().take(100).enumerate().map(
+                |(i, (_, name))| FlyoutBlock::BadgeRow {
                     id: 300 + i as u32,
                     code: "\u{E720}".to_owned(),
                     title: name.clone(),
                     active: name.eq_ignore_ascii_case(&in_name),
-                }
-            }));
+                },
+            ));
         }
         // Per-app rows are deduplicated in `diagnostics` and rendered as compact single-line
         // mixer rows with real process icons (or session glyph fallbacks) under the Applications heading.
@@ -2549,6 +2642,53 @@ fn format_period_hm(lang: &str, hours: u32, mins: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_device_picker_renders_only_devices_from_its_snapshot() {
+        let mut audio = telemetry::AudioTelemetry::default();
+        audio.audio = (64, false);
+        audio.mic = Some((48, false));
+        audio.out_name = Some("Speakers".to_owned());
+        audio.in_name = Some("Studio mic".to_owned());
+        audio.output_devices = vec![
+            ("render-0".to_owned(), "Speakers".to_owned()),
+            ("render-1".to_owned(), "USB headphones".to_owned()),
+        ];
+        audio.input_devices = vec![
+            ("capture-0".to_owned(), "Studio mic".to_owned()),
+            ("capture-1".to_owned(), "Webcam mic".to_owned()),
+        ];
+        audio.devices_ready = true;
+
+        let output = WidgetRuntime::audio_panel(true, Some(false), &[], &audio);
+        let input = WidgetRuntime::audio_panel(true, Some(true), &[], &audio);
+        let devices = |spec: &FlyoutSpec| {
+            spec.blocks
+                .iter()
+                .filter_map(|block| match block {
+                    FlyoutBlock::BadgeRow {
+                        id, title, active, ..
+                    } => Some((*id, title.clone(), *active)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            devices(&output),
+            vec![
+                (200, "Speakers".to_owned(), true),
+                (201, "USB headphones".to_owned(), false)
+            ]
+        );
+        assert_eq!(
+            devices(&input),
+            vec![
+                (300, "Studio mic".to_owned(), true),
+                (301, "Webcam mic".to_owned(), false)
+            ]
+        );
+    }
 
     #[test]
     fn gallery_tones_guards_low_contrast_widget_blue_overrides() {

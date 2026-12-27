@@ -25,6 +25,7 @@ pub mod glyph {
     pub const STOPWATCH: &str = "\u{E916}";
     pub const COUNTDOWN: &str = "\u{E823}";
     pub const CHEVRON_DOWN: &str = "\u{E70D}";
+    pub const CHEVRON_LEFT: &str = "\u{E76B}";
     pub const CHEVRON_RIGHT: &str = "\u{E76C}";
 }
 
@@ -35,8 +36,10 @@ pub const MIN_ISLAND_OPACITY: f64 = 0.2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemSlider {
     Volume,
+    Microphone,
     Brightness,
     Opacity,
+    Application(u8),
 }
 
 /// One device row of the wireless battery card and pill.
@@ -114,9 +117,23 @@ pub struct NetCard {
 pub struct AudioCard {
     pub device_label: String,
     pub device: String,
+    pub input_device_label: String,
+    pub input_device: String,
     pub volume_label: String,
     pub volume: u32,
     pub muted: bool,
+    pub microphone: Option<(u32, bool)>,
+    pub applications: Vec<AudioAppRow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioAppRow {
+    pub session_id: String,
+    pub name: String,
+    pub volume: u32,
+    pub muted: bool,
+    pub glyph: char,
+    pub icon: Option<opentaskbar_ui::flyout::FlyoutIcon>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,15 +145,131 @@ pub struct QuickTile {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickCard {
+    pub page: QuickSettingsPage,
+    pub view: QuickSettingsView,
     pub wifi: QuickTile,
     pub bluetooth: QuickTile,
     pub night_light: QuickTile,
     pub do_not_disturb: QuickTile,
+    pub mute: QuickTile,
+    pub keep_awake: QuickTile,
+    pub battery_saver: QuickTile,
+    pub focus: QuickTile,
+    pub airplane: QuickTile,
+    pub volume: u32,
+    pub muted: bool,
+    pub microphone: Option<(u32, bool)>,
+    pub power_mode: opentaskbar_platform::power_mode::PowerMode,
+    pub power_mode_supported: bool,
+    pub wifi_panel: QuickWifiPanel,
+    pub bluetooth_panel: QuickBluetoothPanel,
     pub brightness_label: &'static str,
     /// `None` when no monitor accepts brightness changes.
     pub brightness: Option<u8>,
     pub opacity_label: &'static str,
     pub opacity: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuickNetworkStatus {
+    Disabled,
+    Loading,
+    AccessDenied,
+    Unavailable,
+    #[default]
+    Ready,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuickWifiPanel {
+    pub status: QuickNetworkStatus,
+    pub radio_loading: bool,
+    pub refresh_available: bool,
+    pub settings_available: bool,
+    pub networks: Vec<QuickWifiNetworkRow>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuickBluetoothPanel {
+    pub status: QuickNetworkStatus,
+    pub radio_loading: bool,
+    pub manage_available: bool,
+    pub devices: Vec<QuickBluetoothDeviceRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickWifiNetworkRow {
+    pub name: String,
+    pub detail: String,
+    pub signal_bars: u8,
+    pub secured: bool,
+    pub connected: bool,
+    pub can_connect_without_password: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickBluetoothDeviceRow {
+    pub name: String,
+    pub detail: String,
+    pub glyph: u16,
+    pub battery: Option<u8>,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct QuickNetworkPanelData {
+    pub wifi_status: QuickNetworkStatus,
+    pub wifi_networks: Vec<QuickWifiNetworkRow>,
+    pub wifi_message: Option<String>,
+    pub bluetooth_status: QuickNetworkStatus,
+    pub bluetooth_devices: Vec<QuickBluetoothDeviceRow>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuickSettingsView {
+    #[default]
+    Home,
+    Wifi,
+    Bluetooth,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuickSettingsPage {
+    #[default]
+    Connectivity,
+    DisplaySound,
+    System,
+}
+
+impl QuickSettingsPage {
+    pub const ALL: [Self; 3] = [Self::Connectivity, Self::DisplaySound, Self::System];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Connectivity => 0,
+            Self::DisplaySound => 1,
+            Self::System => 2,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::Connectivity),
+            1 => Some(Self::DisplaySound),
+            2 => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: isize) -> Self {
+        let last = (Self::ALL.len() - 1) as isize;
+        match (self.index() as isize).saturating_add(delta).clamp(0, last) as usize {
+            0 => Self::Connectivity,
+            1 => Self::DisplaySound,
+            _ => Self::System,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,7 +285,7 @@ pub enum SystemCard {
     Stats(StatsCard),
     Net(NetCard),
     Audio(AudioCard),
-    Quick(QuickCard),
+    Quick(Box<QuickCard>),
     Timer {
         clock: String,
         /// Status, progress and presets; only the countdown has them.
@@ -196,22 +329,126 @@ impl SystemCard {
             Self::Wireless { devices, .. } => 104.0 + 30.0 * devices.len().clamp(1, 4) as f32,
             Self::Storage { drives, .. } => 104.0 + 40.0 * drives.len().clamp(1, 4) as f32,
             Self::Stats(card) => {
-                let rows = match &card.processes {
+                let metric_rows = card.metrics.len().div_ceil(2).max(1);
+                let process_rows = match &card.processes {
                     ProcessList::Ready(rows) => rows.len().max(1),
                     ProcessList::Status(_) => 1,
                 };
-                let extra_metric_rows = card.metrics.len().div_ceil(2).saturating_sub(1);
-                232.0 + 112.0 * extra_metric_rows as f32 + 26.0 * rows as f32
+                // Fit the metric tiles, process heading and every process row
+                // above the panel's bottom inset at the standard expanded size.
+                112.0 * metric_rows as f32 + 26.0 * process_rows as f32 + 66.0
             }
             Self::Net(_) => 200.0,
-            Self::Audio(_) => 214.0,
-            Self::Quick(card) => {
-                if card.brightness.is_some() {
-                    330.0
-                } else {
-                    262.0
-                }
+            Self::Audio(audio) => {
+                176.0
+                    + if audio.microphone.is_some() {
+                        40.0
+                    } else {
+                        0.0
+                    }
+                    + if audio.applications.is_empty() {
+                        0.0
+                    } else {
+                        18.0 + 22.0 * audio.applications.len().min(3) as f32
+                    }
             }
+            Self::Quick(quick) => match quick.view {
+                QuickSettingsView::Home => 320.0,
+                QuickSettingsView::Wifi => {
+                    let rows = quick.wifi_panel.networks.len().min(6) as f32;
+                    let connected = quick
+                        .wifi_panel
+                        .networks
+                        .iter()
+                        .take(6)
+                        .any(|row| row.connected);
+                    let available_rows = quick
+                        .wifi_panel
+                        .networks
+                        .iter()
+                        .take(6)
+                        .filter(|row| !row.connected)
+                        .count();
+                    let sections = if quick.wifi.on {
+                        1.0 + if connected { 1.0 } else { 0.0 }
+                    } else {
+                        0.0
+                    };
+                    let status = if !quick.wifi.on
+                        || matches!(
+                            quick.wifi_panel.status,
+                            QuickNetworkStatus::Loading | QuickNetworkStatus::AccessDenied
+                        )
+                        || available_rows == 0
+                    {
+                        40.0
+                    } else {
+                        0.0
+                    };
+                    let message = if quick.wifi_panel.message.is_some() {
+                        24.0
+                    } else {
+                        0.0
+                    };
+                    let disconnect = if connected { 40.0 } else { 0.0 };
+                    let location = if quick.wifi_panel.status == QuickNetworkStatus::AccessDenied {
+                        40.0
+                    } else {
+                        0.0
+                    };
+                    let footer = if quick.wifi_panel.refresh_available
+                        || quick.wifi_panel.settings_available
+                    {
+                        40.0
+                    } else {
+                        0.0
+                    };
+                    90.0 + 46.0 * rows
+                        + 22.0 * sections
+                        + status
+                        + message
+                        + disconnect
+                        + location
+                        + footer
+                }
+                QuickSettingsView::Bluetooth => {
+                    let rows = quick.bluetooth_panel.devices.len().min(6) as f32;
+                    let connected_rows = quick
+                        .bluetooth_panel
+                        .devices
+                        .iter()
+                        .take(6)
+                        .filter(|device| device.connected)
+                        .count();
+                    let paired_rows = quick
+                        .bluetooth_panel
+                        .devices
+                        .iter()
+                        .take(6)
+                        .filter(|device| !device.connected)
+                        .count();
+                    let sections = (if connected_rows > 0 { 1.0 } else { 0.0 })
+                        + if paired_rows > 0 { 1.0 } else { 0.0 };
+                    let status = if !quick.bluetooth.on
+                        || matches!(
+                            quick.bluetooth_panel.status,
+                            QuickNetworkStatus::Loading | QuickNetworkStatus::Unavailable
+                        )
+                        || rows == 0.0
+                        || (paired_rows == 0 && connected_rows == 0)
+                    {
+                        40.0
+                    } else {
+                        0.0
+                    };
+                    let footer = if quick.bluetooth_panel.manage_available && quick.bluetooth.on {
+                        40.0
+                    } else {
+                        0.0
+                    };
+                    92.0 + 46.0 * rows + 22.0 * sections + status + footer
+                }
+            },
             Self::Timer { .. } => 192.0,
             Self::Day { .. } => 196.0,
         }
@@ -465,12 +702,22 @@ impl WidgetRuntime {
         }
     }
 
-    fn quick_card(&self, settings: &DockSettings) -> QuickCard {
+    fn quick_card(
+        &mut self,
+        settings: &DockSettings,
+        page: QuickSettingsPage,
+        view: QuickSettingsView,
+    ) -> QuickCard {
         let [
             wifi_label,
             bt_label,
             night_label,
             dnd_label,
+            mute_label,
+            awake_label,
+            battery_label,
+            focus_label,
+            airplane_label,
             brightness_label,
             opacity_label,
         ] = loc::t([
@@ -478,11 +725,48 @@ impl WidgetRuntime {
             loc::Key::Bluetooth,
             loc::Key::NightLight,
             loc::Key::IslandDoNotDisturb,
+            loc::Key::AudioMute,
+            loc::Key::WidgetAwake,
+            loc::Key::BatterySaver,
+            loc::Key::FocusMode,
+            loc::Key::QuickAirplaneMode,
             loc::Key::QuickBrightness,
             loc::Key::SurfaceOpacityLabel,
         ]);
         let snap = self.brightness.snapshot();
+        let microphone = if self.is_preview() {
+            Some((48, false))
+        } else {
+            self.cached_audio_detail().1
+        };
+        let (power_mode, power_mode_supported) = if self.is_preview() {
+            (
+                self.quick_settings_preview_power_mode
+                    .unwrap_or(opentaskbar_platform::power_mode::PowerMode::Balanced),
+                self.quick_settings_preview_power_mode.is_some(),
+            )
+        } else {
+            self.power_mode.lock().map_or(
+                (opentaskbar_platform::power_mode::PowerMode::Balanced, false),
+                |mut controller| {
+                    let snapshot = controller.ensure_snapshot();
+                    (snapshot.active_mode(), snapshot.overlay_supported)
+                },
+            )
+        };
+        let battery_saver_on = if self.is_preview() {
+            self.quick_settings_preview_battery_saver.unwrap_or(false)
+        } else {
+            self.battery_info().saver_enabled.unwrap_or(false)
+        };
+        let network = if view == QuickSettingsView::Home {
+            QuickNetworkPanelData::default()
+        } else {
+            self.quick_network_panel_data()
+        };
         QuickCard {
+            page,
+            view,
             wifi: QuickTile {
                 glyph: glyph::WIFI,
                 label: wifi_label,
@@ -503,11 +787,140 @@ impl WidgetRuntime {
                 label: dnd_label,
                 on: false,
             },
+            mute: QuickTile {
+                glyph: glyph::SPEAKER,
+                label: mute_label,
+                on: self.audio_muted,
+            },
+            keep_awake: QuickTile {
+                glyph: glyph::FOCUS,
+                label: awake_label,
+                on: self.awake.snapshot(settings, self.now_instant()).mood != CaffeineMood::Off,
+            },
+            battery_saver: QuickTile {
+                glyph: "\u{E83F}",
+                label: battery_label,
+                on: battery_saver_on,
+            },
+            focus: QuickTile {
+                glyph: glyph::FOCUS,
+                label: focus_label,
+                on: self.quick_settings_preview_focus.unwrap_or(false),
+            },
+            airplane: QuickTile {
+                glyph: "\u{E709}",
+                label: airplane_label,
+                on: self.quick_settings_preview_airplane.unwrap_or(false),
+            },
+            volume: self.audio_vol.min(100),
+            muted: self.audio_muted,
+            microphone,
+            power_mode,
+            power_mode_supported,
+            wifi_panel: QuickWifiPanel {
+                status: if !self.wifi_on {
+                    QuickNetworkStatus::Disabled
+                } else {
+                    network.wifi_status
+                },
+                radio_loading: self.radio_loading,
+                refresh_available: !self.is_preview()
+                    && self.wifi_on
+                    && network.wifi_status == QuickNetworkStatus::Ready,
+                settings_available: !self.is_preview() && self.wifi_on,
+                networks: if self.wifi_on && network.wifi_status != QuickNetworkStatus::AccessDenied
+                {
+                    network.wifi_networks
+                } else {
+                    Vec::new()
+                },
+                message: network.wifi_message,
+            },
+            bluetooth_panel: QuickBluetoothPanel {
+                status: if !self.bluetooth_on {
+                    QuickNetworkStatus::Disabled
+                } else {
+                    network.bluetooth_status
+                },
+                radio_loading: self.radio_loading,
+                manage_available: !self.is_preview() && self.bluetooth_on,
+                devices: if self.bluetooth_on {
+                    network.bluetooth_devices
+                } else {
+                    Vec::new()
+                },
+            },
             brightness_label,
             brightness: Self::brightness_primary_percent(&snap),
             opacity_label,
             opacity: opacity_percent(settings.dynamic_island_opacity),
         }
+    }
+
+    fn audio_app_rows(&mut self) -> Vec<AudioAppRow> {
+        if self.is_preview() {
+            return [
+                ("preview:firefox", "Firefox", 78, 0xE774),
+                ("preview:spotify", "Spotify", 46, 0xE767),
+                ("preview:terminal", "Windows Terminal", 92, 0xE756),
+            ]
+            .into_iter()
+            .map(|(session_id, name, volume, glyph)| AudioAppRow {
+                session_id: session_id.to_owned(),
+                name: name.to_owned(),
+                volume: self
+                    .audio_app_volume_overrides
+                    .get(session_id)
+                    .copied()
+                    .unwrap_or(volume),
+                muted: false,
+                glyph: char::from_u32(glyph).unwrap_or('\u{E8D4}'),
+                icon: None,
+            })
+            .collect();
+        }
+        let notify_callback = self.notify_data_ready_cb.clone();
+        let notify = notify_callback
+            .clone()
+            .map(|callback| Arc::new(move || callback()) as telemetry::AudioNotify);
+        let snapshot = telemetry::audio_snapshot(telemetry::AudioFetch::Full, notify);
+        crate::flyout_detail::request_audio_app_icons(
+            snapshot
+                .sessions
+                .iter()
+                .take(3)
+                .filter_map(|session| session.exe_path.clone())
+                .collect(),
+            notify_callback,
+        );
+        snapshot
+            .sessions
+            .iter()
+            .take(3)
+            .map(|session| {
+                let icon = session.exe_path.as_deref().and_then(|exe| {
+                    opentaskbar_platform::icon_cache::cached_process_icon(exe).map(|raw| {
+                        opentaskbar_ui::flyout::FlyoutIcon {
+                            width: raw.width,
+                            height: raw.height,
+                            bgra: raw.pixels.clone(),
+                        }
+                    })
+                });
+                AudioAppRow {
+                    session_id: session.session_id.clone(),
+                    name: session.app_name.clone(),
+                    volume: self
+                        .audio_app_volume_overrides
+                        .get(&session.session_id)
+                        .copied()
+                        .unwrap_or(session.volume.min(100)),
+                    muted: session.muted,
+                    glyph: char::from_u32(u32::from(session.icon_glyph)).unwrap_or('\u{E8D4}'),
+                    icon,
+                }
+            })
+            .collect()
     }
 
     fn timer_actions(&self, id: &str) -> Vec<IslandDetailAction> {
@@ -568,12 +981,33 @@ impl WidgetRuntime {
         widget_id: &str,
         settings: &DockSettings,
     ) -> Option<(IslandDetailSpec, SystemCard)> {
+        self.island_system_detail_page(widget_id, settings, QuickSettingsPage::Connectivity)
+    }
+
+    /// Expanded system card using the selected Quick Settings page.
+    pub fn island_system_detail_page(
+        &mut self,
+        widget_id: &str,
+        settings: &DockSettings,
+        quick_page: QuickSettingsPage,
+    ) -> Option<(IslandDetailSpec, SystemCard)> {
+        self.island_system_detail_view(widget_id, settings, quick_page, QuickSettingsView::Home)
+    }
+
+    /// Expanded system card using the selected Quick Settings page or radio detail view.
+    pub fn island_system_detail_view(
+        &mut self,
+        widget_id: &str,
+        settings: &DockSettings,
+        quick_page: QuickSettingsPage,
+        quick_view: QuickSettingsView,
+    ) -> Option<(IslandDetailSpec, SystemCard)> {
         let id = canonical_widget_id(widget_id);
         if !is_system_widget(id) {
             return None;
         }
         fn act(
-            id: &str,
+            id: impl Into<String>,
             label: impl Into<std::borrow::Cow<'static, str>>,
             primary: bool,
         ) -> IslandDetailAction {
@@ -646,33 +1080,218 @@ impl WidgetRuntime {
                 )
             }
             "audio" => {
-                let (out_name, _) = self.cached_audio_detail();
+                let (out_name, microphone) = self.cached_audio_detail();
+                let input_device = self
+                    .cached_audio_input_name()
+                    .unwrap_or_else(|| loc::t(loc::Key::AudioInput).to_owned());
                 (
                     SystemCard::Audio(AudioCard {
                         device_label: loc::t(loc::Key::AudioOutputDevices).to_owned(),
                         device: out_name.unwrap_or_else(|| loc::t(loc::Key::Speakers).to_owned()),
+                        input_device_label: loc::t(loc::Key::AudioInput).to_owned(),
+                        input_device,
                         volume_label: loc::t(loc::Key::Volume).to_owned(),
                         volume: self.audio_vol.min(100),
                         muted: self.audio_muted,
+                        microphone,
+                        applications: self.audio_app_rows(),
                     }),
-                    vec![act(
-                        "output_device",
-                        loc::t(loc::Key::AudioOutputDevices),
-                        false,
-                    )],
+                    vec![
+                        act("mute", loc::t(loc::Key::AudioMute), self.audio_muted),
+                        act("output_device", loc::t(loc::Key::AudioOutputDevices), false),
+                        act("input_device", loc::t(loc::Key::AudioInput), false),
+                        act(
+                            "input_mute",
+                            loc::t(loc::Key::AudioMute),
+                            microphone.is_some_and(|(_, muted)| muted),
+                        ),
+                    ],
                 )
             }
             "quicksettings" => {
-                let card = self.quick_card(settings);
-                let actions = vec![
-                    act("wifi", card.wifi.label, card.wifi.on),
-                    act("wifi_more", loc::t(loc::Key::WiFi), false),
-                    act("bluetooth", card.bluetooth.label, card.bluetooth.on),
-                    act("bluetooth_more", loc::t(loc::Key::Bluetooth), false),
-                    act("nightlight", card.night_light.label, card.night_light.on),
-                    act("dnd", card.do_not_disturb.label, false),
-                ];
-                (SystemCard::Quick(card), actions)
+                let card = self.quick_card(settings, quick_page, quick_view);
+                let mut actions = match quick_view {
+                    QuickSettingsView::Wifi => {
+                        let mut actions = vec![
+                            act("quick_network_back", loc::t(loc::Key::MediaPrevious), false),
+                            act("quick_wifi_toggle", card.wifi.label, card.wifi.on),
+                        ];
+                        if card.wifi.on {
+                            let connected = card
+                                .wifi_panel
+                                .networks
+                                .iter()
+                                .take(6)
+                                .enumerate()
+                                .find(|(_, network)| network.connected)
+                                .map(|(index, network)| (index, network.name.clone()));
+                            if let Some((index, name)) = connected {
+                                actions.push(act(
+                                    format!("quick_wifi_network:{index}"),
+                                    name,
+                                    true,
+                                ));
+                                actions.push(act(
+                                    "quick_wifi_disconnect",
+                                    loc::t(loc::Key::QuickDisconnect),
+                                    false,
+                                ));
+                            }
+                            if card.wifi_panel.status == QuickNetworkStatus::AccessDenied {
+                                actions.push(act(
+                                    "quick_wifi_location",
+                                    loc::t(loc::Key::QuickOpenLocationSettings),
+                                    false,
+                                ));
+                            }
+                            actions.extend(
+                                card.wifi_panel
+                                    .networks
+                                    .iter()
+                                    .take(6)
+                                    .enumerate()
+                                    .filter(|(_, network)| !network.connected)
+                                    .map(|(index, row)| {
+                                        let label = if row.can_connect_without_password {
+                                            format!(
+                                                "{}: {}",
+                                                loc::t(loc::Key::QuickWiFiConnect),
+                                                row.name
+                                            )
+                                        } else {
+                                            format!(
+                                                "{}: {}",
+                                                row.name,
+                                                loc::t(loc::Key::QuickWiFiSignInUnsupported)
+                                            )
+                                        };
+                                        act(format!("quick_wifi_network:{index}"), label, false)
+                                    }),
+                            );
+                            if card.wifi_panel.refresh_available {
+                                actions.push(act(
+                                    "quick_wifi_refresh",
+                                    loc::t(loc::Key::AiUsageRefresh),
+                                    false,
+                                ));
+                            }
+                            if card.wifi_panel.settings_available {
+                                actions.push(act(
+                                    "quick_wifi_settings",
+                                    loc::t(loc::Key::NetworkSettings),
+                                    false,
+                                ));
+                            }
+                        }
+                        actions
+                    }
+                    QuickSettingsView::Bluetooth => {
+                        let mut actions = vec![
+                            act("quick_network_back", loc::t(loc::Key::MediaPrevious), false),
+                            act(
+                                "quick_bluetooth_toggle",
+                                card.bluetooth.label,
+                                card.bluetooth.on,
+                            ),
+                        ];
+                        actions.extend(card.bluetooth_panel.devices.iter().enumerate().map(
+                            |(index, device)| {
+                                act(
+                                    format!("quick_bluetooth_device:{index}"),
+                                    format!(
+                                        "{}: {}: {}",
+                                        device.name,
+                                        device.detail,
+                                        loc::t(loc::Key::QuickBluetoothSettings)
+                                    ),
+                                    device.connected,
+                                )
+                            },
+                        ));
+                        if card.bluetooth_panel.manage_available && card.bluetooth.on {
+                            actions.extend([
+                                act(
+                                    "quick_bluetooth_add",
+                                    loc::t(loc::Key::QuickBluetoothAddDevice),
+                                    false,
+                                ),
+                                act(
+                                    "quick_bluetooth_manage",
+                                    loc::t(loc::Key::QuickBluetoothSettings),
+                                    false,
+                                ),
+                            ]);
+                        }
+                        actions
+                    }
+                    QuickSettingsView::Home => match quick_page {
+                        QuickSettingsPage::Connectivity => vec![
+                            act("wifi", card.wifi.label, card.wifi.on),
+                            act("wifi_more", loc::t(loc::Key::WiFi), false),
+                            act("bluetooth", card.bluetooth.label, card.bluetooth.on),
+                            act("bluetooth_more", loc::t(loc::Key::Bluetooth), false),
+                            act("nightlight", card.night_light.label, card.night_light.on),
+                        ],
+                        QuickSettingsPage::DisplaySound => vec![
+                            act("quick_mute", loc::t(loc::Key::AudioMute), card.muted),
+                            act("nightlight", card.night_light.label, card.night_light.on),
+                            act(
+                                "quick_keep_awake",
+                                card.keep_awake.label,
+                                card.keep_awake.on,
+                            ),
+                        ],
+                        QuickSettingsPage::System => {
+                            let mut actions = vec![
+                                act(
+                                    "quick_battery_saver",
+                                    card.battery_saver.label,
+                                    card.battery_saver.on,
+                                ),
+                                act("quick_focus", card.focus.label, card.focus.on),
+                                act("quick_airplane", card.airplane.label, card.airplane.on),
+                            ];
+                            if card.power_mode_supported {
+                                actions.extend([
+                                act(
+                                    "quick_power_efficiency",
+                                    loc::t(loc::Key::PowerModeShortEfficiency),
+                                    card.power_mode
+                                        == opentaskbar_platform::power_mode::PowerMode::BestEfficiency,
+                                ),
+                                act(
+                                    "quick_power_balanced",
+                                    loc::t(loc::Key::PowerModeShortBalanced),
+                                    card.power_mode
+                                        == opentaskbar_platform::power_mode::PowerMode::Balanced,
+                                ),
+                                act(
+                                    "quick_power_performance",
+                                    loc::t(loc::Key::PowerModeShortPerformance),
+                                    card.power_mode
+                                        == opentaskbar_platform::power_mode::PowerMode::BestPerformance,
+                                ),
+                            ]);
+                            }
+                            actions
+                        }
+                    },
+                };
+                if quick_view == QuickSettingsView::Home {
+                    for page in QuickSettingsPage::ALL {
+                        let label = match page {
+                            QuickSettingsPage::Connectivity => loc::t(loc::Key::WiFi),
+                            QuickSettingsPage::DisplaySound => loc::t(loc::Key::AudioOutput),
+                            QuickSettingsPage::System => loc::t(loc::Key::BatterySaver),
+                        };
+                        actions.push(WidgetRuntime::island_detail_action(
+                            format!("quick_page:{}", page.index()),
+                            format!("{}: {}", loc::t(loc::Key::WidgetQuickSettings), label),
+                            page == quick_page,
+                        ));
+                    }
+                }
+                (SystemCard::Quick(Box::new(card)), actions)
             }
             "focus" => {
                 self.focus.with_mut(|s| s.sync_from_settings(settings));
@@ -779,12 +1398,22 @@ impl WidgetRuntime {
                 (card, Vec::new())
             }
         };
+        let title = if id == "quicksettings" {
+            match quick_view {
+                QuickSettingsView::Home => loc::t(loc::Key::WidgetQuickSettings).to_owned(),
+                QuickSettingsView::Wifi => loc::t(loc::Key::WiFi).to_owned(),
+                QuickSettingsView::Bluetooth => loc::t(loc::Key::Bluetooth).to_owned(),
+            }
+        } else {
+            widget_name(id)
+        };
         let spec = IslandDetailSpec {
             widget_id: id.to_owned(),
-            title: widget_name(id),
+            title,
             headline: String::new(),
             subtitle: String::new(),
             rows: Vec::new(),
+            ai_quota: None,
             actions,
             has_full_flyout: false,
             stats: None,
@@ -911,9 +1540,42 @@ impl WidgetRuntime {
 
     /// Sets the master volume from an island slider (`0..=100`).
     pub fn set_island_volume(&mut self, percent: u32) {
-        telemetry::set_audio_volume_preserving_mute(percent.min(100), true);
+        crate::flyout_detail::queue_audio_master_volume(percent);
         (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
         self.tooltip_text = None;
+    }
+
+    /// Sets the input endpoint level from an island slider.
+    pub fn set_island_mic_volume(&mut self, percent: u32) {
+        let percent = percent.min(100);
+        if self.is_preview() {
+            let cache = self
+                .audio_detail_cache
+                .get_or_insert_with(|| AudioDetailCache {
+                    checked: Instant::now(),
+                    out_name: Some("Speakers · Realtek Audio".to_owned()),
+                    in_name: Some("Microphone · Studio USB".to_owned()),
+                    mic: Some((48, false)),
+                });
+            cache.mic = Some((percent, percent == 0));
+        } else {
+            crate::flyout_detail::queue_audio_mic_volume(percent);
+            if let Some(cache) = &mut self.audio_detail_cache {
+                cache.mic = Some((percent, percent == 0));
+            }
+        }
+        self.tooltip_text = None;
+    }
+
+    /// Sets one application session from its Island mixer slider.
+    pub fn set_island_app_volume(&mut self, session_id: &str, percent: u32) {
+        let percent = percent.min(100);
+        if self.is_preview() {
+            self.audio_app_volume_overrides
+                .insert(session_id.to_owned(), percent);
+        } else {
+            crate::flyout_detail::queue_audio_app_volume(session_id.to_owned(), percent);
+        }
     }
 
     /// Sets the primary monitor brightness from an island slider (`0..=100`).
@@ -1021,5 +1683,36 @@ mod tests {
             empty: String::new(),
         };
         assert!(three.expanded_height() > one.expanded_height());
+    }
+
+    #[test]
+    fn audio_card_height_tracks_visible_input_and_application_rows() {
+        let mut audio = AudioCard {
+            device_label: "Output".to_owned(),
+            device: "Speakers".to_owned(),
+            input_device_label: "Input".to_owned(),
+            input_device: "Microphone".to_owned(),
+            volume_label: "Volume".to_owned(),
+            volume: 50,
+            muted: false,
+            microphone: None,
+            applications: Vec::new(),
+        };
+        assert_eq!(SystemCard::Audio(audio.clone()).expanded_height(), 176.0);
+
+        audio.microphone = Some((48, false));
+        assert_eq!(SystemCard::Audio(audio.clone()).expanded_height(), 216.0);
+
+        audio.applications = (0..3)
+            .map(|index| AudioAppRow {
+                session_id: format!("{}:app-{index}", index + 1),
+                name: format!("App {index}"),
+                volume: 50,
+                muted: false,
+                glyph: 'A',
+                icon: None,
+            })
+            .collect();
+        assert_eq!(SystemCard::Audio(audio).expanded_height(), 300.0);
     }
 }

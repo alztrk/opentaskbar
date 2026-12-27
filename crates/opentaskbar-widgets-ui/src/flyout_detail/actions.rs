@@ -20,8 +20,11 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AudioWriteOp {
     Master(u32),
+    MasterMute(bool),
     Mic(u32),
+    MicMute(bool),
     App { session_id: String, pct: u32 },
+    AppMute { session_id: String, muted: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -29,6 +32,7 @@ enum AudioWriteKey {
     Master,
     Mic,
     App(String),
+    AppMute(String),
 }
 
 #[derive(Default)]
@@ -39,9 +43,10 @@ struct AudioWriteQueueState {
 impl AudioWriteQueueState {
     fn push(&mut self, op: AudioWriteOp) {
         let key = match &op {
-            AudioWriteOp::Master(_) => AudioWriteKey::Master,
-            AudioWriteOp::Mic(_) => AudioWriteKey::Mic,
+            AudioWriteOp::Master(_) | AudioWriteOp::MasterMute(_) => AudioWriteKey::Master,
+            AudioWriteOp::Mic(_) | AudioWriteOp::MicMute(_) => AudioWriteKey::Mic,
             AudioWriteOp::App { session_id, .. } => AudioWriteKey::App(session_id.clone()),
+            AudioWriteOp::AppMute { session_id, .. } => AudioWriteKey::AppMute(session_id.clone()),
         };
         self.pending.insert(key, op);
     }
@@ -52,15 +57,22 @@ impl AudioWriteQueueState {
 }
 
 fn enqueue_audio_write(op: AudioWriteOp) {
-    static QUEUE: OnceLock<Arc<(Mutex<AudioWriteQueueState>, std::sync::Condvar)>> =
-        OnceLock::new();
-    let shared = QUEUE.get_or_init(|| {
-        let pair = Arc::new((
+    type AudioWriteShared = Arc<(Mutex<AudioWriteQueueState>, std::sync::Condvar)>;
+    static QUEUE: OnceLock<Mutex<Option<AudioWriteShared>>> = OnceLock::new();
+    let slot = QUEUE.get_or_init(|| Mutex::new(None));
+    let Ok(mut shared_slot) = slot.lock() else {
+        opentaskbar_core::log::warn(
+            "Audio write queue is unavailable because its lock is poisoned.",
+        );
+        return;
+    };
+    if shared_slot.is_none() {
+        let pair: AudioWriteShared = Arc::new((
             Mutex::new(AudioWriteQueueState::default()),
             std::sync::Condvar::new(),
         ));
         let worker = Arc::clone(&pair);
-        let _ = std::thread::Builder::new()
+        let result = std::thread::Builder::new()
             .name("opentaskbar-audio-write".to_owned())
             .spawn(move || {
                 loop {
@@ -79,20 +91,154 @@ fn enqueue_audio_write(op: AudioWriteOp) {
                     for item in batch {
                         match item {
                             AudioWriteOp::Master(pct) => set_audio_volume(pct),
+                            AudioWriteOp::MasterMute(muted) => telemetry::set_audio_mute(muted),
                             AudioWriteOp::Mic(pct) => telemetry::set_mic_volume(pct),
+                            AudioWriteOp::MicMute(muted) => telemetry::set_mic_mute(muted),
                             AudioWriteOp::App { session_id, pct } => {
                                 let _ = media_ext::set_app_volume(&session_id, pct);
+                            }
+                            AudioWriteOp::AppMute { session_id, muted } => {
+                                let _ = media_ext::set_app_mute(&session_id, muted);
                             }
                         }
                     }
                 }
             });
-        pair
-    });
-    if let Ok(mut state) = shared.0.lock() {
+        if let Err(error) = result {
+            opentaskbar_core::log::warn(format!("Could not start the audio write worker: {error}"));
+            return;
+        }
+        *shared_slot = Some(pair);
+    }
+    if let Some(shared) = shared_slot.as_ref()
+        && let Ok(mut state) = shared.0.lock()
+    {
         state.push(op);
         shared.1.notify_one();
     }
+}
+
+/// Coalesces a master-volume write and publishes the requested value so UI
+/// surfaces repaint while the Core Audio operation runs on the worker.
+pub fn queue_audio_master_volume(percent: u32) {
+    let percent = percent.min(100);
+    telemetry::note_audio_volume_optimistic(percent);
+    enqueue_audio_write(AudioWriteOp::Master(percent));
+}
+
+/// Coalesces a capture-volume write and publishes the requested value so UI
+/// surfaces repaint while the Core Audio operation runs on the worker.
+pub fn queue_audio_mic_volume(percent: u32) {
+    let percent = percent.min(100);
+    telemetry::note_mic_volume_optimistic(percent);
+    enqueue_audio_write(AudioWriteOp::Mic(percent));
+}
+
+/// Coalesces an output mute operation while immediately exposing its requested
+/// state to the UI.
+pub fn queue_audio_master_mute() {
+    let muted = telemetry::note_audio_mute_optimistic();
+    enqueue_audio_write(AudioWriteOp::MasterMute(muted));
+}
+
+/// Coalesces a microphone mute operation while immediately exposing its
+/// requested state to the UI.
+pub fn queue_audio_mic_mute() -> bool {
+    let Some((_, muted)) = telemetry::note_mic_mute_optimistic() else {
+        return false;
+    };
+    enqueue_audio_write(AudioWriteOp::MicMute(muted));
+    true
+}
+
+/// Coalesces a per-application session-volume write off the UI thread.
+pub fn queue_audio_app_volume(session_id: String, percent: u32) {
+    telemetry::note_audio_app_volume_optimistic(&session_id, percent.min(100));
+    enqueue_audio_write(AudioWriteOp::App {
+        session_id,
+        pct: percent.min(100),
+    });
+}
+
+/// Coalesces a per-application mute write off the UI thread.
+pub fn queue_audio_app_mute(session_id: String, muted: bool) {
+    telemetry::note_audio_app_mute_optimistic(&session_id, muted);
+    enqueue_audio_write(AudioWriteOp::AppMute { session_id, muted });
+}
+
+/// Loads Island mixer icons without extracting them in a render or input path.
+/// Requests are deduplicated while in flight and the existing process-icon
+/// cache bounds successful and failed results.
+pub fn request_audio_app_icons(exe_paths: Vec<String>, notify: Option<NotifyDataReadyCallback>) {
+    const MAX_PENDING: usize = 32;
+    static PENDING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+
+    let pending = PENDING.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    let mut requests = Vec::new();
+    if let Ok(mut active) = pending.lock() {
+        for path in exe_paths {
+            if path.trim().is_empty()
+                || opentaskbar_platform::icon_cache::cached_process_icon(&path).is_some()
+            {
+                continue;
+            }
+            let key = path.trim().to_ascii_lowercase();
+            if active.len() >= MAX_PENDING || !active.insert(key.clone()) {
+                continue;
+            }
+            requests.push((key, path));
+        }
+    }
+    if requests.is_empty() {
+        return;
+    }
+
+    let cleanup = requests
+        .iter()
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    let result = opentaskbar_core::threads::spawn_shared(move || {
+        let mut loaded = false;
+        for (_, path) in &requests {
+            loaded |= opentaskbar_platform::icon_cache::extract_process_icon_cached(path).is_some();
+        }
+        if let Ok(mut active) = pending.lock() {
+            for (key, _) in &requests {
+                active.remove(key);
+            }
+        }
+        if loaded && let Some(notify) = notify {
+            notify();
+        }
+    });
+    if result.is_err()
+        && let Ok(mut active) = pending.lock()
+    {
+        for key in cleanup {
+            active.remove(&key);
+        }
+    }
+}
+
+/// Sets a default audio endpoint off the UI thread, invalidates the shared
+/// snapshot, and wakes the Island after the attempt completes.
+pub fn queue_audio_default_device(
+    device_id: String,
+    notify: Option<NotifyDataReadyCallback>,
+) -> bool {
+    if device_id.trim().is_empty() {
+        return false;
+    }
+    opentaskbar_core::threads::spawn_shared(move || {
+        if !opentaskbar_platform::core_audio::set_default_device(&device_id) {
+            opentaskbar_core::log::warn("Audio endpoint switch did not succeed for every role.");
+        }
+        telemetry::invalidate_audio_cache();
+        if let Some(notify) = notify {
+            notify();
+        }
+    })
+    .is_ok()
 }
 
 #[cfg(test)]
@@ -116,8 +262,16 @@ fn audio_write_queue_coalesces_bursts_and_preserves_final_value() {
         session_id: "sess-b".to_owned(),
         pct: 40,
     });
+    q.push(AudioWriteOp::AppMute {
+        session_id: "sess-a".to_owned(),
+        muted: true,
+    });
+    q.push(AudioWriteOp::AppMute {
+        session_id: "sess-a".to_owned(),
+        muted: false,
+    });
     let ops = q.drain();
-    assert_eq!(ops.len(), 4);
+    assert_eq!(ops.len(), 5);
     assert!(ops.contains(&AudioWriteOp::Master(100)));
     assert!(ops.contains(&AudioWriteOp::Mic(65)));
     assert!(ops.contains(&AudioWriteOp::App {
@@ -128,7 +282,37 @@ fn audio_write_queue_coalesces_bursts_and_preserves_final_value() {
         session_id: "sess-b".to_owned(),
         pct: 40,
     }));
+    assert!(ops.contains(&AudioWriteOp::AppMute {
+        session_id: "sess-a".to_owned(),
+        muted: false,
+    }));
     assert_eq!(q.drain(), []);
+}
+
+#[cfg(test)]
+#[test]
+fn audio_write_queue_coalesces_mutes_to_the_latest_requested_state() {
+    let mut queue = AudioWriteQueueState::default();
+    queue.push(AudioWriteOp::MasterMute(true));
+    queue.push(AudioWriteOp::MasterMute(false));
+    queue.push(AudioWriteOp::MicMute(false));
+    queue.push(AudioWriteOp::MicMute(true));
+    queue.push(AudioWriteOp::AppMute {
+        session_id: "sess-a".to_owned(),
+        muted: true,
+    });
+    queue.push(AudioWriteOp::AppMute {
+        session_id: "sess-a".to_owned(),
+        muted: false,
+    });
+    let writes = queue.drain();
+    assert_eq!(writes.len(), 3);
+    assert!(writes.contains(&AudioWriteOp::MasterMute(false)));
+    assert!(writes.contains(&AudioWriteOp::MicMute(true)));
+    assert!(writes.contains(&AudioWriteOp::AppMute {
+        session_id: "sess-a".to_owned(),
+        muted: false,
+    }));
 }
 
 /// `MessageBeep` type for the "Default Beep" system sound (`MB_OK`).
@@ -362,8 +546,10 @@ struct QuickNetworkSnapshot {
     wifi_access_denied: bool,
     loading: bool,
     bluetooth_loading: bool,
+    bluetooth_unavailable: bool,
     message: Option<String>,
     update: Option<flyout::LiveUpdateHandle>,
+    notify_data_ready: Option<NotifyDataReadyCallback>,
     scanned: bool,
     /// Currently expanded Wi-Fi row key (`ssid` or `"__hidden__"`).
     expanded_wifi: Option<String>,
@@ -556,6 +742,7 @@ fn start_quick_network_scan(
     wifi_on: bool,
     bluetooth_on: bool,
     bt_live_battery: Vec<telemetry::BluetoothBatteryDevice>,
+    notify_data_ready: Option<NotifyDataReadyCallback>,
 ) {
     // Wi-Fi and Bluetooth scans run on separate supervised threads: a hung
     // Bluetooth enumeration must not block the Wi-Fi list (or wedge the
@@ -572,6 +759,7 @@ fn start_quick_network_scan(
             .bluetooth_refreshed
             .is_none_or(|at| at.elapsed() >= QUICK_NETWORK_CACHE_TTL);
         state.update = Some(update);
+        state.notify_data_ready.clone_from(&notify_data_ready);
         state.message = None;
         state.collapse_wifi();
         let start_wifi = radios_changed || wifi_stale;
@@ -594,7 +782,7 @@ fn start_quick_network_scan(
             .name("opentaskbar-quick-network".to_owned())
             .spawn(move || {
                 let scan = quick_network::scan_wifi();
-                let (handle, changed) = {
+                let (handle, notify_data_ready, changed) = {
                     let mut state = quick_network_snapshot()
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -607,13 +795,20 @@ fn start_quick_network_scan(
                     state.scanned = true;
                     state.refreshed = Some(Instant::now());
                     state.radios = (wifi_on, bluetooth_on);
-                    (state.update.clone(), changed)
+                    (
+                        state.update.clone(),
+                        state.notify_data_ready.clone(),
+                        changed,
+                    )
                 };
                 QUICK_NETWORK_SCANNING.store(false, Ordering::SeqCst);
-                if let Some(update) = handle
-                    && (changed || !wifi_silent)
-                {
-                    update.notify();
+                if changed || !wifi_silent {
+                    if let Some(update) = handle {
+                        update.notify();
+                    }
+                    if let Some(notify) = notify_data_ready {
+                        notify();
+                    }
                 }
             });
         if spawned.is_err() {
@@ -624,6 +819,10 @@ fn start_quick_network_scan(
             state.loading = false;
             if !wifi_silent {
                 state.message = Some(loc::t(loc::Key::QuickUnavailable).to_owned());
+            }
+            drop(state);
+            if !wifi_silent && let Some(notify) = notify_data_ready.as_ref() {
+                notify();
             }
         }
     }
@@ -669,24 +868,34 @@ fn start_quick_network_scan(
                     }
                     None => None,
                 };
-                let (handle, changed) = {
+                let (handle, notify_data_ready, changed) = {
                     let mut state = quick_network_snapshot()
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let changed = rows.as_ref().is_some_and(|rows| state.bluetooth != *rows);
-                    if let Some(rows) = rows {
-                        state.bluetooth = rows;
-                    }
+                    let unavailable = rows.is_none();
+                    let changed = rows.as_ref().map_or_else(
+                        || !state.bluetooth.is_empty(),
+                        |rows| state.bluetooth != *rows,
+                    );
+                    state.bluetooth = rows.unwrap_or_default();
+                    state.bluetooth_unavailable = unavailable;
                     state.bluetooth_loading = false;
                     state.bluetooth_refreshed = Some(Instant::now());
                     state.radios = (wifi_on, bluetooth_on);
-                    (state.update.clone(), changed)
+                    (
+                        state.update.clone(),
+                        state.notify_data_ready.clone(),
+                        changed,
+                    )
                 };
                 QUICK_BLUETOOTH_SCANNING.store(false, Ordering::SeqCst);
-                if let Some(update) = handle
-                    && (changed || !bluetooth_silent)
-                {
-                    update.notify();
+                if changed || !bluetooth_silent {
+                    if let Some(update) = handle {
+                        update.notify();
+                    }
+                    if let Some(notify) = notify_data_ready {
+                        notify();
+                    }
                 }
             });
         if spawned.is_err() {
@@ -695,6 +904,11 @@ fn start_quick_network_scan(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.bluetooth_loading = false;
+            state.bluetooth_unavailable = true;
+            drop(state);
+            if !bluetooth_silent && let Some(notify) = notify_data_ready.as_ref() {
+                notify();
+            }
         }
     }
 }
@@ -859,7 +1073,7 @@ fn start_quick_wifi_connect(
             let connected = outcome == quick_network::WifiConnectOutcome::Connected;
             let joined = connected.then(|| ssid.clone());
             let feedback = quick_wifi_feedback(outcome, hidden || !password.is_empty());
-            let update = {
+            let (update, notify_data_ready) = {
                 let mut state = quick_network_snapshot()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -880,14 +1094,16 @@ fn start_quick_wifi_connect(
                 } else {
                     drop(password);
                 }
-                drop(state);
-                update
+                (update, state.notify_data_ready.clone())
             };
             if let Some(update) = update {
                 update.notify();
                 if feedback.system_picker {
                     pins::launch("ms-availablenetworks:".to_owned());
                 }
+            }
+            if let Some(notify) = notify_data_ready {
+                notify();
             }
             if let Some(joined) = joined {
                 let mut scan = quick_network::scan_wifi();
@@ -922,7 +1138,7 @@ fn mark_joined(networks: &mut [quick_network::WifiNetwork], ssid: &str) {
 /// Stores a scan that followed `request` and repaints, unless a newer request
 /// has changed the connection since.
 fn refresh_quick_wifi(scan: quick_network::WifiScan, radios: (bool, bool), request: u64) {
-    let update = {
+    let (update, notify_data_ready) = {
         let mut state = quick_network_snapshot()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -930,10 +1146,13 @@ fn refresh_quick_wifi(scan: quick_network::WifiScan, radios: (bool, bool), reque
             return;
         }
         state.store_wifi_scan(scan, radios);
-        state.update.clone()
+        (state.update.clone(), state.notify_data_ready.clone())
     };
     if let Some(update) = update {
         update.notify();
+    }
+    if let Some(notify) = notify_data_ready {
+        notify();
     }
 }
 
@@ -979,6 +1198,312 @@ fn start_quick_wifi_disconnect(update: flyout::LiveUpdateHandle, radios: (bool, 
 const WIFI_REFRESH: u32 = 306;
 
 impl WidgetRuntime {
+    /// Begins or reuses the bounded wireless scans when an Island network detail
+    /// view opens. The worker wakes the dock through its normal data-ready path.
+    pub fn start_island_quick_network_scan(&self) {
+        if self.is_preview() {
+            return;
+        }
+        let battery = self
+            .bt_battery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .devices
+            .clone();
+        start_quick_network_scan(
+            flyout::LiveUpdateHandle::new(),
+            self.wifi_on,
+            self.bluetooth_on,
+            battery,
+            self.notify_data_ready_cb.clone(),
+        );
+    }
+
+    /// Forces a fresh Wi-Fi scan instead of reusing the short-lived panel cache.
+    pub fn refresh_island_quick_wifi_scan(&self) {
+        if self.is_preview() {
+            return;
+        }
+        quick_network_snapshot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .refreshed = None;
+        self.start_island_quick_network_scan();
+    }
+
+    pub(crate) fn quick_network_panel_data(&self) -> island_system::QuickNetworkPanelData {
+        use island_system::{QuickBluetoothDeviceRow, QuickNetworkPanelData, QuickWifiNetworkRow};
+
+        if self.is_preview() {
+            let current = self.quick_settings_preview_wifi.as_deref();
+            let headphones_connected = self
+                .quick_settings_preview_bluetooth
+                .get("Studio headphones")
+                .copied()
+                .unwrap_or(true);
+            let mouse_connected = self
+                .quick_settings_preview_bluetooth
+                .get("Travel mouse")
+                .copied()
+                .unwrap_or(false);
+            return QuickNetworkPanelData {
+                wifi_networks: vec![
+                    QuickWifiNetworkRow {
+                        name: "Studio Wi-Fi".to_owned(),
+                        detail: if current == Some("Studio Wi-Fi") {
+                            format!("{} · 5 GHz · WPA2", loc::t(loc::Key::QuickConnected))
+                        } else {
+                            "5 GHz · WPA2".to_owned()
+                        },
+                        signal_bars: 5,
+                        secured: true,
+                        connected: current == Some("Studio Wi-Fi"),
+                        can_connect_without_password: true,
+                    },
+                    QuickWifiNetworkRow {
+                        name: "Guest network".to_owned(),
+                        detail: format!("2.4 GHz · {}", loc::t(loc::Key::QuickWifiOpen)),
+                        signal_bars: 3,
+                        secured: false,
+                        connected: current == Some("Guest network"),
+                        can_connect_without_password: true,
+                    },
+                    QuickWifiNetworkRow {
+                        name: "Office secure".to_owned(),
+                        detail: format!("5 GHz · {}", loc::t(loc::Key::QuickWiFiSignInUnsupported)),
+                        signal_bars: 4,
+                        secured: true,
+                        connected: current == Some("Office secure"),
+                        can_connect_without_password: false,
+                    },
+                ],
+                bluetooth_devices: vec![
+                    QuickBluetoothDeviceRow {
+                        name: "Studio headphones".to_owned(),
+                        detail: if headphones_connected {
+                            format!(
+                                "{} · {} · {}",
+                                loc::t(loc::Key::BluetoothTypeHeadphones),
+                                loc::t(loc::Key::QuickConnected),
+                                crate::format_percent(82)
+                            )
+                        } else {
+                            format!(
+                                "{} · {}",
+                                loc::t(loc::Key::BluetoothTypeHeadphones),
+                                loc::t(loc::Key::BluetoothDevices)
+                            )
+                        },
+                        glyph: telemetry::BluetoothDeviceKind::Headphones.fluent_glyph_u16(),
+                        battery: headphones_connected.then_some(82),
+                        connected: headphones_connected,
+                    },
+                    QuickBluetoothDeviceRow {
+                        name: "Travel mouse".to_owned(),
+                        detail: format!(
+                            "{} · {}",
+                            loc::t(loc::Key::BluetoothTypeMouse),
+                            loc::t(if mouse_connected {
+                                loc::Key::QuickConnected
+                            } else {
+                                loc::Key::BluetoothDevices
+                            })
+                        ),
+                        glyph: telemetry::BluetoothDeviceKind::Mouse.fluent_glyph_u16(),
+                        battery: None,
+                        connected: mouse_connected,
+                    },
+                ],
+                ..QuickNetworkPanelData::default()
+            };
+        }
+
+        let state = quick_network_snapshot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut bluetooth_devices: Vec<_> = state
+            .bluetooth
+            .iter()
+            .map(|device| {
+                let device_type = loc::t(device.device_type_key);
+                let detail = match (device.connected, device.battery) {
+                    (true, Some(percent)) => format!(
+                        "{} · {} · {}",
+                        device_type,
+                        loc::t(loc::Key::QuickConnected),
+                        crate::format_percent(u32::from(percent))
+                    ),
+                    (true, None) => {
+                        format!("{device_type} · {}", loc::t(loc::Key::QuickConnected))
+                    }
+                    (false, _) => {
+                        format!("{device_type} · {}", loc::t(loc::Key::BluetoothDevices))
+                    }
+                };
+                QuickBluetoothDeviceRow {
+                    name: device.name.clone(),
+                    detail,
+                    glyph: device.glyph,
+                    battery: device.battery,
+                    connected: device.connected,
+                }
+            })
+            .collect();
+        bluetooth_devices.sort_by_key(|device| !device.connected);
+        QuickNetworkPanelData {
+            wifi_status: if state.loading {
+                island_system::QuickNetworkStatus::Loading
+            } else if state.wifi_access_denied {
+                island_system::QuickNetworkStatus::AccessDenied
+            } else {
+                island_system::QuickNetworkStatus::Ready
+            },
+            wifi_networks: state
+                .wifi
+                .iter()
+                .map(|network| QuickWifiNetworkRow {
+                    name: if network.hidden {
+                        loc::t(loc::Key::QuickHiddenNetwork).to_owned()
+                    } else {
+                        network.ssid.clone()
+                    },
+                    detail: if matches!(
+                        network.sign_in,
+                        quick_network::WifiSignIn::Open | quick_network::WifiSignIn::Saved
+                    ) || network.connected
+                    {
+                        wifi_network_detail_label(network)
+                    } else {
+                        format!(
+                            "{} · {}",
+                            wifi_network_detail_label(network),
+                            loc::t(loc::Key::QuickWiFiSignInUnsupported)
+                        )
+                    },
+                    signal_bars: network.signal_bars.min(5),
+                    secured: network.secured,
+                    connected: network.connected,
+                    can_connect_without_password: !network.hidden
+                        && matches!(
+                            network.sign_in,
+                            quick_network::WifiSignIn::Open | quick_network::WifiSignIn::Saved
+                        ),
+                })
+                .collect(),
+            wifi_message: state
+                .wifi_status
+                .as_ref()
+                .map(|status| loc::t(status.text).to_owned())
+                .or_else(|| state.message.clone()),
+            bluetooth_status: if state.bluetooth_loading {
+                island_system::QuickNetworkStatus::Loading
+            } else if state.bluetooth_unavailable {
+                island_system::QuickNetworkStatus::Unavailable
+            } else {
+                island_system::QuickNetworkStatus::Ready
+            },
+            bluetooth_devices,
+        }
+    }
+
+    /// Joins a visible open or saved network without collecting credentials in
+    /// this card. Password/enterprise networks are handed to Windows' own picker.
+    pub fn connect_island_quick_wifi(&mut self, index: usize) {
+        if self.is_preview() {
+            const NETWORKS: [&str; 3] = ["Studio Wi-Fi", "Guest network", "Office secure"];
+            if self.wifi_on
+                && let Some(name) = NETWORKS.get(index)
+            {
+                self.quick_settings_preview_wifi = Some((*name).to_owned());
+            }
+            return;
+        }
+        let network = {
+            let state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.wifi.get(index).cloned()
+        };
+        let Some(network) = network else {
+            return;
+        };
+        if network.connected {
+            self.disconnect_island_quick_wifi();
+            return;
+        }
+        if !self.wifi_on {
+            return;
+        }
+        if network.hidden
+            || !matches!(
+                network.sign_in,
+                quick_network::WifiSignIn::Open | quick_network::WifiSignIn::Saved
+            )
+        {
+            pins::launch("ms-availablenetworks:".to_owned());
+            return;
+        }
+        let update = flyout::LiveUpdateHandle::new();
+        {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.update = Some(update.clone());
+            state
+                .notify_data_ready
+                .clone_from(&self.notify_data_ready_cb);
+        }
+        start_quick_wifi_connect(
+            network.ssid.clone(),
+            network.ssid,
+            quick_network::WifiPassword::default(),
+            false,
+            update,
+            (self.wifi_on, self.bluetooth_on),
+        );
+    }
+
+    /// Toggles a Preview Studio device in its isolated fixture or opens
+    /// Windows Bluetooth settings for a live device row. Direct device
+    /// connect/disconnect is not exposed by the current backend.
+    pub fn activate_island_quick_bluetooth_device(&mut self, index: usize) {
+        if self.is_preview() {
+            const DEVICES: [(&str, bool); 2] =
+                [("Studio headphones", true), ("Travel mouse", false)];
+            if let Some((name, default_connected)) = DEVICES.get(index).copied() {
+                let connected = self
+                    .quick_settings_preview_bluetooth
+                    .get(name)
+                    .copied()
+                    .unwrap_or(default_connected);
+                self.quick_settings_preview_bluetooth
+                    .insert(name.to_owned(), !connected);
+            }
+            return;
+        }
+        pins::launch("ms-settings:bluetooth".to_owned());
+    }
+
+    /// Disconnects the active Wi-Fi profile through the same worker and
+    /// generation guard used by the existing network picker.
+    pub fn disconnect_island_quick_wifi(&mut self) {
+        if self.is_preview() {
+            self.quick_settings_preview_wifi = None;
+            return;
+        }
+        let update = flyout::LiveUpdateHandle::new();
+        {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.update = Some(update.clone());
+            state
+                .notify_data_ready
+                .clone_from(&self.notify_data_ready_cb);
+        }
+        start_quick_wifi_disconnect(update, (self.wifi_on, self.bluetooth_on));
+    }
+
     fn retry_empty_wifi_scan(&self, update: &flyout::LiveUpdateHandle) {
         {
             let mut state = quick_network_snapshot()
@@ -996,7 +1521,13 @@ impl WidgetRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .devices
             .clone();
-        start_quick_network_scan(update.clone(), self.wifi_on, self.bluetooth_on, battery);
+        start_quick_network_scan(
+            update.clone(),
+            self.wifi_on,
+            self.bluetooth_on,
+            battery,
+            self.notify_data_ready_cb.clone(),
+        );
     }
 
     fn build_quick_network_spec(
@@ -1498,18 +2029,14 @@ impl WidgetRuntime {
         let toggle_app_mute = |idx: usize| {
             let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Full, None);
             if let Some(session) = audio.sessions.get(idx) {
-                let _ = media_ext::set_app_mute(&session.session_id, !session.muted);
-                telemetry::invalidate_audio_cache();
+                queue_audio_app_mute(session.session_id.clone(), !session.muted);
             }
         };
         let set_app_vol = |idx: usize, ratio: f32| {
             let audio = telemetry::audio_snapshot(telemetry::AudioFetch::Full, None);
             if let Some(session) = audio.sessions.get(idx) {
                 let pct = (ratio.clamp(0.0, 1.0) * 100.0).round() as u32;
-                enqueue_audio_write(AudioWriteOp::App {
-                    session_id: session.session_id.clone(),
-                    pct,
-                });
+                queue_audio_app_volume(session.session_id.clone(), pct);
             }
         };
 
@@ -3360,6 +3887,10 @@ impl WidgetRuntime {
                 // Serve the last background snapshot immediately and claim a
                 // worker refresh so opening or refreshing the mixer never walks
                 // WASAPI endpoints and sessions on the UI thread.
+                let _ = telemetry::audio_snapshot(
+                    telemetry::AudioFetch::Detail,
+                    Some(audio_notify.clone()),
+                );
                 let mut sessions = telemetry::audio_snapshot(
                     telemetry::AudioFetch::Full,
                     Some(audio_notify.clone()),
@@ -3418,7 +3949,7 @@ impl WidgetRuntime {
                                 LiveOutcome::Unchanged
                             }
                             LiveEvent::Click(1) => {
-                                toggle_audio_mute();
+                                queue_audio_master_mute();
                                 (self.audio_vol, self.audio_muted) =
                                     telemetry::audio_snapshot_peek().audio;
                                 LiveOutcome::Update(mixer!())
@@ -3427,9 +3958,8 @@ impl WidgetRuntime {
                                 let pct = (ratio.clamp(0.0, 1.0) * 100.0).round() as u32;
                                 active_drag_id = Some(2);
                                 self.audio_vol = pct;
-                                self.audio_muted = if pct > 0 { false } else { self.audio_muted };
-                                telemetry::note_audio_volume_optimistic(pct);
-                                enqueue_audio_write(AudioWriteOp::Master(pct));
+                                queue_audio_master_volume(pct);
+                                self.audio_muted = telemetry::audio_snapshot_peek().audio.1;
                                 LiveOutcome::Update(mixer!())
                             }
                             LiveEvent::SliderEnd { id: 2 } => {
@@ -3438,14 +3968,13 @@ impl WidgetRuntime {
                                 refresh_mixer!()
                             }
                             LiveEvent::Click(3) => {
-                                telemetry::toggle_mic_mute();
+                                queue_audio_mic_mute();
                                 LiveOutcome::Update(mixer!())
                             }
                             LiveEvent::Slider { id: 4, ratio } => {
                                 let pct = (ratio.clamp(0.0, 1.0) * 100.0).round() as u32;
                                 active_drag_id = Some(4);
-                                telemetry::note_mic_volume_optimistic(pct);
-                                enqueue_audio_write(AudioWriteOp::Mic(pct));
+                                queue_audio_mic_volume(pct);
                                 LiveOutcome::Update(mixer!())
                             }
                             LiveEvent::Wheel { id, step, delta } => {
@@ -3458,7 +3987,8 @@ impl WidgetRuntime {
                                     ) {
                                         let pct = (next.clamp(0.0, 1.0) * 100.0).round() as u32;
                                         self.audio_vol = pct;
-                                        enqueue_audio_write(AudioWriteOp::Master(pct));
+                                        queue_audio_master_volume(pct);
+                                        self.audio_muted = telemetry::audio_snapshot_peek().audio.1;
                                         return LiveOutcome::Update(mixer!());
                                     }
                                 } else if id == 4 {
@@ -3469,9 +3999,9 @@ impl WidgetRuntime {
                                             delta,
                                         )
                                     {
-                                        enqueue_audio_write(AudioWriteOp::Mic(
+                                        queue_audio_mic_volume(
                                             (next.clamp(0.0, 1.0) * 100.0).round() as u32,
-                                        ));
+                                        );
                                         return LiveOutcome::Update(mixer!());
                                     }
                                 } else if is_app_slider(id, 101..200) {
@@ -3488,10 +4018,7 @@ impl WidgetRuntime {
                                         if pct > 0 {
                                             session.muted = false;
                                         }
-                                        enqueue_audio_write(AudioWriteOp::App {
-                                            session_id: session.session_id.clone(),
-                                            pct,
-                                        });
+                                        queue_audio_app_volume(session.session_id.clone(), pct);
                                         return LiveOutcome::Update(mixer!());
                                     }
                                 }
@@ -3524,10 +4051,7 @@ impl WidgetRuntime {
                                     if pct > 0 {
                                         session.muted = false;
                                     }
-                                    enqueue_audio_write(AudioWriteOp::App {
-                                        session_id: session.session_id.clone(),
-                                        pct,
-                                    });
+                                    queue_audio_app_volume(session.session_id.clone(), pct);
                                 }
                                 LiveOutcome::Update(mixer!())
                             }
@@ -3549,14 +4073,21 @@ impl WidgetRuntime {
                             }
                             // C4 `platform::core_audio::set_default_device`, output (200..=299) & input (300..=399).
                             LiveEvent::Click(id @ 200..=399) => {
-                                let (devices, base) = if id < 300 {
-                                    (audio_output_devices(), 200)
+                                let snapshot = telemetry::audio_snapshot(
+                                    telemetry::AudioFetch::Detail,
+                                    Some(audio_notify.clone()),
+                                );
+                                let devices = if id < 300 {
+                                    &snapshot.output_devices
                                 } else {
-                                    (audio_input_devices(), 300)
+                                    &snapshot.input_devices
                                 };
+                                let base = if id < 300 { 200 } else { 300 };
                                 if let Some((device_id, _)) = devices.get((id - base) as usize) {
-                                    opentaskbar_platform::core_audio::set_default_device(device_id);
-                                    telemetry::invalidate_audio_cache();
+                                    queue_audio_default_device(
+                                        device_id.clone(),
+                                        Some(audio_notify.clone()),
+                                    );
                                 }
                                 picker = None;
                                 refresh_mixer!()
@@ -3569,12 +4100,17 @@ impl WidgetRuntime {
             }
             // Tokenless Twitch Live: live and offline channel rows open the channel in the browser.
             "twitch" => {
-                let (spec, row_logins) = self.twitch_flyout_with_logins(settings);
+                let (spec, row_logins, primary_login) = self.twitch_flyout_with_logins(settings);
                 match show_primary!(spec) {
                     Some(1) => {
                         telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), true);
                     }
                     Some(2) => self.open_settings_for_widget("twitch"),
+                    Some(3) => {
+                        if let Some(login) = primary_login {
+                            pins::launch(format!("https://twitch.tv/{login}"));
+                        }
+                    }
                     Some(id @ 100..=199) => {
                         if let Some(login) = row_logins.get((id - 100) as usize) {
                             pins::launch(format!("https://twitch.tv/{login}"));
@@ -3600,7 +4136,8 @@ impl WidgetRuntime {
                         Some(move || notify.notify()),
                     );
                 }
-                let (init, mut row_slugs) = self.kick_flyout_with_logins(settings, is_dark);
+                let (init, mut row_slugs, mut primary_slug) =
+                    self.kick_flyout_with_logins(settings, is_dark);
                 show_live!("kick", init, |ev| match ev {
                     LiveEvent::Click(1) => {
                         let notify = handle.clone();
@@ -3610,12 +4147,20 @@ impl WidgetRuntime {
                             true,
                             Some(move || notify.notify()),
                         );
-                        let (spec, slugs) = self.kick_flyout_with_logins(settings, is_dark);
+                        let (spec, slugs, primary) =
+                            self.kick_flyout_with_logins(settings, is_dark);
                         row_slugs = slugs;
+                        primary_slug = primary;
                         LiveOutcome::Update(spec)
                     }
                     LiveEvent::Click(2) => {
                         self.open_settings_for_widget("kick");
+                        LiveOutcome::Close
+                    }
+                    LiveEvent::Click(3) => {
+                        if let Some(slug) = primary_slug.as_deref() {
+                            pins::launch(format!("https://kick.com/{slug}"));
+                        }
                         LiveOutcome::Close
                     }
                     LiveEvent::Click(id @ 100..=199) => {
@@ -3625,8 +4170,10 @@ impl WidgetRuntime {
                         LiveOutcome::Close
                     }
                     _ => {
-                        let (spec, slugs) = self.kick_flyout_with_logins(settings, is_dark);
+                        let (spec, slugs, primary) =
+                            self.kick_flyout_with_logins(settings, is_dark);
                         row_slugs = slugs;
+                        primary_slug = primary;
                         LiveOutcome::Update(spec)
                     }
                 });
@@ -4721,6 +5268,7 @@ impl WidgetRuntime {
                     self.wifi_on,
                     self.bluetooth_on,
                     bt_live_battery,
+                    self.notify_data_ready_cb.clone(),
                 );
                 let init = self.build_quick_network_spec(is_dark, focus, false);
                 let connect_update = update.clone();
@@ -4745,6 +5293,7 @@ impl WidgetRuntime {
                                 self.wifi_on,
                                 self.bluetooth_on,
                                 bt_live,
+                                self.notify_data_ready_cb.clone(),
                             );
                         }
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
@@ -4767,6 +5316,7 @@ impl WidgetRuntime {
                                 self.wifi_on,
                                 self.bluetooth_on,
                                 bt_live,
+                                self.notify_data_ready_cb.clone(),
                             );
                         }
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
@@ -4872,6 +5422,8 @@ impl WidgetRuntime {
                 }
                 let update = flyout::LiveUpdateHandle::new();
                 flyout::set_next_live_update_handle(Some(update.clone()));
+                let audio_update = update.clone();
+                let audio_notify: telemetry::AudioNotify = Arc::new(move || audio_update.notify());
                 let brightness_update = update.clone();
                 self.brightness.refresh_async(
                     false,
@@ -4880,9 +5432,12 @@ impl WidgetRuntime {
                     })),
                 );
                 let build_qs_home = |runtime: &Self, qs_settings: &DockSettings| {
-                    let mic_muted = telemetry::audio_snapshot(telemetry::AudioFetch::Detail, None)
-                        .mic
-                        .is_some_and(|(_, muted)| muted);
+                    let mic_muted = telemetry::audio_snapshot(
+                        telemetry::AudioFetch::Detail,
+                        Some(audio_notify.clone()),
+                    )
+                    .mic
+                    .is_some_and(|(_, muted)| muted);
                     quick_settings_panel(runtime, qs_settings, is_dark, mic_muted)
                 };
                 let mut mode = QsView::Home;
@@ -4954,6 +5509,7 @@ impl WidgetRuntime {
                                 self.wifi_on,
                                 self.bluetooth_on,
                                 bt_live,
+                                self.notify_data_ready_cb.clone(),
                             );
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
@@ -4968,6 +5524,7 @@ impl WidgetRuntime {
                                 self.wifi_on,
                                 self.bluetooth_on,
                                 bt_live,
+                                self.notify_data_ready_cb.clone(),
                             );
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
@@ -5034,7 +5591,7 @@ impl WidgetRuntime {
                             LiveOutcome::Update(build_qs_home(self, settings))
                         }
                         (QsView::Home, LiveEvent::Click(120)) => {
-                            telemetry::toggle_mic_mute();
+                            queue_audio_mic_mute();
                             LiveOutcome::Update(build_qs_home(self, settings))
                         }
                         (QsView::Home, LiveEvent::Click(id @ 103..=116)) => {
@@ -5159,7 +5716,9 @@ impl WidgetRuntime {
                         }
                         // Audio view actions
                         (QsView::Audio, LiveEvent::Click(1)) => {
-                            toggle_audio_mute();
+                            queue_audio_master_mute();
+                            (self.audio_vol, self.audio_muted) =
+                                telemetry::audio_snapshot_peek().audio;
                             LiveOutcome::Update(
                                 self.build_audio_mixer_spec_with_picker(is_dark, audio_picker),
                             )
@@ -5167,9 +5726,8 @@ impl WidgetRuntime {
                         (QsView::Audio, LiveEvent::Slider { id: 2, ratio }) => {
                             let pct = (ratio.clamp(0.0, 1.0) * 100.0).round() as u32;
                             self.audio_vol = pct;
-                            self.audio_muted = if pct > 0 { false } else { self.audio_muted };
-                            telemetry::note_audio_volume_optimistic(pct);
-                            enqueue_audio_write(AudioWriteOp::Master(pct));
+                            queue_audio_master_volume(pct);
+                            self.audio_muted = telemetry::audio_snapshot_peek().audio.1;
                             LiveOutcome::Update(
                                 self.build_audio_mixer_spec_with_picker(is_dark, audio_picker),
                             )
@@ -5181,15 +5739,14 @@ impl WidgetRuntime {
                             )
                         }
                         (QsView::Audio, LiveEvent::Click(3)) => {
-                            telemetry::toggle_mic_mute();
+                            queue_audio_mic_mute();
                             LiveOutcome::Update(
                                 self.build_audio_mixer_spec_with_picker(is_dark, audio_picker),
                             )
                         }
                         (QsView::Audio, LiveEvent::Slider { id: 4, ratio }) => {
                             let pct = (ratio.clamp(0.0, 1.0) * 100.0).round() as u32;
-                            telemetry::note_mic_volume_optimistic(pct);
-                            enqueue_audio_write(AudioWriteOp::Mic(pct));
+                            queue_audio_mic_volume(pct);
                             LiveOutcome::Update(
                                 self.build_audio_mixer_spec_with_picker(is_dark, audio_picker),
                             )
@@ -5204,7 +5761,8 @@ impl WidgetRuntime {
                                 ) {
                                     let pct = (next.clamp(0.0, 1.0) * 100.0).round() as u32;
                                     self.audio_vol = pct;
-                                    enqueue_audio_write(AudioWriteOp::Master(pct));
+                                    queue_audio_master_volume(pct);
+                                    self.audio_muted = telemetry::audio_snapshot_peek().audio.1;
                                 }
                             } else if id == 4 {
                                 if let Some((volume, _)) = telemetry::audio_snapshot_peek().mic
@@ -5214,9 +5772,9 @@ impl WidgetRuntime {
                                         delta,
                                     )
                                 {
-                                    enqueue_audio_write(AudioWriteOp::Mic(
-                                        (next.clamp(0.0, 1.0) * 100.0).round() as u32,
-                                    ));
+                                    queue_audio_mic_volume(
+                                        (next.clamp(0.0, 1.0) * 100.0).round() as u32
+                                    );
                                 }
                             } else if is_app_slider(id, 101..200) {
                                 let idx = ((id - 101) / 2) as usize;
@@ -5229,10 +5787,10 @@ impl WidgetRuntime {
                                         delta,
                                     )
                                 {
-                                    enqueue_audio_write(AudioWriteOp::App {
-                                        session_id: session.session_id.clone(),
-                                        pct: (next.clamp(0.0, 1.0) * 100.0).round() as u32,
-                                    });
+                                    queue_audio_app_volume(
+                                        session.session_id.clone(),
+                                        (next.clamp(0.0, 1.0) * 100.0).round() as u32,
+                                    );
                                 }
                             }
                             LiveOutcome::Update(
@@ -5273,13 +5831,21 @@ impl WidgetRuntime {
                             LiveOutcome::KeepOpen
                         }
                         (QsView::Audio, LiveEvent::Click(id @ 200..=399)) => {
-                            let (devices, base) = if id < 300 {
-                                (audio_output_devices(), 200)
+                            let snapshot = telemetry::audio_snapshot(
+                                telemetry::AudioFetch::Detail,
+                                Some(audio_notify.clone()),
+                            );
+                            let devices = if id < 300 {
+                                &snapshot.output_devices
                             } else {
-                                (audio_input_devices(), 300)
+                                &snapshot.input_devices
                             };
+                            let base = if id < 300 { 200 } else { 300 };
                             if let Some((device_id, _)) = devices.get((id - base) as usize) {
-                                opentaskbar_platform::core_audio::set_default_device(device_id);
+                                queue_audio_default_device(
+                                    device_id.clone(),
+                                    Some(audio_notify.clone()),
+                                );
                             }
                             audio_picker = None;
                             LiveOutcome::Update(

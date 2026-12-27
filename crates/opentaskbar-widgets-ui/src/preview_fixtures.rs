@@ -18,7 +18,7 @@ use opentaskbar_widgets::telemetry::{
     TimelineStatus, TwitchChannelStatus, WeatherHourlyPoint, WeatherKind,
 };
 
-use crate::{PreviewClock, WidgetPollSnapshot, WidgetRuntime, awake};
+use crate::{AudioDetailCache, PreviewClock, WidgetPollSnapshot, WidgetRuntime, awake};
 
 /// Shared deterministic sample durations for timers and Keep Awake across widget
 /// card previews, styled chip looks, and Preview Studio.
@@ -81,9 +81,9 @@ impl PreviewRenderConfig {
     }
 }
 
-/// Deterministic 24x16 slate-indigo gradient PNG encoded as base64 for isolated
+/// Deterministic 96x64 illustrated PNG encoded as base64 for isolated
 /// Clipboard History Media previews (zero disk or user-data access).
-const PREVIEW_CLIPBOARD_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAACvklEQVR42g3MwQZoRQAA0PmiJyIiIpMbQyPD0MjEMHTlxnDlxiwiWkS8xSNaxOMtIlpEtIh4X9Y5H3DCi/hteCd+F96NO7wXvw/vxx/CB/HH8GH8KXwUfw4fx5fhk/gqpPhL+DT+Gj6Lv4USX4ca34TP4+/hi/hH+DL+GUb8K8z4d/gq/hO+jv+Gb+J/YcW34cXhP/yH//Af/sN/+A//4T/8h//wH/7Df/gP/+E//If/8B/+w3/4D3/yJ3/yJ3/yJ3/yJ3/yJ3/yJ3/yJ3/yJ3/yJ3/yJ3/yJ3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/2Z3/xF3/xF3/xF3/xF3/xF3/xF3/xF3/xF3/xF3/xF3/xF3/xF3/1V3/1V3/1V3/1V3/1V3/1V3/1V3/1V3/1V3/1V3/1V3/1V3/zN3/zN3/zN3/zN3/zN3/zN3/zN3/zN3/zN3/zN3/zN3/zN3/3d3/3d3/3d3/3d3/3d3/3d3/3d3/3d3/3d3/3d3/3d3/3d//wD//wD//wD//wD//wD//wD//wD//wD//wD//wD//wD//wD//0T//0T//0T//0T//0T//0T//0T//0T//0T//0T//0T//0T//pP/2n//Sf/tN/+k//6T/9p//0n/7Tf/pP/+k//af/9J/+03/6T//lv/yX//Jf/st/+S//5b/8l//yX/7Lf/kv/+W//Jf/8l/+y3/5L//yL//yL//yL//yL//yL//yL//yL//yL//yL//yL//yL//yL//tv/23//bf/tt/+2//7b/9t//23/7bf/tv/+2//bf/9t/+23/7b//jf/yP//E//sf/+B//43/8j//xP/7H//gf/+N//I//8T/+x//4H//2b//2b//2b//2b//2b//2b//2b//2b//2b//2b//2b//277f/A9YE8FAt5AScAAAAAElFTkSuQmCC";
+const PREVIEW_CLIPBOARD_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAABz0lEQVR42u3aMU7DMBQG4OQpUy/BmAtUHIAFCXEMVlh6DiY2xDG6MJATcIEsCIS6sDAgdWZAQlGSOs9+78Vx/Hur6kby1/89W0nK+vyqwDg9CAQAAhCAAAQgAK11VCte2+vDWffj9vYj4CLlKg+KPRoJE2WlM/nt+oE46/cyotx0fGdiF8sGyLe5MOcjQQACEIAApDF8j8jM+QkA1RfXSNCEDtOIHyL+TEolO4pGXsVICVWWipFvq1ri7Q43RNvss74fxIkJ32hBTfryZjfbhjXnvkaKOkIjr2XPZqRQYj2X56f7OQ871uVG6pUVkCNJHKyjRKn0Hd8rbOpN5BJz63AKTffP79bav86xPUYAYgbHbWRRGm2zHw2OhInsysox06hxnCorSbmRadMZnW+k83loAuw0gcJacu9XUXQkRtweJNyw/vqRhQ6HRtKSKKHtXEXHN0rTCZLrvL+1scpKniPKU4efoyo5HTlNz8gdJcpWhxklylxn0qiy2LDUdexoukajtUbQ6RoNo1RlW1bMKBF03C2pWqZOLJphjsq7xxfoRH4upnX3s0jiTfukVxsClNuCC7xhBiAALaoH/Xx9QwEJAhCAAAQgAAEIQBiD8Qu7OszJ5wu0EwAAAABJRU5ErkJggg==";
 
 /// Returns an isolated `DockSettings` built strictly from `DockSettings::default()`
 /// plus only non-personal display overrides (`language`, `theme`), so real user
@@ -484,6 +484,14 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
     // Sticky Notes & Local Widgets (pathless in-memory stores; zero disk/clipboard)
     let _ = runtime.sticky_notes.add("Check Dark & Light contrast");
     let _ = runtime.sticky_notes.add("Verify DPI scaling at 1.5x");
+    let today = clock.civil_date();
+    let preview_day = (today.year, u32::from(today.month), u32::from(today.day));
+    let _ = runtime
+        .reminders
+        .add_note(preview_day, "Review the calendar note flow");
+    let _ = runtime
+        .reminders
+        .add_note(preview_day, "Check date persistence across months");
     let now_ms = u64::try_from(clock.utc_unix_secs)
         .unwrap_or(0)
         .saturating_mul(1_000);
@@ -623,6 +631,12 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
 
     runtime.audio_vol = 64;
     runtime.audio_muted = false;
+    runtime.audio_detail_cache = Some(AudioDetailCache {
+        checked: now,
+        out_name: Some("Speakers · Realtek Audio".to_owned()),
+        in_name: Some("Microphone · Studio USB".to_owned()),
+        mic: Some((48, false)),
+    });
     runtime.radio_loading = false;
     runtime.wifi_on = true;
     runtime.bluetooth_on = true;
@@ -820,6 +834,18 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
                 avatar_url: None,
             },
             TwitchChannelStatus {
+                login: "neonharbor".to_owned(),
+                display_name: "NeonHarbor".to_owned(),
+                is_live: true,
+                title: "Building a better desktop UI".to_owned(),
+                game_name: "Software & Game Development".to_owned(),
+                viewers: 384,
+                viewers_unknown: false,
+                followers: Some(24_800),
+                started_at_unix: Some(clock.utc_unix_secs - 6_480),
+                avatar_url: None,
+            },
+            TwitchChannelStatus {
                 login: "atolye".to_owned(),
                 display_name: "Atölye".to_owned(),
                 is_live: false,
@@ -835,18 +861,32 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
         twitch.last_fetch = Some(now);
     }
     if let Ok(mut kick) = runtime.kick.lock() {
-        kick.channels = vec![KickChannelStatus {
-            slug: "eceatolye".to_owned(),
-            display_name: "EceAtölye".to_owned(),
-            is_live: true,
-            title: "Canlı Tasarım".to_owned(),
-            category_name: "Just Chatting".to_owned(),
-            viewers: 384,
-            viewers_unknown: false,
-            followers: Some(12_680),
-            started_at_unix: Some(clock.utc_unix_secs - 2_640),
-            avatar_url: None,
-        }];
+        kick.channels = vec![
+            KickChannelStatus {
+                slug: "eceatolye".to_owned(),
+                display_name: "EceAtölye".to_owned(),
+                is_live: true,
+                title: "Canlı Tasarım".to_owned(),
+                category_name: "Just Chatting".to_owned(),
+                viewers: 384,
+                viewers_unknown: false,
+                followers: Some(12_680),
+                started_at_unix: Some(clock.utc_unix_secs - 2_640),
+                avatar_url: None,
+            },
+            KickChannelStatus {
+                slug: "studionorth".to_owned(),
+                display_name: "StudioNorth".to_owned(),
+                is_live: false,
+                title: String::new(),
+                category_name: String::new(),
+                viewers: 0,
+                viewers_unknown: false,
+                followers: Some(24_800),
+                started_at_unix: None,
+                avatar_url: None,
+            },
+        ];
         kick.last_fetch = Some(now);
     }
 
@@ -1388,6 +1428,22 @@ pub fn preview_studio_extra_flyouts(
             is_dark,
         ),
     ));
+    let mut clipboard_media_view = crate::local_widgets::ClipboardHistoryView::default();
+    clipboard_media_view.active_tab = crate::local_widgets::ClipboardTab::Media;
+    out.push((
+        "clipboardhistory-media",
+        format!(
+            "{} · {}",
+            loc::t(loc::Key::WidgetClipboard),
+            loc::t(loc::Key::ClipboardImage)
+        ),
+        crate::local_widgets::clipboard_history_spec(
+            &mem_store,
+            &clipboard_media_view,
+            true,
+            is_dark,
+        ),
+    ));
 
     let mut book = crate::sticky_notes::NoteBook::default();
     if let Ok(note_id) = book.add("Checklist") {
@@ -1583,6 +1639,11 @@ mod tests {
                 .is_some()
         );
         assert!(runtime.prayer.lock().expect("prayer").cache.is_some());
+        assert_eq!(
+            runtime.reminders.book().on_day((2026, 12, 26)).count(),
+            2,
+            "calendar notes are seeded in the preview-only reminder book"
+        );
         assert!(
             runtime
                 .media_session
@@ -1785,7 +1846,15 @@ mod tests {
             .add(due_moment, "sentinel reminder", now_moment)
             .expect("valid reminder");
         assert!(rem_res.is_ok());
-        assert_eq!(runtime.reminders.book().on_day((2026, 12, 26)).count(), 1);
+        assert_eq!(
+            runtime
+                .reminders
+                .book()
+                .on_day((2026, 12, 26))
+                .filter(|entry| entry.kind == crate::reminders::EntryKind::Reminder)
+                .count(),
+            1
+        );
         assert!(runtime.sticky_notes.add("ephemeral note"));
         assert_eq!(
             runtime.sticky_notes.loaded().map_or(0, |b| b.notes().len()),
@@ -1817,8 +1886,22 @@ mod tests {
         assert_eq!(runtime.brightness.snapshot().monitors.len(), 2);
         assert!(runtime.net.rx_bps.is_some() && runtime.net.tx_bps.is_some());
         assert!(!runtime.net_down_history.is_empty() && !runtime.net_up_history.is_empty());
-        assert_eq!(runtime.twitch_flyout_with_logins(&settings).1.len(), 2);
-        assert_eq!(runtime.kick_flyout_with_logins(&settings, true).1.len(), 1);
+        let (_, twitch_rows, twitch_primary) = runtime.twitch_flyout_with_logins(&settings);
+        assert_eq!(twitch_rows.len(), 2);
+        assert!(twitch_primary.is_some());
+        let (_, kick_rows, kick_primary) = runtime.kick_flyout_with_logins(&settings, true);
+        assert_eq!(kick_rows, vec!["studionorth".to_owned()]);
+        assert!(kick_primary.is_some());
+        let clipboard_media = preview_studio_extra_flyouts(&runtime, &settings, true)
+            .into_iter()
+            .find(|(id, _, _)| *id == "clipboardhistory-media")
+            .map(|(_, _, spec)| spec)
+            .expect("media clipboard preview fixture");
+        assert!(clipboard_media.blocks.iter().any(|block| matches!(
+            block,
+            opentaskbar_ui::flyout::FlyoutBlock::ImageStrip(items)
+                if items.len() == 1 && items[0].thumbnail.is_some()
+        )));
         assert_eq!(runtime.cached_keyboard_layouts().len(), 2);
         assert_eq!(runtime.current_keyboard_code(), "TR");
         assert!(runtime.screen_time.lock().expect("st").is_some());
@@ -1870,7 +1953,13 @@ mod tests {
 
         // Live probes are bypassed in preview mode.
         assert!(!runtime.cached_ai_provider_detected("aiusage_claude"));
-        assert_eq!(runtime.cached_audio_detail(), (None, None));
+        assert_eq!(
+            runtime.cached_audio_detail(),
+            (
+                Some("Speakers · Realtek Audio".to_owned()),
+                Some((48, false))
+            )
+        );
         assert!(!runtime.battery_info().has_battery);
 
         // Audio mixer flyout uses in-memory volume (69 after wheel step above).

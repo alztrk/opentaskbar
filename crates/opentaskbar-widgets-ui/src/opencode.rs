@@ -452,17 +452,19 @@ mod tests {
         let island = island_for_snapshot(snap);
         assert_eq!(
             island.rows[0].value,
-            format!("{} · {}", format_percent(18), loc::t(loc::Key::Expired))
+            format!("{} · {}", format_percent(82), loc::t(loc::Key::Expired))
         );
         assert_eq!(
             island.rows[1].value,
-            format!("{} · 4d 11h", format_percent(46))
+            format!("{} · 4d 11h", format_percent(54))
         );
-        assert_eq!(island.rows[2].value, format_percent(69));
+        assert_eq!(island.rows[2].value, format_percent(31));
     }
 
     #[test]
     fn island_localizes_the_leading_period_and_window_labels() {
+        use opentaskbar_core::i18n as loc;
+
         let mut snap = sample_snapshot();
         snap.windows[1].used = 0.89;
         snap.windows.push(telemetry::AiWindowData {
@@ -473,12 +475,20 @@ mod tests {
         let island = island_for_snapshot(snap);
         assert_eq!(
             island.headline,
-            format!("{} · {}", crate::ai_period_label("7d"), format_percent(11))
+            format!(
+                "{} · {}",
+                loc::t(loc::Key::AiUsageRingSession),
+                format_percent(82)
+            )
         );
         let labels: Vec<_> = island.rows.iter().map(|row| row.label.as_ref()).collect();
         assert_eq!(
             labels,
-            ["7d", "5h", "30d", "custom"].map(crate::ai_period_label)
+            [
+                loc::t(loc::Key::AiUsageRingSession),
+                loc::t(loc::Key::AiUsageRingWeekly),
+                loc::t(loc::Key::AiUsageMonthly),
+            ]
         );
     }
 
