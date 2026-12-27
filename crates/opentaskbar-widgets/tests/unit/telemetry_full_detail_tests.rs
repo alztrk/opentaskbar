@@ -269,6 +269,38 @@ fn copilot_stale_usage_expires_at_the_reported_utc_reset() {
 }
 
 #[test]
+fn codex_chip_and_detail_read_the_same_windows_and_percent_fields() {
+    let mut root = serde_json::json!({
+        "primary_window": {"used_percent": "0.5", "reset_at": "2030-05-01T12:00:00Z"},
+        "secondary_window": {"used_percent": "NaN", "utilization": 1}
+    });
+    let windows: Vec<_> = ai::codex_windows(&root).collect();
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].label, "5h");
+    assert_eq!(windows[0].used, 0.005);
+    assert_eq!(windows[0].reset_unix_ms, Some(1_903_867_200_000));
+    assert_eq!(windows[1].label, "7d");
+    assert_eq!(windows[1].used, 0.01);
+    let detail = parse_full_detail(&root.to_string(), "codex").unwrap();
+    assert_eq!(detail.label, windows[1].label);
+    assert_eq!(detail.used, windows[1].used);
+
+    root["rate_limit"] = serde_json::json!({
+        "primary_window": {"used_percent": 0, "used": 100},
+        "secondary_window": {"used": "0", "reset_at": 1_903_867_200},
+        "allowed": false
+    });
+    let windows: Vec<_> = ai::codex_windows(&root).collect();
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].used, 0.0);
+    assert_eq!(windows[1].used, 0.0);
+    let detail = parse_full_detail(&root.to_string(), "aiusage_codex").unwrap();
+    assert_eq!(detail.label, "7d");
+    assert_eq!(detail.reset_unix_ms, windows[1].reset_unix_ms);
+    assert!(detail.limit_reached);
+}
+
+#[test]
 fn codex_detail_rejects_invalid_reset_offsets_without_losing_usage() {
     let invalid = serde_json::json!([1e20, "1e20", -1, 315_360_001, "NaN", "infinity"]);
     for offset in invalid.as_array().unwrap() {
