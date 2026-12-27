@@ -49,7 +49,6 @@ impl AiWidgetFamily {
                 Look::Focus,
                 Look::Rings,
                 Look::Columns,
-                Look::Capsules,
                 Look::Reset,
             ],
             Self::CycleQuota => &[
@@ -57,18 +56,16 @@ impl AiWidgetFamily {
                 Look::Rings,
                 Look::Gauge,
                 Look::Segments,
-                Look::Capsules,
                 Look::Reset,
             ],
             Self::CreditBalance => &[
                 Look::Original,
                 Look::Headline,
-                Look::Split,
                 Look::Badge,
                 Look::Rings,
                 Look::Segments,
             ],
-            Self::Balance => &[Look::Original, Look::Headline, Look::Split, Look::Badge],
+            Self::Balance => &[Look::Original, Look::Headline, Look::Badge],
         }
     }
 
