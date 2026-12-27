@@ -131,6 +131,22 @@ pub(super) fn first_reset_ms(obj: &serde_json::Value, keys: &[&str]) -> Option<i
         .find_map(|key| parse_reset_ms(obj.get(*key)?.as_str()).filter(|&ms| ms > 0))
 }
 
+/// Keep the chip's preference for Unix timestamps, then bounded offsets.
+/// Store an ISO fallback as an instant too, so cached countdowns keep ticking.
+pub(super) fn codex_reset_ms(window: &serde_json::Value, now: i64) -> Option<i64> {
+    const KEYS: &[&str] = &["reset_at", "resets_at", "resetTime"];
+    const MAX_OFFSET_SECS: f64 = 10.0 * 365.0 * 86_400.0;
+    full_unix_ms(window, KEYS)
+        .or_else(|| {
+            let seconds = full_num(window, "reset_after_seconds")?;
+            if !seconds.is_finite() || !(0.0..=MAX_OFFSET_SECS).contains(&seconds) {
+                return None;
+            }
+            now.checked_add((seconds * 1000.0) as i64)
+        })
+        .or_else(|| first_reset_ms(window, KEYS))
+}
+
 fn cursor_billing_ms(fields: &[(&serde_json::Value, &[&str])]) -> Option<i64> {
     // Preserve numeric timestamps across both objects before trying ISO dates.
     fields
@@ -286,16 +302,13 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
         }
         "aiusage_codex" | "codex" => {
             let rl = full_obj(&root, "rate_limit").unwrap_or(&root);
+            let now = now_unix_ms();
             let mut best: Option<(f32, String, Option<i64>)> = None;
             for (key, label) in [("primary_window", "5h"), ("secondary_window", "7d")] {
                 if let Some(w) = full_obj(rl, key)
                     && let Some(used) = full_pct_100(w, &["used_percent", "utilization", "used"])
                 {
-                    let ms = full_unix_ms(w, &["reset_at", "resets_at", "resetTime"]);
-                    let ms = ms.or_else(|| {
-                        full_num(w, "reset_after_seconds")
-                            .map(|s| now_unix_ms() + (s * 1000.0) as i64)
-                    });
+                    let ms = codex_reset_ms(w, now);
                     let candidate = (used, label.to_owned(), ms);
                     if best.as_ref().is_none_or(|b| candidate.0 >= b.0) {
                         best = Some(candidate);
@@ -343,18 +356,13 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
                 || out.used >= 1.0;
         }
         "aiusage_copilot" | "copilot" => {
-            let premium = full_obj(&root, "quota_snapshots")
-                .and_then(|q| full_obj(q, "premium_interactions"));
-            let used = premium
-                .and_then(|p| full_num(p, "percent_remaining"))
-                .map(|rem| ((100.0 - rem) / 100.0).clamp(0.0, 1.0) as f32)?;
-            out.used = used;
+            out.used = super::ai::copilot_used(&root)?;
             out.label = loc::t(loc::Key::AiUsageMonthly).to_owned();
             let ms = super::ai::copilot_reset_ms(&root);
             out.reset_unix_ms = ms;
             out.reset_text = full_reset_from_ms(ms);
             out.plan = full_plan_label(full_str(&root, "copilot_plan"));
-            out.limit_reached = used >= 1.0;
+            out.limit_reached = out.used >= 1.0;
         }
         "aiusage_kimi" | "kimi" => {
             if root["status"] == false || full_num(&root, "code").is_some_and(|code| code != 0.0) {

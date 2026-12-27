@@ -141,6 +141,48 @@ fn copilot_and_cursor_reset_time_uses_real_provider_data_only() {
 }
 
 #[test]
+fn copilot_percent_remaining_agrees_across_usage_views() {
+    for (remaining, expected) in [
+        ("-1", 1.0),
+        ("0", 1.0),
+        (" 0.5 ", 0.995),
+        ("1", 0.99),
+        ("75.5", 0.245),
+        ("100", 0.0),
+        ("101", 0.0),
+    ] {
+        let root = serde_json::json!({
+            "quota_snapshots": { "premium_interactions": { "percent_remaining": remaining } },
+            "quota_reset_date_utc": "2030-05-01T12:00:00Z",
+            "copilot_plan": "business"
+        });
+        let detail = parse_full_detail(&root.to_string(), "copilot").unwrap();
+        assert_eq!(detail.used, expected, "{remaining}");
+        assert_eq!(detail.limit_reached, expected >= 1.0);
+        assert_eq!(detail.plan.as_deref(), Some("business"));
+        assert_eq!(detail.reset_text, "05-01 12:00");
+        let window = ai::copilot_window(&root).unwrap();
+        assert_eq!(window.used, detail.used, "{remaining}");
+        assert_eq!(window.label, detail.label);
+        assert_eq!(window.reset_unix_ms, detail.reset_unix_ms);
+    }
+}
+
+#[test]
+fn copilot_rejects_unusable_remaining_percentages_in_both_views() {
+    for remaining in ["NaN", "infinity", "-inf", "1e999", "", "bad"] {
+        let root = serde_json::json!({
+            "quota_snapshots": { "premium_interactions": { "percent_remaining": remaining } }
+        });
+        assert!(ai::copilot_window(&root).is_none(), "{remaining}");
+        assert!(
+            parse_full_detail(&root.to_string(), "aiusage_copilot").is_none(),
+            "{remaining}"
+        );
+    }
+}
+
+#[test]
 fn copilot_uses_the_reset_date_when_the_utc_field_is_unusable() {
     let mut root = serde_json::json!({
         "quota_snapshots": { "premium_interactions": { "percent_remaining": 75.0 } },
@@ -246,6 +288,57 @@ fn copilot_stale_usage_expires_at_the_reported_utc_reset() {
     assert_eq!(before.windows.len(), 1);
     let after = merge_ai_snapshot(Some(&previous), failed, reset);
     assert!(after.windows.is_empty());
+}
+
+#[test]
+fn codex_detail_rejects_invalid_reset_offsets_without_losing_usage() {
+    let invalid = serde_json::json!([1e20, "1e20", -1, 315_360_001, "NaN", "infinity"]);
+    for offset in invalid.as_array().unwrap() {
+        let response = serde_json::json!({
+            "rate_limit": { "primary_window": {
+                "used_percent": 25, "reset_after_seconds": offset
+            } }
+        });
+        let detail = parse_full_detail(&response.to_string(), "aiusage_codex").unwrap();
+        assert_eq!(detail.used, 0.25);
+        assert_eq!(detail.reset_unix_ms, None, "{offset}");
+        assert_eq!(detail.reset_text, "–");
+    }
+}
+
+#[test]
+fn codex_reset_prefers_unix_time_then_bounded_offsets_then_iso() {
+    use detail::codex_reset_ms;
+
+    let now = 1_800_000_000_000;
+    let mut window = serde_json::json!({
+        "reset_at": "2030-05-01T12:00:00Z",
+        "resetTime": 1_900_000_000,
+        "reset_after_seconds": 0
+    });
+    assert_eq!(codex_reset_ms(&window, now), Some(1_900_000_000_000));
+    window["resetTime"] = serde_json::Value::Null;
+    assert_eq!(codex_reset_ms(&window, now), Some(now));
+    window["reset_after_seconds"] = serde_json::json!("315360000");
+    assert_eq!(codex_reset_ms(&window, now), Some(now + 315_360_000_000));
+    window["reset_after_seconds"] = serde_json::json!(-1);
+    assert_eq!(codex_reset_ms(&window, now), Some(1_903_867_200_000));
+}
+
+#[test]
+fn codex_detail_keeps_the_selected_windows_iso_reset() {
+    let detail = parse_full_detail(
+        r#"{"rate_limit":{
+            "primary_window":{"used_percent":10,"reset_at":1764180000},
+            "secondary_window":{"used_percent":75,"reset_at":"invalid",
+                "resets_at":"2030-05-01T17:30:00+05:30"}
+        }}"#,
+        "codex",
+    )
+    .unwrap();
+    assert_eq!(detail.label, "7d");
+    assert_eq!(detail.reset_unix_ms, Some(1_903_867_200_000));
+    assert_ne!(detail.reset_text, "–");
 }
 
 #[test]

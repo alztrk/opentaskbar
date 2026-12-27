@@ -14,6 +14,61 @@ use std::time::SystemTime;
 use crate::poll_deadlines::{PollDue, PollSource};
 use crate::*;
 
+/// Minimum elapsed time before the same wireless device can emit another low-battery alert.
+pub(crate) const WIRELESS_LOW_ALERT_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
+/// Evaluates low-battery alerts for live wireless devices using grouped canonical IDs,
+/// per-device overrides (`-1` muted, `10/20/30` threshold, `0`/absent inherits global),
+/// charging suppression (`!dev.charging`), hysteresis (`threshold + 5`), and cooldown.
+pub(crate) fn evaluate_wireless_low_battery_alerts(
+    devices: &[telemetry::BluetoothBatteryDevice],
+    ignored: &[String],
+    global_threshold: u32,
+    device_alerts: &std::collections::BTreeMap<String, i32>,
+    notified: &mut HashMap<String, Instant>,
+    now: Instant,
+) -> Vec<(String, String, u32)> {
+    let mut alerts = Vec::new();
+    let mut seen_keys = HashSet::new();
+    for dev in devices {
+        if bt_is_ignored(ignored, dev) || !dev.is_live() {
+            continue;
+        }
+        let key = opentaskbar_platform::wireless_battery::physical_key(&dev.id);
+        if !seen_keys.insert(key.clone()) {
+            continue;
+        }
+        let override_val = device_alerts
+            .iter()
+            .find(|(k, _)| {
+                opentaskbar_platform::wireless_battery::physical_key(k) == key
+                    || k.trim().eq_ignore_ascii_case(&dev.id)
+            })
+            .map(|(_, &v)| v);
+        let effective = match override_val {
+            Some(-1) => 0,
+            Some(v) if v > 0 => v as u32,
+            _ => global_threshold,
+        };
+        if effective == 0 || dev.charging {
+            notified.remove(&key);
+            continue;
+        }
+        if dev.percent <= effective {
+            let cooled_down = notified.get(&key).is_none_or(|&last| {
+                now.saturating_duration_since(last) >= WIRELESS_LOW_ALERT_COOLDOWN
+            });
+            if cooled_down {
+                notified.insert(key.clone(), now);
+                alerts.push((key, dev.name.clone(), dev.percent));
+            }
+        } else if dev.percent > effective.saturating_add(5) {
+            notified.remove(&key);
+        }
+    }
+    alerts
+}
+
 // The process GPU column is only displayed in the open Stats flyout.
 pub(super) fn sample_process_gpu_if_visible(
     flyout_open: bool,
@@ -970,7 +1025,7 @@ impl WidgetRuntime {
             if let Ok(mut cached) = self.bt_chip_devices.lock() {
                 *cached = None;
             }
-            self.notified_low_bt = HashSet::new();
+            self.notified_low_bt.clear();
             *self
                 .last_wb_poll
                 .lock()
@@ -1589,6 +1644,12 @@ impl WidgetRuntime {
     }
 
     fn tick_inner(&mut self, settings: &DockSettings, heavy: bool, hidden: bool) {
+        if self.is_preview() {
+            // Isolated preview runtimes never poll hardware, network, COM,
+            // reminders, developer feeds, custom widgets, or screen time.
+            let _ = (settings, heavy, hidden);
+            return;
+        }
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
@@ -2204,31 +2265,26 @@ impl WidgetRuntime {
                 opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(appearance, tier, &devices);
             let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
 
-            let threshold = setting_i64(
+            let global_threshold = setting_i64(
                 settings,
                 "WirelessBatteryLowThreshold",
                 i64::from(settings.wireless_battery_low_threshold.max(0)),
             )
             .max(0) as u32;
-            if threshold == 0 {
-                self.notified_low_bt.clear();
-            } else if let Ok(cache) = self.bt_battery.lock() {
-                for dev in &cache.devices {
-                    // Retained last-known (stale / disconnected) rows never raise a toast.
-                    if bt_is_ignored(&ignored, dev) || !dev.is_live() {
-                        continue;
-                    }
-                    if dev.percent <= threshold {
-                        if self.notified_low_bt.insert(dev.id.clone()) {
-                            let msg = loc::t(
-                                loc::Key::WirelessBatteryLowToast
-                                    .args(&[&dev.name, &dev.percent.to_string()]),
-                            );
-                            let _ = toast::show_info_toast(&msg);
-                        }
-                    } else if dev.percent > threshold.saturating_add(5) {
-                        self.notified_low_bt.remove(&dev.id);
-                    }
+            if let Ok(cache) = self.bt_battery.lock() {
+                let alerts = evaluate_wireless_low_battery_alerts(
+                    &cache.devices,
+                    &ignored,
+                    global_threshold,
+                    &settings.wireless_battery_device_alerts,
+                    &mut self.notified_low_bt,
+                    now,
+                );
+                for (_, name, percent) in alerts {
+                    let msg = loc::t(
+                        loc::Key::WirelessBatteryLowToast.args(&[&name, &percent.to_string()]),
+                    );
+                    let _ = toast::show_info_toast(&msg);
                 }
             }
         }
@@ -2429,7 +2485,11 @@ impl WidgetRuntime {
         // Cached by `tick` behind the 1 s poll gate; a freshly booted runtime falls back once.
         let cached = self.poll_snapshot().keyboard_code.clone();
         if cached.is_empty() {
-            active_keyboard_code()
+            if self.is_preview() {
+                "–".to_owned()
+            } else {
+                active_keyboard_code()
+            }
         } else {
             cached
         }
@@ -2780,7 +2840,10 @@ impl WidgetRuntime {
         if opentaskbar_core::settings::split_location_instance(id).is_none() {
             return self.prayer_moment(settings);
         }
-        let now_sec = telemetry::now_unix_sec()?;
+        let now_sec = match self.preview_clock {
+            Some(clock) => clock.utc_unix_secs,
+            None => telemetry::now_unix_sec()?,
+        };
         let cache = self.prayer_cache_for(id, settings)?;
         let (country, city) = self.prayer_chip_location(id, settings)?;
         let key = telemetry::PrayerRefreshKey::new(&country, &city, settings.prayer_method_id());
@@ -2886,7 +2949,10 @@ impl WidgetRuntime {
     /// no valid pair is loaded, or both cached days are exhausted (never borrowed from
     /// another city's sky).
     pub fn prayer_moment(&self, settings: &DockSettings) -> Option<telemetry::PrayerMoment> {
-        let now_sec = telemetry::now_unix_sec()?;
+        let now_sec = match self.preview_clock {
+            Some(clock) => clock.utc_unix_secs,
+            None => telemetry::now_unix_sec()?,
+        };
         let key = self.prayer_key(settings)?;
         let guard = self
             .prayer
@@ -3007,13 +3073,18 @@ impl WidgetRuntime {
     /// Loads the local widget store without holding its mutex across the disk
     /// read: the file is parsed first, then published under a short lock.
     pub(crate) fn load_local_widget_store(&self) {
+        if self.is_preview() {
+            return;
+        }
         let Ok(store) = self.local_widget_store.lock() else {
             return;
         };
         if !store.needs_load() {
             return;
         }
-        let path = store.path().to_path_buf();
+        let Some(path) = store.path().map(std::path::Path::to_path_buf) else {
+            return;
+        };
         drop(store);
         let outcome = opentaskbar_core::local_widget_data::load_with_stamp(&path);
         if let Ok(mut store) = self.local_widget_store.lock() {
@@ -3048,6 +3119,20 @@ impl WidgetRuntime {
     /// across events. Refreshes live audio state first, preserves mute when scrolling down,
     /// auto-unmutes when scrolling up, and invalidates the cached tooltip immediately.
     pub fn adjust_volume_wheel(&mut self, delta: i32, step_pct: u32) -> u32 {
+        if self.is_preview() {
+            let next = media_ext::volume_from_wheel_step(
+                self.audio_vol,
+                delta,
+                &mut self.volume_wheel_remainder,
+                i32::try_from(step_pct).unwrap_or(1),
+            );
+            self.audio_vol = next;
+            if delta > 0 {
+                self.audio_muted = false;
+            }
+            self.tooltip_text = None;
+            return self.audio_vol;
+        }
         (self.audio_vol, self.audio_muted) =
             telemetry::audio_snapshot(telemetry::AudioFetch::State, None).audio;
         let next = media_ext::volume_from_wheel_step(
@@ -3846,7 +3931,9 @@ mod release_tests {
         }
         runtime.weather_last_city = "Istanbul".to_owned();
         runtime.weather_retry_at = Some(Instant::now());
-        runtime.notified_low_bt.insert("bt:aa".to_owned());
+        runtime
+            .notified_low_bt
+            .insert("bt:aa".to_owned(), Instant::now());
         if let Ok(mut cached) = runtime.bt_summary_pairs.lock() {
             *cached = Some((7, vec![("Mouse".to_owned(), 55)]));
         }
@@ -4062,6 +4149,89 @@ mod release_tests {
     fn runtime_lazy_initializes_stats_uptime() {
         let runtime = WidgetRuntime::with_settings(&DockSettings::default());
         assert_eq!(runtime.stats_uptime, "");
+    }
+
+    #[test]
+    fn wireless_low_battery_alerts_respect_charging_overrides_hysteresis_and_cooldown() {
+        let t0 = Instant::now();
+        let mk =
+            |id: &str, name: &str, pct: u32, charging: bool| telemetry::BluetoothBatteryDevice {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                percent: pct,
+                kind: telemetry::BluetoothDeviceKind::Headphones,
+                charging,
+                stale: false,
+                connected: true,
+                source_label: "Bluetooth LE".to_owned(),
+                sampled_at: Some(t0),
+                secondary_level: None,
+            };
+        let mut notified = HashMap::new();
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert("bt:muted".to_owned(), -1);
+        overrides.insert("bt:custom".to_owned(), 30);
+
+        // Charging device at 10% never alerts; muted device never alerts; custom 30% alerts even when global=20.
+        let batch = vec![
+            mk("bt:charging", "Charge Buds", 10, true),
+            mk("bt:muted", "Muted Mouse", 8, false),
+            mk("bt:custom", "Custom Headset", 28, false),
+            mk("bt:normal", "Normal Mouse", 18, false),
+        ];
+        let alerts =
+            evaluate_wireless_low_battery_alerts(&batch, &[], 20, &overrides, &mut notified, t0);
+        let ids: Vec<&str> = alerts.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert_eq!(ids, vec!["bt:custom", "bt:normal"]);
+
+        // Immediate retry within cooldown emits nothing.
+        let repeat = evaluate_wireless_low_battery_alerts(
+            &batch,
+            &[],
+            20,
+            &overrides,
+            &mut notified,
+            t0 + Duration::from_secs(60),
+        );
+        assert_eq!(repeat, Vec::new());
+
+        // Rising above threshold + 5 clears hysteresis so dipping again re-alerts.
+        let recovered = vec![mk("bt:normal", "Normal Mouse", 27, false)];
+        assert_eq!(
+            evaluate_wireless_low_battery_alerts(
+                &recovered,
+                &[],
+                20,
+                &overrides,
+                &mut notified,
+                t0 + Duration::from_secs(120),
+            ),
+            Vec::new()
+        );
+        let dipped = vec![mk("bt:normal", "Normal Mouse", 19, false)];
+        assert_eq!(
+            evaluate_wireless_low_battery_alerts(
+                &dipped,
+                &[],
+                20,
+                &overrides,
+                &mut notified,
+                t0 + Duration::from_secs(180),
+            )
+            .len(),
+            1
+        );
+
+        // After cooldown elapses, still-low custom device alerts again.
+        let after_cooldown = evaluate_wireless_low_battery_alerts(
+            &[mk("bt:custom", "Custom Headset", 28, false)],
+            &[],
+            20,
+            &overrides,
+            &mut notified,
+            t0 + WIRELESS_LOW_ALERT_COOLDOWN + Duration::from_secs(1),
+        );
+        assert_eq!(after_cooldown.len(), 1);
     }
 
     #[test]

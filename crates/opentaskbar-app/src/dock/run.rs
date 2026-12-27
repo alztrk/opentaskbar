@@ -1131,6 +1131,16 @@ pub(crate) fn replace_volume_osd_enabled(settings: &DockSettings) -> bool {
     settings.dynamic_island_enable && settings.hud_volume_enabled() && replace
 }
 
+/// Only consume the key if the dock actually accepted the corresponding action.
+fn dispatch_volume_key(vk_code: u32, post: impl FnOnce(usize) -> bool) -> bool {
+    match vk_code {
+        VK_VOLUME_MUTE_CODE => post(VOLUME_KEY_MUTE),
+        VK_VOLUME_UP_CODE => post(VOLUME_KEY_UP),
+        VK_VOLUME_DOWN_CODE => post(VOLUME_KEY_DOWN),
+        _ => false,
+    }
+}
+
 pub(crate) fn sync_replace_volume_osd(settings: &DockSettings) {
     REPLACE_VOLUME_OSD.store(replace_volume_osd_enabled(settings), Ordering::Relaxed);
 }
@@ -1934,6 +1944,22 @@ fn mask_consumed_win_combo() {
     }
 }
 
+const SHOW_DESKTOP_KEY: u32 = b'D' as u32;
+
+/// A software-generated release cannot end a physical shortcut press.
+fn release_win_shortcut(vk_code: u32, injected: bool) {
+    if injected {
+        return;
+    }
+    if vk_code == SHOW_DESKTOP_KEY {
+        SHOW_DESKTOP_KEY_LATCH.set(false);
+        SHOW_DESKTOP_KEY_SEEN.set(false);
+    } else {
+        WIN_SLOT_KEY_LATCH
+            .with(|latch| latch.set(latch.get() & !layout::win_slot_latch_bit(vk_code)));
+    }
+}
+
 /// Detects standalone Windows-key taps (debounced), `Win+1..9` dock slot shortcuts,
 /// and hardware volume keys (when Dynamic Island replaces Windows's volume OSD).
 pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1948,10 +1974,8 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         latency.note_event_time(info.time);
         let injected = is_injected_key_event(info.flags);
         let is_key_down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
-        if !is_key_down && !injected {
-            WIN_SLOT_KEY_LATCH.with(|latch| {
-                latch.set(latch.get() & !layout::win_slot_latch_bit(info.vk_code));
-            });
+        if !is_key_down {
+            release_win_shortcut(info.vk_code, injected);
         }
 
         // Read the previous tap state, then clear it unconditionally BEFORE the
@@ -2207,7 +2231,6 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         // chords with another modifier all pass through, so Windows keeps its
         // global Show Desktop. One press is latched until the D key-up so
         // auto-repeat toggles exactly once.
-        let d_vk = u32::from(b'D');
         let phase = if !is_key_down {
             ShowDesktopKeyPhase::Up
         } else if SHOW_DESKTOP_KEY_LATCH.with(std::cell::Cell::get) {
@@ -2218,40 +2241,35 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         let action = show_desktop_shortcut_decide(ShowDesktopShortcutEvent {
             mode: show_desktop_intercept_mode(),
             vk: info.vk_code,
-            d_vk,
+            d_vk: SHOW_DESKTOP_KEY,
             phase,
             injected,
             win_held: win_down || buffered_at_entry.is_some(),
             modifier: win_key_modifier_pressed(info.flags, ctrl_down, shift_down),
         });
-        if info.vk_code == d_vk && !is_key_down {
-            SHOW_DESKTOP_KEY_LATCH.with(|latch| latch.set(false));
-            SHOW_DESKTOP_KEY_SEEN.with(|seen| seen.set(false));
-        } else {
-            match action {
-                ShowDesktopShortcutAction::SwallowRepeat => return 1,
-                ShowDesktopShortcutAction::Dispatch => {
-                    let dispatched = show_desktop_shortcut_target(
-                        show_desktop_intercept_mode(),
-                        cursor_monitor_handle(),
-                        active_window_monitor_handle(),
-                    )
-                    .is_some_and(post_show_desktop_shortcut);
-                    if dispatched {
-                        SHOW_DESKTOP_KEY_LATCH.with(|latch| latch.set(true));
-                        mask_consumed_win_combo();
-                        return 1;
-                    }
-                    // The event is not swallowed: Windows still performs its
-                    // native Show Desktop. Log once per press, not per repeat.
-                    if !SHOW_DESKTOP_KEY_SEEN.with(|seen| seen.replace(true)) {
-                        opentaskbar_core::log::warn(
-                            "Win+D interception could not reach a dock; keeping native Show Desktop.",
-                        );
-                    }
+        match action {
+            ShowDesktopShortcutAction::SwallowRepeat => return 1,
+            ShowDesktopShortcutAction::Dispatch => {
+                let dispatched = show_desktop_shortcut_target(
+                    show_desktop_intercept_mode(),
+                    cursor_monitor_handle(),
+                    active_window_monitor_handle(),
+                )
+                .is_some_and(post_show_desktop_shortcut);
+                if dispatched {
+                    SHOW_DESKTOP_KEY_LATCH.with(|latch| latch.set(true));
+                    mask_consumed_win_combo();
+                    return 1;
                 }
-                ShowDesktopShortcutAction::Pass => {}
+                // The event is not swallowed: Windows still performs its
+                // native Show Desktop. Log once per press, not per repeat.
+                if !SHOW_DESKTOP_KEY_SEEN.with(|seen| seen.replace(true)) {
+                    opentaskbar_core::log::warn(
+                        "Win+D interception could not reach a dock; keeping native Show Desktop.",
+                    );
+                }
             }
+            ShowDesktopShortcutAction::Pass => {}
         }
 
         // Volume keys -> Dynamic Island Volume HUD (suppresses Windows OSD). Injected keys are
@@ -2260,23 +2278,17 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         // Trade-off: a tool that changes the endpoint through Core Audio *and* injects the
         // key as a notification gets one extra step from us. Skipping injected keys instead
         // would drop the HUD for vendor knobs, which is the delay this hook exists to fix.
-        if is_key_down && REPLACE_VOLUME_OSD.load(Ordering::Relaxed) {
-            let volume_action = match info.vk_code {
-                VK_VOLUME_MUTE_CODE => Some(VOLUME_KEY_MUTE),
-                VK_VOLUME_UP_CODE => Some(VOLUME_KEY_UP),
-                VK_VOLUME_DOWN_CODE => Some(VOLUME_KEY_DOWN),
-                _ => None,
-            };
-            if let Some(action) = volume_action {
-                let primary = answering_dock_hwnds().first().copied().unwrap_or(0);
-                if primary != 0 {
-                    // SAFETY: `primary` is our live primary dock HWND; `PostMessageW` is thread-safe.
-                    unsafe {
-                        let _ = PostMessageW(primary as HWND, WM_APP_VOLUME_KEY, action, 0);
-                    }
-                    return 1;
-                }
-            }
+        if is_key_down
+            && REPLACE_VOLUME_OSD.load(Ordering::Relaxed)
+            && dispatch_volume_key(info.vk_code, |action| {
+                answering_dock_hwnds().first().is_some_and(|&primary| {
+                    // SAFETY: the dock publishes its HWND. A closed window or a full
+                    // message queue makes the post fail, leaving the key to Windows.
+                    unsafe { PostMessageW(primary as HWND, WM_APP_VOLUME_KEY, action, 0) != 0 }
+                })
+            })
+        {
+            return 1;
         }
 
         let replacement = crate::taskbar_consent::replacement_enabled();
@@ -3037,6 +3049,7 @@ impl Drop for DockUiComGuard {
     fn drop(&mut self) {
         crate::ui::menu::finish_closing_menu();
         crate::design::d2d::release_thread_resources();
+        crate::dock::dcomp::release_thread_resources();
         crate::widgets::media_ext::release_audio_meter_cache();
         opentaskbar_shell::tracker::release_thread_resources();
         crate::design::spatial_glass::release_thread_resources();
@@ -3959,6 +3972,28 @@ mod run_fix_tests {
     }
 
     #[test]
+    fn volume_keys_require_a_successful_post() {
+        for (key, action) in [
+            (super::VK_VOLUME_MUTE_CODE, super::VOLUME_KEY_MUTE),
+            (super::VK_VOLUME_UP_CODE, super::VOLUME_KEY_UP),
+            (super::VK_VOLUME_DOWN_CODE, super::VOLUME_KEY_DOWN),
+        ] {
+            for posted in [false, true] {
+                let mut sent = None;
+                let consumed = super::dispatch_volume_key(key, |request| {
+                    sent = Some(request);
+                    posted
+                });
+                assert_eq!(sent, Some(action));
+                assert_eq!(consumed, posted);
+            }
+        }
+        assert!(!super::dispatch_volume_key(u32::from(b'A'), |_| {
+            panic!("unrelated key reached the volume handler")
+        }));
+    }
+
+    #[test]
     fn a_lost_win_keyup_releases_the_keyboard_and_the_next_replay() {
         let press = |combo_seen| BufferedWinKey {
             vk_code: u32::from(VK_LWIN),
@@ -4074,6 +4109,31 @@ mod run_fix_tests {
         assert!(keyboard_hook_required(false, true, false, false));
         assert!(keyboard_hook_required(false, false, true, false));
         assert!(keyboard_hook_required(false, false, false, true));
+    }
+
+    #[test]
+    fn only_a_physical_release_clears_the_matching_win_shortcut() {
+        use super::{
+            SHOW_DESKTOP_KEY, SHOW_DESKTOP_KEY_LATCH, SHOW_DESKTOP_KEY_SEEN, WIN_SLOT_KEY_LATCH,
+            release_win_shortcut,
+        };
+
+        SHOW_DESKTOP_KEY_LATCH.set(true);
+        SHOW_DESKTOP_KEY_SEEN.set(true);
+        let digit = u32::from(b'1');
+        let bit = super::layout::win_slot_latch_bit(digit);
+        WIN_SLOT_KEY_LATCH.set(bit);
+        release_win_shortcut(SHOW_DESKTOP_KEY, true);
+        release_win_shortcut(digit, true);
+        assert_eq!(WIN_SLOT_KEY_LATCH.get(), bit);
+        release_win_shortcut(digit, false);
+        assert_eq!(WIN_SLOT_KEY_LATCH.get(), 0);
+        assert!(SHOW_DESKTOP_KEY_LATCH.get());
+        assert!(SHOW_DESKTOP_KEY_SEEN.get());
+
+        release_win_shortcut(SHOW_DESKTOP_KEY, false);
+        assert!(!SHOW_DESKTOP_KEY_LATCH.get());
+        assert!(!SHOW_DESKTOP_KEY_SEEN.get());
     }
 
     #[test]
