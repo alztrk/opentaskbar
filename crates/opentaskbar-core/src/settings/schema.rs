@@ -588,6 +588,15 @@ fn normalize_legacy_value(raw: &str) -> Option<Value> {
         root.remove("DockBottomGap");
     }
 
+    // Fresh empty configs (`{}`) use `Attached`; existing non-empty configs
+    // omitting `DynamicIslandStyle` fall back via serde to legacy `Notch`.
+    if root.is_empty() {
+        root.insert(
+            "DynamicIslandStyle".to_owned(),
+            Value::String("Attached".to_owned()),
+        );
+    }
+
     migrate_widget_lists(&mut root);
     // Sanitize first so the AiUsage migration reads only live provider bits/names.
     sanitize_ai_provider_flags(&mut root);
@@ -877,9 +886,136 @@ impl DockSettings {
         });
     }
 
+    /// Migrates the 19 pruned/merged widget-specific appearance options to their
+    /// nearest surviving alternative. Idempotent and safe for both direct JSON
+    /// loads and `.otbackup` imports because both route through `parse_settings_json`.
+    fn migrate_pruned_widget_appearances(&mut self) {
+        if self.storage_appearance == StorageAppearance::CompactBadge {
+            self.storage_appearance = StorageAppearance::DriveBar;
+        }
+        if matches!(
+            self.power_mode_appearance,
+            PowerModeAppearance::AccentCapsule
+                | PowerModeAppearance::SegmentedTier
+                | PowerModeAppearance::IconOnly
+                | PowerModeAppearance::StepBars
+                | PowerModeAppearance::DualStack
+        ) {
+            self.power_mode_appearance = PowerModeAppearance::GaugeLabel;
+        }
+        if matches!(
+            self.wireless_battery_appearance,
+            WirelessBatteryAppearance::Ring
+        ) {
+            self.wireless_battery_appearance = WirelessBatteryAppearance::RingPercent;
+        }
+        if self.wireless_battery_appearance == WirelessBatteryAppearance::FilledCapsule {
+            self.wireless_battery_appearance = WirelessBatteryAppearance::CompactColumns;
+        }
+        if matches!(
+            self.net_speed_appearance,
+            NetSpeedAppearance::SingleFocus | NetSpeedAppearance::FilledCapsule
+        ) {
+            self.net_speed_appearance = NetSpeedAppearance::DirectionBars;
+        }
+        if self.opencode_appearance == OpenCodeAppearance::Capsules {
+            self.opencode_appearance = OpenCodeAppearance::Bars;
+        }
+        if self.weather_appearance == WeatherAppearance::Pill {
+            self.weather_appearance = WeatherAppearance::Original;
+        }
+
+        for id in [
+            "AiUsageDeepSeek",
+            "AiUsageKimi",
+            "AiUsageOllama",
+            "AiUsageOpenRouter",
+        ] {
+            if let Some(style) = self.ai_widget_styles.get_mut(id)
+                && style.appearance == AiChipAppearance::Split
+            {
+                style.appearance = AiChipAppearance::Headline;
+            }
+        }
+        for id in ["AiUsageClaude", "AiUsageCodex"] {
+            if let Some(style) = self.ai_widget_styles.get_mut(id)
+                && style.appearance == AiChipAppearance::Capsules
+            {
+                style.appearance = AiChipAppearance::Focus;
+            }
+        }
+        for id in ["AiUsageCopilot", "AiUsageCursor"] {
+            if let Some(style) = self.ai_widget_styles.get_mut(id)
+                && style.appearance == AiChipAppearance::Capsules
+            {
+                style.appearance = AiChipAppearance::Original;
+            }
+        }
+
+        if self.chip_looks.is_empty() {
+            return;
+        }
+        let mut remove_keys = Vec::new();
+        for (stored_key, look) in &mut self.chip_looks {
+            let base = stored_key
+                .split_once(':')
+                .or_else(|| stored_key.split_once('@'))
+                .map_or(stored_key.as_str(), |(prefix, _)| prefix);
+            match (base, *look) {
+                (
+                    "Email" | "ClipboardHistory" | "FileDrop" | "QuickNotes" | "StickyNotes"
+                    | "Todo",
+                    ChipLook::Stripe,
+                ) => {
+                    *look = ChipLook::Badge;
+                }
+                (
+                    "DevSupabase" | "QuickNotes" | "StickyNotes" | "FileDrop" | "Email",
+                    ChipLook::Capsule,
+                ) => {
+                    *look = ChipLook::Badge;
+                }
+                (
+                    "WorldClock",
+                    ChipLook::City
+                    | ChipLook::UtcBadge
+                    | ChipLook::Stacked
+                    | ChipLook::DayNight
+                    | ChipLook::Minimal,
+                ) => {
+                    remove_keys.push(stored_key.clone());
+                }
+                (
+                    "QuickSettings",
+                    ChipLook::Active
+                    | ChipLook::Dot
+                    | ChipLook::Count
+                    | ChipLook::Joined
+                    | ChipLook::Labels,
+                ) => {
+                    remove_keys.push(stored_key.clone());
+                }
+                ("Screenshot", ChipLook::Labels | ChipLook::Single | ChipLook::Split) => {
+                    remove_keys.push(stored_key.clone());
+                }
+                ("DevGitHubOverview", ChipLook::Minimal) => {
+                    remove_keys.push(stored_key.clone());
+                }
+                ("SocialKick" | "SocialTwitch", ChipLook::Original) => {
+                    remove_keys.push(stored_key.clone());
+                }
+                _ => {}
+            }
+        }
+        for key in remove_keys {
+            self.chip_looks.remove(&key);
+        }
+    }
+
     /// Re-applies the legacy migrations to already-deserialized settings (no raw JSON needed).
     pub fn migrate_legacy(&mut self) {
         self.normalize_period_progress_fields();
+        self.migrate_pruned_widget_appearances();
         // The onboarding flow has been removed, so discard its persisted progress when an
         // older settings file is loaded instead of carrying it forward as an unknown key.
         self.extra.remove("OpenTaskbarGettingStarted");
