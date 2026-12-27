@@ -46,6 +46,62 @@ fn collapse_keeps_its_scale_until_settled() {
     assert!(morph.is_none());
 }
 
+fn minimal_ai_text(spec: &WidgetChipSpec) -> Option<String> {
+    // Some OpenCode looks print usage. The closed line always shows quota left.
+    let (label, used) = match spec.unstyled() {
+        WidgetChipSpec::AiDual { rows, .. } => rows.first().map(|row| (&row.0, row.1))?,
+        WidgetChipSpec::AiOpenCode { columns, .. } => columns.first().map(|col| (&col.0, col.2))?,
+        _ => return None,
+    };
+    let value = used.map_or_else(
+        || "–".to_owned(),
+        |used| widgets::format_percent((design::remaining_quota_ratio(used) * 100.0).round() as u32),
+    );
+    Some(truncate_line(&format!("{label} {value}"), 32))
+}
+
+#[test]
+fn minimal_ai_text_uses_the_focused_opencode_period_and_remaining_quota() {
+    use settings::{OpenCodeAppearance, OpenCodeFocusPeriod};
+    use widgets::telemetry::{AiUsageSnapshot, AiWindowData};
+
+    let _guard = design::theme::theme_test_guard();
+    let snap = AiUsageSnapshot {
+        windows: vec![AiWindowData {
+            label: "7d".into(),
+            used: 0.25,
+            reset_text: "4d".into(),
+            reset_unix_ms: None,
+        }],
+        ..Default::default()
+    };
+    let pal = design::active_palette(true);
+    for appearance in OpenCodeAppearance::ALL {
+        let line = |focus| {
+            let settings = DockSettings {
+                opencode_focus_period: focus,
+                opencode_appearance: appearance,
+                ..Default::default()
+            };
+            minimal_ai_text(&widgets::opencode::build_opencode_chip_spec_at(
+                &snap, &settings, &pal, 0,
+            ))
+        };
+        assert_eq!(
+            line(OpenCodeFocusPeriod::Highest),
+            Some(format!(
+                "{} {}",
+                widgets::ai_period_label("7d"),
+                widgets::format_percent(75)
+            ))
+        );
+        assert_eq!(
+            line(OpenCodeFocusPeriod::Session),
+            Some(format!("{} –", widgets::ai_period_label("5h")))
+        );
+    }
+}
+
 impl DynamicIslandWindow {
     /// Attaches the visuals of `presentation`: page viewport + detail card for Full, the
     /// overlay node for Overlay, chrome only for Minimal. The overlay surface is released as
@@ -474,26 +530,7 @@ impl DynamicIslandWindow {
                     .runtime
                     .get()
                     .chip_spec(&id, &self.settings, self.is_dark);
-                // The closed line prints the data, whatever the chip appearance is.
-                let spec = match spec {
-                    WidgetChipSpec::AiStyled { base, .. } => *base,
-                    spec => spec,
-                };
-                match spec {
-                    WidgetChipSpec::AiDual { rows, .. } => rows.first().map(|row| {
-                        let value = row.1.map_or_else(
-                            || "–".to_owned(),
-                            |used| {
-                                crate::widgets::format_percent(
-                                    (crate::design::remaining_quota_ratio(used) * 100.0).round()
-                                        as u32,
-                                )
-                            },
-                        );
-                        truncate_line(&format!("{} {value}", row.0), 32)
-                    }),
-                    _ => None,
-                }
+                minimal_ai_text(&spec)
             }
         };
         (text, false)
