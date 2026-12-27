@@ -123,6 +123,32 @@ pub fn winhttp_get(
     .map(|reply| (reply.status, reply.body))
 }
 
+/// Bounded image/feed GET that preserves the response bytes instead of converting
+/// them to UTF-8. Redirects are disabled so callers can enforce the original host.
+pub fn winhttp_get_bytes(
+    host: &str,
+    path: &str,
+    max_response_bytes: usize,
+    extra_headers: &[(&str, &str)],
+) -> Option<(u32, Vec<u8>)> {
+    let mut cfg = opentaskbar_platform::http::HttpCfg::new(HTTP_USER_AGENT);
+    cfg.timeouts = [4_000, 4_000, 5_000, 5_000];
+    cfg.follow_redirects = false;
+    cfg.max_response_bytes = Some(max_response_bytes);
+    cfg.headers = extra_headers
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+
+    let mut body = Vec::new();
+    let (status, _) =
+        opentaskbar_platform::http::request_with_meta(&cfg, host, path, "GET", false, |chunk| {
+            body.extend_from_slice(chunk);
+            true
+        })?;
+    Some((status, body))
+}
+
 /// Arbitrary method with optional UTF-8 body and `Retry-After` (AI full-detail requests).
 pub fn winhttp_json(
     method: &str,

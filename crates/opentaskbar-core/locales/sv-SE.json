@@ -865,6 +865,8 @@
         "KickSave": "Spara",
         "KickClear": "Rensa",
         "TwitchChannelsLabel": "Kanaler",
+        "StreamLiveOnly": "Endast live",
+        "StreamAllChannels": "Alla kanaler",
         "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
         "TwitchLiveNow": "{0} direktsänder nu",
         "TwitchAllOffline": "Alla kanaler är offline",

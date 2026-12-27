@@ -652,6 +652,8 @@ pub struct WidgetRuntime {
     pub focus_completed: u32,
     /// Tokenless Twitch live state. Empty until the widget is enabled and configured.
     pub twitch: Arc<Mutex<telemetry::TwitchCache>>,
+    /// Live-update handle of the open Twitch flyout (`None` once dismissed).
+    pub twitch_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     /// Zero-login Kick live & follower state. Empty until enabled and configured.
     pub kick: Arc<Mutex<telemetry::KickCache>>,
     /// Live-update handle of the open Kick flyout (`None` once dismissed).
@@ -1186,6 +1188,7 @@ impl WidgetRuntime {
 /// Refresh coordination state (claims, generations, queues) travels with its cache.
 struct SharedTelemetry {
     twitch: Arc<Mutex<telemetry::TwitchCache>>,
+    twitch_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     kick: Arc<Mutex<telemetry::KickCache>>,
     kick_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     weather: Arc<Mutex<telemetry::WeatherCache>>,
@@ -1239,6 +1242,7 @@ fn shared_telemetry() -> &'static SharedTelemetry {
     static SHARED: std::sync::OnceLock<SharedTelemetry> = std::sync::OnceLock::new();
     SHARED.get_or_init(|| SharedTelemetry {
         twitch: Arc::default(),
+        twitch_live_update: Arc::default(),
         kick: Arc::default(),
         kick_live_update: Arc::default(),
         weather: Arc::default(),
@@ -1315,6 +1319,10 @@ mod shared_telemetry_tests {
         let first = WidgetRuntime::with_shared_telemetry(&settings);
         let second = WidgetRuntime::with_shared_telemetry(&settings);
         assert!(Arc::ptr_eq(&first.weather, &second.weather));
+        assert!(Arc::ptr_eq(
+            &first.twitch_live_update,
+            &second.twitch_live_update
+        ));
         assert!(Arc::ptr_eq(&first.crypto, &second.crypto));
         assert!(Arc::ptr_eq(&first.wb_queue, &second.wb_queue));
         assert!(Arc::ptr_eq(&first.ai_usage, &second.ai_usage));
@@ -1591,6 +1599,8 @@ impl WidgetRuntime {
             focus_remaining_secs: 25 * 60,
             focus_completed: 0,
             twitch: shared.map_or_else(Arc::default, |s| Arc::clone(&s.twitch)),
+            twitch_live_update: shared
+                .map_or_else(Arc::default, |s| Arc::clone(&s.twitch_live_update)),
             kick: shared.map_or_else(Arc::default, |s| Arc::clone(&s.kick)),
             kick_live_update: shared.map_or_else(Arc::default, |s| Arc::clone(&s.kick_live_update)),
             weather: shared.map_or_else(Arc::default, |s| Arc::clone(&s.weather)),

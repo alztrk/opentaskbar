@@ -870,6 +870,8 @@
     "KickSave": "Сохранить",
     "KickClear": "Очистить",
     "TwitchChannelsLabel": "Каналы",
+    "StreamLiveOnly": "Только в эфире",
+    "StreamAllChannels": "Все каналы",
     "TwitchChannelsPlaceholder": "канал_один, канал_два",
     "TwitchLiveNow": "{0} сейчас в эфире",
     "TwitchAllOffline": "Все каналы офлайн",

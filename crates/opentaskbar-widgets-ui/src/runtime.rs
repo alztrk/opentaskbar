@@ -1136,6 +1136,9 @@ impl WidgetRuntime {
             self.prayer_width = prayer_width_dips(false);
         }
         if released & REL_TWITCH != 0 {
+            if let Ok(mut slot) = self.twitch_live_update.lock() {
+                *slot = None;
+            }
             *self
                 .twitch
                 .lock()
@@ -1959,9 +1962,21 @@ impl WidgetRuntime {
             && settings.is_widget_enabled("twitch")
             && allow_remote_fetch()
         {
-            // `refresh_twitch` is a no-op while unconfigured, cooling down, or inside the
-            // three-minute interval, so an idle enabled widget performs no network at all.
-            telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), false);
+            // `refresh_twitch_with_notify` is a no-op while unconfigured, cooling down, or
+            // inside the three-minute interval, so idle enabled widgets perform no network.
+            let live_slot = Arc::clone(&self.twitch_live_update);
+            telemetry::refresh_twitch_with_notify(
+                &self.twitch,
+                &twitch_channels(settings),
+                false,
+                Some(move || {
+                    if let Ok(slot) = live_slot.lock()
+                        && let Some(handle) = slot.as_ref()
+                    {
+                        handle.notify();
+                    }
+                }),
+            );
         }
         if due.contains(PollSource::Feeds)
             && settings.is_widget_enabled("currency")

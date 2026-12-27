@@ -865,6 +865,8 @@
         "KickSave": "حفظ",
         "KickClear": "مسح",
         "TwitchChannelsLabel": "القنوات",
+        "StreamLiveOnly": "القنوات المباشرة فقط",
+        "StreamAllChannels": "كل القنوات",
         "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
         "TwitchLiveNow": "{0} مباشر الآن",
         "TwitchAllOffline": "كل القنوات غير متصلة",

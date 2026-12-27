@@ -4098,25 +4098,91 @@ impl WidgetRuntime {
                 );
                 (self.audio_vol, self.audio_muted) = telemetry::audio_snapshot_peek().audio;
             }
-            // Tokenless Twitch Live: live and offline channel rows open the channel in the browser.
+            // Tokenless Twitch Live: asynchronous provider/avatar refreshes update the open
+            // flyout without blocking the dock thread.
             "twitch" => {
-                let (spec, row_logins, primary_login) = self.twitch_flyout_with_logins(settings);
-                match show_primary!(spec) {
-                    Some(1) => {
-                        telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), true);
+                let handle = flyout::LiveUpdateHandle::new();
+                if let Ok(mut slot) = self.twitch_live_update.lock() {
+                    *slot = Some(handle.clone());
+                }
+                flyout::set_next_live_update_handle(Some(handle.clone()));
+                let refresh_handle = handle.clone();
+                telemetry::refresh_twitch_with_notify(
+                    &self.twitch,
+                    &twitch_channels(settings),
+                    false,
+                    Some(move || refresh_handle.notify()),
+                );
+                let avatar_notify: telemetry::SocialAvatarNotify = {
+                    let avatar_handle = handle.clone();
+                    Arc::new(move || avatar_handle.notify())
+                };
+                let mut live_only = false;
+                let (init, mut row_logins, mut primary_login) = self
+                    .twitch_flyout_with_filter_notify(
+                        settings,
+                        live_only,
+                        Some(avatar_notify.clone()),
+                    );
+                show_live!("twitch", init, |event| match event {
+                    LiveEvent::Click(1) => {
+                        let refresh_handle = handle.clone();
+                        telemetry::refresh_twitch_with_notify(
+                            &self.twitch,
+                            &twitch_channels(settings),
+                            true,
+                            Some(move || refresh_handle.notify()),
+                        );
+                        let (spec, logins, primary) = self.twitch_flyout_with_filter_notify(
+                            settings,
+                            live_only,
+                            Some(avatar_notify.clone()),
+                        );
+                        row_logins = logins;
+                        primary_login = primary;
+                        LiveOutcome::Update(spec)
                     }
-                    Some(2) => self.open_settings_for_widget("twitch"),
-                    Some(3) => {
-                        if let Some(login) = primary_login {
+                    LiveEvent::Click(2) => {
+                        self.open_settings_for_widget("twitch");
+                        LiveOutcome::Close
+                    }
+                    LiveEvent::Click(3) => {
+                        if let Some(login) = primary_login.as_deref() {
                             pins::launch(format!("https://twitch.tv/{login}"));
                         }
+                        LiveOutcome::Close
                     }
-                    Some(id @ 100..=199) => {
+                    LiveEvent::Click(4) => {
+                        live_only = !live_only;
+                        let (spec, logins, primary) = self.twitch_flyout_with_filter_notify(
+                            settings,
+                            live_only,
+                            Some(avatar_notify.clone()),
+                        );
+                        row_logins = logins;
+                        primary_login = primary;
+                        LiveOutcome::Update(spec)
+                    }
+                    LiveEvent::Click(id @ 100..=199) => {
                         if let Some(login) = row_logins.get((id - 100) as usize) {
                             pins::launch(format!("https://twitch.tv/{login}"));
                         }
+                        LiveOutcome::Close
                     }
-                    _ => {}
+                    LiveEvent::Update => {
+                        let (spec, logins, primary) = self.twitch_flyout_with_filter_notify(
+                            settings,
+                            live_only,
+                            Some(avatar_notify.clone()),
+                        );
+                        row_logins = logins;
+                        primary_login = primary;
+                        LiveOutcome::Update(spec)
+                    }
+                    _ => LiveOutcome::Close,
+                });
+                if let Ok(mut slot) = self.twitch_live_update.lock() {
+                    *slot = None;
                 }
             }
             // Zero-login Kick widget: both live and offline channel rows open kick.com/{slug}.
@@ -4136,8 +4202,17 @@ impl WidgetRuntime {
                         Some(move || notify.notify()),
                     );
                 }
-                let (init, mut row_slugs, mut primary_slug) =
-                    self.kick_flyout_with_logins(settings, is_dark);
+                let avatar_notify: telemetry::SocialAvatarNotify = {
+                    let avatar_handle = handle.clone();
+                    Arc::new(move || avatar_handle.notify())
+                };
+                let mut live_only = false;
+                let (init, mut row_slugs, mut primary_slug) = self.kick_flyout_with_filter_notify(
+                    settings,
+                    is_dark,
+                    live_only,
+                    Some(avatar_notify.clone()),
+                );
                 show_live!("kick", init, |ev| match ev {
                     LiveEvent::Click(1) => {
                         let notify = handle.clone();
@@ -4147,8 +4222,12 @@ impl WidgetRuntime {
                             true,
                             Some(move || notify.notify()),
                         );
-                        let (spec, slugs, primary) =
-                            self.kick_flyout_with_logins(settings, is_dark);
+                        let (spec, slugs, primary) = self.kick_flyout_with_filter_notify(
+                            settings,
+                            is_dark,
+                            live_only,
+                            Some(avatar_notify.clone()),
+                        );
                         row_slugs = slugs;
                         primary_slug = primary;
                         LiveOutcome::Update(spec)
@@ -4163,19 +4242,36 @@ impl WidgetRuntime {
                         }
                         LiveOutcome::Close
                     }
+                    LiveEvent::Click(4) => {
+                        live_only = !live_only;
+                        let (spec, slugs, primary) = self.kick_flyout_with_filter_notify(
+                            settings,
+                            is_dark,
+                            live_only,
+                            Some(avatar_notify.clone()),
+                        );
+                        row_slugs = slugs;
+                        primary_slug = primary;
+                        LiveOutcome::Update(spec)
+                    }
                     LiveEvent::Click(id @ 100..=199) => {
                         if let Some(slug) = row_slugs.get((id - 100) as usize) {
                             pins::launch(format!("https://kick.com/{slug}"));
                         }
                         LiveOutcome::Close
                     }
-                    _ => {
-                        let (spec, slugs, primary) =
-                            self.kick_flyout_with_logins(settings, is_dark);
+                    LiveEvent::Update => {
+                        let (spec, slugs, primary) = self.kick_flyout_with_filter_notify(
+                            settings,
+                            is_dark,
+                            live_only,
+                            Some(avatar_notify.clone()),
+                        );
                         row_slugs = slugs;
                         primary_slug = primary;
                         LiveOutcome::Update(spec)
                     }
+                    _ => LiveOutcome::Close,
                 });
                 if let Ok(mut slot) = self.kick_live_update.lock() {
                     *slot = None;

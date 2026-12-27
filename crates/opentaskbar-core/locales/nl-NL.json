@@ -870,6 +870,8 @@
     "KickSave": "Opslaan",
     "KickClear": "Wissen",
     "TwitchChannelsLabel": "Kanalen",
+    "StreamLiveOnly": "Alleen live",
+    "StreamAllChannels": "Alle kanalen",
     "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
     "TwitchLiveNow": "{0} nu live",
     "TwitchAllOffline": "Alle kanalen offline",

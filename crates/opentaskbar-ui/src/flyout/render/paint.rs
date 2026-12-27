@@ -677,6 +677,7 @@ impl FlyoutState<'_> {
                         title,
                         subtitle,
                         right_value,
+                        avatar,
                     } => {
                         let well = sf(44.0);
                         let is_finance_glyph = matches!(*glyph, 0xe945 | 0xe8c7 | 0xe9d2);
@@ -705,7 +706,21 @@ impl FlyoutState<'_> {
                                 1.0,
                             )
                         });
-                        if !drew_brand {
+                        if let Some(avatar) = avatar {
+                            let inset = sf(4.0);
+                            icon_bitmaps.draw_revision_icon(
+                                d2d,
+                                avatar.width,
+                                avatar.height,
+                                &avatar.bgra,
+                                d2d_rect(
+                                    well_l + inset,
+                                    yf + inset,
+                                    well_r - inset,
+                                    yf + well - inset,
+                                ),
+                            );
+                        } else if !drew_brand {
                             if is_finance_glyph
                                 && let Some(ch) = title
                                     .split('/')
@@ -759,8 +774,13 @@ impl FlyoutState<'_> {
                                 }
                                 chosen
                             });
-                        let raw_text_l =
-                            pad_f + if is_finance_glyph { well } else { sf(16.0) } + sf(8.0);
+                        let raw_text_l = pad_f
+                            + if is_finance_glyph || avatar.is_some() {
+                                well
+                            } else {
+                                sf(16.0)
+                            }
+                            + sf(8.0);
                         let raw_text_r =
                             (pad_f + content_wf - right_w - art_reserve).max(raw_text_l + sf(40.0));
                         let raw_value_l = raw_text_r;
@@ -3047,6 +3067,7 @@ impl FlyoutState<'_> {
                         title,
                         subtitle,
                         badge,
+                        avatar,
                     } => {
                         let h = if subtitle.is_some() { s(44.0) } else { s(38.0) };
                         let hf = h as f32;
@@ -3064,21 +3085,31 @@ impl FlyoutState<'_> {
                         let well = sf(28.0);
                         let wl = pad_f + sf(8.0);
                         let wt = yf + (hf - well) * 0.5;
-                        d2d.fill_rrect(
-                            wl,
-                            wt,
-                            wl + well,
-                            wt + well,
-                            sf(7.0),
-                            d2d_rgba(*glyph_color, if is_dark { 0.16 } else { 0.13 }),
-                        );
-                        let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E8B7}');
-                        d2d.draw_glyph(
-                            ch,
-                            d2d_rect(wl, wt, wl + well, wt + well),
-                            sf(14.0),
-                            d2d_rgba(*glyph_color, 1.0),
-                        );
+                        if let Some(avatar) = avatar {
+                            icon_bitmaps.draw_revision_icon(
+                                d2d,
+                                avatar.width,
+                                avatar.height,
+                                &avatar.bgra,
+                                d2d_rect(wl, wt, wl + well, wt + well),
+                            );
+                        } else {
+                            d2d.fill_rrect(
+                                wl,
+                                wt,
+                                wl + well,
+                                wt + well,
+                                sf(7.0),
+                                d2d_rgba(*glyph_color, if is_dark { 0.16 } else { 0.13 }),
+                            );
+                            let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E8B7}');
+                            d2d.draw_glyph(
+                                ch,
+                                d2d_rect(wl, wt, wl + well, wt + well),
+                                sf(14.0),
+                                d2d_rgba(*glyph_color, 1.0),
+                            );
+                        }
                         let text_l = wl + well + sf(10.0);
                         let right_reserve = if badge.is_some() { sf(68.0) } else { sf(24.0) };
                         let text_r = (pad_f + content_wf - right_reserve).max(text_l + sf(40.0));

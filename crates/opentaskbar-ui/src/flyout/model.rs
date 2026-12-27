@@ -492,6 +492,8 @@ pub fn live_tick_tag(tag: &str) -> bool {
         || matches!(
             tag,
             "clock"
+                | "twitch"
+                | "kick"
                 | "stats"
                 | "focus"
                 | "battery"
@@ -1700,6 +1702,8 @@ pub enum FlyoutBlock {
         title: std::borrow::Cow<'static, str>,
         subtitle: Option<String>,
         right_value: Option<String>,
+        /// Circular profile image, used by streaming providers when available.
+        avatar: Option<FlyoutIcon>,
     },
     /// `ClockWidget.BuildCalendar`: interactive month/year nav + 7-col calendar grid.
     CalendarGrid {
@@ -1842,6 +1846,8 @@ pub enum FlyoutBlock {
         title: String,
         subtitle: Option<String>,
         badge: Option<String>,
+        /// Provider avatar; the Fluent glyph remains the loading/error fallback.
+        avatar: Option<FlyoutIcon>,
     },
     /// Flat Wi-Fi row: leading signal bars, SSID, optional lock
     /// and a trailing chevron. Rows share one list surface instead of cards.

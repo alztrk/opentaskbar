@@ -870,6 +870,8 @@
     "KickSave": "Зберегти",
     "KickClear": "Очистити",
     "TwitchChannelsLabel": "Канали",
+    "StreamLiveOnly": "Лише наживо",
+    "StreamAllChannels": "Усі канали",
     "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
     "TwitchLiveNow": "{0} зараз у ефірі",
     "TwitchAllOffline": "Усі канали офлайн",

@@ -865,6 +865,8 @@
         "KickSave": "சேமி",
         "KickClear": "அழி",
         "TwitchChannelsLabel": "சேனல்கள்",
+        "StreamLiveOnly": "நேரலை மட்டும்",
+        "StreamAllChannels": "அனைத்து சேனல்களும்",
         "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
         "TwitchLiveNow": "{0} இப்போது நேரலையில்",
         "TwitchAllOffline": "எல்லா சேனல்களும் ஆஃப்லைனில்",

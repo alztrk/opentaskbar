@@ -202,6 +202,7 @@ impl ShutdownTimer {
             title: loc::t(loc::Key::ScheduleShutdown).to_owned(),
             subtitle: Some(subtitle),
             badge: None,
+            avatar: None,
         }];
         if schedule != Schedule::None {
             blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(

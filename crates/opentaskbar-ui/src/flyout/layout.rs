@@ -3661,6 +3661,7 @@ mod height_parity_tests {
                 title: std::borrow::Cow::Borrowed("header"),
                 subtitle: Some("sub".to_owned()),
                 right_value: Some("42".to_owned()),
+                avatar: None,
             },
             FlyoutBlock::MetricTiles(vec![
                 ("a".to_owned(), "1".to_owned()),
@@ -3704,6 +3705,7 @@ mod height_parity_tests {
                 title: "title".to_owned(),
                 subtitle: Some("sub".to_owned()),
                 badge: Some("badge".to_owned()),
+                avatar: None,
             },
             FlyoutBlock::StatRow {
                 label: std::borrow::Cow::Borrowed("label"),

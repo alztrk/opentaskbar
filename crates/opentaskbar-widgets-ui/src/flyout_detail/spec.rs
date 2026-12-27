@@ -171,6 +171,7 @@ struct StreamFlyoutChannel {
     login: String,
     display_name: String,
     category: String,
+    avatar: Option<opentaskbar_ui::flyout::FlyoutIcon>,
     is_live: bool,
     followers: Option<u64>,
     title: String,
@@ -189,6 +190,7 @@ fn stream_flyout_with_logins<FC, FL>(
     primary: Option<StreamFlyoutChannel>,
     live_count: u16,
     now_unix: i64,
+    live_only: bool,
     title_key: &str,
     live_now_key: &str,
     all_offline_key: &str,
@@ -205,6 +207,7 @@ where
     FL: Fn(u64) -> String,
 {
     let mut row_logins = Vec::new();
+    let can_filter = live.len() + offline.len() > 1;
     let status = if let Some(key) = empty_status {
         loc::t(key).to_owned()
     } else if live_count > 0 {
@@ -226,6 +229,7 @@ where
         title: loc::t(title_key.cow()),
         subtitle: Some(status),
         right_value: None,
+        avatar: primary_metric.and_then(|channel| channel.avatar.clone()),
     }];
     if let Some(channel) = primary_metric {
         let title = if channel.is_live && !channel.title.is_empty() {
@@ -297,7 +301,10 @@ where
             .collect();
         let other_offline: Vec<_> = offline
             .iter()
-            .filter(|channel| Some(channel.login.as_str()) != primary_login.as_deref())
+            .filter(|channel| {
+                Some(channel.login.as_str()) != primary_login.as_deref()
+                    && (!live_only || channel.is_live)
+            })
             .collect();
         if !other_live.is_empty() || !other_offline.is_empty() {
             blocks.push(FlyoutBlock::SectionHeading(Cow::Owned(
@@ -325,6 +332,7 @@ where
                 title: channel.display_name.clone(),
                 subtitle: (!subtitle.is_empty()).then_some(subtitle),
                 badge: channel.viewers.map(&format_count),
+                avatar: channel.avatar.clone(),
             });
         }
         if !other_offline.is_empty() {
@@ -343,19 +351,37 @@ where
                     title: channel.display_name.clone(),
                     subtitle: None,
                     badge: channel.followers.map(&format_count),
+                    avatar: channel.avatar.clone(),
                 });
             }
         }
     }
     blocks.push(FlyoutBlock::Separator);
-    let mut buttons = vec![
+    blocks.push(FlyoutBlock::ButtonBar(vec![
         refresh_button(),
         FlyoutButton::new(2, loc::t(loc::Key::Settings), false).with_glyph(0xE713),
-    ];
+    ]));
+    let mut buttons = Vec::with_capacity(2);
+    if empty_status.is_none() && can_filter {
+        buttons.push(
+            FlyoutButton::new(
+                4,
+                loc::t(if live_only {
+                    loc::Key::StreamAllChannels
+                } else {
+                    loc::Key::StreamLiveOnly
+                }),
+                live_only,
+            )
+            .with_glyph(0xE71C),
+        );
+    }
     if primary_login.is_some() {
         buttons.push(FlyoutButton::new(3, loc::t(loc::Key::Open), true).with_glyph(0xE8A7));
     }
-    blocks.push(FlyoutBlock::ButtonBar(buttons));
+    if !buttons.is_empty() {
+        blocks.push(FlyoutBlock::ButtonBar(buttons));
+    }
     (
         FlyoutSpec {
             atmosphere: None,
@@ -1191,6 +1217,26 @@ impl WidgetRuntime {
         &self,
         settings: &DockSettings,
     ) -> (FlyoutSpec, Vec<String>, Option<String>) {
+        self.twitch_flyout_with_logins_notify(settings, None)
+    }
+
+    /// Twitch flyout with worker completion notifications for profile avatars.
+    pub fn twitch_flyout_with_logins_notify(
+        &self,
+        settings: &DockSettings,
+        avatar_notify: Option<telemetry::SocialAvatarNotify>,
+    ) -> (FlyoutSpec, Vec<String>, Option<String>) {
+        self.twitch_flyout_with_filter_notify(settings, false, avatar_notify)
+    }
+
+    /// Twitch flyout with the session-local live-only filter and avatar completion
+    /// notifications for repainting cached profile images.
+    pub fn twitch_flyout_with_filter_notify(
+        &self,
+        settings: &DockSettings,
+        live_only: bool,
+        avatar_notify: Option<telemetry::SocialAvatarNotify>,
+    ) -> (FlyoutSpec, Vec<String>, Option<String>) {
         let channels = twitch_channels(settings);
         let cache = self
             .twitch
@@ -1207,6 +1253,11 @@ impl WidgetRuntime {
             title: channel.title.clone(),
             viewers: (!channel.viewers_unknown).then_some(channel.viewers),
             started_at_unix: channel.started_at_unix,
+            avatar: self.stream_avatar_icon(
+                channel.avatar_url.as_deref(),
+                &channel.display_name,
+                avatar_notify.as_ref(),
+            ),
             is_live: channel.is_live,
         };
         let primary = twitch_single_channel(&channels, &cache).map(to_row);
@@ -1222,6 +1273,7 @@ impl WidgetRuntime {
             primary,
             live_count,
             self.now_unix_secs_i64(),
+            live_only,
             "WidgetTwitch",
             "TwitchLiveNow",
             "TwitchAllOffline",
@@ -1242,6 +1294,28 @@ impl WidgetRuntime {
         &self,
         settings: &DockSettings,
         is_dark: bool,
+    ) -> (FlyoutSpec, Vec<String>, Option<String>) {
+        self.kick_flyout_with_logins_notify(settings, is_dark, None)
+    }
+
+    /// Kick flyout with worker completion notifications for profile avatars.
+    pub fn kick_flyout_with_logins_notify(
+        &self,
+        settings: &DockSettings,
+        is_dark: bool,
+        avatar_notify: Option<telemetry::SocialAvatarNotify>,
+    ) -> (FlyoutSpec, Vec<String>, Option<String>) {
+        self.kick_flyout_with_filter_notify(settings, is_dark, false, avatar_notify)
+    }
+
+    /// Kick flyout with the session-local live-only filter and avatar completion
+    /// notifications for repainting cached profile images.
+    pub fn kick_flyout_with_filter_notify(
+        &self,
+        settings: &DockSettings,
+        is_dark: bool,
+        live_only: bool,
+        avatar_notify: Option<telemetry::SocialAvatarNotify>,
     ) -> (FlyoutSpec, Vec<String>, Option<String>) {
         let channels = kick_channels(settings);
         let cache = self
@@ -1264,6 +1338,11 @@ impl WidgetRuntime {
             title: channel.title.clone(),
             viewers: (!channel.viewers_unknown).then_some(channel.viewers),
             started_at_unix: channel.started_at_unix,
+            avatar: self.stream_avatar_icon(
+                channel.avatar_url.as_deref(),
+                &channel.display_name,
+                avatar_notify.as_ref(),
+            ),
             is_live: channel.is_live,
         };
         let primary = if channels.len() == 1 {
@@ -1283,6 +1362,7 @@ impl WidgetRuntime {
             primary,
             live_count,
             self.now_unix_secs_i64(),
+            live_only,
             "WidgetKick",
             "KickLiveNow",
             "KickAllOffline",
@@ -1300,6 +1380,23 @@ impl WidgetRuntime {
                 loc::t(loc::Key::KickFollowers.arg(&telemetry::format_kick_count(followers)))
             },
         )
+    }
+
+    fn stream_avatar_icon(
+        &self,
+        avatar_url: Option<&str>,
+        display_name: &str,
+        notify: Option<&telemetry::SocialAvatarNotify>,
+    ) -> Option<opentaskbar_ui::flyout::FlyoutIcon> {
+        if self.is_preview() {
+            return Some(preview_stream_avatar(display_name));
+        }
+        let image = telemetry::social_avatar_for_url(avatar_url?, notify.cloned())?;
+        Some(opentaskbar_ui::flyout::FlyoutIcon {
+            width: image.width,
+            height: image.height,
+            bgra: image.bgra,
+        })
     }
 
     /// Maps a clicked calendar grid cell (`day_id_base + cell`, `0..42`) to a date.
@@ -2475,6 +2572,199 @@ impl WidgetRuntime {
     }
 }
 
+/// Stable local illustration used only by isolated Preview Studio fixtures.
+/// Production channels always use their provider image or the glyph fallback.
+fn preview_stream_avatar(name: &str) -> opentaskbar_ui::flyout::FlyoutIcon {
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    let palettes = [
+        ([55_u8, 104, 140], [119_u8, 187, 215]),
+        ([106_u8, 72, 124], [191_u8, 150, 205]),
+        ([62_u8, 109, 92], [119_u8, 184, 151]),
+        ([137_u8, 91, 63], [219_u8, 166, 111]),
+    ];
+    let (background, foreground) = palettes[(hash as usize) % palettes.len()];
+    let side = 36_u32;
+    let center = side as f32 * 0.5;
+    let mut initials = [b' '; 2];
+    let mut initial_count = 0;
+    for byte in name.bytes().filter(u8::is_ascii_alphanumeric) {
+        if initial_count == initials.len() {
+            break;
+        }
+        initials[initial_count] = byte.to_ascii_uppercase();
+        initial_count += 1;
+    }
+    if initial_count == 0 {
+        initials[0] = b'?';
+        initial_count = 1;
+    }
+    let mut bgra = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let dx = x as f32 + 0.5 - center;
+            let dy = y as f32 + 0.5 - center;
+            let inside = dx * dx + dy * dy <= center * center;
+            let highlight_x = x as f32 + 0.5 - 25.0;
+            let highlight_y = y as f32 + 0.5 - 11.0;
+            let highlight = highlight_x * highlight_x + highlight_y * highlight_y <= 11.0 * 11.0;
+            let diagonal = y >= 24 && (x as f32 + 0.5) < 15.0 + (y as f32 - 24.0) * 0.8;
+            let mut color = background;
+            if highlight || diagonal {
+                for channel in 0..3 {
+                    color[channel] = ((u16::from(background[channel]) * 3
+                        + u16::from(foreground[channel]))
+                        / 4) as u8;
+                }
+            }
+            let letter_x = if initial_count == 1 { 13 } else { 6 };
+            let monogram = (0..initial_count).any(|index| {
+                let left = letter_x + index as u32 * 12;
+                let top = 14;
+                let within_x = x >= left && x < left + 10;
+                let within_y = y >= top && y < top + 14;
+                within_x
+                    && within_y
+                    && monogram_rows(initials[index])[((y - top) / 2) as usize]
+                        & (1 << (4 - ((x - left) / 2))) as u8
+                        != 0
+            });
+            if monogram {
+                color = [255, 255, 255];
+            }
+            let alpha = u8::from(inside) * 255;
+            bgra.extend_from_slice(&[
+                (u16::from(color[2]) * u16::from(alpha) / 255) as u8,
+                (u16::from(color[1]) * u16::from(alpha) / 255) as u8,
+                (u16::from(color[0]) * u16::from(alpha) / 255) as u8,
+                alpha,
+            ]);
+        }
+    }
+    opentaskbar_ui::flyout::FlyoutIcon {
+        width: side,
+        height: side,
+        bgra: bgra.into(),
+    }
+}
+
+fn monogram_rows(letter: u8) -> [u8; 7] {
+    match letter {
+        b'A' => [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        b'B' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+        ],
+        b'C' => [
+            0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111,
+        ],
+        b'D' => [
+            0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110,
+        ],
+        b'E' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+        b'F' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        b'G' => [
+            0b01111, 0b10000, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111,
+        ],
+        b'H' => [
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        b'I' => [
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111,
+        ],
+        b'J' => [
+            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
+        b'K' => [
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+        ],
+        b'L' => [
+            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+        ],
+        b'M' => [
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ],
+        b'N' => [
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ],
+        b'O' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        b'P' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        b'Q' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ],
+        b'R' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+        b'S' => [
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        b'T' => [
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        b'U' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        b'V' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b01010, 0b00100,
+        ],
+        b'W' => [
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
+        ],
+        b'X' => [
+            0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b01010, 0b10001,
+        ],
+        b'Y' => [
+            0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        b'Z' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+        b'0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        b'1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        b'2' => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        b'3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        b'4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        b'5' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ],
+        b'6' => [
+            0b01111, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        b'7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        b'8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        b'9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b11110,
+        ],
+        _ => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100,
+        ],
+    }
+}
+
 /// NetSpeed flyout click id of the per-application enable/update action.
 pub const NET_APPS_ENABLE_ID: u32 = 22;
 /// Applications listed in the NetSpeed flyout (top 10 by network usage).
@@ -2561,6 +2851,7 @@ impl WidgetRuntime {
                     title: loc::t(loc::Key::NetworkAppsEnable).to_owned(),
                     subtitle: Some(loc::t(loc::Key::NetworkAppsAdminOnce).to_owned()),
                     badge: None,
+                    avatar: None,
                 });
             }
             NetMonitorStatus::NeedsUpdate => {
@@ -2571,6 +2862,7 @@ impl WidgetRuntime {
                     title: loc::t(loc::Key::NetworkAppsUpdate).to_owned(),
                     subtitle: Some(loc::t(loc::Key::NetworkAppsAdminOnce).to_owned()),
                     badge: None,
+                    avatar: None,
                 });
             }
             _ => {}

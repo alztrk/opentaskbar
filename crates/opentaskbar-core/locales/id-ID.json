@@ -865,6 +865,8 @@
         "KickSave": "Simpan",
         "KickClear": "Hapus",
         "TwitchChannelsLabel": "Kanal",
+        "StreamLiveOnly": "Hanya live",
+        "StreamAllChannels": "Semua kanal",
         "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
         "TwitchLiveNow": "{0} Sedang Live",
         "TwitchAllOffline": "Semua kanal offline",

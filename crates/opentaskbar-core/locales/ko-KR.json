@@ -870,6 +870,8 @@
     "KickSave": "저장",
     "KickClear": "지우기",
     "TwitchChannelsLabel": "채널",
+    "StreamLiveOnly": "라이브만",
+    "StreamAllChannels": "모든 채널",
     "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
     "TwitchLiveNow": "{0}개 라이브 중",
     "TwitchAllOffline": "모든 채널 오프라인",

@@ -865,6 +865,8 @@
         "KickSave": "सहेजें",
         "KickClear": "साफ़ करें",
         "TwitchChannelsLabel": "चैनल",
+        "StreamLiveOnly": "सिर्फ़ लाइव",
+        "StreamAllChannels": "सभी चैनल",
         "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
         "TwitchLiveNow": "{0} अभी लाइव",
         "TwitchAllOffline": "सभी चैनल ऑफ़लाइन",

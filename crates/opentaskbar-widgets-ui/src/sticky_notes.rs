@@ -603,6 +603,7 @@ impl NotesPanel {
                         subtitle: (!open.is_empty()).then(|| open.join(" · ")),
                         badge: (!note.items.is_empty())
                             .then(|| format!("{}/{}", note.done_count(), note.items.len())),
+                        avatar: None,
                     });
                 }
                 blocks.push(FlyoutBlock::Separator);
@@ -629,6 +630,7 @@ impl NotesPanel {
                         )
                     }),
                     right_value: None,
+                    avatar: None,
                 });
                 let items = note.map_or(&[][..], |n| n.items.as_slice());
                 for (index, item) in items.iter().enumerate() {

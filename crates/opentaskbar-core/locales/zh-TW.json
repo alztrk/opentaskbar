@@ -870,6 +870,8 @@
     "KickSave": "儲存",
     "KickClear": "清除",
     "TwitchChannelsLabel": "頻道",
+    "StreamLiveOnly": "僅顯示直播",
+    "StreamAllChannels": "所有頻道",
     "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
     "TwitchLiveNow": "{0} 個正在直播",
     "TwitchAllOffline": "所有頻道均已離線",

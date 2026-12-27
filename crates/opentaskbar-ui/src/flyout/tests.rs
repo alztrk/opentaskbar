@@ -664,6 +664,7 @@ fn redesigned_flyout_blocks_layout_without_truncation() {
                 title: std::borrow::Cow::Borrowed("Istanbul"),
                 subtitle: Some("Clear".to_owned()),
                 right_value: Some("21°C".to_owned()),
+                avatar: None,
             },
             FlyoutBlock::IconToggleGrid(vec![
                 (1, 0xE701, "Wi-Fi".to_owned(), "On".to_owned(), true),
@@ -684,6 +685,7 @@ fn redesigned_flyout_blocks_layout_without_truncation() {
                 title: "Downloads".to_owned(),
                 subtitle: Some("C:\\Users\\Downloads".to_owned()),
                 badge: None,
+                avatar: None,
             },
             FlyoutBlock::IconBar {
                 buttons: (100..108)
@@ -720,6 +722,8 @@ fn live_timer_is_separate_from_animation_and_dismiss() {
     assert!(!live_tick_allowed(false, false));
     for tag in [
         "clock",
+        "twitch",
+        "kick",
         "stats",
         "focus",
         "battery",

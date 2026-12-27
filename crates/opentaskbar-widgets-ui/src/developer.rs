@@ -822,6 +822,7 @@ pub(crate) fn build_flyout_blocks(
                         title: item.title.clone(),
                         subtitle: Some(format!("{} #{}", item.repo, item.number)),
                         badge: short_date(&item.updated_at),
+                        avatar: None,
                     });
                 }
             }
@@ -846,6 +847,7 @@ pub(crate) fn build_flyout_blocks(
                         title: item.title.clone(),
                         subtitle: Some(format!("{} #{}", item.repo, item.number)),
                         badge: short_date(&item.updated_at),
+                        avatar: None,
                     });
                 }
             }
@@ -875,6 +877,7 @@ pub(crate) fn build_flyout_blocks(
                 title: Cow::Owned(stars.to_string()),
                 subtitle: Some(loc::t(loc::Key::DeveloperTotalStars).to_owned()),
                 right_value: Some(format_delta(selected_growth)),
+                avatar: None,
             });
             blocks.push(FlyoutBlock::ButtonBar(vec![
                 FlyoutButton::new(
@@ -927,6 +930,7 @@ pub(crate) fn build_flyout_blocks(
                         title: repo.name.clone(),
                         subtitle: sub,
                         badge: Some(format!("★ {}", format::compact_count(repo.stars))),
+                        avatar: None,
                     });
                 }
             }
@@ -1053,6 +1057,7 @@ pub(crate) fn build_flyout_blocks(
                 title: Cow::Owned(solved.to_string()),
                 subtitle: Some(loc::t(loc::Key::DeveloperSolved).to_owned()),
                 right_value: Some(loc::t(loc::Key::DeveloperDays.arg(&streak.to_string()))),
+                avatar: None,
             });
             blocks.push(FlyoutBlock::ShareBarRow {
                 label: loc::t(loc::Key::DeveloperEasy).to_owned(),
@@ -1115,6 +1120,7 @@ pub(crate) fn build_flyout_blocks(
                 title: Cow::Owned(format::compact_count(*assigned)),
                 subtitle: Some(name.clone()),
                 right_value: Some(format!("{started}/{assigned}")),
+                avatar: None,
             });
             blocks.push(FlyoutBlock::ProgressBar {
                 label: loc::t(loc::Key::DeveloperInProgress).to_owned(),
@@ -1177,6 +1183,7 @@ pub(crate) fn build_flyout_blocks(
                     loc::t(loc::Key::DeveloperSentWeek)
                 )),
                 right_value: None,
+                avatar: None,
             });
             blocks.push(FlyoutBlock::ShareBarRow {
                 label: loc::t(loc::Key::DeveloperDelivered).to_owned(),
@@ -1228,6 +1235,7 @@ pub(crate) fn build_flyout_blocks(
                 title: Cow::Owned(requests_text),
                 subtitle: Some(subtitle),
                 right_value: None,
+                avatar: None,
             });
             blocks.push(FlyoutBlock::Separator);
             blocks.push(FlyoutBlock::StatRow {

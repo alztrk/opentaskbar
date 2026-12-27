@@ -870,6 +870,8 @@
     "KickSave": "Kaydet",
     "KickClear": "Temizle",
     "TwitchChannelsLabel": "Kanallar",
+    "StreamLiveOnly": "Yalnızca canlı",
+    "StreamAllChannels": "Tüm kanallar",
     "TwitchChannelsPlaceholder": "kanal_bir, kanal_iki",
     "TwitchLiveNow": "{0} kanal canlı",
     "TwitchAllOffline": "Tüm kanallar çevrimdışı",

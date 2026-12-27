@@ -3509,6 +3509,157 @@ fn twitch_flyout_builds_clickable_live_and_offline_rows_with_followers() {
 }
 
 #[test]
+fn stream_flyout_live_filter_hides_offline_rows_and_maps_filter_action() {
+    use opentaskbar_ui::flyout::FlyoutBlock;
+
+    let mut settings = DockSettings::default();
+    settings.extra.insert(
+        TWITCH_CHANNELS_SETTING.to_owned(),
+        serde_json::json!(["alpha", "beta", "gamma"]),
+    );
+    settings.extra.insert(
+        KICK_CHANNELS_SETTING.to_owned(),
+        serde_json::json!(["alpha", "beta", "gamma"]),
+    );
+    let runtime = WidgetRuntime::with_settings(&settings);
+    runtime.twitch.lock().unwrap().channels = vec![
+        telemetry::TwitchChannelStatus {
+            login: "alpha".to_owned(),
+            display_name: "Alpha".to_owned(),
+            is_live: true,
+            ..Default::default()
+        },
+        telemetry::TwitchChannelStatus {
+            login: "beta".to_owned(),
+            display_name: "Beta".to_owned(),
+            is_live: true,
+            ..Default::default()
+        },
+        telemetry::TwitchChannelStatus {
+            login: "gamma".to_owned(),
+            display_name: "Gamma".to_owned(),
+            ..Default::default()
+        },
+    ];
+    runtime.kick.lock().unwrap().channels = vec![
+        telemetry::KickChannelStatus {
+            slug: "alpha".to_owned(),
+            display_name: "Alpha".to_owned(),
+            is_live: true,
+            ..Default::default()
+        },
+        telemetry::KickChannelStatus {
+            slug: "beta".to_owned(),
+            display_name: "Beta".to_owned(),
+            is_live: true,
+            ..Default::default()
+        },
+        telemetry::KickChannelStatus {
+            slug: "gamma".to_owned(),
+            display_name: "Gamma".to_owned(),
+            ..Default::default()
+        },
+    ];
+
+    let twitch_all = runtime.twitch_flyout_with_filter_notify(&settings, false, None);
+    let twitch_live = runtime.twitch_flyout_with_filter_notify(&settings, true, None);
+    let kick_all = runtime.kick_flyout_with_filter_notify(&settings, true, false, None);
+    let kick_live = runtime.kick_flyout_with_filter_notify(&settings, true, true, None);
+
+    fn filter_button(
+        spec: &opentaskbar_ui::flyout::FlyoutSpec,
+    ) -> Option<&opentaskbar_ui::flyout::FlyoutButton> {
+        spec.blocks.iter().find_map(|block| match block {
+            FlyoutBlock::ButtonBar(buttons) => buttons.iter().find(|button| button.id == 4),
+            _ => None,
+        })
+    }
+    let empty_settings = DockSettings::default();
+    let empty_runtime = WidgetRuntime::with_settings(&empty_settings);
+    assert!(
+        filter_button(
+            &empty_runtime
+                .twitch_flyout_with_filter_notify(&empty_settings, false, None)
+                .0
+        )
+        .is_none()
+    );
+    assert!(
+        filter_button(
+            &empty_runtime
+                .kick_flyout_with_filter_notify(&empty_settings, true, false, None)
+                .0
+        )
+        .is_none()
+    );
+    type StreamFlyoutResult = (
+        opentaskbar_ui::flyout::FlyoutSpec,
+        Vec<String>,
+        Option<String>,
+    );
+    let verify = |all: StreamFlyoutResult, live: StreamFlyoutResult| {
+        assert_eq!(all.1, vec!["beta".to_owned(), "gamma".to_owned()]);
+        assert_eq!(live.1, vec!["beta".to_owned()]);
+        assert_eq!(all.2.as_deref(), Some("alpha"));
+        assert_eq!(live.2.as_deref(), Some("alpha"));
+        let all_button = filter_button(&all.0).expect("filter action in unfiltered state");
+        assert_eq!(all_button.label, loc::t(loc::Key::StreamLiveOnly));
+        assert!(!all_button.primary);
+        let live_button = filter_button(&live.0).expect("filter action in live-only state");
+        assert_eq!(live_button.label, loc::t(loc::Key::StreamAllChannels));
+        assert!(live_button.primary);
+        assert!(!live.0.blocks.iter().any(|block| matches!(
+            block,
+            FlyoutBlock::GlyphActionRow { title, .. } if title == "Gamma"
+        )));
+    };
+    verify(twitch_all, twitch_live);
+    verify(kick_all, kick_live);
+}
+
+#[test]
+fn preview_stream_avatars_are_deterministic_and_independent_of_provider_urls() {
+    use opentaskbar_ui::flyout::FlyoutBlock;
+
+    let mut settings = DockSettings::default();
+    settings.extra.insert(
+        TWITCH_CHANNELS_SETTING.to_owned(),
+        serde_json::json!(["alpha"]),
+    );
+    let runtime = WidgetRuntime::for_preview(&settings);
+    runtime.twitch.lock().unwrap().channels = vec![telemetry::TwitchChannelStatus {
+        login: "alpha".to_owned(),
+        display_name: "Alpha".to_owned(),
+        avatar_url: Some("https://static-cdn.jtvnw.net/jtv_user_pictures/preview.png".to_owned()),
+        ..Default::default()
+    }];
+    let get_avatar = || {
+        runtime
+            .twitch_flyout_with_logins(&settings)
+            .0
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                FlyoutBlock::HeroHeader { avatar, .. } => avatar.clone(),
+                _ => None,
+            })
+            .expect("isolated preview fixture has a deterministic avatar")
+    };
+    let first = get_avatar();
+    let second = get_avatar();
+    assert_eq!(first, second);
+    assert_eq!((first.width, first.height), (36, 36));
+    assert_eq!(first.bgra.len(), 36 * 36 * 4);
+    assert!(
+        first
+            .bgra
+            .as_chunks::<4>()
+            .0
+            .contains(&[255, 255, 255, 255])
+    );
+}
+
+#[test]
 fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
     use opentaskbar_ui::flyout::FlyoutBlock;
 

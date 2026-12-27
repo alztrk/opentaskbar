@@ -870,6 +870,8 @@
     "KickSave": "Save",
     "KickClear": "Clear",
     "TwitchChannelsLabel": "Channels",
+    "StreamLiveOnly": "Live only",
+    "StreamAllChannels": "All channels",
     "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
     "TwitchLiveNow": "{0} Live Now",
     "TwitchAllOffline": "All channels offline",

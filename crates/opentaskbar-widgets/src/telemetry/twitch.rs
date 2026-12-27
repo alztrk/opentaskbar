@@ -382,9 +382,23 @@ pub(crate) fn cached_twitch_followers(login: &str, now: Instant) -> Option<(u64,
 /// network) while disabled/unconfigured, cooling down after a failure, or before the
 /// three-minute polling interval elapses.
 pub fn refresh_twitch(cache: &Arc<Mutex<TwitchCache>>, channels: &[String], force: bool) {
-    refresh_twitch_with_spawner(cache, channels, force, spawn_named);
+    refresh_twitch_with_notify(cache, channels, force, None::<fn()>);
 }
 
+/// Refreshes Twitch off the UI thread and notifies an open live flyout after the
+/// result is committed or the worker is superseded.
+pub fn refresh_twitch_with_notify<N>(
+    cache: &Arc<Mutex<TwitchCache>>,
+    channels: &[String],
+    force: bool,
+    on_complete: Option<N>,
+) where
+    N: FnOnce() + Send + 'static,
+{
+    refresh_twitch_with_spawner_and_notify(cache, channels, force, spawn_named, on_complete);
+}
+
+#[cfg(test)]
 pub(crate) fn refresh_twitch_with_spawner<S>(
     cache: &Arc<Mutex<TwitchCache>>,
     channels: &[String],
@@ -392,6 +406,56 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
     spawn: S,
 ) where
     S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
+    refresh_twitch_with_spawner_and_notify(cache, channels, force, spawn, None::<fn()>);
+}
+
+fn refresh_twitch_with_spawner_and_notify<S, N>(
+    cache: &Arc<Mutex<TwitchCache>>,
+    channels: &[String],
+    force: bool,
+    spawn: S,
+    on_complete: Option<N>,
+) where
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+    N: FnOnce() + Send + 'static,
+{
+    refresh_twitch_with_spawner_and_fetcher(
+        cache,
+        channels,
+        force,
+        spawn,
+        |requested, body| {
+            let headers = [
+                ("Client-Id", TWITCH_GQL_CLIENT_ID),
+                ("Content-Type", "application/json"),
+                ("Accept", "application/json"),
+            ];
+            fetch_twitch_statuses_with(requested, || {
+                super::http::winhttp_auth_json(
+                    "POST",
+                    TWITCH_GQL_HOST,
+                    TWITCH_GQL_PATH,
+                    &headers,
+                    Some(body),
+                )
+            })
+        },
+        on_complete,
+    );
+}
+
+fn refresh_twitch_with_spawner_and_fetcher<S, F, N>(
+    cache: &Arc<Mutex<TwitchCache>>,
+    channels: &[String],
+    force: bool,
+    spawn: S,
+    fetch_statuses: F,
+    on_complete: Option<N>,
+) where
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+    F: FnOnce(&[String], &str) -> (Option<Vec<TwitchChannelStatus>>, Option<u32>) + Send + 'static,
+    N: FnOnce() + Send + 'static,
 {
     let channels = normalize_twitch_channels(channels);
     if channels.is_empty() {
@@ -401,6 +465,9 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
                 generation: next_gen,
                 ..TwitchCache::default()
             };
+        }
+        if let Some(notify) = on_complete {
+            notify();
         }
         return;
     }
@@ -435,25 +502,16 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
         return;
     };
     let worker_cache = Arc::clone(cache);
-    let body = build_twitch_gql_body(&channels);
     let requested = channels.clone();
+    let body = build_twitch_gql_body(&requested);
+    let completion = Arc::new(Mutex::new(
+        on_complete.map(|notify| Box::new(notify) as Box<dyn FnOnce() + Send>),
+    ));
+    let worker_completion = Arc::clone(&completion);
     let spawned = spawn(
         "opentaskbar-twitch".into(),
         Box::new(move || {
-            let headers = [
-                ("Client-Id", TWITCH_GQL_CLIENT_ID),
-                ("Content-Type", "application/json"),
-                ("Accept", "application/json"),
-            ];
-            let (parsed, retry_after) = fetch_twitch_statuses_with(&requested, || {
-                super::http::winhttp_auth_json(
-                    "POST",
-                    TWITCH_GQL_HOST,
-                    TWITCH_GQL_PATH,
-                    &headers,
-                    Some(&body),
-                )
-            });
+            let (parsed, retry_after) = fetch_statuses(&requested, &body);
             let now = Instant::now();
             let failed = parsed.is_none();
             let mut committed: Option<Vec<TwitchChannelStatus>> = None;
@@ -461,6 +519,12 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
                 // A different configured list or newer fetch started while this fetch was in flight:
                 // never publish stale results or clear the newer worker's `loading` flag.
                 if guard.generation != generation || guard.requested_key != key {
+                    drop(guard);
+                    if let Ok(mut slot) = worker_completion.lock()
+                        && let Some(notify) = slot.take()
+                    {
+                        notify();
+                    }
                     return;
                 }
                 guard.loading = false;
@@ -478,20 +542,31 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
             if let Some(channels) = committed {
                 publish_twitch_followers_at(&channels, now);
             }
+            if let Ok(mut slot) = worker_completion.lock()
+                && let Some(notify) = slot.take()
+            {
+                notify();
+            }
         }),
-    )
-    .is_ok();
-    if !spawned
-        && let Ok(mut guard) = cache.lock()
-        && guard.generation == generation
-    {
-        guard.loading = false;
+    );
+    if spawned.is_err() {
+        if let Ok(mut guard) = cache.lock()
+            && guard.generation == generation
+        {
+            guard.loading = false;
+        }
+        if let Ok(mut slot) = completion.lock()
+            && let Some(notify) = slot.take()
+        {
+            notify();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[test]
     fn normalizes_valid_logins_urls_and_prefixes_and_rejects_invalid() {
@@ -874,6 +949,110 @@ mod tests {
             },
         );
         assert!(spawned.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn twitch_worker_notifies_after_committing_and_ignores_superseded_results() {
+        let cache = Arc::new(Mutex::new(TwitchCache::default()));
+        let notified = Arc::new(AtomicUsize::new(0));
+        let notify = {
+            let notified = Arc::clone(&notified);
+            move || {
+                notified.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        refresh_twitch_with_spawner_and_fetcher(
+            &cache,
+            &["alpha".to_owned()],
+            true,
+            |_name, work| {
+                work();
+                Ok(())
+            },
+            |requested, _body| {
+                (
+                    Some(
+                        requested
+                            .iter()
+                            .map(|login| TwitchChannelStatus {
+                                login: login.clone(),
+                                display_name: "Alpha".to_owned(),
+                                is_live: true,
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
+                    None,
+                )
+            },
+            Some(notify),
+        );
+        assert_eq!(notified.load(Ordering::SeqCst), 1);
+        let committed = cache.lock().unwrap().clone();
+        assert!(!committed.loading);
+        assert_eq!(committed.channels[0].login, "alpha");
+        assert!(committed.channels[0].is_live);
+
+        let stale_cache = Arc::new(Mutex::new(TwitchCache::default()));
+        let stale_notified = Arc::new(AtomicUsize::new(0));
+        let stale_notify = {
+            let stale_notified = Arc::clone(&stale_notified);
+            move || {
+                stale_notified.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        let fetch_called = Arc::new(AtomicBool::new(false));
+        let fetch_marker = Arc::clone(&fetch_called);
+        let superseding_cache = Arc::clone(&stale_cache);
+        refresh_twitch_with_spawner_and_fetcher(
+            &stale_cache,
+            &["alpha".to_owned()],
+            true,
+            move |_name, work| {
+                {
+                    let mut guard = superseding_cache.lock().unwrap();
+                    guard.generation = guard.generation.wrapping_add(1);
+                    guard.channels = vec![TwitchChannelStatus {
+                        login: "newer".to_owned(),
+                        ..Default::default()
+                    }];
+                }
+                work();
+                Ok(())
+            },
+            move |_requested, _body| {
+                fetch_marker.store(true, Ordering::SeqCst);
+                (Some(Vec::new()), None)
+            },
+            Some(stale_notify),
+        );
+        assert!(fetch_called.load(Ordering::SeqCst));
+        assert_eq!(stale_notified.load(Ordering::SeqCst), 1);
+        let superseded = stale_cache.lock().unwrap().clone();
+        assert!(superseded.loading);
+        assert_eq!(superseded.channels[0].login, "newer");
+    }
+
+    #[test]
+    fn failed_twitch_worker_submission_releases_loading_and_notifies() {
+        let cache = Arc::new(Mutex::new(TwitchCache::default()));
+        let notified = Arc::new(AtomicUsize::new(0));
+        let notify = {
+            let notified = Arc::clone(&notified);
+            move || {
+                notified.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        refresh_twitch_with_spawner_and_fetcher(
+            &cache,
+            &["alpha".to_owned()],
+            true,
+            |_name, _work| Err(std::io::Error::other("injected worker submission failure")),
+            |_requested, _body| (None, None),
+            Some(notify),
+        );
+        assert_eq!(notified.load(Ordering::SeqCst), 1);
+        assert!(!cache.lock().unwrap().loading);
     }
 
     #[test]
