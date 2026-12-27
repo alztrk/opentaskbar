@@ -40,18 +40,6 @@ impl SettingsView {
                 loc::t("NetSpeedAppearanceCompactColumns"),
                 loc::t("NetSpeedAppearanceCompactColumnsDesc"),
             ),
-            (
-                Look::FilledCapsule,
-                "NetSpeedAppearanceFilledCapsule",
-                loc::t("NetSpeedAppearanceFilledCapsule"),
-                loc::t("NetSpeedAppearanceFilledCapsuleDesc"),
-            ),
-            (
-                Look::SingleFocus,
-                "NetSpeedAppearanceSingleFocus",
-                loc::t("NetSpeedAppearanceSingleFocus"),
-                loc::t("NetSpeedAppearanceSingleFocusDesc"),
-            ),
         ];
         let active = self.settings.net_speed_appearance.resolved();
         let handles = options.each_ref().map(|(choice, key, _, _)| {

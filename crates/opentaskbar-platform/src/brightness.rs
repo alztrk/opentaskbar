@@ -232,6 +232,29 @@ pub fn order_monitors(monitors: &mut [MonitorBrightness]) {
     });
 }
 
+/// Appends compact numeric suffixes (`(1)`, `(2)`, ...) when two or more monitors
+/// share the same trimmed display name (case-insensitive), keeping identical panels
+/// distinguishable in the brightness flyout.
+pub fn disambiguate_monitor_names(monitors: &mut [MonitorBrightness]) {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for mon in monitors.iter() {
+        let key = mon.name.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for mon in monitors.iter_mut() {
+        let trimmed = mon.name.trim();
+        let key = trimmed.to_ascii_lowercase();
+        if counts.get(&key).copied().unwrap_or(0) >= 2 {
+            let idx = seen.entry(key).or_insert(0);
+            *idx += 1;
+            mon.name = format!("{trimmed} ({idx})");
+        }
+    }
+}
+
 /// Natural ASCII-case-insensitive comparator (`DISPLAY2` < `DISPLAY10`, `#2` < `#10`).
 fn cmp_natural_ascii(a: &str, b: &str) -> std::cmp::Ordering {
     let ab = a.as_bytes();
@@ -656,6 +679,7 @@ impl BrightnessBackend for Win32BrightnessBackend {
         self.enumerated.store(true, Ordering::Release);
 
         order_monitors(&mut out);
+        disambiguate_monitor_names(&mut out);
         out
     }
 
@@ -1696,6 +1720,29 @@ impl BrightnessController {
             Arc::new(Win32BrightnessBackend::default()),
             DEFAULT_WRITE_DEBOUNCE,
         )
+    }
+
+    /// Isolated, threadless preview controller pre-seeded with deterministic synthetic
+    /// monitors. Never spawns a worker thread or touches Win32/WMI/DDC hardware APIs.
+    #[must_use]
+    pub fn for_preview(monitors: Vec<MonitorBrightness>) -> Self {
+        let controller = Self::with_backend(
+            Arc::new(MockBrightnessBackend::new(monitors.clone())),
+            Duration::ZERO,
+        );
+        let mut guard = controller
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.snapshot = BrightnessSnapshot {
+            monitors,
+            loading: false,
+            initialized: true,
+            revision: 1,
+        };
+        drop(guard);
+        controller
     }
 
     /// Test constructor with injected backend and custom debounce window
