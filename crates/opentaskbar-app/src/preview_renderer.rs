@@ -1266,6 +1266,60 @@ mod tests {
     }
 
     #[test]
+    fn battery_compact_preview_matches_battery_liquid_for_every_state() {
+        let _theme_guard = crate::design::theme::theme_test_guard();
+        let _font_guard = opentaskbar_design::fonts::lock_font_size();
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+
+        for is_dark in [true, false] {
+            let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+            crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+                &mut runtime,
+                &preview_settings,
+            );
+            for battery in crate::widgets::BatteryPreviewState::ALL {
+                runtime.set_preview_battery(Some(battery.to_battery_info()));
+                let spec = runtime.island_chip_spec("battery", &preview_settings, is_dark);
+                assert!(
+                    matches!(&spec, WidgetChipSpec::BatteryLiquid { .. }),
+                    "Battery compact must use BatteryLiquid for {battery:?}"
+                );
+                let expected = engine
+                    .paint_widget_chip_surface(
+                        &spec,
+                        420.0,
+                        38.0,
+                        1.0,
+                        is_dark,
+                        WidgetInteraction::Idle,
+                        None,
+                        1.0,
+                        ChipChrome::Bare,
+                        &ChipPaintData::Live,
+                        |engine, width, height, paint| {
+                            engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                        },
+                    )
+                    .expect("BatteryLiquid compact render");
+                let actual = renderer
+                    .paint_island_pill_with_battery(
+                        "battery", &settings, 420.0, 38.0, 1.0, is_dark, battery,
+                    )
+                    .expect("Dynamic Island Battery compact render");
+                assert_eq!(
+                    actual.as_raw(),
+                    expected.as_raw(),
+                    "Battery compact diverged from BatteryLiquid for {battery:?} in {} theme",
+                    if is_dark { "dark" } else { "light" }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dump_dynamic_island_gallery() {
         use std::fmt::Write as _;
 
@@ -1558,6 +1612,83 @@ mod tests {
                     card,
                 );
             }
+        }
+
+        for (theme, is_dark) in [("dark", true), ("light", false)] {
+            let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
+            for battery in crate::widgets::BatteryPreviewState::ALL {
+                let state = format!("{battery:?}").to_lowercase();
+                save(
+                    theme,
+                    "en-US",
+                    1.0,
+                    &format!("battery-{state}-compact"),
+                    "battery",
+                    background,
+                    renderer
+                        .paint_island_pill_with_battery(
+                            "battery", &settings, 420.0, 38.0, 1.0, is_dark, battery,
+                        )
+                        .unwrap_or_else(|err| {
+                            panic!("render {theme} battery {state} compact: {err}")
+                        }),
+                );
+                save(
+                    theme,
+                    "en-US",
+                    1.0,
+                    &format!("battery-{state}-expanded"),
+                    "battery",
+                    background,
+                    renderer
+                        .paint_island_card_with_battery(
+                            "battery", &settings, 420.0, 320.0, 1.0, is_dark, battery,
+                        )
+                        .unwrap_or_else(|err| {
+                            panic!("render {theme} battery {state} expanded: {err}")
+                        }),
+                );
+            }
+        }
+
+        for battery in crate::widgets::BatteryPreviewState::ALL {
+            let state = format!("{battery:?}").to_lowercase();
+            let options = crate::dock::dcomp::SystemSurfacePaintOptions {
+                dpi: 1.0,
+                is_dark: true,
+                system_colors: Some(high_contrast),
+            };
+            let pill = crate::dock::dcomp::with_test_system_colors(Some(high_contrast), || {
+                renderer.paint_island_pill_with_system_colors(
+                    "battery", &settings, 420.0, 38.0, battery, options,
+                )
+            })
+            .unwrap_or_else(|err| panic!("render high-contrast battery {state} compact: {err}"));
+            save(
+                "high-contrast",
+                "en-US",
+                1.0,
+                &format!("battery-{state}-compact"),
+                "battery",
+                high_contrast.1,
+                pill,
+            );
+            let card = renderer
+                .paint_island_card_with_system_colors(
+                    "battery", &settings, 420.0, 320.0, battery, options,
+                )
+                .unwrap_or_else(|err| {
+                    panic!("render high-contrast battery {state} expanded: {err}")
+                });
+            save(
+                "high-contrast",
+                "en-US",
+                1.0,
+                &format!("battery-{state}-expanded"),
+                "battery",
+                high_contrast.1,
+                card,
+            );
         }
 
         let engine = renderer.engine().as_ref().expect("DComp preview engine");
