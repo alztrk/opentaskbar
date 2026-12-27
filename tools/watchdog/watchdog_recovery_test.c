@@ -171,6 +171,21 @@ static void check_visible_fallback(BOOL damaged, HWND rehide, const char *label)
     if ((damaged && !DeleteFileW(state)) || !DeleteFileW(content)) exit(2);
 }
 
+static void check_flyout_recovery(const char *records, BOOL expected, const char *label) {
+    WCHAR path[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"flyout-positions.txt", path, WATCHDOG_PATH_CAPACITY)) exit(2);
+    save_state(path, records);
+    // The simulated windows all belong to PID 1 and report the tray's position.
+    testVisible = startVisible = TRUE;
+    BOOL restored = RestoreNativeTaskbars(42, 0);
+    BOOL retained = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    if (restored != expected || retained != !expected) {
+        fprintf(stderr, "FAIL: %s (restored=%d retained=%d)\n", label, restored, retained);
+        failures++;
+    }
+    if (retained && !DeleteFileW(path)) exit(2);
+}
+
 static void check_damaged_journal(const char *stateText, const char *contentText,
     BOOL invalidState, const char *label) {
     WCHAR state[WATCHDOG_PATH_CAPACITY], content[WATCHDOG_PATH_CAPACITY];
@@ -323,6 +338,20 @@ int main(void) {
     check_missing_content(NULL, TRUE, "legacy journal without a content mask");
     check_missing_content("16", TRUE, "unsupported content bits");
     check_missing_content("0", FALSE, "explicit empty mask");
+
+    check_flyout_recovery("6 1 0 1040 generation=42 seq=1\r\n7 1 -320 10 generation=42 seq=2\n",
+        FALSE, "later flyout still moving after a metadata row");
+    check_flyout_recovery("6 1 0 1040 generation=42 seq=1\n7 2 0 1040",
+        FALSE, "foreign flyout after a metadata row");
+    check_flyout_recovery("6 1 0\n1040 2 0 1040\n",
+        FALSE, "a short row must not borrow the next window handle");
+    check_flyout_recovery("6 1 0 1040\n7 1 0 1040 generation=42 seq=2",
+        TRUE, "verified legacy and metadata rows without a final newline");
+
+    char longRow[300] = "6 1 0 1040 ";
+    size_t prefix = strlen(longRow);
+    memset(longRow + prefix, ' ', sizeof(longRow) - prefix - 1);
+    check_flyout_recovery(longRow, FALSE, "an overlong flyout row is not a complete record");
 
     check_default_recovery(FALSE, FALSE);
     check_default_recovery(FALSE, TRUE);
