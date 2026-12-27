@@ -255,8 +255,11 @@ impl DcompEngine {
                     pill,
                     paint_width,
                     paint_height,
-                    paint_dpi,
-                    frame.is_dark,
+                    SystemSurfacePaintOptions {
+                        dpi: paint_dpi,
+                        is_dark: frame.is_dark,
+                        system_colors: crate::platform::win32::forced_window_colors(),
+                    },
                     paint_target,
                 )?;
             }

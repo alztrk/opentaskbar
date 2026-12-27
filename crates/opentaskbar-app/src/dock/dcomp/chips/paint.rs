@@ -907,6 +907,15 @@ impl Drop for TestSystemColors {
     }
 }
 
+#[cfg(test)]
+pub(super) fn with_test_system_colors<R>(
+    pair: Option<(Rgb, Rgb)>,
+    render: impl FnOnce() -> R,
+) -> R {
+    let _colors = TestSystemColors::set(pair);
+    render()
+}
+
 /// System text/background pair while high contrast is on.
 fn chip_system_colors() -> Option<(Rgb, Rgb)> {
     #[cfg(test)]

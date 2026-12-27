@@ -96,8 +96,11 @@ impl DockChipPreviewRenderer {
             &card,
             &spec,
             &layout,
-            scale,
-            is_dark,
+            crate::dock::dcomp::SystemSurfacePaintOptions {
+                dpi: scale,
+                is_dark,
+                system_colors: None,
+            },
             |engine, width, height, paint| {
                 engine.preview_pixels(width, height, &mut |dc| paint(dc))
             },
@@ -205,40 +208,16 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         is_dark: bool,
         battery: crate::widgets::BatteryPreviewState,
     ) -> Result<image::RgbaImage> {
-        let engine = self.engine().as_ref().map_err(Clone::clone)?;
-        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
-        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
-        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
-            &mut runtime,
-            &preview_settings,
-        );
-        runtime.set_preview_battery(Some(battery.to_battery_info()));
-        if let Some(pill) = runtime.island_system_pill(id, &preview_settings) {
-            return engine.paint_system_pill_surface(
-                &pill,
-                width,
-                height,
-                scale,
-                is_dark,
-                |engine, width, height, paint| {
-                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
-                },
-            );
-        }
-        let spec = runtime.island_chip_spec(id, &preview_settings, is_dark);
-        engine.paint_widget_chip_surface(
-            &spec,
+        self.paint_island_pill_with_system_colors(
+            id,
+            settings,
             width,
             height,
-            scale,
-            is_dark,
-            WidgetInteraction::Idle,
-            None,
-            1.0,
-            ChipChrome::Bare,
-            &ChipPaintData::Live,
-            |engine, width, height, paint| {
-                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            battery,
+            crate::dock::dcomp::SystemSurfacePaintOptions {
+                dpi: scale,
+                is_dark,
+                system_colors: None,
             },
         )
     }
@@ -274,52 +253,18 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         is_dark: bool,
         battery: crate::widgets::BatteryPreviewState,
     ) -> Result<image::RgbaImage> {
-        use crate::dock::dynamic_island::{
-            ClockDetailInputs, DetailInputs, build_detail_model, island_system_detail_layout,
-        };
-
-        let engine = self.engine().as_ref().map_err(Clone::clone)?;
-        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
-        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
-        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
-            &mut runtime,
-            &preview_settings,
-        );
-        runtime.set_preview_battery(Some(battery.to_battery_info()));
-        if let Some((spec, card)) = runtime.island_system_detail(id, &preview_settings) {
-            let height = height.max(34.0 + card.expanded_height());
-            let layout = island_system_detail_layout(&card, width, 34.0, height, 16.0);
-            return engine.paint_island_system_preview_to(
-                &card,
-                &spec,
-                &layout,
-                scale,
+        self.paint_island_card_with_system_colors(
+            id,
+            settings,
+            width,
+            height,
+            battery,
+            crate::dock::dcomp::SystemSurfacePaintOptions {
+                dpi: scale,
                 is_dark,
-                |engine, width, height, paint| {
-                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
-                },
-            );
-        }
-        let inputs = DetailInputs {
-            settings: &preview_settings,
-            is_dark,
-            width_dips: width,
-            height_dips: height,
-            maximized_progress: 0.0,
-            header_height_dips: 34.0,
-            bottom_inset: 16.0,
-            scroll_offset: 0.0,
-            notch_stats: false,
-            allow_open_full: false,
-            copied_clip: None,
-            media_scrub_ratio: None,
-            hovered_media_bar: false,
-            clock: ClockDetailInputs::default(),
-        };
-        let model = build_detail_model(&mut runtime, id, &inputs);
-        let spec = model.shown_spec();
-        let render = model.render(&spec, "", scale, is_dark, None, None, None);
-        engine.with_island_detail_paint(&render, |w, h, paint| engine.preview_pixels(w, h, paint))
+                system_colors: None,
+            },
+        )
     }
 
     fn paint_island_style_frame(
@@ -494,6 +439,118 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
 
     fn close_live_island(&self) {
         close_live_island_window();
+    }
+}
+
+impl DockChipPreviewRenderer {
+    fn paint_island_pill_with_system_colors(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        width: f32,
+        height: f32,
+        battery: crate::widgets::BatteryPreviewState,
+        options: crate::dock::dcomp::SystemSurfacePaintOptions,
+    ) -> Result<image::RgbaImage> {
+        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        runtime.set_preview_battery(Some(battery.to_battery_info()));
+        if let Some(pill) = runtime.island_system_pill(id, &preview_settings) {
+            return engine.paint_system_pill_surface(
+                &pill,
+                width,
+                height,
+                options,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            );
+        }
+        let spec = runtime.island_chip_spec(id, &preview_settings, options.is_dark);
+        engine.paint_widget_chip_surface(
+            &spec,
+            width,
+            height,
+            options.dpi,
+            options.is_dark,
+            WidgetInteraction::Idle,
+            None,
+            1.0,
+            ChipChrome::Bare,
+            &ChipPaintData::Live,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+    }
+
+    fn paint_island_card_with_system_colors(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        width: f32,
+        height: f32,
+        battery: crate::widgets::BatteryPreviewState,
+        options: crate::dock::dcomp::SystemSurfacePaintOptions,
+    ) -> Result<image::RgbaImage> {
+        use crate::dock::dynamic_island::{
+            ClockDetailInputs, DetailInputs, build_detail_model, island_system_detail_layout,
+        };
+
+        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        runtime.set_preview_battery(Some(battery.to_battery_info()));
+        if let Some((spec, card)) = runtime.island_system_detail(id, &preview_settings) {
+            let height = height.max(34.0 + card.expanded_height());
+            let layout = island_system_detail_layout(&card, width, 34.0, height, 16.0);
+            return engine.paint_island_system_preview_to(
+                &card,
+                &spec,
+                &layout,
+                options,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            );
+        }
+        let inputs = DetailInputs {
+            settings: &preview_settings,
+            is_dark: options.is_dark,
+            width_dips: width,
+            height_dips: height,
+            maximized_progress: 0.0,
+            header_height_dips: 34.0,
+            bottom_inset: 16.0,
+            scroll_offset: 0.0,
+            notch_stats: false,
+            allow_open_full: false,
+            copied_clip: None,
+            media_scrub_ratio: None,
+            hovered_media_bar: false,
+            clock: ClockDetailInputs::default(),
+        };
+        let model = build_detail_model(&mut runtime, id, &inputs);
+        let spec = model.shown_spec();
+        let render = model.render(
+            &spec,
+            "",
+            options.dpi,
+            options.is_dark,
+            options.system_colors,
+            None,
+            None,
+        );
+        engine.with_island_detail_paint(&render, |w, h, paint| engine.preview_pixels(w, h, paint))
     }
 }
 
@@ -1152,8 +1209,11 @@ mod tests {
                     &pill,
                     384.0,
                     38.0,
-                    1.0,
-                    true,
+                    crate::dock::dcomp::SystemSurfacePaintOptions {
+                        dpi: 1.0,
+                        is_dark: true,
+                        system_colors: None,
+                    },
                     |engine, width, height, paint| {
                         engine.preview_pixels(width, height, &mut |dc| paint(dc))
                     },
@@ -1184,8 +1244,11 @@ mod tests {
                     &card,
                     &spec,
                     &layout,
-                    1.0,
-                    true,
+                    crate::dock::dcomp::SystemSurfacePaintOptions {
+                        dpi: 1.0,
+                        is_dark: true,
+                        system_colors: None,
+                    },
                     |engine, width, height, paint| {
                         engine.preview_pixels(width, height, &mut |dc| paint(dc))
                     },
@@ -1217,20 +1280,9 @@ mod tests {
         let settings = DockSettings::default();
         let ids: Vec<_> = crate::widgets::registry::builtin_catalog_ids().collect();
         assert_eq!(ids.len(), 62, "review the gallery when the catalog changes");
-        let review_ids = [
-            "clock",
-            "weather",
-            "stats",
-            "netspeed",
-            "battery",
-            "brightness",
-            "audio",
-            "quicksettings",
-            "bluetoothbattery",
-            "aiusage_claude",
-            "aiusage_codex",
-            "aiusage_opencode",
-        ];
+        // Review the full catalog at each requested DPI and locale, not only the
+        // former representative system-widget subset.
+        let review_ids = ids.as_slice();
         let mut manifest = String::from("theme\tlocale\tscale\tmode\twidget\tfile\tpixels\n");
 
         let mut save = |theme: &str,
@@ -1395,6 +1447,63 @@ mod tests {
         }
         opentaskbar_core::i18n::set_language("en-US");
 
+        let high_contrast = ((255, 255, 0), (0, 0, 0));
+        for scale in [1.0, 1.5, 2.0] {
+            for id in &ids {
+                let pill = crate::dock::dcomp::with_test_system_colors(Some(high_contrast), || {
+                    renderer.paint_island_pill_with_system_colors(
+                        id,
+                        &settings,
+                        420.0,
+                        38.0,
+                        crate::widgets::BatteryPreviewState::Normal75,
+                        crate::dock::dcomp::SystemSurfacePaintOptions {
+                            dpi: scale,
+                            is_dark: true,
+                            system_colors: Some(high_contrast),
+                        },
+                    )
+                })
+                .unwrap_or_else(|err| {
+                    panic!("render high-contrast compact {id} at {scale}x: {err}")
+                });
+                save(
+                    "high-contrast",
+                    "en-US",
+                    scale,
+                    "compact",
+                    id,
+                    high_contrast.1,
+                    pill,
+                );
+                let card = renderer
+                    .paint_island_card_with_system_colors(
+                        id,
+                        &settings,
+                        420.0,
+                        320.0,
+                        crate::widgets::BatteryPreviewState::Normal75,
+                        crate::dock::dcomp::SystemSurfacePaintOptions {
+                            dpi: scale,
+                            is_dark: true,
+                            system_colors: Some(high_contrast),
+                        },
+                    )
+                    .unwrap_or_else(|err| {
+                        panic!("render high-contrast expanded {id} at {scale}x: {err}")
+                    });
+                save(
+                    "high-contrast",
+                    "en-US",
+                    scale,
+                    "expanded",
+                    id,
+                    high_contrast.1,
+                    card,
+                );
+            }
+        }
+
         let engine = renderer.engine().as_ref().expect("DComp preview engine");
         for (theme, is_dark) in [("dark", true), ("light", false)] {
             let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
@@ -1492,8 +1601,11 @@ mod tests {
                         &card,
                         &spec,
                         &layout,
-                        1.0,
-                        is_dark,
+                        crate::dock::dcomp::SystemSurfacePaintOptions {
+                            dpi: 1.0,
+                            is_dark,
+                            system_colors: None,
+                        },
                         |engine, width, height, paint| {
                             engine.preview_pixels(width, height, &mut |dc| paint(dc))
                         },

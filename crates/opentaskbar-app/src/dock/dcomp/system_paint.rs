@@ -135,9 +135,41 @@ pub(crate) struct SystemCardState {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct SystemCardPaintOptions {
+pub(crate) struct SystemSurfacePaintOptions {
     pub dpi: f32,
     pub is_dark: bool,
+    pub system_colors: Option<(design::Rgb, design::Rgb)>,
+}
+
+fn high_contrast_palette(
+    mut palette: design::Palette,
+    (text, background): (design::Rgb, design::Rgb),
+) -> design::Palette {
+    palette.canvas = background;
+    palette.sidebar = background;
+    palette.surface = background;
+    palette.elevated = background;
+    palette.hover = background;
+    palette.dock_pill = background;
+    palette.switch_off = background;
+
+    palette.border_rgb = text;
+    palette.specular_top = text;
+    palette.sep_rgb = text;
+    palette.text_primary = text;
+    palette.text_secondary = text;
+    palette.accent = text;
+    palette.widget_accent = text;
+    palette.widget_blue = text;
+    palette.selected_fill = text;
+    palette.selected_stroke = text;
+    palette.selected_fg = background;
+    palette.success = text;
+    palette.warning = text;
+    palette.danger = text;
+    palette.danger_hover_bg = text;
+    palette.danger_fg = background;
+    palette
 }
 
 impl DcompEngine {
@@ -147,15 +179,14 @@ impl DcompEngine {
         card: &SystemCard,
         spec: &IslandDetailSpec,
         layout: &IslandDetailLayout,
-        dpi: f32,
-        is_dark: bool,
+        options: SystemSurfacePaintOptions,
         state: &SystemCardState,
     ) -> Result<IDCompositionSurface> {
         self.paint_island_system_surface_to(
             card,
             spec,
             layout,
-            SystemCardPaintOptions { dpi, is_dark },
+            options,
             state,
             |engine, width, height, paint| engine.draw_surface(width, height, |dc, _, _| paint(dc)),
         )
@@ -167,7 +198,7 @@ impl DcompEngine {
         card: &SystemCard,
         spec: &IslandDetailSpec,
         layout: &IslandDetailLayout,
-        options: SystemCardPaintOptions,
+        options: SystemSurfacePaintOptions,
         state: &SystemCardState,
         target: impl FnOnce(
             &DcompEngine,
@@ -177,7 +208,10 @@ impl DcompEngine {
         ) -> Result<R>,
     ) -> Result<R> {
         let is_dark = options.is_dark;
-        let pal = design::active_palette(is_dark);
+        let pal = options.system_colors.map_or_else(
+            || design::active_palette(is_dark),
+            |colors| high_contrast_palette(design::active_palette(is_dark), colors),
+        );
         let dpi = options.dpi.max(0.5);
         let (pl, pt, pr, pb) = layout.panel;
         let w_px = ((pr - pl).max(1.0) * dpi).ceil() as u32;
@@ -187,7 +221,8 @@ impl DcompEngine {
         };
         self.draw_chip_to(target, w_px, h_px, |dc| unsafe {
             let prev = set_dpi_transform(dc, dpi);
-            let ink = Ink::new(self, dc, (pl, pt), is_dark)?;
+            let mut ink = Ink::new(self, dc, (pl, pt), is_dark)?;
+            ink.pal = pal;
             let fg = pal.text_primary;
             let muted = pal.text_secondary;
             let accent = pal.widget_accent;
@@ -1375,8 +1410,7 @@ impl DcompEngine {
         card: &SystemCard,
         spec: &IslandDetailSpec,
         layout: &IslandDetailLayout,
-        dpi: f32,
-        is_dark: bool,
+        options: SystemSurfacePaintOptions,
         target: impl FnOnce(
             &DcompEngine,
             u32,
@@ -1388,7 +1422,7 @@ impl DcompEngine {
             card,
             spec,
             layout,
-            SystemCardPaintOptions { dpi, is_dark },
+            options,
             &SystemCardState {
                 hovered: None,
                 pressed: None,
@@ -1411,7 +1445,10 @@ impl DcompEngine {
         is_dark: bool,
     ) -> Result<()> {
         let flex = (width_dips - self.system_pill_width(pill)).max(0.0);
-        let ink = Ink::new(self, dc, (0.0, 0.0), is_dark)?;
+        let mut ink = Ink::new(self, dc, (0.0, 0.0), is_dark)?;
+        if let Some(colors) = crate::platform::win32::forced_window_colors() {
+            ink.pal = high_contrast_palette(ink.pal, colors);
+        }
         // SAFETY: caller guarantees `dc` is live between BeginDraw and EndDraw.
         unsafe { paint_pill(&ink, pill, width_dips, height_dips, flex) }
     }
@@ -1433,7 +1470,10 @@ impl DcompEngine {
         height_dips: f32,
         is_dark: bool,
     ) -> Result<()> {
-        let ink = Ink::new(self, dc, (0.0, 0.0), is_dark)?;
+        let mut ink = Ink::new(self, dc, (0.0, 0.0), is_dark)?;
+        if let Some(colors) = crate::platform::win32::forced_window_colors() {
+            ink.pal = high_contrast_palette(ink.pal, colors);
+        }
         let fg = ink.pal.text_primary;
         let accent = ink.pal.accent;
         let compact = height_dips <= 42.0;
@@ -1527,15 +1567,13 @@ impl DcompEngine {
         pill: &SystemPill,
         width_dips: f32,
         height_dips: f32,
-        dpi: f32,
-        is_dark: bool,
+        options: SystemSurfacePaintOptions,
     ) -> Result<IDCompositionSurface> {
         self.paint_system_pill_surface(
             pill,
             width_dips,
             height_dips,
-            dpi,
-            is_dark,
+            options,
             |engine, w, h, paint| engine.draw_surface(w, h, |dc, _, _| paint(dc)),
         )
     }
@@ -1547,8 +1585,7 @@ impl DcompEngine {
         pill: &SystemPill,
         width_dips: f32,
         height_dips: f32,
-        dpi: f32,
-        is_dark: bool,
+        options: SystemSurfacePaintOptions,
         target: impl FnOnce(
             &DcompEngine,
             u32,
@@ -1556,12 +1593,16 @@ impl DcompEngine {
             &mut dyn FnMut(&ID2D1RenderTarget) -> Result<()>,
         ) -> Result<R>,
     ) -> Result<R> {
+        let dpi = options.dpi.max(0.5);
         let w_px = surface_px(width_dips, dpi);
         let h_px = surface_px(height_dips, dpi);
         let flex = (width_dips - self.system_pill_width(pill)).max(0.0);
         self.draw_chip_to(target, w_px, h_px, |dc| unsafe {
             let prev = set_dpi_transform(dc, dpi);
-            let ink = Ink::new(self, dc, (0.0, 0.0), is_dark)?;
+            let mut ink = Ink::new(self, dc, (0.0, 0.0), options.is_dark)?;
+            if let Some(colors) = options.system_colors {
+                ink.pal = high_contrast_palette(ink.pal, colors);
+            }
             paint_pill(&ink, pill, width_dips, height_dips, flex)?;
             dc.SetTransform(&raw const prev);
             Ok(())
@@ -2096,4 +2137,56 @@ unsafe fn paint_pill_slider(ink: &Ink<'_>, track: Rect, ratio: f32, g: &str) -> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_contrast_system_card_palette_uses_only_the_supplied_pair() {
+        let text = (255, 255, 0);
+        let background = (0, 0, 0);
+        let palette = high_contrast_palette(design::DARK, (text, background));
+
+        assert_eq!(palette.surface, background);
+        assert_eq!(palette.elevated, background);
+        assert_eq!(palette.text_primary, text);
+        assert_eq!(palette.text_secondary, text);
+        assert_eq!(palette.accent, text);
+        assert_eq!(palette.warning, text);
+        assert_eq!(palette.selected_fill, text);
+        assert_eq!(palette.selected_fg, background);
+    }
+
+    #[test]
+    fn high_contrast_system_pill_paints_with_the_supplied_pair() {
+        let engine = DcompEngine::for_previews().expect("headless preview engine");
+        let pill = SystemPill::Timer {
+            glyph: glyph::FOCUS,
+            text: "18:45".to_owned(),
+            focus: true,
+        };
+        let image = engine
+            .paint_system_pill_surface(
+                &pill,
+                140.0,
+                38.0,
+                SystemSurfacePaintOptions {
+                    dpi: 1.0,
+                    is_dark: true,
+                    system_colors: Some(((255, 255, 0), (0, 0, 0))),
+                },
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            )
+            .expect("paint high-contrast system pill");
+
+        assert!(
+            image.pixels().any(|pixel| {
+                pixel[0] == 0 && pixel[1] >= 200 && pixel[2] >= 200 && pixel[3] > 0
+            })
+        );
+    }
 }

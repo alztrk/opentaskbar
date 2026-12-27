@@ -25,3 +25,11 @@ pub use self::helpers::*;
 pub use self::paint::*;
 pub(crate) use self::productivity::flip_clock_anim_active;
 pub use self::text::*;
+
+#[cfg(test)]
+pub(crate) fn with_test_system_colors<R>(
+    pair: Option<(crate::design::Rgb, crate::design::Rgb)>,
+    render: impl FnOnce() -> R,
+) -> R {
+    paint::with_test_system_colors(pair, render)
+}

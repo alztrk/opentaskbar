@@ -3,7 +3,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::single_match_else)]
-use crate::dock::dcomp::{SystemCardState, recovery};
+use crate::dock::dcomp::{SystemCardState, SystemSurfacePaintOptions, recovery};
 use crate::dock::dynamic_island::*;
 use opentaskbar_core::settings::{
     ClockDateLayout, SurfaceBackground, WidgetDensityMode, resolve_widget_density,
@@ -2001,14 +2001,21 @@ impl DynamicIslandWindow {
                     let (w, h) = (r - l, b - t);
                     if let Some(pill) = self.runtime.get().island_system_pill(id, &self.settings) {
                         key.clear();
-                        let _ = write!(key, "{pill:?}|{w:.1}|{h:.1}|{dpi}|{}", self.is_dark);
+                        let _ = write!(
+                            key,
+                            "{pill:?}|{w:.1}|{h:.1}|{dpi}|{}|{:?}",
+                            self.is_dark, self.system_colors
+                        );
                         if key != self.page_keys[idx] {
                             match self.dcomp.create_system_pill_surface(
                                 &pill,
                                 w,
                                 h,
-                                dpi,
-                                self.is_dark,
+                                SystemSurfacePaintOptions {
+                                    dpi,
+                                    is_dark: self.is_dark,
+                                    system_colors: self.system_colors,
+                                },
                             ) {
                                 Ok(surf) => {
                                     if let Err(error) =
@@ -2165,6 +2172,7 @@ impl DynamicIslandWindow {
             debug_hash(&layout, &mut hasher);
             dpi.to_bits().hash(&mut hasher);
             self.is_dark.hash(&mut hasher);
+            self.system_colors.hash(&mut hasher);
             self.hovered_action.hash(&mut hasher);
             self.pressed_action.hash(&mut hasher);
             hasher.finish()
@@ -2182,8 +2190,11 @@ impl DynamicIslandWindow {
                 card,
                 &spec,
                 &layout,
-                dpi,
-                self.is_dark,
+                SystemSurfacePaintOptions {
+                    dpi,
+                    is_dark: self.is_dark,
+                    system_colors: self.system_colors,
+                },
                 &state,
             ) {
                 Ok(surf) => {

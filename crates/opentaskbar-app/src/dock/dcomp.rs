@@ -149,4 +149,7 @@ pub(crate) use self::system_paint::*;
 pub use self::text::*;
 
 #[cfg(test)]
+pub(crate) use self::chips::with_test_system_colors;
+
+#[cfg(test)]
 mod tests;
