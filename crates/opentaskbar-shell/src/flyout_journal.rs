@@ -114,14 +114,13 @@ const MAX_ENTRIES: usize = 16;
 /// not drive an unbounded allocation before the line limit applies.
 const MAX_JOURNAL_READ_BYTES: u64 = 64 * 1024;
 
-/// Reads at most [`MAX_JOURNAL_READ_BYTES`] from `path` instead of trusting the
-/// file size like `fs::read_to_string` does.
-fn read_bounded(path: &Path) -> io::Result<String> {
-    let file = fs::File::open(path)?;
-    let mut text = String::new();
-    file.take(MAX_JOURNAL_READ_BYTES)
-        .read_to_string(&mut text)?;
-    Ok(text)
+fn read_bounded(reader: impl io::Read) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_JOURNAL_READ_BYTES)
+        .read_to_end(&mut bytes)?;
+    // Decode separately so an InvalidData I/O error cannot look like malformed UTF-8.
+    Ok(String::from_utf8(bytes).unwrap_or_default())
 }
 
 /// Tag-keyed positions for our own flyouts (dock flyouts are not shell flyouts, so the
@@ -176,7 +175,7 @@ fn warn_write_failure(path: &Path, operation: &str, err: &std::io::Error) {
 }
 
 fn read_tags_inner(path: &Path) -> Vec<(String, i32, i32)> {
-    let Ok(text) = read_bounded(path) else {
+    let Ok(text) = fs::File::open(path).and_then(read_bounded) else {
         return Vec::new();
     };
     text.lines()
@@ -236,7 +235,7 @@ pub fn write_kind_records_to(path: &Path, records: &[FlyoutKindRecord]) {
 /// Reads the reference-style flyout intent lines, skipping malformed ones.
 #[must_use]
 pub fn read_kind_records_from(path: &Path) -> Vec<FlyoutKindRecord> {
-    let Ok(raw) = read_bounded(path) else {
+    let Ok(raw) = fs::File::open(path).and_then(read_bounded) else {
         return Vec::new();
     };
     raw.lines()
@@ -398,11 +397,15 @@ pub fn read_from_with_meta(path: &Path) -> Vec<(FlyoutPosition, JournalMeta)> {
 /// An absent file or invalid UTF-8 still yields no positions. Other I/O errors
 /// must defer recovery so a sharing violation cannot authorize deletion.
 pub(crate) fn read_for_recovery(path: &Path) -> Option<Vec<(FlyoutPosition, JournalMeta)>> {
-    let raw = match read_bounded(path).map_err(|err| err.kind()) {
-        Ok(raw) => raw,
-        Err(io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => return Some(Vec::new()),
-        Err(_) => return None,
-    };
+    match fs::File::open(path) {
+        Ok(file) => read_positions(file),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(_) => None,
+    }
+}
+
+fn read_positions(reader: impl io::Read) -> Option<Vec<(FlyoutPosition, JournalMeta)>> {
+    let raw = read_bounded(reader).ok()?;
     let positions = raw
         .lines()
         .take(MAX_ENTRIES)
