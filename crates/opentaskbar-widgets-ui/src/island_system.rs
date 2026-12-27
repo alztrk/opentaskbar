@@ -1599,6 +1599,90 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stats_metrics_only_publish_sampled_gpu_values_and_keep_series_distinct() {
+        use opentaskbar_core::settings::{TemperatureUnit, stats_meters};
+
+        let mut settings = DockSettings {
+            stats_meters: stats_meters::ALL as u32,
+            stats_temperature_unit: Some(TemperatureUnit::Celsius),
+            ..DockSettings::default()
+        };
+        let mut runtime = WidgetRuntime {
+            cpu_pct: 24,
+            ram_pct: 0,
+            gpu_pct: 79,
+            gpu_temp_c: None,
+            gpu_samples: 0,
+            gpu_misses: 0,
+            ..WidgetRuntime::default()
+        };
+        for value in [0.12, 0.24] {
+            runtime.stats.cpu_history.push(value);
+        }
+        for value in [0.0, 0.36] {
+            runtime.stats.ram_history.push(value);
+        }
+        for value in [0.55, 0.79] {
+            runtime.stats.gpu_history.push(value);
+        }
+
+        let metrics = runtime.stats_metrics(&settings);
+        assert_eq!(
+            metrics
+                .iter()
+                .map(|metric| metric.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                loc::t(loc::Key::StatsCpuShort),
+                loc::t(loc::Key::StatsRamShort),
+            ]
+        );
+        assert!(metrics.iter().all(|metric| metric.temperature.is_none()));
+
+        runtime.gpu_samples = 2;
+        let metrics = runtime.stats_metrics(&settings);
+        let gpu = metrics
+            .iter()
+            .find(|metric| metric.label == loc::t(loc::Key::StatsGpuShort))
+            .expect("validated GPU sample is included");
+        assert_eq!(gpu.value, format_percent(79));
+        assert_eq!(gpu.temperature, None, "no GPU temperature was reported");
+        assert_eq!(gpu.history, [0.55, 0.79]);
+        assert_eq!(metrics.len(), 3, "each enabled metric appears once");
+        assert_eq!(metrics[0].history, [0.12, 0.24]);
+        assert_eq!(metrics[1].history, [0.0, 0.36]);
+
+        runtime.gpu_temp_c = Some(65);
+        let metrics = runtime.stats_metrics(&settings);
+        let gpu = metrics
+            .iter()
+            .find(|metric| metric.label == loc::t(loc::Key::StatsGpuShort))
+            .expect("GPU metric remains singular");
+        assert_eq!(gpu.temperature.as_deref(), Some("65°C"));
+        assert_eq!(
+            metrics
+                .iter()
+                .filter(|metric| metric.temperature.is_some())
+                .count(),
+            1
+        );
+
+        runtime.gpu_misses = 5;
+        let metrics = runtime.stats_metrics(&settings);
+        assert!(
+            metrics
+                .iter()
+                .all(|metric| metric.label != loc::t(loc::Key::StatsGpuShort)),
+            "stale GPU usage and temperature disappear after repeated misses"
+        );
+
+        settings.stats_meters = (stats_meters::CPU | stats_meters::MEMORY) as u32;
+        runtime.gpu_misses = 0;
+        let metrics = runtime.stats_metrics(&settings);
+        assert_eq!(metrics.len(), 2, "disabled GPU metrics stay hidden");
+    }
+
+    #[test]
     fn speed_pair_uses_the_unit_of_the_faster_direction() {
         use opentaskbar_core::settings::NetSpeedUnit;
         let (down, up, unit) = speed_pair(3 * 1_048_576, 512 * 1024, NetSpeedUnit::Bytes, true);

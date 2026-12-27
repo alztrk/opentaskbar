@@ -587,6 +587,33 @@ mod tests {
     };
     use opentaskbar_widgets::telemetry::BluetoothDeviceKind as Kind;
 
+    fn paint_stats_dock_chip(
+        renderer: &DockChipPreviewRenderer,
+        settings: &DockSettings,
+        scale: f32,
+        is_dark: bool,
+    ) -> Result<image::RgbaImage> {
+        let engine = renderer.engine().as_ref().map_err(Clone::clone)?;
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(&mut runtime, settings);
+        let spec = runtime.island_chip_spec("stats", settings, is_dark);
+        engine.paint_widget_chip_surface(
+            &spec,
+            420.0,
+            38.0,
+            scale,
+            is_dark,
+            WidgetInteraction::Idle,
+            None,
+            1.0,
+            ChipChrome::Bare,
+            &ChipPaintData::Live,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+    }
+
     #[test]
     fn wireless_appearance_surfaces() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let renderer = DockChipPreviewRenderer::new();
@@ -1320,6 +1347,65 @@ mod tests {
     }
 
     #[test]
+    fn system_stats_dock_appearances_are_distinct_and_keep_the_v4_island_layout() {
+        let _theme_guard = crate::design::theme::theme_test_guard();
+        let _font_guard = opentaskbar_design::fonts::lock_font_size();
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+
+        for is_dark in [true, false] {
+            crate::design::theme::sync_from_settings_isolated(&settings, is_dark);
+            let mut dock_baseline = None;
+            let mut island_baseline = None;
+            let mut expanded_baseline = None;
+            for appearance in opentaskbar_core::settings::SystemStatsAppearance::ALL {
+                let mut appearance_settings = settings.clone();
+                appearance_settings.stats_appearance = appearance;
+                let dock_chip =
+                    paint_stats_dock_chip(&renderer, &appearance_settings, 1.0, is_dark)
+                        .expect("System Stats dock appearance render");
+                let island_pill = renderer
+                    .paint_island_pill("stats", &appearance_settings, 420.0, 38.0, 1.0, is_dark)
+                    .expect("V4 System Stats island pill render");
+                let expanded = renderer
+                    .paint_island_card("stats", &appearance_settings, 420.0, 320.0, 1.0, is_dark)
+                    .expect("V4 System Stats expanded card render");
+
+                if appearance.is_original() {
+                    dock_baseline = Some(dock_chip);
+                    island_baseline = Some(island_pill);
+                    expanded_baseline = Some(expanded);
+                } else {
+                    let dock_base = dock_baseline
+                        .as_ref()
+                        .expect("Original appearance is first");
+                    assert_ne!(
+                        dock_chip.as_raw(),
+                        dock_base.as_raw(),
+                        "{appearance:?} must change the dock chip presentation"
+                    );
+                    assert_eq!(
+                        island_pill.as_raw(),
+                        island_baseline
+                            .as_ref()
+                            .expect("Original island pill was rendered")
+                            .as_raw(),
+                        "dock appearance must not replace the approved V4 island compact layout"
+                    );
+                    assert_eq!(
+                        expanded.as_raw(),
+                        expanded_baseline
+                            .as_ref()
+                            .expect("Original expanded card was rendered")
+                            .as_raw(),
+                        "dock appearance must not alter the approved V4 expanded card"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dump_dynamic_island_gallery() {
         use std::fmt::Write as _;
 
@@ -1689,6 +1775,57 @@ mod tests {
                 high_contrast.1,
                 card,
             );
+        }
+
+        for (theme, is_dark) in [("dark", true), ("light", false)] {
+            let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
+            for (style, appearance) in [
+                (
+                    "original",
+                    opentaskbar_core::settings::SystemStatsAppearance::Original,
+                ),
+                (
+                    "columns",
+                    opentaskbar_core::settings::SystemStatsAppearance::Columns,
+                ),
+                (
+                    "sparklines",
+                    opentaskbar_core::settings::SystemStatsAppearance::Sparklines,
+                ),
+                (
+                    "rings",
+                    opentaskbar_core::settings::SystemStatsAppearance::Rings,
+                ),
+                (
+                    "inline-compact",
+                    opentaskbar_core::settings::SystemStatsAppearance::InlineCompact,
+                ),
+                (
+                    "stacked-bars",
+                    opentaskbar_core::settings::SystemStatsAppearance::StackedBars,
+                ),
+                (
+                    "dominant-capsule",
+                    opentaskbar_core::settings::SystemStatsAppearance::DominantCapsule,
+                ),
+            ] {
+                let mut appearance_settings = settings.clone();
+                appearance_settings.stats_appearance = appearance;
+                for scale in [1.0, 1.5, 2.0] {
+                    save(
+                        theme,
+                        "en-US",
+                        scale,
+                        &format!("stats-style-{style}"),
+                        "stats",
+                        background,
+                        paint_stats_dock_chip(&renderer, &appearance_settings, scale, is_dark)
+                            .unwrap_or_else(|err| {
+                                panic!("render System Stats dock style {style} at {scale}x: {err}")
+                            }),
+                    );
+                }
+            }
         }
 
         let engine = renderer.engine().as_ref().expect("DComp preview engine");
