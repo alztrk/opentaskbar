@@ -8,6 +8,7 @@
 #include <UIAutomationClient.h>
 #include <oleauto.h>
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -407,7 +408,7 @@ static FlyoutRestoreStatus RestoreFlyoutPositions(void) {
         return FLYOUT_JOURNAL_CLEAN;
     }
     FILE *file = _wfopen(path, L"rb");
-    if (!file) return FLYOUT_JOURNAL_CLEAN;
+    if (!file) return errno == ENOENT ? FLYOUT_JOURNAL_CLEAN : FLYOUT_JOURNAL_DEFERRED;
 
     // Both Rust writers emit at most 16 rows. Scan one at a time so metadata
     // cannot stop the next read or a short row consume the next window handle.

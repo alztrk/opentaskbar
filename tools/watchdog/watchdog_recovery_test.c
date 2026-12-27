@@ -171,6 +171,26 @@ static void check_visible_fallback(BOOL damaged, HWND rehide, const char *label)
     if ((damaged && !DeleteFileW(state)) || !DeleteFileW(content)) exit(2);
 }
 
+static void check_locked_flyout(void) {
+    WCHAR path[WATCHDOG_PATH_CAPACITY];
+    if (!GetJournalPath(L"flyout-positions.txt", path, WATCHDOG_PATH_CAPACITY)) exit(2);
+    save_state(path, "6 1 0 1040\n");
+    // A temporary reader can deny other reads while still allowing deletion.
+    HANDLE lock = CreateFileW(path, GENERIC_READ, FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (lock == INVALID_HANDLE_VALUE) exit(2);
+    testVisible = startVisible = TRUE;
+    BOOL restored = RestoreNativeTaskbars(42, 0);
+    if (!CloseHandle(lock)) exit(2);
+    if (restored || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "FAIL: a locked flyout journal must survive until retry\n");
+        failures++;
+    }
+    if (!RestoreNativeTaskbars(42, 0) || GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "FAIL: an unlocked flyout journal should recover on retry\n");
+        failures++;
+    }
+}
+
 static void check_flyout_recovery(const char *records, BOOL expected, const char *label) {
     WCHAR path[WATCHDOG_PATH_CAPACITY];
     if (!GetJournalPath(L"flyout-positions.txt", path, WATCHDOG_PATH_CAPACITY)) exit(2);
@@ -352,6 +372,7 @@ int main(void) {
     size_t prefix = strlen(longRow);
     memset(longRow + prefix, ' ', sizeof(longRow) - prefix - 1);
     check_flyout_recovery(longRow, FALSE, "an overlong flyout row is not a complete record");
+    check_locked_flyout();
 
     check_default_recovery(FALSE, FALSE);
     check_default_recovery(FALSE, TRUE);
