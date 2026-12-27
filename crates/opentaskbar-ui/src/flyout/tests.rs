@@ -102,6 +102,7 @@ fn keyboard_actions_respect_target_type_and_live_slider_values() {
                 mute_id: 5,
                 slider_id: 3,
                 icon: None,
+                icon_glyph: 0,
                 compact: false,
             },
             FlyoutBlock::SeekSlider {
@@ -180,6 +181,7 @@ fn audio_slider_section_emits_draggable_slider_targets() {
         mute_id: slider_id - 1,
         slider_id,
         icon: None,
+        icon_glyph: 0,
         compact,
     };
     for (compact, slider_id) in [(true, 101u32), (false, 103u32)] {
@@ -1456,6 +1458,15 @@ fn brightness_slider_layout_keyboard_and_wheel_dispatch() {
     assert_eq!(targets.len(), 1);
     assert!(targets[0].is_slider);
     assert_eq!(targets[0].id, 100);
+    // BrightnessSlider uses the flush single-pill width spanning the content column.
+    let pad = (super::flyout_pad_dips(&spec) * dpi).round() as i32;
+    let width_px = (320.0 * dpi).round() as i32;
+    assert_eq!(targets[0].rect.left, pad);
+    assert_eq!(targets[0].rect.right, width_px - pad);
+    assert_eq!(
+        targets[0].rect.bottom - targets[0].rect.top,
+        (super::BRIGHTNESS_SLIDER_HEIGHT_DIPS * dpi).round() as i32
+    );
 
     // Keyboard Right arrow steps supported BrightnessSlider ratio by +0.05
     match keyboard_target_action(targets[0], super::VK_RIGHT, &spec, true) {
@@ -1657,7 +1668,7 @@ fn image_strip_horizontal_scroll_and_hit_testing_uses_entire_tile() {
             0,
             (del0.left + 2, del0.top + 2),
         );
-        assert_eq!(hit_del.map(|t| t.id), Some(4_000));
+        assert_eq!(hit_del.map(|t| t.id), Some(5_000));
 
         let hit_tile = resolve_hit_target(
             &targets,
@@ -2309,10 +2320,13 @@ fn quick_settings_grid_split_tiles_emit_distinct_toggle_and_more_targets() {
     );
     assert!(targets.iter().any(|t| t.id == 50 && !t.is_slider));
     assert!(targets.iter().any(|t| t.id == 200));
-    assert!(
-        !targets.iter().any(|t| matches!(t.id, 201..=203)),
-        "the entire row copies text"
-    );
+    let t_body = targets.iter().find(|t| t.id == 200).expect("clip body");
+    let t_pin = targets.iter().find(|t| t.id == 201).expect("clip pin");
+    let t_del = targets.iter().find(|t| t.id == 202).expect("clip delete");
+    let t_open = targets.iter().find(|t| t.id == 203).expect("clip open");
+    assert!(t_body.rect.right <= t_open.rect.left);
+    assert!(t_open.rect.right <= t_pin.rect.left);
+    assert!(t_pin.rect.right <= t_del.rect.left);
     let rendered = render_flyout_spec_bgra(&spec, true, 1.0);
     assert!(rendered.is_some());
     if let Some((w, h, pixels)) = rendered {
