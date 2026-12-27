@@ -1645,7 +1645,10 @@ fn extra_backed_dynamic_island_and_widget_helpers_round_trip() {
     let path = dir.join("settings.json");
 
     let mut settings = DockSettings::default();
-    assert_eq!(settings.dynamic_island_style(), DynamicIslandStyle::Notch);
+    assert_eq!(
+        settings.dynamic_island_style(),
+        DynamicIslandStyle::Attached
+    );
     assert_eq!(settings.dynamic_island_layout(), DynamicIslandLayout::Paged);
     assert!(settings.dynamic_island_show_focus_widgets());
     assert_eq!(settings.shrink_priority_bias(), 0);
@@ -1678,6 +1681,55 @@ fn extra_backed_dynamic_island_and_widget_helpers_round_trip() {
     assert_eq!(reloaded.shrink_priority_bias(), 3);
     assert_eq!(reloaded.countdown_default_minutes(), 25);
     assert!(reloaded.validate().is_empty(), "{:?}", reloaded.validate());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dynamic_island_style_defaults_to_attached_and_preserves_legacy_configs() {
+    let dir = temp_dir("cfg-di-style-migration");
+
+    // 1. Fresh default install uses Attached.
+    let fresh = DockSettings::default();
+    assert_eq!(fresh.dynamic_island_style(), DynamicIslandStyle::Attached);
+
+    // 2. Empty JSON object behaves like a fresh install.
+    let empty_path = dir.join("empty.json");
+    fs::write(&empty_path, "{}").unwrap();
+    assert_eq!(
+        try_load_from(&empty_path).unwrap().dynamic_island_style(),
+        DynamicIslandStyle::Attached
+    );
+
+    // 3. Legacy non-empty config omitting DynamicIslandStyle keeps Notch.
+    let legacy_path = dir.join("legacy.json");
+    fs::write(&legacy_path, r#"{"DynamicIslandEnabled": true}"#).unwrap();
+    assert_eq!(
+        try_load_from(&legacy_path).unwrap().dynamic_island_style(),
+        DynamicIslandStyle::Notch
+    );
+
+    // 4. Explicit Floating / Notch / Attached preferences are never overwritten.
+    for (raw, expected) in [
+        ("Floating", DynamicIslandStyle::Floating),
+        ("Notch", DynamicIslandStyle::Notch),
+        ("Attached", DynamicIslandStyle::Attached),
+    ] {
+        let p = dir.join(format!("{raw}.json"));
+        fs::write(&p, format!(r#"{{"DynamicIslandStyle": "{raw}"}}"#)).unwrap();
+        assert_eq!(try_load_from(&p).unwrap().dynamic_island_style(), expected);
+    }
+
+    // 5. Resetting restores the new default (Attached).
+    let mut customized = DockSettings::default();
+    customized.set_dynamic_island_style(DynamicIslandStyle::Floating);
+    assert_eq!(
+        customized.dynamic_island_style(),
+        DynamicIslandStyle::Floating
+    );
+    assert_eq!(
+        DockSettings::default().dynamic_island_style(),
+        DynamicIslandStyle::Attached
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -3226,7 +3278,7 @@ fn net_speed_settings_default_round_trip_and_fallback() {
     assert_eq!(NetSpeedUnit::Unknown.resolved(), NetSpeedUnit::Bytes);
 
     let mut settings = DockSettings {
-        net_speed_appearance: NetSpeedAppearance::SingleFocus,
+        net_speed_appearance: NetSpeedAppearance::DirectionBars,
         net_speed_unit: NetSpeedUnit::Bits,
         net_speed_poll_seconds: 5,
         net_speed_show_icon: false,
@@ -3238,7 +3290,7 @@ fn net_speed_settings_default_round_trip_and_fallback() {
     let restored: DockSettings = serde_json::from_str(&raw).unwrap();
     assert_eq!(
         restored.net_speed_appearance,
-        NetSpeedAppearance::SingleFocus
+        NetSpeedAppearance::DirectionBars
     );
     assert_eq!(restored.net_speed_unit, NetSpeedUnit::Bits);
     assert_eq!(restored.net_speed_poll_seconds, 5);
@@ -3686,7 +3738,7 @@ fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
     // round-trips cleanly through JSON.
     assert_eq!(ClockAppearance::ALL.len(), 7);
     assert_eq!(ClockAppearance::OPT_IN.len(), 6);
-    assert_eq!(PowerModeAppearance::ALL.len(), 6);
+    assert_eq!(PowerModeAppearance::ALL.len(), 1);
     for choice in ClockAppearance::ALL {
         let json = serde_json::to_string(&choice).expect("serialize clock appearance");
         let parsed: ClockAppearance =
@@ -3821,6 +3873,23 @@ fn wireless_battery_appearance_defaults_to_classic_and_round_trips_all_variants(
         unknown.wireless_battery_appearance.resolved(),
         WirelessBatteryAppearance::Classic
     );
+
+    for appearance in WirelessBatteryAppearance::ALL {
+        let label = crate::i18n::t(appearance.label_key());
+        let desc = crate::i18n::t(appearance.desc_key());
+        assert_ne!(
+            label,
+            appearance.label_key(),
+            "raw label key for {appearance:?}"
+        );
+        assert_ne!(
+            desc,
+            appearance.desc_key(),
+            "raw desc key for {appearance:?}"
+        );
+        assert_ne!(label, "");
+        assert_ne!(desc, "");
+    }
 }
 
 #[test]
@@ -3936,17 +4005,24 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         "custom:usd-try",
     ] {
         let family = ChipLookFamily::for_widget(id).expect(id);
-        let looks = family.looks();
-        let count = if matches!(id, "keyboard" | "screenshot") {
-            4
-        } else {
-            6
+        let looks = ChipLookFamily::looks_for_widget(id);
+        let default_look = ChipLookFamily::default_look_for_widget(id);
+        let count = match id {
+            "worldclock" | "screenshot" | "quicksettings" => 1,
+            "keyboard" | "quicknotes" | "stickynotes" | "filedrop" | "email" => 4,
+            "dev_github_overview"
+            | "dev_supabase"
+            | "social_twitch"
+            | "social_kick"
+            | "todo"
+            | "clipboardhistory" => 5,
+            _ => 6,
         };
-        assert_eq!((looks.len(), looks[0]), (count, ChipLook::Original), "{id}");
+        assert_eq!((looks.len(), looks[0]), (count, default_look), "{id}");
         let titles: std::collections::HashSet<_> =
             looks.iter().map(|look| look.text_keys(family).0).collect();
         assert_eq!(titles.len(), count, "{id}: titles must be distinct");
-        assert!(settings.chip_look(id).is_original(), "{id}");
+        assert_eq!(settings.chip_look(id), default_look, "{id}");
         for &look in &looks[1..] {
             settings.set_chip_look(id, look);
             assert_eq!(settings.chip_look(id), look, "{id}");
@@ -3958,10 +4034,10 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         );
         assert_eq!(
             settings.chip_looks.len(),
-            1,
+            usize::from(looks.len() > 1),
             "{id} leaked into another widget"
         );
-        settings.set_chip_look(id, ChipLook::Original);
+        settings.set_chip_look(id, default_look);
         assert_eq!(
             serde_json::to_value(&settings).expect("serialize reset"),
             baseline
@@ -3999,7 +4075,7 @@ fn stream_and_follower_looks_are_stored_under_the_canonical_id() {
         settings.set_chip_look(&format!("{key}:elraenn"), ChipLook::Stacked);
         assert_eq!(settings.chip_looks.keys().collect::<Vec<_>>(), [key]);
         assert_eq!(settings.chip_look(key), ChipLook::Stripe, "{id}");
-        settings.set_chip_look(key, ChipLook::Original);
+        settings.set_chip_look(key, ChipLookFamily::default_look_for_widget(key));
         assert!(settings.chip_looks.is_empty(), "{id}");
     }
 }
@@ -4060,21 +4136,12 @@ fn chip_looks_of_single_locations_override_the_widget_look() {
         prayer_city: "Ankara".into(),
         ..DockSettings::default()
     };
+    // WorldClock now keeps only Original, so pruned looks safely resolve to Original.
     settings.set_chip_look("worldclock", ChipLook::City);
     settings.set_chip_look("worldclock@tokyo", ChipLook::Minimal);
-    // The plain chip shows the first city and keeps that city's look after a reorder.
-    assert_eq!(settings.chip_look("worldclock"), ChipLook::Minimal);
-    assert_eq!(settings.chip_look("WorldClock@Tokyo"), ChipLook::Minimal);
-    assert_eq!(settings.chip_look("worldclock@london"), ChipLook::City);
-    settings.worldclock_cities.reverse();
-    assert_eq!(settings.chip_look("worldclock"), ChipLook::City);
-    assert_eq!(settings.chip_look("worldclock@tokyo"), ChipLook::Minimal);
-
-    // A location can go back to the original chip under a styled widget.
-    settings.set_chip_look("worldclock@london", ChipLook::Original);
-    assert!(settings.chip_look("worldclock@london").is_original());
-    settings.set_chip_look("worldclock@london", ChipLook::City);
-    assert_eq!(settings.chip_looks.len(), 2);
+    assert_eq!(settings.chip_look("worldclock"), ChipLook::Original);
+    assert_eq!(settings.chip_look("WorldClock@Tokyo"), ChipLook::Original);
+    assert_eq!(settings.chip_look("worldclock@london"), ChipLook::Original);
 
     let primary = prayer_instance_id_at("TR", "Ankara", 0);
     settings.set_chip_look(&primary, ChipLook::Bar);
@@ -4265,14 +4332,14 @@ fn malformed_or_unsupported_chip_looks_fall_back_to_the_original_chip() {
 fn every_ai_provider_offers_only_layouts_its_data_can_fill() {
     use std::collections::HashSet;
     for (id, count) in [
-        ("aiusage_claude", 6),
-        ("aiusage_codex", 6),
-        ("aiusage_copilot", 6),
-        ("aiusage_cursor", 6),
-        ("aiusage_openrouter", 6),
-        ("aiusage_ollama", 6),
-        ("aiusage_deepseek", 4),
-        ("aiusage_kimi", 4),
+        ("aiusage_claude", 5),
+        ("aiusage_codex", 5),
+        ("aiusage_copilot", 5),
+        ("aiusage_cursor", 5),
+        ("aiusage_openrouter", 5),
+        ("aiusage_ollama", 5),
+        ("aiusage_deepseek", 3),
+        ("aiusage_kimi", 3),
     ] {
         let family = AiWidgetFamily::for_widget(id).expect(id);
         let looks = family.appearances();
@@ -4290,4 +4357,245 @@ fn every_ai_provider_offers_only_layouts_its_data_can_fill() {
         );
     }
     assert_eq!(AiWidgetFamily::for_widget("aiusage_opencode"), None);
+}
+
+#[test]
+fn pruned_and_merged_widget_appearances_migrate_idempotently() {
+    use crate::settings::parse_settings_json;
+
+    // All 13 WP-1 removals + all 6 WP-2 merges in one legacy settings document.
+    let raw = r#"{
+        "StorageAppearance": "CompactBadge",
+        "PowerModeAppearance": "AccentCapsule",
+        "WirelessBatteryAppearance": "Ring",
+        "NetSpeedAppearance": "SingleFocus",
+        "AiWidgetStyles": {
+            "AiUsageDeepSeek": {"Appearance": "Split", "ShowReset": false},
+            "AiUsageKimi": {"Appearance": "Split", "ShowReset": false},
+            "AiUsageOllama": {"Appearance": "Split", "ShowReset": true},
+            "AiUsageOpenRouter": {"Appearance": "Split", "ShowReset": false}
+        },
+        "WidgetChipLooks": {
+            "Email": "Stripe",
+            "ClipboardHistory": "Stripe",
+            "FileDrop": "Stripe",
+            "QuickNotes": "Stripe",
+            "StickyNotes": "Stripe",
+            "Todo": "Stripe",
+            "QuickSettings": "Active",
+            "DevGitHubOverview": "Minimal",
+            "SocialKick": "Original",
+            "SocialTwitch": "Original",
+            "Stopwatch": "Stripe",
+            "Awake": "Stripe",
+            "DevResend": "Stripe",
+            "DevLinear": "Stripe",
+            "DevSupabase": "Stripe",
+            "SocialYouTube": "Original"
+        }
+    }"#;
+    let first = parse_settings_json(raw.as_bytes()).expect("parse legacy settings");
+    assert_eq!(first.storage_appearance, StorageAppearance::DriveBar);
+    assert_eq!(first.power_mode_appearance, PowerModeAppearance::GaugeLabel);
+    assert_eq!(
+        first.wireless_battery_appearance,
+        WirelessBatteryAppearance::RingPercent
+    );
+    assert_eq!(
+        first.net_speed_appearance,
+        NetSpeedAppearance::DirectionBars
+    );
+
+    for (id, expected_reset) in [
+        ("aiusage_deepseek", false),
+        ("aiusage_kimi", false),
+        ("aiusage_ollama", true),
+        ("aiusage_openrouter", false),
+    ] {
+        let style = first.ai_widget_style(id);
+        assert_eq!(style.appearance, AiChipAppearance::Headline, "{id}");
+        assert_eq!(style.show_reset, expected_reset, "{id}");
+    }
+
+    for id in [
+        "email",
+        "clipboardhistory",
+        "filedrop",
+        "quicknotes",
+        "stickynotes",
+        "todo",
+    ] {
+        assert_eq!(first.chip_look(id), ChipLook::Badge, "{id}");
+    }
+    assert_eq!(first.chip_look("quicksettings"), ChipLook::Original);
+    assert!(!first.chip_looks.contains_key("QuickSettings"));
+    assert_eq!(first.chip_look("dev_github_overview"), ChipLook::Original);
+    assert_eq!(first.chip_look("social_kick"), ChipLook::Stacked);
+    assert_eq!(first.chip_look("social_twitch"), ChipLook::Stacked);
+    assert!(!first.chip_looks.contains_key("SocialKick"));
+    assert!(!first.chip_looks.contains_key("SocialTwitch"));
+    assert!(!first.chip_looks.contains_key("DevGitHubOverview"));
+
+    // Shared variants that were NOT approved for removal must stay intact.
+    for id in [
+        "stopwatch",
+        "awake",
+        "dev_resend",
+        "dev_linear",
+        "dev_supabase",
+    ] {
+        assert_eq!(first.chip_look(id), ChipLook::Stripe, "{id}");
+    }
+    assert_eq!(first.chip_look("social_youtube"), ChipLook::Original);
+
+    // Resave -> reload must be strictly idempotent.
+    let resaved = serde_json::to_vec(&first).expect("resave migrated settings");
+    let reloaded = parse_settings_json(&resaved).expect("reload migrated settings");
+    assert_eq!(reloaded, first);
+
+    // PowerMode SegmentedTier/IconOnly/StepBars/DualStack all migrate to GaugeLabel.
+    for legacy in ["SegmentedTier", "IconOnly", "StepBars", "DualStack"] {
+        let raw_pm = format!(r#"{{"PowerModeAppearance":"{legacy}"}}"#);
+        let parsed = parse_settings_json(raw_pm.as_bytes()).expect("parse legacy PowerMode");
+        assert_eq!(
+            parsed.power_mode_appearance,
+            PowerModeAppearance::GaugeLabel,
+            "{legacy}"
+        );
+    }
+
+    // WP-1 & WP-2 additional pruning migrations (WorldClock, QuickSettings, Screenshot,
+    // NetSpeed FilledCapsule, WirelessBattery FilledCapsule, OpenCode Capsules,
+    // Weather Pill, AI Capsules, and tint-only ChipLook::Capsule families).
+    let wp12_raw = r#"{
+        "NetSpeedAppearance": "FilledCapsule",
+        "WirelessBatteryAppearance": "FilledCapsule",
+        "OpenCodeAppearance": "Capsules",
+        "WeatherAppearance": "Pill",
+        "AiWidgetStyles": {
+            "AiUsageClaude": {"Appearance": "Capsules", "ShowReset": true},
+            "AiUsageCodex": {"Appearance": "Capsules", "ShowReset": false},
+            "AiUsageCopilot": {"Appearance": "Capsules", "ShowReset": true},
+            "AiUsageCursor": {"Appearance": "Capsules", "ShowReset": false}
+        },
+        "WidgetChipLooks": {
+            "WorldClock": "UtcBadge",
+            "WorldClock@Tokyo": "City",
+            "WorldClock@London": "Stacked",
+            "WorldClock@Paris": "DayNight",
+            "WorldClock@Berlin": "Minimal",
+            "QuickSettings": "Joined",
+            "Screenshot": "Split",
+            "DevSupabase": "Capsule",
+            "QuickNotes": "Capsule",
+            "StickyNotes": "Capsule",
+            "FileDrop": "Capsule",
+            "Email": "Capsule",
+            "DevResend": "Capsule",
+            "Todo": "Capsule"
+        }
+    }"#;
+    let wp12 = parse_settings_json(wp12_raw.as_bytes()).expect("parse WP-1/WP-2 legacy settings");
+    assert_eq!(wp12.net_speed_appearance, NetSpeedAppearance::DirectionBars);
+    assert_eq!(
+        wp12.wireless_battery_appearance,
+        WirelessBatteryAppearance::CompactColumns
+    );
+    assert_eq!(wp12.opencode_appearance, OpenCodeAppearance::Bars);
+    assert_eq!(wp12.weather_appearance, WeatherAppearance::Original);
+    assert_eq!(
+        wp12.ai_widget_style("aiusage_claude").appearance,
+        AiChipAppearance::Focus
+    );
+    assert_eq!(
+        wp12.ai_widget_style("aiusage_codex").appearance,
+        AiChipAppearance::Focus
+    );
+    assert_eq!(
+        wp12.ai_widget_style("aiusage_copilot").appearance,
+        AiChipAppearance::Original
+    );
+    assert_eq!(
+        wp12.ai_widget_style("aiusage_cursor").appearance,
+        AiChipAppearance::Original
+    );
+    assert!(!wp12.chip_looks.contains_key("WorldClock"));
+    assert!(!wp12.chip_looks.contains_key("WorldClock@Tokyo"));
+    assert!(!wp12.chip_looks.contains_key("WorldClock@London"));
+    assert!(!wp12.chip_looks.contains_key("WorldClock@Paris"));
+    assert!(!wp12.chip_looks.contains_key("WorldClock@Berlin"));
+    assert!(!wp12.chip_looks.contains_key("QuickSettings"));
+    assert!(!wp12.chip_looks.contains_key("Screenshot"));
+    for id in [
+        "dev_supabase",
+        "quicknotes",
+        "stickynotes",
+        "filedrop",
+        "email",
+    ] {
+        assert_eq!(wp12.chip_look(id), ChipLook::Badge, "{id}");
+    }
+    // Progress-bearing Capsule looks remain intact.
+    assert_eq!(wp12.chip_look("dev_resend"), ChipLook::Capsule);
+    assert_eq!(wp12.chip_look("todo"), ChipLook::Capsule);
+    let wp12_resaved = serde_json::to_vec(&wp12).expect("resave wp12");
+    let wp12_reloaded = parse_settings_json(&wp12_resaved).expect("reload wp12");
+    assert_eq!(wp12_reloaded, wp12);
+
+    // Unknown values still fall back to defaults safely.
+    let unknown = parse_settings_json(
+        br#"{"StorageAppearance":"Future","PowerModeAppearance":"Future","WirelessBatteryAppearance":"Future","NetSpeedAppearance":"Future"}"#,
+    )
+    .expect("parse unknown values");
+    assert_eq!(
+        unknown.storage_appearance.resolved(),
+        StorageAppearance::Original
+    );
+    assert_eq!(
+        unknown.power_mode_appearance.resolved(),
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(
+        unknown.wireless_battery_appearance.resolved(),
+        WirelessBatteryAppearance::Classic
+    );
+    assert_eq!(
+        unknown.net_speed_appearance.resolved(),
+        NetSpeedAppearance::Original
+    );
+}
+
+#[test]
+fn wireless_battery_device_alerts_validate_and_roundtrip() {
+    let mut settings = DockSettings::default();
+    settings
+        .wireless_battery_device_alerts
+        .insert("bt:mouse-01".to_owned(), -1);
+    settings
+        .wireless_battery_device_alerts
+        .insert("bt:headset-02".to_owned(), 30);
+    assert_eq!(settings.validate(), [] as [&str; 0]);
+
+    let json = serde_json::to_string(&settings).expect("serialize");
+    let back: DockSettings = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(
+        back.wireless_battery_device_alerts.get("bt:mouse-01"),
+        Some(&-1)
+    );
+    assert_eq!(
+        back.wireless_battery_device_alerts.get("bt:headset-02"),
+        Some(&30)
+    );
+
+    let mut bad = DockSettings::default();
+    bad.wireless_battery_device_alerts
+        .insert("bt:mouse-01".to_owned(), 15);
+    assert!(bad.validate().contains(&"WirelessDeviceAlertsInvalid"));
+
+    let mut dup = DockSettings::default();
+    dup.wireless_battery_device_alerts
+        .insert("bt:a".to_owned(), 10);
+    dup.wireless_battery_device_alerts
+        .insert("BT:A".to_owned(), 20);
+    assert!(dup.validate().contains(&"WirelessDeviceAlertsInvalid"));
 }
