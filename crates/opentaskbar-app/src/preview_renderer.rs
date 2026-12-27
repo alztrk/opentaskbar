@@ -1278,6 +1278,14 @@ mod tests {
         let _font_guard = opentaskbar_design::fonts::lock_font_size();
         let renderer = DockChipPreviewRenderer::new();
         let settings = DockSettings::default();
+        crate::design::theme::sync_from_settings_isolated(&settings, true);
+        struct ResetPreviewTheme(DockSettings);
+        impl Drop for ResetPreviewTheme {
+            fn drop(&mut self) {
+                crate::design::theme::sync_from_settings_isolated(&self.0, true);
+            }
+        }
+        let _reset_theme = ResetPreviewTheme(settings.clone());
         let ids: Vec<_> = crate::widgets::registry::builtin_catalog_ids().collect();
         assert_eq!(ids.len(), 62, "review the gallery when the catalog changes");
         // Review the full catalog at each requested DPI and locale, not only the
@@ -1318,6 +1326,7 @@ mod tests {
         };
 
         for (theme, is_dark) in [("dark", true), ("light", false)] {
+            crate::design::theme::sync_from_settings_isolated(&settings, is_dark);
             let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
             for id in &ids {
                 save(
@@ -1398,6 +1407,7 @@ mod tests {
         }
 
         opentaskbar_core::i18n::set_language("tr-TR");
+        crate::design::theme::sync_from_settings_isolated(&settings, true);
         let background = crate::dock::dynamic_island::island_fill_rgb(&settings, true);
         for id in review_ids {
             save(
@@ -1446,6 +1456,52 @@ mod tests {
             );
         }
         opentaskbar_core::i18n::set_language("en-US");
+
+        use opentaskbar_design::tokens::{Rgba, TokenMap, TokenValue};
+        for (name, rgb) in [
+            ("accent-blue", (44, 129, 246)),
+            ("accent-magenta", (218, 59, 156)),
+            ("accent-amber", (238, 158, 32)),
+        ] {
+            let accent = Rgba::from_rgb(rgb.0, rgb.1, rgb.2);
+            let foreground = accent.best_foreground(None, 4.5);
+            let mut overrides = TokenMap::new();
+            for key in ["AccentBrush", "WidgetAccent", "WidgetBlue"] {
+                overrides.insert(key.to_owned(), TokenValue::Solid(accent));
+            }
+            overrides.insert("AccentText".to_owned(), TokenValue::Solid(foreground));
+            overrides.insert(
+                "WidgetSelectedForeground".to_owned(),
+                TokenValue::Solid(foreground),
+            );
+            crate::design::theme::apply_token_overrides(overrides);
+            let background = crate::dock::dynamic_island::island_fill_rgb(&settings, true);
+            for id in &ids {
+                save(
+                    name,
+                    "en-US",
+                    1.0,
+                    "compact",
+                    id,
+                    background,
+                    renderer
+                        .paint_island_pill(id, &settings, 420.0, 38.0, 1.0, true)
+                        .unwrap_or_else(|err| panic!("render {name} compact {id}: {err}")),
+                );
+                save(
+                    name,
+                    "en-US",
+                    1.0,
+                    "expanded",
+                    id,
+                    background,
+                    renderer
+                        .paint_island_card(id, &settings, 420.0, 320.0, 1.0, true)
+                        .unwrap_or_else(|err| panic!("render {name} expanded {id}: {err}")),
+                );
+            }
+        }
+        crate::design::theme::sync_from_settings_isolated(&settings, true);
 
         let high_contrast = ((255, 255, 0), (0, 0, 0));
         for scale in [1.0, 1.5, 2.0] {
