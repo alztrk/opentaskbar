@@ -939,29 +939,25 @@ mod tests {
     fn failed_hotkey_capture_start_aborts_recording_with_localized_error() {
         let mut recording = None;
         let mut error = None;
-        let started = apply_hotkey_capture_start(
-            &mut recording,
-            &mut error,
-            HotkeySlot::Launcher,
-            3,
-            false,
-        );
+        let started =
+            apply_hotkey_capture_start(&mut recording, &mut error, HotkeySlot::Launcher, 3, false);
         assert!(!started);
         assert!(recording.is_none());
         assert_eq!(
             error,
-            Some((HotkeySlot::Launcher, loc::t(loc::Key::SystemDataUnavailable).to_owned()))
+            Some((
+                HotkeySlot::Launcher,
+                loc::t(loc::Key::SystemDataUnavailable).to_owned()
+            ))
         );
 
-        let started = apply_hotkey_capture_start(
-            &mut recording,
-            &mut error,
-            HotkeySlot::Launcher,
-            4,
-            true,
-        );
+        let started =
+            apply_hotkey_capture_start(&mut recording, &mut error, HotkeySlot::Launcher, 4, true);
         assert!(started);
-        assert_eq!(recording.map(|rec| (rec.slot, rec.generation)), Some((HotkeySlot::Launcher, 4)));
+        assert_eq!(
+            recording.map(|rec| (rec.slot, rec.generation)),
+            Some((HotkeySlot::Launcher, 4))
+        );
         assert!(error.is_none());
     }
 }

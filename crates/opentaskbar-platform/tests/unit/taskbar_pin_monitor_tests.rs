@@ -38,10 +38,7 @@ fn registered_listener_receives_pin_change() {
     });
     let change = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
     assert_eq!(change.kind, PinChangeKind::Pinned);
-    assert_eq!(
-        change.app_user_model_id,
-        "Example.App_0123456789abc!Client"
-    );
+    assert_eq!(change.app_user_model_id, "Example.App_0123456789abc!Client");
 }
 
 #[test]

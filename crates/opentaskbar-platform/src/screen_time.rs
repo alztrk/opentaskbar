@@ -204,7 +204,9 @@ fn windows_lowercase(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
-    use windows_sys::Win32::Globalization::{LCMAP_LOWERCASE, LCMapStringEx, LOCALE_NAME_INVARIANT};
+    use windows_sys::Win32::Globalization::{
+        LCMAP_LOWERCASE, LCMapStringEx, LOCALE_NAME_INVARIANT,
+    };
     let source: Vec<u16> = text.encode_utf16().collect();
     let Ok(source_len) = i32::try_from(source.len()) else {
         return text.to_lowercase();

@@ -619,9 +619,7 @@ fn contributing_fact_errors(
         ));
     }
     if !guide.contains("`debug = 0`") {
-        errors.push(
-            ".github/CONTRIBUTING.md: dev profile table must state `debug = 0`".to_owned(),
-        );
+        errors.push(".github/CONTRIBUTING.md: dev profile table must state `debug = 0`".to_owned());
     }
     if guide.contains("line-tables-only") {
         errors.push(
@@ -994,7 +992,11 @@ mod tests {
         );
         assert!(errors.iter().any(|e| e.contains("line-tables-only")));
         assert!(errors.iter().any(|e| e.contains("locale catalogs")));
-        assert!(errors.iter().any(|e| e.contains("codegen-units description")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("codegen-units description"))
+        );
         assert_eq!(errors.len(), 5);
     }
 

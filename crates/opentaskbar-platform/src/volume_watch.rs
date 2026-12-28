@@ -116,8 +116,8 @@ mod notifier {
     use super::{
         AUDIO_VOLUME_NOTIFICATION_DATA, Arc, DEVICE_STATE, EDataFlow, ERole,
         IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl, IMMNotificationClient,
-        IMMNotificationClient_Impl, PCWSTR, PROPERTYKEY, Result, Signal, VolumeLevel,
-        eMultimedia, eRender, implement,
+        IMMNotificationClient_Impl, PCWSTR, PROPERTYKEY, Result, Signal, VolumeLevel, eMultimedia,
+        eRender, implement,
     };
 
     #[implement(IAudioEndpointVolumeCallback, IMMNotificationClient)]

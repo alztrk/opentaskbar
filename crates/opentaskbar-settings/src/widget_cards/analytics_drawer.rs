@@ -440,7 +440,9 @@ mod tests {
         );
         assert!(published);
         assert_eq!(
-            status.get("dev_plausible").map(|(ok, msg)| (*ok, msg.as_str())),
+            status
+                .get("dev_plausible")
+                .map(|(ok, msg)| (*ok, msg.as_str())),
             Some((true, "current success"))
         );
     }

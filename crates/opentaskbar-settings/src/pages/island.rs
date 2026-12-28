@@ -585,7 +585,9 @@ impl SettingsView {
                                     let key_select = select.clone();
                                     let invoke_select = select.clone();
                                     let mut row = div().flex().items_center().gap(px(6.0));
-                                    for (index, (id, label, value)) in choices.into_iter().enumerate() {
+                                    for (index, (id, label, value)) in
+                                        choices.into_iter().enumerate()
+                                    {
                                         let active = current == value;
                                         let focus = handles[index].clone();
                                         let focus_focus = focus_targets[index].clone();
@@ -723,30 +725,35 @@ impl SettingsView {
                                                     el.on_click(move |_, win, app| {
                                                         click(&index, win, app);
                                                     })
-                                                    .on_key_down(move |ev: &KeyDownEvent, win, app| {
-                                                        let modifiers = &ev.keystroke.modifiers;
-                                                        if modifiers.control
-                                                            || modifiers.alt
-                                                            || modifiers.platform
-                                                            || modifiers.function
-                                                            || modifiers.shift
-                                                        {
-                                                            return;
-                                                        }
-                                                        let target = match ev.keystroke.key.as_str() {
-                                                            "enter" | "space" => index,
-                                                            "left" | "up" => {
-                                                                (index + count - 1) % count
+                                                    .on_key_down(
+                                                        move |ev: &KeyDownEvent, win, app| {
+                                                            let modifiers = &ev.keystroke.modifiers;
+                                                            if modifiers.control
+                                                                || modifiers.alt
+                                                                || modifiers.platform
+                                                                || modifiers.function
+                                                                || modifiers.shift
+                                                            {
+                                                                return;
                                                             }
-                                                            "right" | "down" => (index + 1) % count,
-                                                            "home" => 0,
-                                                            "end" => count - 1,
-                                                            _ => return,
-                                                        };
-                                                        focus_focus.focus(win, app);
-                                                        key(&target, win, app);
-                                                        app.stop_propagation();
-                                                    })
+                                                            let target =
+                                                                match ev.keystroke.key.as_str() {
+                                                                    "enter" | "space" => index,
+                                                                    "left" | "up" => {
+                                                                        (index + count - 1) % count
+                                                                    }
+                                                                    "right" | "down" => {
+                                                                        (index + 1) % count
+                                                                    }
+                                                                    "home" => 0,
+                                                                    "end" => count - 1,
+                                                                    _ => return,
+                                                                };
+                                                            focus_focus.focus(win, app);
+                                                            key(&target, win, app);
+                                                            app.stop_propagation();
+                                                        },
+                                                    )
                                                 })
                                                 .child(preview)
                                                 .child(
@@ -763,9 +770,8 @@ impl SettingsView {
                                             t,
                                             FocusPolicy::FocusVisible,
                                         );
-                                        let mut info = AccessibilityInfo::for_role(
-                                            SemanticRole::RadioButton,
-                                        );
+                                        let mut info =
+                                            AccessibilityInfo::for_role(SemanticRole::RadioButton);
                                         info.name = Some(label.into());
                                         info.checked = Some(active);
                                         info.selected = Some(active);
@@ -778,8 +784,8 @@ impl SettingsView {
                                             frame.into_any_element(),
                                             info,
                                             Some(focus),
-                                            std::rc::Rc::new(move |action, _, win, app| {
-                                                match action {
+                                            std::rc::Rc::new(
+                                                move |action, _, win, app| match action {
                                                     SemanticAction::Select
                                                     | SemanticAction::AddToSelection
                                                     | SemanticAction::Invoke => {
@@ -787,8 +793,8 @@ impl SettingsView {
                                                         Ok(())
                                                     }
                                                     _ => Err(ActionError::Unsupported),
-                                                }
-                                            }),
+                                                },
+                                            ),
                                         ));
                                     }
                                     let mut group_info =

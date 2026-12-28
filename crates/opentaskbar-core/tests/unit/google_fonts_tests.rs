@@ -18,7 +18,10 @@ impl TempDir {
             match fs::create_dir(&path) {
                 Ok(()) => return Self(path),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create isolated temp dir {}: {error}", path.display()),
+                Err(error) => panic!(
+                    "cannot create isolated temp dir {}: {error}",
+                    path.display()
+                ),
             }
         }
         panic!("cannot allocate a unique google fonts temp dir");

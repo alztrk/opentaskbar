@@ -609,13 +609,7 @@ fn logical_id(d: &HidDevice, profile: AsusAudioProfile) -> String {
         } else {
             d.container.as_str()
         };
-        return build_device_id(
-            "asus",
-            ASUS_AUDIO_VID,
-            profile.logical_pid,
-            "",
-            identity,
-        );
+        return build_device_id("asus", ASUS_AUDIO_VID, profile.logical_pid, "", identity);
     }
     d.id("asus")
 }
@@ -1082,7 +1076,10 @@ mod tests {
         // No serial, shared container: cable and dongle of one physical set deduplicate.
         first_cable.container = "SET-A".to_owned();
         first_dongle.container = "SET-A".to_owned();
-        assert_eq!(logical_id(&first_cable, cable), logical_id(&first_dongle, dongle));
+        assert_eq!(
+            logical_id(&first_cable, cable),
+            logical_id(&first_dongle, dongle)
+        );
 
         // No serial, different containers or paths: two separately connected sets stay apart.
         second_dongle.container = "SET-B".to_owned();
@@ -1092,15 +1089,18 @@ mod tests {
         );
         assert_ne!(
             logical_id(&first_cable, cable),
-            logical_id(&hid(
-                ASUS_ROG_PELTA_CABLE_PID,
-                0xFF00,
-                0x0001,
-                64,
-                64,
-                0,
-                r"\\?\HID#VID_0B05&PID_1B82&MI_03#3"
-            ), cable)
+            logical_id(
+                &hid(
+                    ASUS_ROG_PELTA_CABLE_PID,
+                    0xFF00,
+                    0x0001,
+                    64,
+                    64,
+                    0,
+                    r"\\?\HID#VID_0B05&PID_1B82&MI_03#3"
+                ),
+                cable
+            )
         );
 
         // Present serials identify distinct units regardless of container.
@@ -1108,7 +1108,10 @@ mod tests {
         first_dongle.serial = "SN-A".to_owned();
         second_cable.serial = "SN-B".to_owned();
         second_dongle.serial = "SN-B".to_owned();
-        assert_eq!(logical_id(&first_cable, cable), logical_id(&first_dongle, dongle));
+        assert_eq!(
+            logical_id(&first_cable, cable),
+            logical_id(&first_dongle, dongle)
+        );
         assert_ne!(
             logical_id(&first_dongle, dongle),
             logical_id(&second_dongle, dongle)
