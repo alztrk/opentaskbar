@@ -13,7 +13,9 @@ pub(super) fn style_title_and_desc(style: ScreenTimeChipStyle) -> (&'static str,
     match style {
         ScreenTimeChipStyle::AppStack => ("ScreenTimeStyleAppStack", "ScreenTimeStyleAppStackDesc"),
         ScreenTimeChipStyle::TimeOnly => ("ScreenTimeStyleTimeOnly", "ScreenTimeStyleTimeOnlyDesc"),
-        ScreenTimeChipStyle::GoalRing => ("ScreenTimeStyleGoalRing", "ScreenTimeStyleGoalRingDesc"),
+        ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
+            ("ScreenTimeStyleGoalRing", "ScreenTimeStyleGoalRingDesc")
+        }
         ScreenTimeChipStyle::SegmentedBar => (
             "ScreenTimeStyleSegmentedBar",
             "ScreenTimeStyleSegmentedBarDesc",
@@ -21,10 +23,6 @@ pub(super) fn style_title_and_desc(style: ScreenTimeChipStyle) -> (&'static str,
         ScreenTimeChipStyle::Remaining => {
             ("ScreenTimeStyleRemaining", "ScreenTimeStyleRemainingDesc")
         }
-        ScreenTimeChipStyle::FocusCapsule => (
-            "ScreenTimeStyleFocusCapsule",
-            "ScreenTimeStyleFocusCapsuleDesc",
-        ),
         ScreenTimeChipStyle::IconsOnly => {
             ("ScreenTimeStyleIconsOnly", "ScreenTimeStyleIconsOnlyDesc")
         }
@@ -412,14 +410,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn screen_time_style_picker_lists_seven_cards_with_localized_labels() {
-        assert_eq!(ScreenTimeChipStyle::ALL.len(), 7);
+    fn screen_time_style_picker_lists_six_cards_with_localized_labels() {
+        assert_eq!(ScreenTimeChipStyle::ALL.len(), 6);
         assert_eq!(ScreenTimeChipStyle::ALL[0], ScreenTimeChipStyle::AppStack);
-        assert_eq!(ScreenTimeChipStyle::ALL[6], ScreenTimeChipStyle::IconsOnly);
+        assert_eq!(ScreenTimeChipStyle::ALL[5], ScreenTimeChipStyle::IconsOnly);
 
         let rows: Vec<&[ScreenTimeChipStyle]> = ScreenTimeChipStyle::ALL.chunks(2).collect();
-        assert_eq!(rows.len(), 4);
-        assert_eq!(rows[3], &[ScreenTimeChipStyle::IconsOnly]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[2],
+            &[
+                ScreenTimeChipStyle::Remaining,
+                ScreenTimeChipStyle::IconsOnly
+            ]
+        );
 
         for style in ScreenTimeChipStyle::ALL {
             let (title_key, desc_key) = style_title_and_desc(style);
@@ -428,6 +432,10 @@ mod tests {
             assert!(!title.is_empty() && title != title_key, "{title_key}");
             assert!(!desc.is_empty() && desc != desc_key, "{desc_key}");
         }
+        assert_eq!(
+            style_title_and_desc(ScreenTimeChipStyle::FocusCapsule),
+            style_title_and_desc(ScreenTimeChipStyle::GoalRing)
+        );
         assert_eq!(
             loc::t(loc::Key::ScreenTimeStyleIconsOnly.locale("en-US")),
             "Icons Only"

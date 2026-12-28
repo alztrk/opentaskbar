@@ -857,23 +857,31 @@ pub enum ScreenTimeChipStyle {
     SegmentedBar,
     /// Target icon + remaining or over-goal duration + thin bottom progress bar.
     Remaining,
-    /// Fill-to-level capsule background proportional to daily goal + total + goal percentage.
+    /// Legacy fill-to-level surface. Existing settings resolve to [`Self::GoalRing`].
     FocusCapsule,
     /// Up to 3 overlapping top-app icons only, with no duration text.
     IconsOnly,
 }
 
 impl ScreenTimeChipStyle {
-    /// All 7 Screen Time appearance variants in canonical picker order.
-    pub const ALL: [Self; 7] = [
+    /// All 6 selectable Screen Time appearances in canonical picker order.
+    pub const ALL: [Self; 6] = [
         Self::AppStack,
         Self::TimeOnly,
         Self::GoalRing,
         Self::SegmentedBar,
         Self::Remaining,
-        Self::FocusCapsule,
         Self::IconsOnly,
     ];
+
+    /// Resolves the retired filled-surface variant to its equivalent goal view.
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::FocusCapsule => Self::GoalRing,
+            other => other,
+        }
+    }
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {

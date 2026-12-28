@@ -2257,17 +2257,18 @@ impl DockSettings {
             .get(Self::SCREEN_TIME_STYLE_SETTING)
             .and_then(Value::as_str)
             .map(ScreenTimeChipStyle::from_str_sanitized)
+            .map(ScreenTimeChipStyle::resolved)
             .unwrap_or_default()
     }
 
     pub fn set_screen_time_chip_style(&mut self, style: ScreenTimeChipStyle) {
         self.extra.insert(
             Self::SCREEN_TIME_STYLE_SETTING.to_owned(),
-            Value::String(style.as_str().to_owned()),
+            Value::String(style.resolved().as_str().to_owned()),
         );
     }
 
-    /// Daily screen time goal in seconds for goal-ring, remaining, and focus-capsule views.
+    /// Daily screen time goal in seconds for goal-ring and remaining-time views.
     pub fn screen_time_daily_goal_secs(&self) -> u32 {
         self.extra_u32_clamped(
             Self::SCREEN_TIME_DAILY_GOAL_SECS_SETTING,

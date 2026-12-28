@@ -285,6 +285,7 @@ fn chip_from_values(
     duration_format: ScreenTimeDurationFormat,
     paused: bool,
 ) -> WidgetChipSpec {
+    let style = style.resolved();
     let goal = u64::from(goal_secs).max(1);
     let mut goal_ratio_permille =
         ((total_secs.saturating_mul(1000) + goal / 2) / goal).min(u64::from(u32::MAX)) as u32;
@@ -891,6 +892,43 @@ mod tests {
             unreachable!()
         };
         assert!(goal_ratio_permille > 1000);
+    }
+
+    #[test]
+    fn legacy_focus_capsule_uses_the_goal_ring_spec() {
+        let (store, today) = sample_store();
+        let spec = |style| {
+            chip_from_store(
+                &store,
+                today,
+                1,
+                style,
+                6 * 3600,
+                ScreenTimeDurationFormat::Short,
+                false,
+            )
+        };
+        let legacy = spec(ScreenTimeChipStyle::FocusCapsule);
+        let ring = spec(ScreenTimeChipStyle::GoalRing);
+        let WidgetChipSpec::ScreenTime {
+            style: legacy_style,
+            secondary: legacy_secondary,
+            ..
+        } = legacy
+        else {
+            unreachable!()
+        };
+        let WidgetChipSpec::ScreenTime {
+            style: ring_style,
+            secondary: ring_secondary,
+            ..
+        } = ring
+        else {
+            unreachable!()
+        };
+        assert_eq!(legacy_style, ScreenTimeChipStyle::GoalRing);
+        assert_eq!(legacy_secondary, ring_secondary);
+        assert_eq!(legacy_style, ring_style);
     }
 
     #[test]

@@ -3429,9 +3429,9 @@ fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
     );
     assert!(settings.screen_time_tracking_enabled());
 
-    assert_eq!(ScreenTimeChipStyle::ALL.len(), 7);
+    assert_eq!(ScreenTimeChipStyle::ALL.len(), 6);
     assert_eq!(ScreenTimeChipStyle::ALL[0], ScreenTimeChipStyle::AppStack);
-    assert_eq!(ScreenTimeChipStyle::ALL[6], ScreenTimeChipStyle::IconsOnly);
+    assert_eq!(ScreenTimeChipStyle::ALL[5], ScreenTimeChipStyle::IconsOnly);
     for style in ScreenTimeChipStyle::ALL {
         assert_eq!(ScreenTimeChipStyle::parse(style.as_str()), Some(style));
     }
@@ -3448,11 +3448,19 @@ fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
         ScreenTimeChipStyle::AppStack
     );
     assert_eq!(
+        ScreenTimeChipStyle::parse("focus-capsule"),
+        Some(ScreenTimeChipStyle::FocusCapsule)
+    );
+    assert_eq!(
         ScreenTimeDurationFormat::from_str_sanitized("bogus"),
         ScreenTimeDurationFormat::Short
     );
 
     settings.set_screen_time_chip_style(ScreenTimeChipStyle::FocusCapsule);
+    assert_eq!(
+        settings.screen_time_chip_style(),
+        ScreenTimeChipStyle::GoalRing
+    );
     settings.set_screen_time_duration_format(ScreenTimeDurationFormat::Decimal);
     settings.set_screen_time_daily_goal_secs(120);
     assert_eq!(
@@ -3466,8 +3474,9 @@ fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
     let restored: DockSettings = serde_json::from_str(&json).expect("deserialize settings");
     assert_eq!(
         restored.screen_time_chip_style(),
-        ScreenTimeChipStyle::FocusCapsule
+        ScreenTimeChipStyle::GoalRing
     );
+    assert!(json.contains("\"ScreenTimeChipStyle\":\"goal-ring\""));
     assert_eq!(
         restored.screen_time_duration_format(),
         ScreenTimeDurationFormat::Decimal
@@ -3484,6 +3493,42 @@ fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
         icons_restored.screen_time_chip_style(),
         ScreenTimeChipStyle::IconsOnly
     );
+}
+
+#[test]
+fn legacy_screen_time_focus_capsule_migrates_to_goal_ring() {
+    let raw = br#"{
+        "ScreenTimeChipStyle": "focus_capsule",
+        "ScreenTimeDailyGoalSecs": 28800,
+        "ScreenTimeDurationFormat": "decimal",
+        "ScreenTimeTrackingEnabled": false,
+        "Profiles": [
+            {"Name": "Work", "ScreenTimeChipStyle": "FocusCapsule"}
+        ]
+    }"#;
+    let settings = crate::settings::parse_settings_json(raw).expect("parse legacy settings");
+    assert_eq!(
+        settings.screen_time_chip_style(),
+        ScreenTimeChipStyle::GoalRing
+    );
+    assert_eq!(
+        settings.extra["ScreenTimeChipStyle"],
+        serde_json::Value::String("goal-ring".to_owned())
+    );
+    assert_eq!(settings.screen_time_daily_goal_secs(), 8 * 3600);
+    assert_eq!(
+        settings.screen_time_duration_format(),
+        ScreenTimeDurationFormat::Decimal
+    );
+    assert!(!settings.screen_time_tracking_enabled());
+    assert_eq!(
+        settings.profiles[0].extra["ScreenTimeChipStyle"],
+        serde_json::Value::String("goal-ring".to_owned())
+    );
+
+    let saved = serde_json::to_vec(&settings).expect("serialize migrated settings");
+    let reloaded = crate::settings::parse_settings_json(&saved).expect("reload migrated settings");
+    assert_eq!(reloaded, settings);
 }
 
 #[test]

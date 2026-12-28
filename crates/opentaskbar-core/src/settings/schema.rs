@@ -851,6 +851,23 @@ pub fn expand_ai_usage_lists(
     *dock_item_order = next;
 }
 
+fn migrate_screen_time_style(extra: &mut Map<String, Value>) {
+    let Some(style) = extra
+        .get(DockSettings::SCREEN_TIME_STYLE_SETTING)
+        .and_then(Value::as_str)
+        .and_then(ScreenTimeChipStyle::parse)
+    else {
+        return;
+    };
+    let resolved = style.resolved();
+    if resolved != style {
+        extra.insert(
+            DockSettings::SCREEN_TIME_STYLE_SETTING.to_owned(),
+            Value::String(resolved.as_str().to_owned()),
+        );
+    }
+}
+
 impl DockSettings {
     /// Normalizes every widget-keyed collection to the IDs reference validates, so a
     /// settings.json written by either build uses the same spellings. Called on
@@ -886,10 +903,15 @@ impl DockSettings {
         });
     }
 
-    /// Migrates the 19 pruned/merged widget-specific appearance options to their
+    /// Migrates pruned/merged widget-specific appearance options to their
     /// nearest surviving alternative. Idempotent and safe for both direct JSON
     /// loads and `.otbackup` imports because both route through `parse_settings_json`.
     fn migrate_pruned_widget_appearances(&mut self) {
+        migrate_screen_time_style(&mut self.extra);
+        for profile in &mut self.profiles {
+            migrate_screen_time_style(&mut profile.extra);
+        }
+
         if self.storage_appearance == StorageAppearance::CompactBadge {
             self.storage_appearance = StorageAppearance::DriveBar;
         }

@@ -1,6 +1,5 @@
-//! Direct2D rendering for all 7 Screen Time dock chip layouts:
-//! `AppStack` (default), `TimeOnly`, `GoalRing`, `SegmentedBar`, `Remaining`, `FocusCapsule`,
-//! and `IconsOnly`.
+//! Direct2D rendering for all 6 selectable Screen Time dock chip layouts:
+//! `AppStack` (default), `TimeOnly`, `GoalRing`, `SegmentedBar`, `Remaining`, and `IconsOnly`.
 #![allow(clippy::borrow_as_ptr)]
 
 use opentaskbar_core::settings::ScreenTimeChipStyle;
@@ -29,30 +28,26 @@ const SEGMENT_COLORS: [Rgb; 3] = [
 #[derive(Clone, Copy)]
 struct GoalTone {
     color: Rgb,
-    fill_alpha: f32,
     over_goal: bool,
     warning: bool,
 }
 
-fn goal_tone(goal_ratio_permille: u32, pal: &design::Palette, is_dark: bool) -> GoalTone {
+fn goal_tone(goal_ratio_permille: u32, pal: &design::Palette) -> GoalTone {
     if goal_ratio_permille > 1000 {
         GoalTone {
             color: pal.danger,
-            fill_alpha: if is_dark { 0.28 } else { 0.20 },
             over_goal: true,
             warning: false,
         }
     } else if goal_ratio_permille >= 850 {
         GoalTone {
             color: pal.warning,
-            fill_alpha: if is_dark { 0.25 } else { 0.18 },
             over_goal: false,
             warning: true,
         }
     } else {
         GoalTone {
             color: pal.widget_accent,
-            fill_alpha: if is_dark { 0.28 } else { 0.18 },
             over_goal: false,
             warning: false,
         }
@@ -221,9 +216,10 @@ impl DcompEngine {
         s_brush: &ID2D1SolidColorBrush,
         system_colors: Option<(Rgb, Rgb)>,
     ) -> Result<()> {
+        let style = style.resolved();
         let cy = height_dips * 0.5;
         let clamped_ratio = (goal_ratio_permille.min(1000) as f32) / 1000.0;
-        let tone = goal_tone(goal_ratio_permille, pal, is_dark);
+        let tone = goal_tone(goal_ratio_permille, pal);
 
         let fmt_12_b_l = self.cached_text_format(design::fonts::scaled_size(12.0), true, 1)?;
         let fmt_11_b_l = self.cached_text_format(design::fonts::scaled_size(11.0), true, 1)?;
@@ -398,7 +394,7 @@ impl DcompEngine {
                     p_brush,
                 );
             }
-            ScreenTimeChipStyle::GoalRing => {
+            ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
                 let text_w = measure_w(total, &fmt_12_b_l);
                 let sub_w = measure_w(secondary, &fmt_10_l);
                 let natural_w = screen_time_chip_width_for_style(style, 0, text_w, sub_w);
@@ -613,67 +609,6 @@ impl DcompEngine {
                     }
                 }
             }
-            ScreenTimeChipStyle::FocusCapsule => {
-                // Fill-to-level translucent backdrop clipped to the card's rounded silhouette.
-                let clip_rr = card_clip_rrect(width_dips, height_dips, chrome);
-                if clamped_ratio > 0.005
-                    && let Ok(mask_geom) =
-                        unsafe { self.d2d_factory.CreateRoundedRectangleGeometry(&clip_rr) }
-                {
-                    let mask: ID2D1Geometry = mask_geom.into();
-                    let params = D2D1_LAYER_PARAMETERS1 {
-                        contentBounds: clip_rr.rect,
-                        geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
-                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                        maskTransform: Matrix3x2::identity(),
-                        opacity: 1.0,
-                        opacityBrush: std::mem::ManuallyDrop::new(None),
-                        layerOptions: D2D1_LAYER_OPTIONS1_NONE,
-                    };
-                    let _layer = unsafe { DrawingLayer::push(dc, params) };
-                    let fill_brush = unsafe {
-                        dc.CreateSolidColorBrush(
-                            &color_rgba(tone_col.0, tone_col.1, tone_col.2, tone.fill_alpha),
-                            None,
-                        )?
-                    };
-                    let fill_r = 1.0 + (width_dips - 2.0).max(0.0) * clamped_ratio;
-                    unsafe {
-                        dc.FillRectangle(&rect(1.0, 1.0, fill_r, height_dips - 1.0), &fill_brush);
-                    }
-                }
-                let pad = SCREEN_TIME_PILL_PAD;
-                let right = (width_dips - pad).max(pad + 16.0);
-                let sz = SCREEN_TIME_PILL_EMPTY_ICON;
-                draw_glyph(
-                    CLOCK_GLYPH,
-                    rect(pad, cy - sz * 0.5, pad + sz, cy + sz * 0.5),
-                    14.0,
-                    tone_col,
-                    0.96,
-                )?;
-                let text_l = pad + sz + 6.0;
-                let sub_w = if secondary.is_empty() {
-                    0.0
-                } else {
-                    measure_w(secondary, &fmt_10_r) + 6.0
-                };
-                let text_r = (right - sub_w).max(text_l + 16.0);
-                draw_text(
-                    total,
-                    &fmt_12_b_l,
-                    rect(text_l, 0.0, text_r, height_dips - 3.0),
-                    p_brush,
-                );
-                if !secondary.is_empty() && text_r + 12.0 <= right {
-                    draw_text(
-                        secondary,
-                        &fmt_10_r,
-                        rect(text_r, 0.5, right, height_dips - 2.5),
-                        &tone_brush,
-                    );
-                }
-            }
         }
 
         if paused {
@@ -817,5 +752,46 @@ mod tests {
         let (w3_1x, img3_1x) = render_chip(&engine, &three, 1.0);
         assert_eq!(w3_1x, w3);
         assert_eq!(img3.width(), img3_1x.width() * 2);
+    }
+
+    #[test]
+    fn retired_focus_capsule_renders_as_goal_ring_in_both_themes() {
+        let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+        let render = |style, is_dark| {
+            let spec = WidgetChipSpec::ScreenTime {
+                style,
+                total: std::sync::Arc::from("4h 13m"),
+                secondary: std::sync::Arc::from("70%"),
+                goal_ratio_permille: 700,
+                paused: false,
+                top_apps: std::sync::Arc::from([]),
+                revision: 1,
+            };
+            let width = engine
+                .dock_count_chip_width(&spec)
+                .expect("screen time chip width");
+            engine
+                .paint_widget_chip_surface(
+                    &spec,
+                    width,
+                    38.0,
+                    1.0,
+                    is_dark,
+                    WidgetInteraction::Idle,
+                    None,
+                    1.0,
+                    ChipChrome::FrostedPill,
+                    &ChipPaintData::Live,
+                    |engine, w, h, paint| engine.preview_pixels(w, h, &mut |dc| paint(dc)),
+                )
+                .expect("render Screen Time look")
+        };
+
+        for is_dark in [true, false] {
+            let legacy = render(ScreenTimeChipStyle::FocusCapsule, is_dark);
+            let ring = render(ScreenTimeChipStyle::GoalRing, is_dark);
+            assert_eq!(legacy.dimensions(), ring.dimensions());
+            assert_eq!(legacy.as_raw(), ring.as_raw());
+        }
     }
 }

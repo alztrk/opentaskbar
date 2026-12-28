@@ -1025,7 +1025,8 @@ impl WidgetChipSpec {
         } = self
         {
             use opentaskbar_core::settings::ScreenTimeChipStyle;
-            if *style == ScreenTimeChipStyle::IconsOnly {
+            let style = style.resolved();
+            if style == ScreenTimeChipStyle::IconsOnly {
                 let _ = write!(out, "ScreenTime|{}|{}", style.as_str(), u8::from(*paused));
             } else {
                 let _ = write!(
@@ -1066,8 +1067,8 @@ impl WidgetChipSpec {
                 }
                 ScreenTimeChipStyle::TimeOnly => {}
                 ScreenTimeChipStyle::GoalRing
-                | ScreenTimeChipStyle::Remaining
-                | ScreenTimeChipStyle::FocusCapsule => {
+                | ScreenTimeChipStyle::FocusCapsule
+                | ScreenTimeChipStyle::Remaining => {
                     let _ = write!(out, "|{secondary}|{}", (*goal_ratio_permille).min(1001));
                 }
                 ScreenTimeChipStyle::SegmentedBar => {
@@ -2629,7 +2630,6 @@ pub const SCREEN_TIME_PILL_GAP: f32 = 7.0;
 pub const SCREEN_TIME_RING_SIZE: f32 = 20.0;
 pub const SCREEN_TIME_SUB_GAP: f32 = 5.0;
 pub const SCREEN_TIME_SEG_MIN_WIDTH: f32 = 118.0;
-pub const SCREEN_TIME_CAP_MIN_WIDTH: f32 = 122.0;
 
 /// Width in DIPs of the overlapping top-app icon stack (up to 3 icons, or the
 /// fallback Screen Time glyph when no apps have been recorded yet).
@@ -2666,7 +2666,7 @@ fn has_valid_screen_time_icon(app: &ScreenTimeChipApp) -> bool {
     needed != 0 && needed <= pixels.len()
 }
 
-/// Content-sized dock pill width in DIPs across all 7 [`ScreenTimeChipStyle`] layouts.
+/// Content-sized dock pill width in DIPs across all 6 selectable [`ScreenTimeChipStyle`] layouts.
 #[must_use]
 pub fn screen_time_chip_width_for_style(
     style: opentaskbar_core::settings::ScreenTimeChipStyle,
@@ -2675,6 +2675,7 @@ pub fn screen_time_chip_width_for_style(
     secondary_w: f32,
 ) -> f32 {
     use opentaskbar_core::settings::ScreenTimeChipStyle;
+    let style = style.resolved();
     let primary_w = primary_w.max(0.0);
     let secondary_w = secondary_w.max(0.0);
     match style {
@@ -2689,7 +2690,7 @@ pub fn screen_time_chip_width_for_style(
                 + primary_w
                 + SCREEN_TIME_PILL_PAD
         }
-        ScreenTimeChipStyle::GoalRing => {
+        ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
             SCREEN_TIME_PILL_PAD
                 + SCREEN_TIME_RING_SIZE
                 + SCREEN_TIME_PILL_GAP
@@ -2709,14 +2710,6 @@ pub fn screen_time_chip_width_for_style(
                 + secondary_w
                 + SCREEN_TIME_PILL_PAD
         }
-        ScreenTimeChipStyle::FocusCapsule => (SCREEN_TIME_PILL_PAD
-            + SCREEN_TIME_PILL_EMPTY_ICON
-            + 6.0
-            + primary_w
-            + 8.0
-            + secondary_w
-            + SCREEN_TIME_PILL_PAD)
-            .max(SCREEN_TIME_CAP_MIN_WIDTH),
     }
 }
 
