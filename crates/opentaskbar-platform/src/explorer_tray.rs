@@ -897,7 +897,14 @@ fn click_native_point(
     ExplorerTrayForward::ClickPosted
 }
 
-fn registered_icon_point(
+/// Only open native overflow hosts may receive a registered-icon `SendInput`
+/// click. `Shell_TrayWnd` is excluded because `Shell_NotifyIconGetRect` can
+/// return `S_FALSE` with the overflow chevron's rect inside the taskbar.
+fn is_registered_overflow_host_class(class: &str) -> bool {
+    matches!(class, XAML_OVERFLOW_CLASS | CLASSIC_OVERFLOW_CLASS)
+}
+
+fn registered_overflow_point(
     icon: &RegisteredTrayIcon,
     target_pid: u32,
     explorer_pid: u32,
@@ -908,18 +915,17 @@ fn registered_icon_point(
     }
     let rect = crate::tray_host::notification_icon_rect(icon.hwnd, icon.uid, icon.guid.as_deref())?;
     let point = rect_center(rect)?;
-    // SAFETY: read-only hit test. The collapsed chevron, other windows and
-    // offscreen buttons must never receive the forwarded mouse gesture.
+    // SAFETY: read-only hit test. The collapsed chevron, taskbar, other windows
+    // and offscreen buttons must never receive the forwarded mouse gesture.
     let root = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
-    // The icon may sit in the open overflow or promoted on the taskbar
-    // itself; both are Explorer's real button for this registration.
-    [XAML_OVERFLOW_CLASS, CLASSIC_OVERFLOW_CLASS, TASKBAR_CLASS]
-        .iter()
-        .any(|class| {
-            find_owned_window(std::ptr::null_mut(), class, explorer_pid, true)
-                .is_some_and(|hwnd| std::ptr::eq(hwnd, root))
-        })
-        .then_some(point)
+    if root.is_null()
+        || !is_visible(root)
+        || window_pid(root) != explorer_pid
+        || !is_registered_overflow_host_class(&class_name(root))
+    {
+        return None;
+    }
+    Some(point)
 }
 
 fn find_and_forward(
@@ -932,19 +938,16 @@ fn find_and_forward(
     source: POINT,
     is_current: &impl Fn() -> bool,
 ) -> ExplorerTrayForward {
-    // A registered icon can be located by its identity even if its tooltip
-    // changed, is empty, or the native UIA tree reports an inaccessible child.
-    let identity_click = match action {
-        TrayAction::Primary => Some((source, false)),
-        TrayAction::DoubleClick(source) => Some((source, true)),
-        TrayAction::ContextMenu => None,
-    };
-    if let Some((source, double_click)) = identity_click
-        && pointer_still_at(source)
-        && let Some(point) = registered_icon_point(registration, target_pid, tray.pid)
-    {
-        if !is_current() || !begin_forward_dispatch(dispatch_state) {
-            return ExplorerTrayForward::Unavailable;
+    let try_registered_click = |click_source: POINT, double_click: bool, already_claimed: bool| {
+        if !pointer_still_at(click_source) {
+            return None;
+        }
+        let point = registered_overflow_point(registration, target_pid, tray.pid)?;
+        if !is_current()
+            || !pointer_still_at(click_source)
+            || (!already_claimed && !begin_forward_dispatch(dispatch_state))
+        {
+            return Some(ExplorerTrayForward::Unavailable);
         }
         // SAFETY: Explorer and the application own the verified notification icon.
         unsafe {
@@ -953,25 +956,41 @@ fn find_and_forward(
                 AllowSetForegroundWindow(target_pid);
             }
         }
-        return click_native_point(
+        Some(click_native_point(
             point,
-            source,
+            click_source,
             || {
-                registered_icon_point(registration, target_pid, tray.pid)
+                registered_overflow_point(registration, target_pid, tray.pid)
                     .is_some_and(|current| current.x == point.x && current.y == point.y)
             },
             is_current,
             double_click,
-        );
+        ))
+    };
+    let primary_fallback = |already_claimed: bool, fallback: ExplorerTrayForward| {
+        if matches!(action, TrayAction::Primary) {
+            try_registered_click(source, false, already_claimed).unwrap_or(fallback)
+        } else {
+            fallback
+        }
+    };
+    // Double-click cannot use UIA Invoke, so check a verified overflow icon
+    // directly by registration identity first. Primary activation prefers
+    // non-intrusive UIA Invoke below and only falls back to SendInput if
+    // Invoke is unavailable or fails.
+    if let TrayAction::DoubleClick(double_source) = action
+        && let Some(outcome) = try_registered_click(double_source, true, false)
+    {
+        return outcome;
     }
     let Some(_apartment) = ComApartment::mta() else {
-        return ExplorerTrayForward::Unavailable;
+        return primary_fallback(false, ExplorerTrayForward::Unavailable);
     };
     // SAFETY: COM is initialized on this worker thread by `_apartment`.
     let automation: windows::core::Result<IUIAutomation> =
         unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) };
     let Ok(automation) = automation else {
-        return ExplorerTrayForward::Unavailable;
+        return primary_fallback(false, ExplorerTrayForward::Unavailable);
     };
     if let Ok(bounded) = automation.cast::<IUIAutomation2>() {
         // SAFETY: plain UIA client configuration calls. Failure keeps the
@@ -982,13 +1001,13 @@ fn find_and_forward(
         }
     }
     let Some(buttons) = collect_buttons(&automation, &tray.hosts) else {
-        return ExplorerTrayForward::Unavailable;
+        return primary_fallback(false, ExplorerTrayForward::Unavailable);
     };
     let Some((element, button)) =
         select_preferred_button(buttons.iter().map(|(_, button)| button), keys)
             .and_then(|index| buttons.get(index))
     else {
-        return ExplorerTrayForward::NotFound;
+        return primary_fallback(false, ExplorerTrayForward::NotFound);
     };
     if matches!(action, TrayAction::DoubleClick(_)) && button.visible_center().is_none() {
         return ExplorerTrayForward::NotFound;
@@ -1004,7 +1023,7 @@ fn find_and_forward(
                 .visible_center()
                 .filter(|point| is_on_a_monitor(*point))
             else {
-                return ExplorerTrayForward::NotFound;
+                return primary_fallback(false, ExplorerTrayForward::NotFound);
             };
             Some(center)
         }
@@ -1025,8 +1044,14 @@ fn find_and_forward(
             AllowSetForegroundWindow(target_pid);
         }
     }
-    if let TrayAction::DoubleClick(source) = action {
-        return double_click_native_button(&automation, element, source, tray.pid, is_current);
+    if let TrayAction::DoubleClick(double_source) = action {
+        return double_click_native_button(
+            &automation,
+            element,
+            double_source,
+            tray.pid,
+            is_current,
+        );
     }
     let primary = matches!(action, TrayAction::Primary);
     match button.kind {
@@ -1041,13 +1066,13 @@ fn find_and_forward(
             if invoked.is_ok() {
                 ExplorerTrayForward::ClickPosted
             } else {
-                ExplorerTrayForward::Unavailable
+                primary_fallback(true, ExplorerTrayForward::Unavailable)
             }
         }
         TrayHostKind::Xaml => request_context_menu(element),
         TrayHostKind::Classic => {
             let Some(center) = classic_center else {
-                return ExplorerTrayForward::NotFound;
+                return primary_fallback(true, ExplorerTrayForward::NotFound);
             };
             post_toolbar_click(&tray.toolbars, center, primary)
         }
