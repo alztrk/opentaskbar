@@ -688,10 +688,44 @@ fn override_json_keys_are_canonicalized() {
     assert!(!tokens.contains_key("accentbrush"));
 }
 
+/// Exclusively created temporary root for one test; removes only the directory
+/// this guard actually created.
+struct PackCacheTempDir(std::path::PathBuf);
+
+impl PackCacheTempDir {
+    fn create() -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        for _ in 0..64 {
+            let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "ot-pack-cache-{}-{id}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("create pack cache temp dir {}: {error}", path.display()),
+            }
+        }
+        panic!("could not create a unique pack cache temp dir");
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for PackCacheTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn pack_cache_follows_file_changes() {
     let _guard = theme_test_guard();
-    let root = std::env::temp_dir().join(format!("ot-pack-cache-{}", std::process::id()));
+    let temp = PackCacheTempDir::create();
+    let root = temp.path().to_path_buf();
     let dir = root.join("demo");
     std::fs::create_dir_all(dir.join("widgets")).expect("create pack dir");
     std::fs::write(dir.join("theme.json"), r#"{"name":"Demo"}"#).expect("manifest");
@@ -745,7 +779,8 @@ fn pack_cache_follows_file_changes() {
         brush(&pack_tokens_cached(&root, "demo", AppTheme::Dark)),
         Some(TokenValue::Solid(Rgba::from_rgb(0xaa, 0xbb, 0xcc)))
     );
-    let _ = std::fs::remove_dir_all(&root);
+    drop(temp);
+    assert!(!root.exists(), "the guard removes the directory it created");
 }
 
 #[test]

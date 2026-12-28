@@ -1225,9 +1225,13 @@ pub trait TranslationQuery: private::Sealed {
 ///
 /// Examples:
 /// - `t(Key::Save)` -> `&'static str` (O(1), zero allocation)
-/// - `t("Save")` / `t(dyn_key.as_str())` -> `&str` (zero allocation)
+/// - `t("Save")` / `t(dyn_key.as_str())` -> `&str` (allocation-free once the
+///   key index has been inflated; the first dynamic lookup in a process pays a
+///   one-time bounded inflate + allocation of the compressed key table. Typed
+///   `Key` lookups never touch that table.)
 /// - `t([Key::SettingsTitle, Key::Save, Key::Cancel])` -> `[&'static str; 3]` (one snapshot)
-/// - `t(Key::Save.locale("ar"))` -> `&'static str` (explicit locale, zero allocation)
+/// - `t(Key::Save.locale("ar"))` -> `&'static str` (explicit locale; note the
+///   first lookup of a non-default locale lazily inflates that locale's table)
 /// - `t(Key::Welcome.arg("Ali"))` -> `String` (compiled `OTL4` bytecode)
 /// - `t(Key::Apps.count(5))` -> `String` (CLDR plural + locale-aware integer)
 /// - `t(MyBundle)` -> component bundle resolved from a single snapshot

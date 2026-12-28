@@ -237,6 +237,9 @@ fn params_valid(params: ScalarSpringParams) -> bool {
         && params.omega > 0.0
         && params.pos_eps >= 0.0
         && params.vel_eps >= 0.0
+        && params.min_bound.is_finite()
+        && params.max_bound.is_finite()
+        && params.min_bound <= params.max_bound
 }
 
 /// Seconds until a spring from `(x0, v0)` toward `x1` is within its epsilons.
@@ -463,7 +466,8 @@ impl MotionChannel {
     }
 
     /// Retargets a native flight from the state at `now`; snaps when motion is
-    /// off (reduced motion) or the input is invalid.
+    /// off (reduced motion) or the input is invalid (including non-finite or
+    /// reversed `min_bound`/`max_bound`).
     pub fn set_target(&mut self, target: f32, now: Instant, enabled: bool) {
         self.set_target_with(target, self.params, now, enabled);
     }
@@ -711,6 +715,44 @@ mod tests {
             (-12.5, 0.0, false)
         );
         assert!(!stepped.step(1.0 / 60.0));
+    }
+
+    #[test]
+    fn invalid_bounds_snap_without_panicking_on_retarget() {
+        let reversed = ScalarSpringParams {
+            omega: 26.0,
+            zeta: 0.9,
+            min_bound: 10.0,
+            max_bound: -10.0,
+            pos_eps: 0.05,
+            vel_eps: 0.5,
+        };
+        let nonfinite_min = ScalarSpringParams {
+            min_bound: f32::NEG_INFINITY,
+            max_bound: 10.0,
+            ..reversed
+        };
+        let nonfinite_max = ScalarSpringParams {
+            min_bound: -10.0,
+            max_bound: f32::NAN,
+            ..reversed
+        };
+        let now = Instant::now();
+        for params in [reversed, nonfinite_min, nonfinite_max] {
+            let mut aimed = MotionChannel::new(4.0, params);
+            aimed.aim(7.0, true);
+            assert!(!aimed.active);
+            assert_eq!(aimed.value, 4.0, "invalid bounds preserve the finite value");
+
+            let mut retargeted = MotionChannel::new(4.0, dips(MotionPreset::Fluid));
+            retargeted.set_target_with(9.0, params, now, true);
+            assert!(!retargeted.active);
+            assert_eq!(retargeted.value, 9.0);
+        }
+        assert!(!params_valid(reversed));
+        assert!(!params_valid(nonfinite_min));
+        assert!(!params_valid(nonfinite_max));
+        assert!(params_valid(dips(MotionPreset::Fluid)));
     }
 
     #[test]
