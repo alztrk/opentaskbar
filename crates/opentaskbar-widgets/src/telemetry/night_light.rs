@@ -480,6 +480,29 @@ mod bond_tests {
     }
 
     #[test]
+    fn compatibility_fixture_is_accepted_by_the_production_decoder() {
+        for (on, state) in [(true, [0x10u8, 0x00]), (false, [0x11, 0x00])] {
+            let mut blob = vec![0u8; NL_STORE_HEADER_SIZE];
+            blob[..4].copy_from_slice(&[2, 0, 0, 0]);
+            blob.extend_from_slice(&NL_ENVELOPE_PREFIX);
+            write_varint(&mut blob, 1);
+            blob.extend_from_slice(&NL_PAYLOAD_PREFIX);
+            let mut body = Vec::new();
+            body.extend_from_slice(&NL_BOND_HEADER);
+            body.extend_from_slice(&state);
+            body.push(0);
+            write_varint(&mut blob, body.len() as u64);
+            blob.extend_from_slice(&body);
+            blob.extend_from_slice(&[0, 0, 0]);
+            let decoded = decode_night_light_state(&blob)
+                .unwrap_or_else(|| panic!("production decoder rejects the fixture (on={on})"));
+            assert_eq!(decoded.on, on);
+            assert!(decoded.usable);
+            assert_eq!(decode_night_light_on(&blob), Some(on));
+        }
+    }
+
+    #[test]
     fn rejects_modified_timestamp_that_overflows_on_toggle() {
         let mut blob = build_win11_blob(false, 1_900_000_000, None, &[]);
         let offset = NL_STORE_HEADER_SIZE + NL_ENVELOPE_PREFIX.len();

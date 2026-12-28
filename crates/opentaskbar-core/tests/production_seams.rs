@@ -122,6 +122,28 @@ fn production_radio_set_spawns_a_detached_worker_and_polls_completion() {
 // Night Light registry payloads .
 // ---------------------------------------------------------------------------
 
+fn read_varint(data: &[u8]) -> Option<(u64, &[u8])> {
+    let mut value = 0u64;
+    for (i, &byte) in data.iter().take(10).enumerate() {
+        if i == 9 && byte > 1 {
+            return None;
+        }
+        value |= u64::from(byte & 0x7f) << (i * 7);
+        if byte & 0x80 == 0 {
+            return Some((value, &data[i + 1..]));
+        }
+    }
+    None
+}
+
+fn write_varint(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push(((value as u8) & 0x7f) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
 /// Decode the CloudStore `Data` blob the same way the production helper does.
 fn decode_night_light(data: &[u8], envelope: &[u8], payload: &[u8], bond: &[u8]) -> Option<bool> {
     const EMPTY_ENVELOPE: [u8; 13] = [0x43, 0x42, 1, 0, 0x0A, 2, 1, 0, 0x2A, 0x2A, 0, 0, 0];
@@ -131,21 +153,16 @@ fn decode_night_light(data: &[u8], envelope: &[u8], payload: &[u8], bond: &[u8])
         return Some(false);
     }
     rest = rest.strip_prefix(envelope)?;
-    let mut i = 0;
-    while i < rest.len() && rest[i] & 0x80 != 0 {
-        i += 1;
-    }
-    rest = rest.get(i + 1..)?;
-    rest = rest.strip_prefix(payload)?;
-    let mut j = 0;
-    while j < rest.len() && rest[j] & 0x80 != 0 {
-        j += 1;
-    }
-    rest = rest.get(j + 1..)?;
+    let (_, rest) = read_varint(rest)?;
+    let rest = rest.strip_prefix(payload)?;
+    let (length, rest) = read_varint(rest)?;
     if rest.len() < 3 || !rest.ends_with(&[0, 0, 0]) {
         return None;
     }
     let body = &rest[..rest.len() - 3];
+    if length != body.len() as u64 {
+        return None;
+    }
     let flags = body.strip_prefix(bond)?;
     Some(flags.starts_with(&[0x10, 0]))
 }
@@ -158,9 +175,12 @@ fn night_light_blob(envelope: &[u8], payload: &[u8], bond: &[u8], on: bool) -> V
     blob.extend_from_slice(envelope);
     blob.push(0x01); // varint modified timestamp
     blob.extend_from_slice(payload);
-    blob.push(0x01); // varint payload length
-    blob.extend_from_slice(bond);
-    blob.extend_from_slice(if on { &[0x10, 0][..] } else { &[0x11, 0][..] });
+    let mut body = Vec::new();
+    body.extend_from_slice(bond);
+    body.extend_from_slice(if on { &[0x10, 0][..] } else { &[0x11, 0][..] });
+    body.push(0); // Bond struct stop byte
+    write_varint(&mut blob, body.len() as u64);
+    blob.extend_from_slice(&body);
     blob.extend_from_slice(&[0, 0, 0]);
     blob
 }
