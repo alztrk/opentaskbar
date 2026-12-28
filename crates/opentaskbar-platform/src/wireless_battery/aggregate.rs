@@ -271,13 +271,9 @@ pub fn aggregate_is_reusable(sampled_at: Instant, interval: Duration, force: boo
 /// retention, ignore/alias policy and the on-disk JSON cache). Enforces
 /// `listen_only`, `wireless_multi_brand_enabled()`, and `wireless_disabled_vendors()`
 /// BEFORE opening/writing any HID device, then merges cleanly through
-/// [`WirelessBatteryAggregator`].
-pub fn read_all_with_settings(settings: &DockSettings) -> Vec<WirelessReading> {
-    read_all_with_settings_forced(settings, false)
-}
-
-/// Same as [`read_all_with_settings`]; `force` (manual refresh) bypasses the reuse of the
-/// last aggregate inside the poll interval so the user always gets a fresh poll.
+/// [`WirelessBatteryAggregator`]. `force` (manual refresh) bypasses the reuse
+/// of the last aggregate inside the poll interval so the user always gets a
+/// fresh poll.
 pub fn read_all_with_settings_forced(settings: &DockSettings, force: bool) -> Vec<WirelessReading> {
     read_all_with_settings_forced_outcome(settings, force).readings
 }

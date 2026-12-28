@@ -1418,17 +1418,6 @@ impl Drop for LiveProbeGuard {
     }
 }
 
-/// Probe worker diagnostics: `(live_threads, hard_limit_refusals, abandoned_threads)`.
-/// Abandoned threads are wedged providers whose claim was reclaimed but that never
-/// exited; they stay counted in `live_threads` until they really return.
-pub fn probe_thread_diagnostics() -> (usize, u64, u64) {
-    (
-        LIVE_PROBE_THREADS.load(Ordering::Relaxed),
-        PROBE_LIMIT_HITS.load(Ordering::Relaxed),
-        PROBES_ABANDONED.load(Ordering::Relaxed),
-    )
-}
-
 /// Logs the first few lifecycle anomalies and then powers of two so a wedged
 /// device cannot flood the log while still leaving a trail of how many occurred.
 fn note_probe_thread_event(counter: &AtomicU64, event: &str, source: Option<BatterySource>) {

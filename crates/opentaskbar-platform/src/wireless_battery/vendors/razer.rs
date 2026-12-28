@@ -364,29 +364,6 @@ pub(crate) fn razer_query_with_io<IO: RazerFeatureIo>(
     RazerQueryResult::NoResponse
 }
 
-/// One correlated Razer feature exchange: the reply must carry the request's transaction id,
-/// the power command class, the requested command, success status and a valid CRC.
-pub fn razer_query(
-    session: &HidSession,
-    command: u8,
-    transaction_id: u8,
-    buffer_len: usize,
-) -> Option<u8> {
-    let budget = Budget::new(400);
-    let cancel = AtomicBool::new(false);
-    match razer_query_with_io(
-        session,
-        command,
-        transaction_id,
-        buffer_len,
-        &budget,
-        &cancel,
-    ) {
-        RazerQueryResult::Value(v) => Some(v),
-        RazerQueryResult::Offline | RazerQueryResult::NoResponse => None,
-    }
-}
-
 /// Queries the HyperSpeed multi-device slot list (`0x00/0xBF`) with Busy/Foreign retries.
 pub(crate) fn razer_query_hyperspeed_slots_with_io<IO: RazerFeatureIo>(
     io: &IO,
@@ -540,11 +517,6 @@ pub(crate) fn probe_razer_device_with_io<IO: RazerFeatureIo>(
         )]);
     }
     None
-}
-
-pub fn probe_razer(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
-    let budget = Budget::new(900);
-    probe_razer_with_budget(devices, &budget, cancel)
 }
 
 pub(crate) fn probe_razer_with_budget(
