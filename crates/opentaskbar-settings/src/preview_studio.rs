@@ -218,8 +218,8 @@ impl PreviewStateKind {
     fn label(self) -> &'static str {
         match self {
             Self::Idle => loc::t("Idle"),
-            Self::Hovered => "Hover",
-            Self::Pressed => "Pressed",
+            Self::Hovered => loc::t("WidgetFlyoutTriggerHover"),
+            Self::Pressed => loc::t("AnimPressSection"),
         }
     }
 }
@@ -4255,6 +4255,19 @@ pub fn run_preview_studio(initial: DockSettings, options: PreviewStudioOptions) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_interaction_labels_use_localized_catalog_entries() {
+        assert_eq!(PreviewStateKind::Idle.label(), loc::t("Idle"));
+        assert_eq!(
+            PreviewStateKind::Hovered.label(),
+            loc::t("WidgetFlyoutTriggerHover")
+        );
+        assert_eq!(
+            PreviewStateKind::Pressed.label(),
+            loc::t("AnimPressSection")
+        );
+    }
 
     #[test]
     fn parse_preview_tab_accepts_known_names_and_defaults_to_widgets() {
