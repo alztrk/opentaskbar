@@ -1703,6 +1703,21 @@ fn shell_button_colors_are_saved_only_once_chosen() {
 }
 
 #[test]
+fn notification_center_button_defaults_off_and_round_trips() {
+    let default_settings = DockSettings::default();
+    assert!(!default_settings.show_notification_center_button);
+
+    let from_empty: DockSettings = serde_json::from_str("{}").unwrap();
+    assert!(!from_empty.show_notification_center_button);
+
+    let enabled: DockSettings =
+        serde_json::from_str(r#"{"ShowNotificationCenterButton":true}"#).unwrap();
+    assert!(enabled.show_notification_center_button);
+    let saved = serde_json::to_value(enabled).unwrap();
+    assert_eq!(saved["ShowNotificationCenterButton"], true);
+}
+
+#[test]
 fn settings_update_serializes_read_modify_write_across_handles() {
     use opentaskbar_core::settings::update_settings;
 
@@ -2395,4 +2410,33 @@ fn clear_glass_is_used_only_after_choosing_it_for_a_glass_dock() {
         assert!(!uses(material, SurfaceBackground::Solid));
         assert!(!uses(material, SurfaceBackground::TrueBlack));
     }
+}
+
+#[test]
+fn three_way_merge_uses_case_insensitive_identities_for_pins_and_profiles() {
+    use opentaskbar_core::settings::DockProfile;
+
+    let baseline = DockSettings {
+        pin_order: Some(vec!["a.exe".to_owned(), "b.exe".to_owned()]),
+        profiles: vec![DockProfile {
+            name: "Alpha".to_owned(),
+            ..DockProfile::default()
+        }],
+        ..DockSettings::default()
+    };
+
+    let mut edited = baseline.clone();
+    edited.pin_order = Some(vec!["b.exe".to_owned()]);
+    edited.profiles[0].name = "alpha".to_owned();
+
+    let mut latest = baseline.clone();
+    latest.pin_order = Some(vec!["A.EXE".to_owned(), "b.exe".to_owned()]);
+    latest.profiles[0].theme = Some(AppTheme::Dark);
+
+    let merged =
+        opentaskbar_core::settings::merge_edited_settings(&baseline, &edited, latest).unwrap();
+    assert_eq!(merged.pin_order, Some(vec!["b.exe".to_owned()]));
+    assert_eq!(merged.profiles.len(), 1);
+    assert_eq!(merged.profiles[0].name, "alpha");
+    assert_eq!(merged.profiles[0].theme, Some(AppTheme::Dark));
 }

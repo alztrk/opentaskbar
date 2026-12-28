@@ -42,7 +42,7 @@ const THEME_MANIFEST_FIELDS: &[&str] = &["name", "author", "description", "versi
 const MAX_FILE_COUNT: usize = 512;
 const MAX_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_WIDGET_BYTES: u64 = 128 * 1024;
 const MAX_ID_LEN: usize = 120;
 
@@ -780,8 +780,22 @@ impl ThemePack {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let manifest_path = directory.join(MANIFEST_FILE_NAME);
-        let text = fs::read_to_string(&manifest_path)
-            .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+        let text = {
+            use std::io::Read;
+            let file = fs::File::open(&manifest_path)
+                .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+            let mut bytes = Vec::new();
+            file.take(MAX_MANIFEST_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+            if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+                return Err(format!(
+                    "{} exceeds the {MAX_MANIFEST_BYTES}-byte limit.",
+                    manifest_path.display()
+                ));
+            }
+            String::from_utf8(bytes).map_err(|e| format!("{}: {e}", manifest_path.display()))?
+        };
         // Version gate: a manifest authored for a newer schema is rejected as
         // a whole instead of applying only the fields this build understands.
         if let Ok(value) = parse_json_lenient(text.trim_start_matches('\u{feff}')) {
@@ -1264,15 +1278,20 @@ pub fn validate_manifest(manifest: &ThemePackManifest) -> Option<&'static str> {
 }
 
 /// Recursive copy helper from `ThemePackTransfer.CopyDirectory`.
+/// Skips symbolic links so saving/copying a theme cannot disclose files outside its folder.
 pub fn copy_directory(source: &Path, destination: &Path) -> std::io::Result<()> {
     fs::create_dir_all(destination)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
         let from = entry.path();
         let to = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if file_type.is_dir() {
             copy_directory(&from, &to)?;
-        } else if from.is_file() {
+        } else if file_type.is_file() {
             fs::copy(&from, &to)?;
         }
     }

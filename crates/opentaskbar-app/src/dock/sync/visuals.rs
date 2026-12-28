@@ -105,8 +105,8 @@ impl DockState {
             self.edit.tray_slide = 0.0;
             self.edit.tray_velocity = 0.0;
             self.hover_effects.clear();
-            self.shell_scales = [1.0; 3];
-            self.shell_velocities = [0.0; 3];
+            self.shell_scales = [1.0; ShellButton::ALL.len()];
+            self.shell_velocities = [0.0; ShellButton::ALL.len()];
             for kind in ShellButton::ALL {
                 let i = kind.index();
                 self.shell_press_scales[i] = if self.pressed_shell == Some(kind) {
@@ -400,7 +400,7 @@ impl DockState {
             }
         }
 
-        // System shell buttons (Start / Search / Task View) deliberately opt out of app-icon
+        // System shell buttons (Start / Search / Task View / Notification Center) deliberately opt out of app-icon
         // fisheye magnification. Instead, direct hover/press drives a crisp in-place spring
         // (gentle centered lift + luminous glass pill reveal) with zero neighbor spillover.
         let shell_targets = ShellButton::ALL.map(|kind| {
@@ -1204,6 +1204,7 @@ impl DockState {
         }
         let dragged_path = dragged.launch_path.clone();
         let target_path = target.launch_path.clone();
+        let previous_groups = self.settings.app_groups.clone();
 
         if let Some(group) = self.settings.app_groups.iter_mut().find(|g| {
             g.executable_paths
@@ -1248,7 +1249,7 @@ impl DockState {
                     executable_paths: vec![target_path, dragged_path],
                 });
         }
-        let group_id = self
+        let Some(group_id) = self
             .settings
             .app_groups
             .iter()
@@ -1259,8 +1260,13 @@ impl DockState {
                     group_member_matches_slot(path, &target, &self.pins, &self.running_windows)
                 })
             })
-            .map(|group| group.id.clone())?;
+            .map(|group| group.id.clone())
+        else {
+            self.settings.app_groups = previous_groups;
+            return None;
+        };
         if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+            self.settings.app_groups = previous_groups;
             opentaskbar_core::log::error(format!("Could not save app group: {error}"));
             return None;
         }
@@ -1339,8 +1345,10 @@ impl DockState {
                 }
             })
             .collect();
+        let previous_order = self.settings.pin_order.clone();
         self.settings.pin_order = Some(order);
         if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+            self.settings.pin_order = previous_order;
             opentaskbar_core::log::error(format!("Could not save dock settings: {error}"));
         } else if self.reload_msg != 0 {
             // SAFETY: PostMessageW queues the existing settings-reload notification.

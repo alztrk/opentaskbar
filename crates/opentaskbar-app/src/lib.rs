@@ -630,6 +630,16 @@ fn export_diagnostics(
     use opentaskbar_platform::diagnostics::{DiagnosticSnapshot, SectionSet};
 
     let path = launch.export_path(request);
+    if let Err(error) = startup_options::ensure_default_export_dir(&path, request.output.is_none())
+    {
+        let message = format!(
+            "Diagnostic export failed: cannot create directory for {} ({error}).",
+            path.display()
+        );
+        opentaskbar_core::log::error(&message);
+        platform::command_bridge::write_cli_stdout(&message);
+        return 1;
+    }
     if !startup_options::export_path_is_usable(&path) {
         let message = format!(
             "Diagnostic export failed: cannot write to {} (missing parent directory or a directory was selected).",
@@ -770,6 +780,7 @@ pub fn run() {
             opentaskbar_core::external_command::CliAction::None => {}
         }
         platform::render_mode::apply_cli_args(&args);
+        platform::render_mode::apply();
         if let Some(arg) = args
             .iter()
             .find(|a| a.starts_with("--update") || a.starts_with("action=update"))

@@ -323,6 +323,34 @@ fn stored_zip_round_trips_entries() {
 }
 
 #[test]
+fn zip_unstore_rejects_excessive_entry_count() {
+    let at_limit: Vec<(String, Vec<u8>)> = (0..crate::backup::MAX_BACKUP_ENTRIES)
+        .map(|i| (format!("e{i}"), Vec::new()))
+        .collect();
+    assert_eq!(
+        zip_unstore(&zip_store(&at_limit)).unwrap().len(),
+        crate::backup::MAX_BACKUP_ENTRIES
+    );
+
+    let mut over_limit = at_limit;
+    over_limit.push(("extra".to_owned(), Vec::new()));
+    assert!(zip_unstore(&zip_store(&over_limit)).is_err());
+}
+
+#[test]
+fn inspect_backup_accepts_mixed_case_manifest_keys() {
+    let entries = vec![
+        (
+            "manifest.json".to_owned(),
+            br#"{"fOrMaT":"OpenTaskbarFullBackup","vErSiOn":1}"#.to_vec(),
+        ),
+        ("settings.json".to_owned(), br"{}".to_vec()),
+    ];
+    let preview = inspect_backup(&zip_store(&entries));
+    assert!(preview.valid, "{:?}", preview.error);
+}
+
+#[test]
 fn full_backup_includes_settings_pins_and_theme_files() {
     let mut settings = DockSettings::default();
     settings.user_pinned_apps.push("app.exe".to_owned());
@@ -564,7 +592,11 @@ fn settings_window_uses_the_fixed_dialog_size_and_disables_resize() {
             .all(|entry| !entry.row_id.contains("StackFolders"))
     );
     // Both dock hide switches stay discoverable through the live catalogue.
-    for field in ["ShowSearchButton", "ShowTaskViewButton"] {
+    for field in [
+        "ShowSearchButton",
+        "ShowTaskViewButton",
+        "ShowNotificationCenterButton",
+    ] {
         assert!(
             catalog.iter().any(|entry| entry.row_id == field),
             "{field} must be discoverable from the settings search catalogue"
@@ -683,7 +715,11 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         &crate::search_widget_refs(),
         opentaskbar_platform::uri_protocol::is_supported(),
     );
-    for row_id in ["ShowSearchButton", "ShowTaskViewButton"] {
+    for row_id in [
+        "ShowSearchButton",
+        "ShowTaskViewButton",
+        "ShowNotificationCenterButton",
+    ] {
         assert!(
             rendered_ids.contains(&row_id),
             "{row_id} is not a rendered setting_row id"

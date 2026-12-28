@@ -663,13 +663,16 @@ impl SettingsView {
         cx: &mut Context<Self>,
         kind: opentaskbar_ui::chip_spec::ShellButton,
     ) -> gpui::Div {
+        let Some(key) = shell_color_key(kind) else {
+            return gpui::div();
+        };
         let color = opentaskbar_ui::chip_spec::shell_button_color(&self.settings, kind);
         let label = color.map_or_else(
             || loc::t(loc::Key::Automatic).to_owned(),
             |c| format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b),
         );
         color_field(
-            shell_color_key(kind),
+            key,
             t,
             true,
             color.map(TokenRgba::to_gpui),
@@ -875,6 +878,7 @@ impl SettingsView {
                     toast::show_update_toast(title, &body, &action, &release.url);
                     // Release this process's COM/WinRT/D2D resources before exiting so
                     // `LdrShutdownProcess` never drops them under the loader lock.
+                    crate::release_chip_preview_renderer();
                     view.spatial_glass = None;
                     opentaskbar_design::d2d::release_thread_resources();
                     opentaskbar_design::spatial_glass::release_thread_resources();

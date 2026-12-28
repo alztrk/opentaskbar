@@ -294,7 +294,10 @@ unsafe extern "system" fn dock_wnd_proc(
     // immediately (`1` = accepted, `0` = ignored/rejected) without blocking on modal UI or
     // aliasing `&mut DockState`.
     if msg == WM_COPYDATA {
-        let Some(command) = crate::platform::command_bridge::parse_copydata_command(lparam) else {
+        // SAFETY: Win32 guarantees `lparam` is valid for the synchronous duration of `WM_COPYDATA`.
+        let Some(command) =
+            (unsafe { crate::platform::command_bridge::parse_copydata_command(lparam) })
+        else {
             return 0;
         };
         if matches!(
@@ -2382,8 +2385,14 @@ impl DockState {
                     // old partner picker; the editor owns naming and selection.
                     self.open_app_group_editor(None, vec![slot.launch_path.clone()]);
                 }
-                AppContextAction::AddToGroup(group_index) => {
-                    if let Some(group) = self.settings.app_groups.get(group_index).cloned() {
+                AppContextAction::AddToGroup { id, .. } => {
+                    if let Some(group) = self
+                        .settings
+                        .app_groups
+                        .iter()
+                        .find(|group| group.id == id)
+                        .cloned()
+                    {
                         let mut members = group.executable_paths.clone();
                         let already_member = members.iter().any(|path| {
                             group_member_matches_slot(
@@ -2548,9 +2557,15 @@ impl DockState {
                 self.request_flyout_anchor(FlyoutKind::Search);
                 opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
             }
-            ContextAction::ApplyProfile(idx) => {
-                if let Some(profile) = self.settings.profiles.get(idx) {
-                    let mut next = self.settings.clone();
+            ContextAction::ApplyProfile { name, .. } => {
+                if let Some(profile) = self
+                    .settings
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.name == name)
+                {
+                    let previous = self.settings.clone();
+                    let mut next = previous.clone();
                     apply_dock_profile(&mut next, profile);
                     self.settings.clone_from(&next);
                     match self.save_settings_change(&settings::settings_path()) {
@@ -2571,6 +2586,7 @@ impl DockState {
                             }
                         }
                         Err(error) => {
+                            self.settings = previous;
                             opentaskbar_core::log::error(format!(
                                 "Could not save profile change: {error}"
                             ));
@@ -2670,8 +2686,13 @@ impl DockState {
                 }
             }
             ContextAction::AddCustomFolderStack => self.add_custom_folder_stack(),
-            ContextAction::RemoveStack(idx) => {
-                if idx < self.settings.stack_folders.len() {
+            ContextAction::RemoveStack { path, .. } => {
+                if let Some(idx) = self
+                    .settings
+                    .stack_folders
+                    .iter()
+                    .position(|folder| folder.eq_ignore_ascii_case(&path))
+                {
                     self.settings.stack_folders.remove(idx);
                     if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                         opentaskbar_core::log::error(format!(
@@ -2689,8 +2710,8 @@ impl DockState {
                 self.reload_settings_live();
             }
             ContextAction::NewGroup => self.open_app_group_editor(None, Vec::new()),
-            ContextAction::EditAppGroup(group_index) => {
-                if let Some(group) = self.settings.app_groups.get(group_index) {
+            ContextAction::EditAppGroup { id, .. } => {
+                if let Some(group) = self.settings.app_groups.iter().find(|group| group.id == id) {
                     self.open_app_group_editor(Some(group.id.clone()), Vec::new());
                 }
             }

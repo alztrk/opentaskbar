@@ -214,26 +214,26 @@ fn persisted_ai_local_consent_providers() -> std::collections::HashSet<String> {
             return providers.clone();
         }
     }
-    let providers: std::collections::HashSet<String> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|root| root.get(AI_LOCAL_CONSENT_SETTING).cloned())
-        .and_then(|value| value.as_object().cloned())
-        .map(|map| {
-            map.iter()
-                .filter_map(|(key, granted)| {
-                    let granted = granted.as_bool() == Some(true)
-                        || granted
-                            .as_str()
-                            .is_some_and(|text| text.eq_ignore_ascii_case("true"));
-                    granted
-                        .then(|| canonical_ai_provider_id(key))
-                        .flatten()
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let providers: std::collections::HashSet<String> =
+        read_bounded_utf8(&path, opentaskbar_core::settings::MAX_SETTINGS_FILE_BYTES)
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|root| root.get(AI_LOCAL_CONSENT_SETTING).cloned())
+            .and_then(|value| value.as_object().cloned())
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(key, granted)| {
+                        let granted = granted.as_bool() == Some(true)
+                            || granted
+                                .as_str()
+                                .is_some_and(|text| text.eq_ignore_ascii_case("true"));
+                        granted
+                            .then(|| canonical_ai_provider_id(key))
+                            .flatten()
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     if let Ok(mut guard) = persisted_ai_local_consent_cache().lock() {
         *guard = Some((stamp.0, stamp.1, providers.clone()));
     }
@@ -645,7 +645,7 @@ pub fn load_ai_refresh_records_from(path: &Path) -> HashMap<String, AiProviderRe
     if meta.len() == 0 || meta.len() > MAX_AI_REFRESH_STATE_BYTES {
         return HashMap::new();
     }
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Some(raw) = read_bounded_utf8(path, MAX_AI_REFRESH_STATE_BYTES) else {
         return HashMap::new();
     };
     serde_json::from_str::<HashMap<String, AiProviderRefreshRecord>>(&raw)
@@ -1167,6 +1167,18 @@ pub fn claude_cli_file_has_token(home: Option<&Path>) -> bool {
     home.is_some_and(|path| read_active_claude_token(path, unix_now_ms()).is_some())
 }
 
+const MAX_AUTH_FILE_BYTES: u64 = 256 * 1024;
+
+fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Option<String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= max_bytes).then_some(text)
+}
+
 pub fn codex_cli_file_has_token(home: Option<&Path>) -> bool {
     let paths = [
         home.map(|h| h.join(".codex").join("auth.json")),
@@ -1178,7 +1190,7 @@ pub fn codex_cli_file_has_token(home: Option<&Path>) -> bool {
         }),
     ];
     paths.into_iter().flatten().any(|path| {
-        let Ok(raw) = std::fs::read_to_string(path) else {
+        let Some(raw) = read_bounded_utf8(&path, MAX_AUTH_FILE_BYTES) else {
             return false;
         };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -1189,36 +1201,76 @@ pub fn codex_cli_file_has_token(home: Option<&Path>) -> bool {
     })
 }
 
+/// Secret-free category describing where an OpenCode credential was loaded from.
+/// Values are stable diagnostic labels and must never contain tokens or paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenCodeTokenSource {
+    Env,
+    Dpapi,
+    AuthContentEnv,
+    XdgAuthJson,
+    LocalShareAuthJson,
+    DotOpencodeAuthJson,
+    LocalAppDataAuthJson,
+}
+
+impl OpenCodeTokenSource {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Dpapi => "dpapi",
+            Self::AuthContentEnv => "auth_content_env",
+            Self::XdgAuthJson => "xdg_auth_json",
+            Self::LocalShareAuthJson => "local_share_auth_json",
+            Self::DotOpencodeAuthJson => "dot_opencode_auth_json",
+            Self::LocalAppDataAuthJson => "local_appdata_auth_json",
+        }
+    }
+}
+
 pub fn opencode_cli_file_token(home: Option<&Path>, local: Option<&Path>) -> Option<String> {
+    opencode_cli_file_token_with_source(home, local).map(|(token, _)| token)
+}
+
+fn opencode_cli_file_token_with_source(
+    home: Option<&Path>,
+    local: Option<&Path>,
+) -> Option<(String, OpenCodeTokenSource)> {
     // The CLI reads this variable *instead of* the file when it is set, so a
     // session started that way has no auth.json on disk at all. Only the
     // provider entry is extracted; the content is never logged.
     if let Some(raw) = std::env::var_os("OPENCODE_AUTH_CONTENT")
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw.to_string_lossy())
-        && let Some(token) = opencode_auth_token(&value)
+        && let Some(found) = opencode_token_from_auth_content(&raw)
     {
-        return Some(token);
+        return Some(found);
     }
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    opencode_token_from_files(home, local, xdg.as_deref())
+    opencode_token_from_files_with_source(home, local, xdg.as_deref())
 }
 
+fn opencode_token_from_auth_content(
+    raw: &std::ffi::OsStr,
+) -> Option<(String, OpenCodeTokenSource)> {
+    let value = serde_json::from_str::<serde_json::Value>(&raw.to_string_lossy()).ok()?;
+    opencode_auth_token(&value).map(|token| (token, OpenCodeTokenSource::AuthContentEnv))
+}
+
+#[cfg(test)]
 fn opencode_token_from_files(
     home: Option<&Path>,
     local: Option<&Path>,
     xdg: Option<&Path>,
 ) -> Option<String> {
+    opencode_token_from_files_with_source(home, local, xdg).map(|(token, _)| token)
+}
+
+fn opencode_token_from_files_with_source(
+    home: Option<&Path>,
+    local: Option<&Path>,
+    xdg: Option<&Path>,
+) -> Option<(String, OpenCodeTokenSource)> {
     fn read_auth(dir: &Path) -> Option<serde_json::Value> {
-        use std::io::Read as _;
-        const MAX_AUTH_FILE_BYTES: u64 = 256 * 1024;
-        let file = std::fs::File::open(dir.join("auth.json")).ok()?;
-        let mut text = String::new();
-        file.take(MAX_AUTH_FILE_BYTES + 1)
-            .read_to_string(&mut text)
-            .ok()?;
-        if text.len() as u64 > MAX_AUTH_FILE_BYTES {
-            return None;
-        }
+        let text = read_bounded_utf8(&dir.join("auth.json"), MAX_AUTH_FILE_BYTES)?;
         serde_json::from_str(&text).ok()
     }
 
@@ -1227,7 +1279,7 @@ fn opencode_token_from_files(
     if let Some(root) = xdg.filter(|root| root.is_absolute())
         && let Some(token) = token_in(&root.join("opencode"))
     {
-        return Some(token);
+        return Some((token, OpenCodeTokenSource::XdgAuthJson));
     }
 
     // A stale ~/.opencode login must not mask Go in the CLI's default data
@@ -1235,9 +1287,20 @@ fn opencode_token_from_files(
     let cli = home.and_then(|h| read_auth(&h.join(".local/share/opencode")));
     cli.as_ref()
         .and_then(|auth| opencode_provider_token(auth, "opencode-go"))
-        .or_else(|| token_in(&home?.join(".opencode")))
-        .or_else(|| cli.as_ref().and_then(opencode_auth_token))
-        .or_else(|| token_in(&local?.join("opencode")))
+        .map(|token| (token, OpenCodeTokenSource::LocalShareAuthJson))
+        .or_else(|| {
+            token_in(&home?.join(".opencode"))
+                .map(|token| (token, OpenCodeTokenSource::DotOpencodeAuthJson))
+        })
+        .or_else(|| {
+            cli.as_ref()
+                .and_then(opencode_auth_token)
+                .map(|token| (token, OpenCodeTokenSource::LocalShareAuthJson))
+        })
+        .or_else(|| {
+            token_in(&local?.join("opencode"))
+                .map(|token| (token, OpenCodeTokenSource::LocalAppDataAuthJson))
+        })
 }
 
 /// One OpenCode credential entry. OAuth access tokens are skipped once expired;
@@ -1301,7 +1364,7 @@ pub fn copilot_cli_file_token(home: Option<&Path>, local: Option<&Path>) -> Opti
         local.map(|l| l.join("github-copilot").join("apps.json")),
     ];
     for path in paths.into_iter().flatten() {
-        if let Ok(raw) = std::fs::read_to_string(path)
+        if let Some(raw) = read_bounded_utf8(&path, MAX_AUTH_FILE_BYTES)
             && let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw)
         {
             for val in map.values() {
@@ -1324,7 +1387,7 @@ pub fn gh_hosts_has_auth(home: Option<&PathBuf>, appdata: Option<&PathBuf>) -> b
     paths
         .into_iter()
         .flatten()
-        .any(|p| std::fs::read_to_string(p).is_ok_and(|s| !s.trim().is_empty()))
+        .any(|p| read_bounded_utf8(&p, MAX_AUTH_FILE_BYTES).is_some_and(|s| !s.trim().is_empty()))
 }
 
 /// Fast, non-blocking probe of credential sources and CLI availability for `provider_id`.
@@ -1668,7 +1731,7 @@ pub(crate) fn read_claude_cli_token(home: &Path, now_ms: i64) -> Option<(String,
 /// Reads the access token stored in the Claude Code config folder `dir`.
 pub(crate) fn read_claude_token_in(dir: &Path, now_ms: i64) -> Option<(String, Option<String>)> {
     let path = dir.join(".credentials.json");
-    let raw = std::fs::read_to_string(path).ok()?;
+    let raw = read_bounded_utf8(&path, MAX_AUTH_FILE_BYTES)?;
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let auth = value.get("claudeAiOauth").unwrap_or(&value);
     if claude_oauth_expired(auth, now_ms) {
@@ -1704,6 +1767,40 @@ pub fn read_provider_token(provider_id: &str) -> Option<(String, Option<String>)
     )
 }
 
+fn read_opencode_token_with_source() -> Option<(String, OpenCodeTokenSource)> {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    read_opencode_token_inner(
+        home.as_deref(),
+        local.as_deref(),
+        ai_local_reading_allowed("aiusage_opencode"),
+    )
+}
+
+fn read_opencode_token_inner(
+    home: Option<&Path>,
+    local: Option<&Path>,
+    local_allowed: bool,
+) -> Option<(String, OpenCodeTokenSource)> {
+    if local_allowed
+        && let Some(key) = env_token(&[
+            "OPENCODE_GO_API_KEY",
+            "OPENCODE_API_KEY",
+            "OPENCODE_ZEN_API_KEY",
+        ])
+    {
+        return Some((key, OpenCodeTokenSource::Env));
+    }
+    if let Some(key) = read_dpapi_secret("api-key:opencode") {
+        return Some((key, OpenCodeTokenSource::Dpapi));
+    }
+    if local_allowed {
+        opencode_cli_file_token_with_source(home, local)
+    } else {
+        None
+    }
+}
+
 fn read_provider_token_inner(
     canonical: &str,
     home: Option<&Path>,
@@ -1724,23 +1821,7 @@ fn read_provider_token_inner(
             .or_else(|| read_dpapi_secret("api-key:openrouter"))
             .map(|t| (t, None)),
         "aiusage_opencode" => {
-            if local_allowed
-                && let Some(key) = env_token(&[
-                    "OPENCODE_GO_API_KEY",
-                    "OPENCODE_API_KEY",
-                    "OPENCODE_ZEN_API_KEY",
-                ])
-            {
-                return Some((key, None));
-            }
-            if let Some(key) = read_dpapi_secret("api-key:opencode") {
-                return Some((key, None));
-            }
-            if local_allowed {
-                opencode_cli_file_token(home, local).map(|t| (t, None))
-            } else {
-                None
-            }
+            read_opencode_token_inner(home, local, local_allowed).map(|(t, _)| (t, None))
         }
         "aiusage_claude" => {
             if local_allowed {
@@ -1770,7 +1851,7 @@ fn read_provider_token_inner(
                     }),
                 ];
                 for path in paths.into_iter().flatten() {
-                    let Ok(raw) = std::fs::read_to_string(path) else {
+                    let Some(raw) = read_bounded_utf8(&path, MAX_AUTH_FILE_BYTES) else {
                         continue;
                     };
                     let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -1879,7 +1960,7 @@ fn string_field(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
 }
 
 fn read_json_file(path: &Path) -> Option<serde_json::Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    serde_json::from_str(&read_bounded_utf8(path, MAX_AUTH_FILE_BYTES)?).ok()
 }
 
 /// Decodes the (unverified) payload of a local JWT so account labels can be shown.
@@ -2217,19 +2298,49 @@ pub(super) fn opencode_windows(root: &serde_json::Value) -> impl Iterator<Item =
     })
 }
 
+const OPENCODE_DIAG_NO_WINDOWS: &str = "HTTP 200 but no usage window could be parsed.";
+const OPENCODE_DIAG_NO_RESPONSE: &str = "the usage request failed before a response.";
+
 /// Last OpenCode usage diagnostic, so a repeated poll failure does not flood the
-/// log. Only outcome text is stored: never credentials or response bodies.
+/// log. Only outcome text and a secret-free credential source category are
+/// stored: never credentials, lengths, prefixes, paths, or response bodies.
 static OPENCODE_USAGE_DIAGNOSTIC: Mutex<Option<String>> = Mutex::new(None);
 
-fn opencode_usage_diagnostic(message: String) {
-    let mut last = OPENCODE_USAGE_DIAGNOSTIC
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+fn format_opencode_usage_diagnostic(source: OpenCodeTokenSource, detail: &str) -> String {
+    format!("OpenCode usage (source={}): {detail}", source.as_str())
+}
+
+fn record_opencode_usage_diagnostic(last: &mut Option<String>, message: String) -> Option<String> {
     if last.as_deref() == Some(message.as_str()) {
-        return;
+        return None;
     }
-    opentaskbar_core::log::warn(message.clone());
-    *last = Some(message);
+    *last = Some(message.clone());
+    Some(message)
+}
+
+fn opencode_usage_diagnostic(source: OpenCodeTokenSource, detail: &str) {
+    let message = format_opencode_usage_diagnostic(source, detail);
+    let to_log = {
+        let mut last = OPENCODE_USAGE_DIAGNOSTIC
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        record_opencode_usage_diagnostic(&mut last, message)
+    };
+    if let Some(message) = to_log {
+        opentaskbar_core::log::warn(message);
+    }
+}
+
+fn opencode_usage_diagnostic_for_body(source: OpenCodeTokenSource, body: &str) {
+    // Deserializing into `serde_json::Value` avoids typed-value error messages
+    // that could quote body contents; `serde_json::Error` only reports syntax
+    // position and kind.
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(_) => opencode_usage_diagnostic(source, OPENCODE_DIAG_NO_WINDOWS),
+        Err(error) => {
+            opencode_usage_diagnostic(source, &format!("HTTP 200 with invalid JSON: {error}"));
+        }
+    }
 }
 
 fn clear_opencode_usage_diagnostic() {
@@ -2253,12 +2364,24 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
             ..Default::default()
         };
     }
-    let Some((token, extra)) = read_provider_token(provider_id) else {
-        return AiUsageSnapshot {
-            has_cred: provider_id != "aiusage_claude" && ai_provider_detected(provider_id),
-            last_fetch: Some(Instant::now()),
-            ..Default::default()
+    let (token, extra, opencode_source) = if provider_id == "aiusage_opencode" {
+        let Some((token, source)) = read_opencode_token_with_source() else {
+            return AiUsageSnapshot {
+                has_cred: ai_provider_detected(provider_id),
+                last_fetch: Some(Instant::now()),
+                ..Default::default()
+            };
         };
+        (token, None, Some(source))
+    } else {
+        let Some((token, extra)) = read_provider_token(provider_id) else {
+            return AiUsageSnapshot {
+                has_cred: provider_id != "aiusage_claude" && ai_provider_detected(provider_id),
+                last_fetch: Some(Instant::now()),
+                ..Default::default()
+            };
+        };
+        (token, extra, None)
     };
     let auth_hdr = format!("Bearer {token}");
     let mut snap = AiUsageSnapshot {
@@ -2382,30 +2505,39 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                     Ok(root) => {
                         let windows: Vec<_> = opencode_windows(&root).collect();
                         if windows.is_empty() {
-                            opencode_usage_diagnostic(
-                                "OpenCode usage: HTTP 200 but no usage window could be parsed."
-                                    .to_owned(),
-                            );
+                            if let Some(source) = opencode_source {
+                                opencode_usage_diagnostic(source, OPENCODE_DIAG_NO_WINDOWS);
+                            }
                         } else {
                             clear_opencode_usage_diagnostic();
                         }
                         snap.windows.extend(windows);
                     }
-                    Err(error) => opencode_usage_diagnostic(format!(
-                        "OpenCode usage: HTTP 200 with invalid JSON: {error}"
-                    )),
+                    Err(error) => {
+                        if let Some(source) = opencode_source {
+                            opencode_usage_diagnostic(
+                                source,
+                                &format!("HTTP 200 with invalid JSON: {error}"),
+                            );
+                        }
+                    }
                 },
                 Some((status, _)) => {
                     if matches!(status, 401 | 403) {
                         snap.has_cred = false;
                     }
-                    opencode_usage_diagnostic(format!(
-                        "OpenCode usage: HTTP {status} from the usage endpoint."
-                    ));
+                    if let Some(source) = opencode_source {
+                        opencode_usage_diagnostic(
+                            source,
+                            &format!("HTTP {status} from the usage endpoint."),
+                        );
+                    }
                 }
-                None => opencode_usage_diagnostic(
-                    "OpenCode usage: the usage request failed before a response.".to_owned(),
-                ),
+                None => {
+                    if let Some(source) = opencode_source {
+                        opencode_usage_diagnostic(source, OPENCODE_DIAG_NO_RESPONSE);
+                    }
+                }
             }
         }
         "aiusage_copilot" => {
@@ -2734,10 +2866,20 @@ fn fetch_ai_detail_inner(id: &str, include_usage: bool) -> AiFullDetail {
             return out;
         }
     };
-    let Some((token, account)) = read_provider_token(&provider) else {
-        out.error = Some("sign_in".to_owned());
-        return out;
-    };
+    let (token, account, opencode_source) =
+        if matches!(provider.as_str(), "aiusage_opencode" | "opencode") {
+            let Some((token, source)) = read_opencode_token_with_source() else {
+                out.error = Some("sign_in".to_owned());
+                return out;
+            };
+            (token, None, Some(source))
+        } else {
+            let Some((token, account)) = read_provider_token(&provider) else {
+                out.error = Some("sign_in".to_owned());
+                return out;
+            };
+            (token, account, None)
+        };
     out.credential_id
         .clone_from(&credential_fingerprint(&token));
     let auth = format!("Bearer {token}");
@@ -2756,27 +2898,42 @@ fn fetch_ai_detail_inner(id: &str, include_usage: bool) -> AiFullDetail {
         _ => request(),
     };
     let Some((status, body, retry)) = response else {
+        if let Some(source) = opencode_source {
+            opencode_usage_diagnostic(source, OPENCODE_DIAG_NO_RESPONSE);
+        }
         out.error = Some("load".to_owned());
         return out;
     };
     out.retry_after_secs = retry;
-    if status == 401 || status == 403 {
-        out.error = Some("sign_in".to_owned());
-        return out;
-    }
-    if status == 429 {
-        out.error = Some("rate_limited".to_owned());
-        return out;
-    }
     if status != 200 {
-        out.error = Some("load".to_owned());
+        if let Some(source) = opencode_source {
+            opencode_usage_diagnostic(source, &format!("HTTP {status} from the usage endpoint."));
+        }
+        out.error = Some(
+            match status {
+                401 | 403 => "sign_in",
+                429 => "rate_limited",
+                _ => "load",
+            }
+            .to_owned(),
+        );
         return out;
     }
-    let mut detail = parse_full_detail(&body, &provider).unwrap_or(AiFullDetail {
-        provider_id: id.to_owned(),
-        error: Some("load".to_owned()),
-        ..out.clone()
-    });
+    let mut detail = if let Some(detail) = parse_full_detail(&body, &provider) {
+        if opencode_source.is_some() {
+            clear_opencode_usage_diagnostic();
+        }
+        detail
+    } else {
+        if let Some(source) = opencode_source {
+            opencode_usage_diagnostic_for_body(source, &body);
+        }
+        AiFullDetail {
+            provider_id: id.to_owned(),
+            error: Some("load".to_owned()),
+            ..out.clone()
+        }
+    };
     detail.credential_id.clone_from(&out.credential_id);
     if include_usage
         && host == "ollama.com"

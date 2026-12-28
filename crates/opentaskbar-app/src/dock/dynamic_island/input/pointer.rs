@@ -1092,6 +1092,12 @@ impl DynamicIslandWindow {
             self.expand_or_toggle_chip(idx);
             return;
         }
+        if self.preview_mode {
+            // Preview Studio uses synthetic fixtures; never invoke real media,
+            // SMTC session switches, or capture/OS actions from sample chips.
+            self.expand_or_toggle_chip(idx);
+            return;
+        }
         let rel_x = mx - l;
         let width = (r - l).max(1.0);
         // N6: the album art switches between SMTC sessions (Spotify, browser, ...).

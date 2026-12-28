@@ -124,9 +124,10 @@ impl DockState {
         let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
         // SAFETY: GetLocalTime fills the SYSTEMTIME on the stack.
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&raw mut now) };
+        let now_instant = Instant::now();
         let poll_deadline_ms = if deadlines_fresh && on_screen && self.polls_widget_telemetry() {
             self.widget_runtime
-                .next_poll_delay(Instant::now())
+                .next_poll_delay(now_instant)
                 .map(|delay| u32::try_from(delay.as_millis()).unwrap_or(u32::MAX))
         } else {
             None
@@ -137,9 +138,21 @@ impl DockState {
             u32::from(now.wMilliseconds),
             poll_deadline_ms,
         );
-        self.wakes.set_at(
+        let runtime_settings = self
+            .overflow_runtime_settings
+            .as_ref()
+            .map_or(&self.settings, |(_, settings)| settings);
+        // When an active Japanese IME sample is the earliest poll deadline, arm
+        // exactly: background tolerance would add up to 50 ms on top of the
+        // 150 ms poll and read as indicator lag.
+        let keyboard_exact = poll_deadline_ms.is_some()
+            && self
+                .widget_runtime
+                .next_poll_is_keyboard(now_instant, runtime_settings);
+        self.wakes.set_at_exact(
             super::wake_scheduler::WakeSource::Widgets,
-            Instant::now() + Duration::from_millis(u64::from(delay)),
+            now_instant + Duration::from_millis(u64::from(delay)),
+            keyboard_exact,
         );
         self.arm_wake_timer();
         self.widgets_timer_slow = !on_screen;
@@ -981,7 +994,7 @@ impl DockState {
         root.push(&self.edit_root);
 
         let mut pill: Vec<&VisualNode> = Vec::with_capacity(24);
-        for i in 0..3 {
+        for i in 0..ShellButton::ALL.len() {
             pill.push(&self.shell_bgs[i]);
             pill.push(&self.shell_icons[i]);
         }
@@ -3457,9 +3470,14 @@ impl DockState {
             // Repaint the long-lived glyph/divider surfaces in place: a theme
             // fade changes only colours, so no GPU surface needs reallocating.
             let dcomp = &self.dcomp;
-            for (idx, glyph) in [ShellGlyph::Start, ShellGlyph::Search, ShellGlyph::TaskView]
-                .into_iter()
-                .enumerate()
+            for (idx, glyph) in [
+                ShellGlyph::Start,
+                ShellGlyph::Search,
+                ShellGlyph::TaskView,
+                ShellGlyph::NotificationCenter,
+            ]
+            .into_iter()
+            .enumerate()
             {
                 let tint = shell_button_color(&self.settings, ShellButton::ALL[idx]);
                 self.shell_icon_surfs[idx].update(dcomp, glyph_px, glyph_px, |dc, w, h| {
