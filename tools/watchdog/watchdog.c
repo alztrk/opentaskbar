@@ -385,6 +385,23 @@ typedef enum FlyoutRestoreStatus {
     FLYOUT_JOURNAL_FOREIGN = 2
 } FlyoutRestoreStatus;
 
+// True when any slash-separated path component is exactly `.` or `..`.
+// A substring check would wrongly reject legal names such as `name..work`.
+static BOOL HasTraversalComponent(LPCWSTR path) {
+    const WCHAR *cursor = path;
+    while (*cursor) {
+        while (*cursor == L'\\' || *cursor == L'/') cursor++;
+        const WCHAR *start = cursor;
+        while (*cursor && *cursor != L'\\' && *cursor != L'/') cursor++;
+        size_t length = (size_t)(cursor - start);
+        if ((length == 1 && start[0] == L'.') ||
+            (length == 2 && start[0] == L'.' && start[1] == L'.')) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static BOOL GetJournalPath(LPCWSTR fileName, WCHAR *path, DWORD capacity) {
     if (!fileName || !path || capacity == 0) return FALSE;
     // Resolve LocalAppData through the Windows Shell API rather than the
@@ -394,14 +411,15 @@ static BOOL GetJournalPath(LPCWSTR fileName, WCHAR *path, DWORD capacity) {
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, SHGFP_TYPE_CURRENT, localAppData))) {
         return FALSE;
     }
-    if (localAppData[0] == L'\0' || wcsstr(localAppData, L"..") != NULL) {
+    if (localAppData[0] == L'\0' || HasTraversalComponent(localAppData)) {
         return FALSE;
     }
     // Reject UNC paths and non-basename file names as defense-in-depth.
     if (localAppData[0] == L'\\' && localAppData[1] == L'\\') {
         return FALSE;
     }
-    if (wcschr(fileName, L'\\') != NULL || wcschr(fileName, L'/') != NULL || wcsstr(fileName, L"..") != NULL) {
+    if (wcschr(fileName, L'\\') != NULL || wcschr(fileName, L'/') != NULL ||
+        HasTraversalComponent(fileName)) {
         return FALSE;
     }
     return _snwprintf_s(path, capacity, _TRUNCATE, L"%s\\OpenTaskbar\\%s", localAppData, fileName) >= 0;

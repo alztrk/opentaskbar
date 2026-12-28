@@ -126,10 +126,13 @@ widget -> {"cmd":"secret","name":"widget:usd-try:token","seq":9,"protocol":1}
 host   -> {"cmd":"secretResult","name":"widget:usd-try:token","value":"...","seq":9,"protocol":1}
 ```
 
-The value is read from `%LOCALAPPDATA%\OpenTaskbar\secrets\<name>.bin` with the
-same DPAPI + application entropy as the AI providers and is never logged. Use
-the existing secret store UI/API to place the value there first. If you stored
-a value under an older unscoped name, copy it to the scoped file name.
+The value is read from `%LOCALAPPDATA%\OpenTaskbar\secrets\<sanitized>.bin` with
+the same DPAPI + application entropy as the AI providers and is never logged.
+`<sanitized>` is the scoped name with every character outside ASCII letters,
+digits, `-` and `_` replaced by `_`: `widget:usd-try:token` maps to
+`widget_usd-try_token.bin` (the raw scoped name is never used as a filename).
+Use the existing secret store UI/API to place the value there first. If you
+stored a value under an older unscoped name, copy it to the scoped file name.
 
 ## Example (PowerShell)
 

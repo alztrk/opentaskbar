@@ -258,6 +258,28 @@ fn native_menu_nested_popups_become_submenus_and_keep_system_flag() {
 }
 
 #[test]
+fn native_labels_strip_mnemonics_and_keep_escaped_ampersands() {
+    use super::clean_native_label;
+
+    let label = |text: &str| {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        clean_native_label(&wide)
+    };
+    assert_eq!(label("&File").as_deref(), Some("File"));
+    assert_eq!(label("Save &As").as_deref(), Some("Save As"));
+    assert_eq!(label("R&&D").as_deref(), Some("R&D"));
+    assert_eq!(label("A&&B &c").as_deref(), Some("A&B c"));
+    assert_eq!(label("  &&  ").as_deref(), Some("&"));
+    assert_eq!(
+        label("&"),
+        None,
+        "a trailing mnemonic marker leaves nothing"
+    );
+    assert_eq!(label("  "), None);
+    assert_eq!(label("Plain item").as_deref(), Some("Plain item"));
+}
+
+#[test]
 fn native_menu_item_budget_is_bounded() {
     use super::{NATIVE_MENU_MAX_ITEMS, NativeMenuNode, build_native_entries};
     let nodes = (0..NATIVE_MENU_MAX_ITEMS + 40)

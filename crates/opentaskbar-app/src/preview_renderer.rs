@@ -387,7 +387,10 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         preview_settings.dynamic_island_enable = true;
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_worker = stop.clone();
+        // The worker reports its thread id first so a slow window can still be
+        // closed, then a separate readiness result once the window exists.
         let (tid_tx, tid_rx) = std::sync::mpsc::channel();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let spawn = std::thread::Builder::new()
             .name("otb-preview-island".to_owned())
             .spawn(move || {
@@ -410,6 +413,7 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
                     opentaskbar_core::log::warn(
                         "PreviewStudio: no display monitor for live island",
                     );
+                    let _ = ready_tx.send(Err(()));
                     return;
                 };
                 let mut page_ids = vec![selected_id.clone()];
@@ -429,7 +433,7 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
                 // stays exclusively on this UI thread, and outlives `island.destroy()`.
                 let runtime =
                     unsafe { crate::dock::dynamic_island::SharedRuntime::new(&mut runtime_box) };
-                let Some(mut island) = crate::dock::dynamic_island::DynamicIslandWindow::create(
+                let island = crate::dock::dynamic_island::DynamicIslandWindow::create(
                     monitor,
                     page_ids,
                     &preview_settings,
@@ -438,12 +442,15 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
                     0,
                     runtime,
                     "preview-studio",
-                ) else {
+                );
+                let Some(mut island) = island else {
                     opentaskbar_core::log::error(
                         "PreviewStudio: failed to create live DynamicIslandWindow",
                     );
+                    let _ = ready_tx.send(Err(()));
                     return;
                 };
+                let _ = ready_tx.send(Ok(()));
                 island.set_revealed(true);
                 let mut msg: MSG = unsafe { std::mem::zeroed() };
                 while !stop_worker.load(std::sync::atomic::Ordering::Acquire) {
@@ -471,9 +478,32 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
             ));
             return Err(windows::Win32::Foundation::E_FAIL.into());
         }
-        if let Ok(tid) = tid_rx.recv_timeout(std::time::Duration::from_secs(2))
-            && let Ok(mut slot) = LIVE_ISLAND_STATE.lock()
-        {
+        let tid = match tid_rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(tid) => tid,
+            Err(err) => {
+                stop.store(true, std::sync::atomic::Ordering::Release);
+                opentaskbar_core::log::error(format!(
+                    "PreviewStudio: live island thread did not report its id: {err}"
+                ));
+                return Err(windows::Win32::Foundation::E_FAIL.into());
+            }
+        };
+        let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(2));
+        if !matches!(ready, Ok(Ok(()))) {
+            stop.store(true, std::sync::atomic::Ordering::Release);
+            // SAFETY: wakes a worker that may have entered its message loop.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                    tid,
+                    windows_sys::Win32::UI::WindowsAndMessaging::WM_NULL,
+                    0,
+                    0,
+                );
+            }
+            opentaskbar_core::log::error("PreviewStudio: live DynamicIslandWindow was not created");
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        if let Ok(mut slot) = LIVE_ISLAND_STATE.lock() {
             *slot = Some((tid, stop));
         }
         Ok(())

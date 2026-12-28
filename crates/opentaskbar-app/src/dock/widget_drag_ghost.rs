@@ -333,40 +333,29 @@ impl WidgetDragGhost {
         // SAFETY: physical desktop coordinates, no retained monitor reference.
         let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) } as usize;
         if monitor != 0 && monitor != self.monitor {
-            let (mut x, mut y) = (0, 0);
-            // SAFETY: the monitor is live and both DPI outputs are local.
-            if unsafe { GetDpiForMonitor(monitor as _, MDT_EFFECTIVE_DPI, &raw mut x, &raw mut y) }
-                == 0
-                && x > 0
-            {
-                let raw = x as f32 / 96.0;
-                // Sub-pixel tolerance: the stored raw scale can differ from the
-                // monitor query by float rounding, but real DPI steps never do.
-                if (raw - self.monitor_dpi).abs() <= 0.01 {
-                    self.monitor = monitor;
-                } else if let Some(engine) = engine {
-                    if self.failed_dpi == Some(raw) {
-                        // Already failed for this monitor: keep the last good
-                        // bitmap instead of repainting on every pointer move.
-                        self.monitor = monitor;
-                    } else if let Some((frame_dpi, frame_raw_dpi)) = self.frame_dpi() {
-                        // Keep the user's Dock/Island scale: effective DPI is
-                        // the raw monitor scale times the source multiplier.
-                        let user_scale = frame_dpi / frame_raw_dpi.max(0.01);
-                        if self.render(engine, raw * user_scale) {
+            match decide_monitor_dpi(
+                self.monitor_dpi,
+                self.failed_dpi,
+                monitor_dpi_raw(monitor),
+                engine.is_some(),
+                self.frame_dpi().is_some(),
+            ) {
+                MonitorDpiDecision::KeepUnmarked => {}
+                MonitorDpiDecision::MarkSame => self.monitor = monitor,
+                MonitorDpiDecision::Reframe(raw) => {
+                    if let Some(engine) = engine
+                        && let Some((frame_dpi, frame_raw_dpi)) = self.frame_dpi()
+                    {
+                        let surface_dpi = raw * (frame_dpi / frame_raw_dpi.max(0.01));
+                        if self.render(engine, surface_dpi) {
                             self.monitor_dpi = raw;
                             self.failed_dpi = None;
-                            self.monitor = monitor;
                         } else {
                             self.failed_dpi = Some(raw);
-                            self.monitor = monitor;
                         }
                     }
+                    self.monitor = monitor;
                 }
-                // Without an engine (release path) the monitor stays unmarked,
-                // so a later move retries when an engine is available.
-            } else {
-                self.monitor = monitor;
             }
         }
 
@@ -449,6 +438,58 @@ impl Drop for WidgetDragGhost {
     }
 }
 
+/// Queries a monitor's effective DPI (`None` when the query fails).
+fn monitor_dpi_raw(monitor: usize) -> Option<u32> {
+    let (mut x, mut y) = (0, 0);
+    // SAFETY: the monitor is live and both DPI outputs are local.
+    let status =
+        unsafe { GetDpiForMonitor(monitor as _, MDT_EFFECTIVE_DPI, &raw mut x, &raw mut y) };
+    (status == 0 && x > 0).then_some(x)
+}
+
+/// Outcome of a pointer move onto another monitor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MonitorDpiDecision {
+    /// Leave the monitor unmarked so a later move retries the query or repaint.
+    KeepUnmarked,
+    /// The new monitor matches the current bitmap scale; mark it.
+    MarkSame,
+    /// Repaint the bitmap at the new monitor's raw scale and then mark the monitor.
+    Reframe(f32),
+}
+
+fn decide_monitor_dpi(
+    current_raw_dpi: f32,
+    failed_dpi: Option<f32>,
+    queried_dpi: Option<u32>,
+    can_render: bool,
+    has_frame_dpi: bool,
+) -> MonitorDpiDecision {
+    // A failed DPI query must not mark the monitor, or the scale would stay
+    // stale for the rest of the visit even after later queries succeed.
+    let Some(raw) = queried_dpi.filter(|&x| x > 0).map(|x| x as f32 / 96.0) else {
+        return MonitorDpiDecision::KeepUnmarked;
+    };
+    // Sub-pixel tolerance: the stored raw scale can differ from the monitor
+    // query by float rounding, but real DPI steps never do.
+    if (raw - current_raw_dpi).abs() <= 0.01 {
+        return MonitorDpiDecision::MarkSame;
+    }
+    if !can_render {
+        // Release path: a later move with an engine retries.
+        return MonitorDpiDecision::KeepUnmarked;
+    }
+    if failed_dpi == Some(raw) {
+        // Already failed for this monitor: keep the last good bitmap instead
+        // of repainting on every pointer move.
+        return MonitorDpiDecision::MarkSame;
+    }
+    if !has_frame_dpi {
+        return MonitorDpiDecision::KeepUnmarked;
+    }
+    MonitorDpiDecision::Reframe(raw)
+}
+
 fn source_window_contains(hwnd: HWND, point: POINT) -> bool {
     if hwnd.is_null() || unsafe { IsWindowVisible(hwnd) == 0 } {
         return false;
@@ -472,5 +513,69 @@ unsafe extern "system" fn widget_drag_ghost_wnd_proc(
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_SETCURSOR => 1,
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_dpi_query_leaves_the_monitor_unmarked_for_a_retry() {
+        // Query failure: keep the old monitor marked so the next move queries again.
+        assert_eq!(
+            decide_monitor_dpi(1.5, None, None, true, true),
+            MonitorDpiDecision::KeepUnmarked
+        );
+        // A zero DPI result is also treated as a query failure.
+        assert_eq!(
+            decide_monitor_dpi(1.5, None, Some(0), true, true),
+            MonitorDpiDecision::KeepUnmarked
+        );
+        // A successful query for another scale requests a repaint at the new scale.
+        assert_eq!(
+            decide_monitor_dpi(1.5, None, Some(192), true, true),
+            MonitorDpiDecision::Reframe(2.0)
+        );
+    }
+
+    #[test]
+    fn matching_dpi_and_failed_repaint_do_not_repeat_every_move() {
+        assert_eq!(
+            decide_monitor_dpi(1.5, None, Some(144), true, true),
+            MonitorDpiDecision::MarkSame
+        );
+        assert_eq!(
+            decide_monitor_dpi(1.5, Some(2.0), Some(192), true, true),
+            MonitorDpiDecision::MarkSame
+        );
+        // The release path defers the switch instead of marking the monitor.
+        assert_eq!(
+            decide_monitor_dpi(1.5, None, Some(192), false, true),
+            MonitorDpiDecision::KeepUnmarked
+        );
+    }
+
+    #[test]
+    fn failed_query_recovers_on_a_later_move() {
+        let mut monitor = 10usize;
+        let mut monitor_dpi = 1.5f32;
+        let mut failed_dpi = None;
+
+        // First visit: query failed. The monitor must remain unmarked.
+        let decision = decide_monitor_dpi(monitor_dpi, failed_dpi, None, true, true);
+        assert_eq!(decision, MonitorDpiDecision::KeepUnmarked);
+
+        // Later move: the query succeeds and the ghost reframes to the new scale.
+        let next = 11usize;
+        let decision = decide_monitor_dpi(monitor_dpi, failed_dpi, Some(192), true, true);
+        if let MonitorDpiDecision::Reframe(raw) = decision {
+            monitor_dpi = raw;
+            failed_dpi = None;
+            monitor = next;
+        }
+        assert_eq!(monitor, next);
+        assert_eq!(monitor_dpi, 2.0);
+        assert_eq!(failed_dpi, None);
     }
 }

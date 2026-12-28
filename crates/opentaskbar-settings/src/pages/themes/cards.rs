@@ -8,27 +8,56 @@ use plainui::style::{Style, StyleColor};
 
 use crate::pages::themes::ThemeCardSpec;
 
-/// Background for one resolved preview brush. Linear gradients keep their
-/// direction and alpha; GPUI only supports two stops, so a multi-stop gradient
-/// is drawn from its first to its last stop (all stops stay available in
-/// `PreviewSwatch::Gradient`). Radial gradients use the documented summary,
-/// and a brush that is fully transparent (every stop at alpha 0) renders as a
-/// hatch instead of an invisible fill.
-fn swatch_background(swatch: &theme_packs::PreviewSwatch) -> gpui::Background {
+/// Preview paint chosen for a resolved theme brush.
+#[derive(Debug, PartialEq)]
+enum SwatchPaint {
+    /// Fully transparent: rendered as a hatch instead of an invisible fill.
+    Hatch,
+    /// Linear gradient with two visible stops (GPUI supports two stops).
+    Linear {
+        first: opentaskbar_design::tokens::GradientStop,
+        last: opentaskbar_design::tokens::GradientStop,
+        angle: f32,
+    },
+    /// Single visible color (including a one-visible-stop gradient).
+    Solid(opentaskbar_design::tokens::Rgba),
+}
+
+fn swatch_paint(swatch: &theme_packs::PreviewSwatch) -> SwatchPaint {
     if swatch.is_transparent() {
-        return gpui::pattern_slash(rgba(0x80_80_80_40), 1.0, 4.0);
+        return SwatchPaint::Hatch;
     }
     if let theme_packs::PreviewSwatch::Gradient(gradient) = swatch
-        && let (Some(first), Some(last)) = (gradient.stops.first(), gradient.stops.last())
         && let Some(angle) = swatch.linear_angle_deg()
     {
-        return gpui::linear_gradient(
+        // Keep visible interior stops when transparent endpoints would paint
+        // an invisible gradient.
+        let mut visible = gradient.stops.iter().filter(|stop| stop.color.a > 0);
+        let first = visible.next().copied();
+        let last = visible.next_back().copied();
+        return match (first, last) {
+            (Some(first), Some(last)) => SwatchPaint::Linear { first, last, angle },
+            (Some(only), None) => SwatchPaint::Solid(only.color),
+            (None, _) => SwatchPaint::Hatch,
+        };
+    }
+    SwatchPaint::Solid(swatch.summary_rgba())
+}
+
+/// Background for one resolved preview brush. Linear gradients keep their
+/// direction and alpha, choosing two visible stops when transparent endpoints
+/// would otherwise hide interior color. Radial gradients use the documented
+/// summary, and a fully transparent brush renders as a hatch.
+fn swatch_background(swatch: &theme_packs::PreviewSwatch) -> gpui::Background {
+    match swatch_paint(swatch) {
+        SwatchPaint::Hatch => gpui::pattern_slash(rgba(0x80_80_80_40), 1.0, 4.0),
+        SwatchPaint::Linear { first, last, angle } => gpui::linear_gradient(
             angle,
             gpui::linear_color_stop(rgba(first.color.to_gpui()), first.position as f32),
             gpui::linear_color_stop(rgba(last.color.to_gpui()), last.position as f32),
-        );
+        ),
+        SwatchPaint::Solid(color) => gpui::solid_background(rgba(color.to_gpui())),
     }
-    gpui::solid_background(rgba(swatch.summary_rgba().to_gpui()))
 }
 
 /// Theme-card tool button: PlainUI `IconButton` with its small control height
@@ -325,5 +354,79 @@ impl SettingsView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentaskbar_design::tokens::{Gradient, GradientStop, Rgba};
+
+    fn stop(color: Rgba, position: f64) -> GradientStop {
+        GradientStop { color, position }
+    }
+
+    fn linear(stops: Vec<GradientStop>) -> theme_packs::PreviewSwatch {
+        theme_packs::PreviewSwatch::Gradient(Gradient {
+            stops,
+            start: (0.0, 0.0),
+            end: (0.0, 1.0),
+        })
+    }
+
+    #[test]
+    fn visible_interior_gradient_stop_is_not_hidden_by_transparent_endpoints() {
+        let accent = Rgba::new(0xFF, 0x33, 0x66, 0xFF);
+        let swatch = linear(vec![
+            stop(Rgba::new(0, 0, 0, 0), 0.0),
+            stop(accent, 0.5),
+            stop(Rgba::new(0, 0, 0, 0), 1.0),
+        ]);
+        assert!(!swatch.is_transparent());
+        assert_eq!(swatch_paint(&swatch), SwatchPaint::Solid(accent));
+
+        let second = Rgba::from_rgb(0x22, 0x44, 0x88);
+        let two_stops = linear(vec![
+            stop(Rgba::new(0, 0, 0, 0), 0.0),
+            stop(accent, 0.35),
+            stop(second, 0.75),
+            stop(Rgba::new(0, 0, 0, 0), 1.0),
+        ]);
+        let SwatchPaint::Linear { first, last, .. } = swatch_paint(&two_stops) else {
+            panic!("two visible interior stops keep a gradient");
+        };
+        assert_eq!((first.position, last.position), (0.35, 0.75));
+        assert_eq!((first.color, last.color), (accent, second));
+    }
+
+    #[test]
+    fn solid_and_hatch_paints_keep_their_existing_summary() {
+        assert_eq!(
+            swatch_paint(&theme_packs::PreviewSwatch::Solid(Rgba::from_rgb(
+                10, 20, 30
+            ))),
+            SwatchPaint::Solid(Rgba::from_rgb(10, 20, 30))
+        );
+        assert_eq!(
+            swatch_paint(&theme_packs::PreviewSwatch::Solid(Rgba::new(0, 0, 0, 0))),
+            SwatchPaint::Hatch
+        );
+        let opaque_pair = linear(vec![
+            stop(Rgba::from_rgb(255, 0, 0), 0.0),
+            stop(Rgba::from_rgb(0, 255, 0), 1.0),
+        ]);
+        let SwatchPaint::Linear { first, last, .. } = swatch_paint(&opaque_pair) else {
+            panic!("opaque endpoints keep a gradient");
+        };
+        assert_eq!((first.position, last.position), (0.0, 1.0));
+        let single = linear(vec![
+            stop(Rgba::new(0, 0, 0, 0), 0.0),
+            stop(Rgba::from_rgb(0, 255, 0), 0.5),
+            stop(Rgba::new(0, 0, 0, 0), 1.0),
+        ]);
+        assert_eq!(
+            swatch_paint(&single),
+            SwatchPaint::Solid(Rgba::from_rgb(0, 255, 0))
+        );
     }
 }

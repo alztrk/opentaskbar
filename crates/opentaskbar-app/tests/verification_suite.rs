@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -705,14 +705,18 @@ fn concurrent_save_and_read_never_fails() {
     let stop = Arc::new(AtomicBool::new(false));
     let read_ok = Arc::new(AtomicUsize::new(0));
     let read_errors = Arc::new(AtomicUsize::new(0));
+    let first_read_ready = Arc::new((Mutex::new(false), Condvar::new()));
     let reader_path = path.clone();
     let reader_stop = Arc::clone(&stop);
     let reader_ok = Arc::clone(&read_ok);
     let reader_errs = Arc::clone(&read_errors);
+    let reader_ready = Arc::clone(&first_read_ready);
 
     let reader = thread::spawn(move || {
         let mut first_error: Option<String> = None;
-        while !reader_stop.load(Ordering::Acquire) {
+        loop {
+            // Always complete at least one read before honoring the stop flag so
+            // the writer finishing first can never make this test fail spuriously.
             match try_load_from(&reader_path) {
                 Ok(loaded) => {
                     if !loaded.validate().is_empty() {
@@ -732,9 +736,29 @@ fn concurrent_save_and_read_never_fails() {
                     }
                 }
             }
+            if let Ok(mut ready) = reader_ready.0.lock()
+                && !*ready
+            {
+                *ready = true;
+                reader_ready.1.notify_all();
+            }
+            if reader_stop.load(Ordering::Acquire) {
+                break;
+            }
         }
         first_error
     });
+
+    // Wait until the reader has completed a full read before writing, so the
+    // contention loop actually overlaps two active threads.
+    {
+        let (lock, ready) = &*first_read_ready;
+        let mut observed = lock.lock().expect("first-read latch");
+        while !*observed {
+            observed = ready.wait(observed).expect("first-read latch");
+        }
+        drop(observed);
+    }
 
     let modes = [
         SurfaceBackground::Glass,

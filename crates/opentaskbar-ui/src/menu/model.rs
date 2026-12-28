@@ -166,11 +166,24 @@ pub(crate) const NATIVE_MENU_MAX_DEPTH: usize = 3;
 /// Hard cap on the number of emitted menu rows across the whole native tree.
 pub(crate) const NATIVE_MENU_MAX_ITEMS: usize = 128;
 
-fn clean_native_label(raw: &[u16]) -> Option<String> {
-    let text = String::from_utf16_lossy(raw)
-        .replace('&', "")
-        .trim()
-        .to_owned();
+/// Removes Win32 mnemonic markers from a menu label while preserving escaped
+/// `&&` sequences as one literal `&` (for example `R&&D` -> `R&D`).
+pub(crate) fn clean_native_label(raw: &[u16]) -> Option<String> {
+    let raw = String::from_utf16_lossy(raw);
+    let mut text = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '&' {
+            if chars.peek() == Some(&'&') {
+                chars.next();
+                text.push('&');
+            }
+            // A single `&` marks the following character as the mnemonic.
+            continue;
+        }
+        text.push(ch);
+    }
+    let text = text.trim().to_owned();
     (!text.is_empty()).then_some(text)
 }
 

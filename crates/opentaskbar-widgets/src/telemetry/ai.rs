@@ -904,6 +904,9 @@ pub fn sanitize_secret_key(secret_key: &str) -> Option<String> {
     )
 }
 
+/// Maps a scoped secret name to `<secrets_dir>/<sanitized>.bin`, where every
+/// character outside ASCII letters, digits, `-` and `_` becomes `_` (so
+/// `widget:usd-try:token` maps to `widget_usd-try_token.bin`).
 pub fn secret_file_path(secret_key: &str) -> Option<PathBuf> {
     let sanitized = sanitize_secret_key(secret_key)?;
     Some(opentaskbar_core::paths::secrets_dir().join(format!("{sanitized}.bin")))

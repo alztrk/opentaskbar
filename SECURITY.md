@@ -8,7 +8,7 @@ latest stable release before reporting it.
 
 | Version | Supported |
 | ------- | --------- |
-| Latest stable release (currently 0.3.6-stable) | :white_check_mark: |
+| Latest stable release (currently 0.3.8-stable) | :white_check_mark: |
 | Older stable releases | :x: |
 | Development builds (`vX.Y.Z-<8-character SHA>`) | :x: |
 

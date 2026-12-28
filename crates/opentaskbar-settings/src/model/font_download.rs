@@ -112,6 +112,12 @@ impl FontDownloads {
         self.phase = FontDownloadPhase::Failed(family);
     }
 
+    /// Shows a failure while the stored files remain valid on disk (for
+    /// example when GPUI could not register them during this attempt).
+    fn fail_registration(&mut self, family: &'static str) {
+        self.phase = FontDownloadPhase::Failed(family);
+    }
+
     /// `true` once per family.
     fn may_restore(&mut self, family: &'static str) -> bool {
         let first = !self.restored.contains(&family);
@@ -154,16 +160,21 @@ impl SettingsView {
         }
         self.font_downloads.cancel();
         fonts::set_selected_family(&self.settings.ui_font_family);
-        load_selected_font(cx);
-        if let Some(family) = fonts::downloadable_family(&self.settings.ui_font_family)
-            && !fonts::uses_family(family)
-        {
-            if self.font_downloads.may_restore(family) {
-                self.start_font_download(family, true, cx);
-            } else {
-                // Offers a retry instead of requesting the files again.
-                self.font_downloads.fail(family);
+        if let Some(family) = fonts::downloadable_family(&self.settings.ui_font_family) {
+            if !fonts::uses_family(family) {
+                if self.font_downloads.may_restore(family) {
+                    self.start_font_download(family, true, cx);
+                } else {
+                    // Offers a retry instead of requesting the files again.
+                    self.font_downloads.fail(family);
+                }
+            } else if load_selected_font(cx).is_err() {
+                // GPUI could not register the stored faces; a later retry can
+                // register them once the resource failure clears.
+                self.font_downloads.fail_registration(family);
             }
+        } else {
+            let _ = load_selected_font(cx);
         }
     }
 
@@ -197,16 +208,24 @@ impl SettingsView {
         );
     }
 
-    /// Switches to a stored family. When its files turn out to be unusable, the
-    /// previous font stays selected and the failure is shown.
+    /// Switches to a stored family. When its files turn out to be unusable or
+    /// GPUI cannot register them, the previous font stays selected and the
+    /// failure is shown.
     fn commit_google_font(&mut self, family: &'static str, cx: &mut Context<Self>) -> bool {
-        fonts::set_selected_family(family);
-        if !fonts::uses_family(family) {
-            fonts::set_selected_family(&self.settings.ui_font_family);
+        let previous = self.settings.ui_font_family.clone();
+        let committed = commit_font_selection(
+            &previous,
+            family,
+            fonts::set_selected_family,
+            fonts::uses_family,
+            || load_selected_font(cx),
+        );
+        if !committed {
+            // Files may still be valid; whether to offer a download again is
+            // decided by the caller after DirectWrite checks.
             self.font_downloads.fail(family);
             return false;
         }
-        load_selected_font(cx);
         // Chip previews are cached images; restored files do not change a setting.
         self.widget_previews = None;
         family.clone_into(&mut self.settings.ui_font_family);
@@ -224,10 +243,28 @@ impl SettingsView {
     }
 }
 
-fn load_selected_font(cx: &mut App) {
-    if let Err(error) = fonts::load_downloaded_font(cx) {
-        opentaskbar_core::log::warn(format!("Could not load the downloaded font: {error:#}"));
+/// Applies a downloaded family to both DirectWrite and GPUI. On any failure the
+/// previously selected family is restored so the setting matches what renders.
+fn commit_font_selection(
+    previous: &str,
+    family: &'static str,
+    mut select: impl FnMut(&str),
+    uses_family: impl FnOnce(&str) -> bool,
+    load: impl FnOnce() -> Result<(), String>,
+) -> bool {
+    select(family);
+    if !uses_family(family) || load().is_err() {
+        select(previous);
+        return false;
     }
+    true
+}
+
+fn load_selected_font(cx: &mut App) -> Result<(), String> {
+    fonts::load_downloaded_font(cx).map_err(|error| {
+        opentaskbar_core::log::warn(format!("Could not load the downloaded font: {error:#}"));
+        format!("{error:#}")
+    })
 }
 
 #[cfg(test)]
@@ -325,6 +362,55 @@ mod tests {
         assert!(state.take_change("Roboto"));
         assert!(!state.take_change("Roboto"));
         assert!(state.take_change(""));
+    }
+
+    #[test]
+    fn gpui_registration_failure_restores_the_previous_font_for_picked_and_restored_families() {
+        for restored in [false, true] {
+            let mut selected = String::from("Inter");
+            let mut history = Vec::new();
+            let committed = commit_font_selection(
+                "Inter",
+                "Roboto",
+                |family| {
+                    selected = family.to_owned();
+                    history.push(family.to_owned());
+                },
+                |family| family == "Roboto",
+                || Err(format!("registration failed (restored={restored})")),
+            );
+            assert!(!committed, "restored={restored}");
+            assert_eq!(selected, "Inter", "restored={restored}");
+            assert_eq!(history, ["Roboto", "Inter"]);
+        }
+    }
+
+    #[test]
+    fn successful_gpui_registration_keeps_the_new_font() {
+        let mut selected = String::from("Inter");
+        let committed = commit_font_selection(
+            "Inter",
+            "Roboto",
+            |family| selected = family.to_owned(),
+            |family| family == "Roboto",
+            || Ok(()),
+        );
+        assert!(committed);
+        assert_eq!(selected, "Roboto");
+    }
+
+    #[test]
+    fn unusable_directwrite_files_restore_the_previous_font() {
+        let mut selected = String::from("Inter");
+        let committed = commit_font_selection(
+            "Inter",
+            "Roboto",
+            |family| selected = family.to_owned(),
+            |_| false,
+            || panic!("GPUI registration must not run for unusable files"),
+        );
+        assert!(!committed);
+        assert_eq!(selected, "Inter");
     }
 
     #[test]

@@ -157,7 +157,18 @@ pub fn winhttp_json(
     headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Option<(u32, String, Option<u32>)> {
-    winhttp_request(&HttpCfg {
+    winhttp_request(&json_cfg(method, host, path, headers, body))
+        .map(|reply| (reply.status, reply.body, reply.retry_after))
+}
+
+fn json_cfg<'a>(
+    method: &'a str,
+    host: &'a str,
+    path: &'a str,
+    headers: &'a [(&'a str, &'a str)],
+    body: Option<&'a str>,
+) -> HttpCfg<'a> {
+    HttpCfg {
         method,
         host,
         path,
@@ -168,8 +179,7 @@ pub fn winhttp_json(
         retry_after: true,
         follow_redirects: true,
         max_response_bytes: HTTP_MAX_BODY_BYTES,
-    })
-    .map(|reply| (reply.status, reply.body, reply.retry_after))
+    }
 }
 
 /// Authenticated fast GET: never follows redirects, keeping credentials on their host.
@@ -178,7 +188,16 @@ pub(super) fn winhttp_auth_get(
     path: &str,
     extra_headers: &[(&str, &str)],
 ) -> Option<(u32, String)> {
-    winhttp_request(&HttpCfg {
+    winhttp_request(&auth_get_cfg(host, path, extra_headers))
+        .map(|reply| (reply.status, reply.body))
+}
+
+fn auth_get_cfg<'a>(
+    host: &'a str,
+    path: &'a str,
+    extra_headers: &'a [(&'a str, &'a str)],
+) -> HttpCfg<'a> {
+    HttpCfg {
         method: "GET",
         host,
         path,
@@ -189,8 +208,7 @@ pub(super) fn winhttp_auth_get(
         retry_after: false,
         follow_redirects: false,
         max_response_bytes: HTTP_MAX_BODY_BYTES,
-    })
-    .map(|reply| (reply.status, reply.body))
+    }
 }
 
 /// Authenticated JSON request: never follows redirects, keeping credentials on their host.
@@ -201,7 +219,18 @@ pub(super) fn winhttp_auth_json(
     headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Option<(u32, String, Option<u32>)> {
-    winhttp_request(&HttpCfg {
+    winhttp_request(&auth_json_cfg(method, host, path, headers, body))
+        .map(|reply| (reply.status, reply.body, reply.retry_after))
+}
+
+fn auth_json_cfg<'a>(
+    method: &'a str,
+    host: &'a str,
+    path: &'a str,
+    headers: &'a [(&'a str, &'a str)],
+    body: Option<&'a str>,
+) -> HttpCfg<'a> {
+    HttpCfg {
         method,
         host,
         path,
@@ -212,8 +241,7 @@ pub(super) fn winhttp_auth_json(
         retry_after: true,
         follow_redirects: false,
         max_response_bytes: HTTP_MAX_BODY_BYTES,
-    })
-    .map(|reply| (reply.status, reply.body, reply.retry_after))
+    }
 }
 
 /// Developer API requests never follow redirects, keeping tokens on their configured host.
@@ -223,7 +251,17 @@ pub(super) fn winhttp_developer_json(
     headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Option<(u32, String, Option<u32>)> {
-    winhttp_request(&HttpCfg {
+    winhttp_request(&developer_json_cfg(host, path, headers, body))
+        .map(|reply| (reply.status, reply.body, reply.retry_after))
+}
+
+fn developer_json_cfg<'a>(
+    host: &'a str,
+    path: &'a str,
+    headers: &'a [(&'a str, &'a str)],
+    body: Option<&'a str>,
+) -> HttpCfg<'a> {
+    HttpCfg {
         method: if body.is_some() { "POST" } else { "GET" },
         host,
         path,
@@ -234,8 +272,7 @@ pub(super) fn winhttp_developer_json(
         retry_after: true,
         follow_redirects: false,
         max_response_bytes: HTTP_MAX_BODY_BYTES,
-    })
-    .map(|reply| (reply.status, reply.body, reply.retry_after))
+    }
 }
 
 // --- ISO-8601 parsing (Howard Hinnant's Gregorian algorithm) ---
@@ -343,7 +380,7 @@ pub fn parse_iso8601_unix_secs(raw: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod body_tests {
-    use super::body_to_string;
+    use super::{auth_get_cfg, auth_json_cfg, body_to_string, developer_json_cfg, json_cfg};
 
     #[test]
     fn valid_utf8_bodies_are_converted_without_replacement() {
@@ -354,5 +391,17 @@ mod body_tests {
     #[test]
     fn invalid_utf8_stays_lossy_like_before() {
         assert_eq!(body_to_string(vec![b'a', 0xff, b'b']), "a\u{fffd}b");
+    }
+
+    #[test]
+    fn authenticated_helpers_refuse_redirects_while_generic_json_follows_them() {
+        let headers = [("Authorization", "Bearer secret")];
+        assert!(!auth_get_cfg("api.example.com", "/v1", &headers).follow_redirects);
+        assert!(
+            !auth_json_cfg("POST", "api.example.com", "/v1", &headers, Some("{}")).follow_redirects
+        );
+        assert!(!developer_json_cfg("api.example.com", "/v1", &headers, None).follow_redirects);
+        // The generic JSON helper (used by MarketData) keeps its redirect policy.
+        assert!(json_cfg("GET", "api.marketdata.app", "/v1", &headers, None).follow_redirects);
     }
 }

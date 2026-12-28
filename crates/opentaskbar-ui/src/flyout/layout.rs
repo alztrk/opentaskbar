@@ -1942,13 +1942,21 @@ pub(crate) fn wireless_battery_list_layout(
                 ),
             )
         } else {
-            let start_x = pad + (content_w - primary_w) / 2;
+            // Stack the buttons on narrow flyouts and size each to its own
+            // localized label instead of reusing the primary button width.
+            let primary_x = pad + (content_w - primary_w).max(0) / 2;
+            let bt_x = pad + (content_w - bt_w).max(0) / 2;
             (
-                rect_i32(start_x, btn_top, start_x + primary_w, btn_top + btn_h),
                 rect_i32(
-                    start_x,
+                    primary_x,
+                    btn_top,
+                    (primary_x + primary_w).min(right),
+                    btn_top + btn_h,
+                ),
+                rect_i32(
+                    bt_x,
                     btn_top + btn_h + s(6.0),
-                    start_x + primary_w,
+                    (bt_x + bt_w).min(right),
                     btn_top + btn_h * 2 + s(6.0),
                 ),
             )
@@ -4210,6 +4218,44 @@ mod height_parity_tests {
             );
         }
         assert!(targets.iter().all(|target| target.rect.right <= width_px));
+    }
+
+    #[test]
+    fn narrow_empty_wireless_flyout_gives_each_button_its_localized_width() {
+        let mut panel = wireless_panel(None);
+        panel.devices.clear();
+        panel.device_alert_overrides.clear();
+        panel.alert_accessible_names.clear();
+        panel.threshold_accessible_names.clear();
+        panel.history_accessible_names.clear();
+        panel.empty_action_label = "Aktualisieren".into();
+        panel.empty_bt_settings_label = "Bluetooth-Einstellungen".into();
+        // 240 DIP flyout minus horizontal padding leaves 208 DIP of content.
+        let layout = wireless_battery_list_layout(&panel, 40, 16, 208, 1.0);
+        let (primary, secondary) = layout.empty_buttons.expect("empty actions");
+        let rect = |r: RECT| (r.left, r.top, r.right, r.bottom);
+        assert!(primary.right - primary.left >= 88, "{:?}", rect(primary));
+        assert!(
+            secondary.right - secondary.left > primary.right - primary.left,
+            "Bluetooth label is wider than the primary label: {:?} vs {:?}",
+            rect(secondary),
+            rect(primary)
+        );
+        assert!(
+            secondary.left >= 16 && secondary.right <= 16 + 208,
+            "{:?}",
+            rect(secondary)
+        );
+        assert!(
+            secondary.top > primary.bottom,
+            "narrow buttons stack: {:?}",
+            rect(secondary)
+        );
+        assert_eq!(
+            secondary.right - secondary.left,
+            162,
+            "clamped to its max width"
+        );
     }
 
     #[test]
