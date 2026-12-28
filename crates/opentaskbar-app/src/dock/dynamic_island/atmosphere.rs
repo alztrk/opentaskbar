@@ -32,10 +32,7 @@ use crate::dock::dcomp::surface_px;
 // the engine code below keep resolving unchanged.
 use crate::design::Rgb;
 use crate::dock::dcomp::DcompEngine;
-use crate::widgets::media_ambient::{AmbientPalette, AmbientRenderMode};
-pub use crate::widgets::telemetry::MarketTrend;
-use crate::widgets::{WeatherKind, ai_provider_color_for_theme};
-use opentaskbar_core::settings::SurfaceBackground;
+use crate::widgets::WeatherKind;
 pub use opentaskbar_ui::atmosphere::*;
 
 /// Live pages and dock chips share Media's speed, intensity and idle policy.

@@ -4,23 +4,15 @@
 #![allow(clippy::map_unwrap_or)]
 use super::squeeze::Squeeze;
 use crate::dock::dcomp::*;
-use crate::dock::dynamic_island::{AnalyticsAtmosphereKind, DevAtmosphereKind, SurfaceAtmosphere};
-use crate::widgets::{
-    STOPWATCH_TEXT_GAP_DIPS, STOPWATCH_TEXT_LEFT_DIPS, TIMED_CHIP_BUTTON_INSET_DIPS,
-    TIMED_CHIP_BUTTON_MAX_DIPS, stats_column_layout, stats_row_layout, weather_show_range,
-};
+use crate::dock::dynamic_island::SurfaceAtmosphere;
+use crate::widgets::{stats_column_layout, stats_row_layout, weather_show_range};
+#[cfg(test)]
+pub(crate) use opentaskbar_ui::atmosphere_motif::draw_atmosphere_motif_with_progress;
 pub use opentaskbar_ui::atmosphere_motif::{
-    draw_atmosphere_motif, draw_atmosphere_motif_scaled, draw_atmosphere_motif_with_progress,
-    fill_radial_glow,
+    draw_atmosphere_motif, draw_atmosphere_motif_scaled, fill_radial_glow,
 };
 pub use opentaskbar_ui::chip_spec::ChipPaintData;
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, ID2D1SolidColorBrush,
-};
+use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
 
 /// Opacity of the line between the pull request and issue counts.
 const PR_ISSUES_DIVIDER_ALPHA: f32 = 0.6;

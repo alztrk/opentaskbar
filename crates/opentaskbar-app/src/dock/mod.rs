@@ -18,13 +18,10 @@
 //!   effective_bottom_gap, widget_density_for}` are resolved once per settings
 //!   load into `EffectiveMetrics` so the mouse hot path never re-reads disk.
 
-#![allow(unused_imports)]
-
 use crate::platform::win32_helpers::set_window_long_ptr;
 use std::borrow::Cow;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -87,7 +84,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCHITTEST, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
     WM_SYSKEYUP, WM_TIMER, WM_TOUCH, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 
 mod alt_tab_3d;
@@ -106,7 +103,7 @@ use self::dcomp::{
 };
 use self::dynamic_island::{InputDisposition, IslandInput, IslandState};
 use self::layout::{
-    BufferedWinKey, CONTENT_EDGE_PAD_DIPS, MAX_FISHEYE_SCALE, SPRING_HIDE_REVEAL, SPRING_HIDE_TUCK,
+    BufferedWinKey, MAX_FISHEYE_SCALE, SPRING_HIDE_REVEAL, SPRING_HIDE_TUCK,
     SPRING_INDICATOR_ACTIVE, SPRING_INDICATOR_PRESENCE, SPRING_PRESS_DOWN, SPRING_PRESS_RELEASE,
     SPRING_SLIDE, SPRING_TRAILING_HOVER, WinTapAction, WinTapContext, WinTapEvent,
     anchor_from_window_rect, bounce_direction, capture_expansion_budget, compute_preview_clearance,
@@ -114,14 +111,13 @@ use self::layout::{
     effective_animations_enabled, effective_edge, escape_cancels_drag, escape_closes_transient,
     fisheye_enabled, group_reorder, has_scroll_overflow, hide_offset, is_full_screen_on_monitor,
     is_injected_key_event, keyboard_escape_owns_foreground, keyboard_escape_should_route,
-    keyboard_next_index, launch_bounce_dips, magnification_expands_dock, restore_hop_dips,
-    revealed_guard_should_hide, section_width, show_search_button, show_task_view_button,
-    start_menu_hide_fallback, step_scalar_spring, step_shell_spring, theme_frame_wanted,
-    vsync_tick_allowed, wheel_scroll_step, wheel_to_axis_delta, win_key_modifier_pressed,
-    win_key_reveal_allowed, win_key_reveal_enabled, win_tap_decide,
+    magnification_expands_dock, revealed_guard_should_hide, section_width, show_search_button,
+    show_task_view_button, start_menu_hide_fallback, step_scalar_spring, step_shell_spring,
+    theme_frame_wanted, vsync_tick_allowed, wheel_scroll_step, wheel_to_axis_delta,
+    win_key_modifier_pressed, win_key_reveal_allowed, win_key_reveal_enabled, win_tap_decide,
 };
 #[cfg(test)]
-pub use self::layout::{shell_gap, slot_gap, widget_gap};
+pub(crate) use self::layout::{CONTENT_EDGE_PAD_DIPS, slot_gap, widget_gap};
 use self::preview::{PreviewItem, PreviewPopup};
 use self::show_desktop::ShowDesktopCorner;
 use crate::design;
@@ -193,8 +189,8 @@ pub use self::messages::*;
 pub use self::metrics::*;
 pub use self::monitors::*;
 use self::reflow::{
-    IndicatorSlide, PillReflow, ReflowSnapshot, axis_scale, close_reflow_progress,
-    close_shrink_progress, press_squish,
+    IndicatorSlide, PillReflow, axis_scale, close_reflow_progress, close_shrink_progress,
+    press_squish,
 };
 pub use self::run::*;
 pub use self::shell_buttons::*;

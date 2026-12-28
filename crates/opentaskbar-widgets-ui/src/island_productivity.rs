@@ -2,8 +2,6 @@
 //! Notes, Clipboard History and Keep Awake): the compact capsule content and the
 //! expanded card, both built from live widget state without disk I/O.
 
-use std::time::Instant;
-
 use opentaskbar_core::settings::DockSettings;
 
 use super::{

@@ -1,5 +1,6 @@
 use super::*;
 // Tests exercise the same `policy::*` functions production calls, not copies.
+use crate::widgets::telemetry::MarketTrend;
 use opentaskbar_core::settings::{DynamicIslandVisibilityMode, WidgetDensityMode};
 
 const EXPANDED_HEIGHT_DIPS: f32 = island_geo::EXPANDED_HEIGHT_DIPS;
@@ -3072,7 +3073,7 @@ mod productivity {
     use super::*;
     use crate::widgets::island_productivity::{
         AWAKE_ISLAND_PRESETS, AwakePreset, ClipLine, FlipCity, NoteLine, ProductivityChip,
-        ProductivityDetail, expanded_height,
+        ProductivityDetail,
     };
 
     fn note(text: &str) -> NoteLine {
@@ -3247,7 +3248,7 @@ mod productivity {
 
 #[test]
 fn signed_out_email_layout_survives_narrow_cards() {
-    use crate::dock::dcomp::{IslandEmailDetail, IslandPack7Detail};
+    use crate::widgets::{IslandEmailDetail, IslandPack7Detail};
     let detail = IslandPack7Detail::Email(IslandEmailDetail {
         provider: crate::widgets::telemetry::EmailProvider::Outlook,
         provider_name: "Outlook".to_owned(),

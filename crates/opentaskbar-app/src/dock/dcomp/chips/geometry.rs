@@ -1,9 +1,6 @@
 #![allow(clippy::struct_excessive_bools)]
 use crate::dock::dcomp::*;
-pub use opentaskbar_widgets_ui::{
-    IslandEmailDetail, IslandEmailRow, IslandFileDropDetail, IslandFileTile, IslandKeyboardDetail,
-    IslandKeyboardRow, IslandPack7Detail, IslandScreenshotDetail, IslandTodoDetail, IslandTodoRow,
-};
+pub use opentaskbar_widgets_ui::IslandPack7Detail;
 
 /// Everything `create_island_chrome_surface` needs; the island resolves colours,
 /// geometry and the symmetric header layout before asking for a surface.

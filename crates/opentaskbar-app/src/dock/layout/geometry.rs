@@ -1,8 +1,6 @@
 #![allow(clippy::redundant_closure_for_method_calls)]
 use crate::dock::layout::*;
-use opentaskbar_core::settings::{
-    MAX_ICON_PADDING, MIN_ICON_PADDING, ShowDesktopMode, dock_metrics,
-};
+use opentaskbar_core::settings::{MAX_ICON_PADDING, MIN_ICON_PADDING, ShowDesktopMode};
 
 // `DockMetrics` constants.
 pub const HEADROOM_DIPS: f32 = 24.0;
@@ -35,11 +33,6 @@ pub const PREVIEW_DELAY_MS: u64 = 500;
 pub const PREVIEW_FADE_MS: u64 = 140;
 pub const ISLAND_ANIM_MS: u64 = 180;
 
-/// The standard dock (Compact at 100%). A thinner shelf is drawn as this one
-/// scaled down: spacing, corners, indicators and widgets shrink together.
-/// Canonical definition lives in `opentaskbar_design` (shared with the design
-/// layer's `widget_fit_scale`); re-exported here for the layout call sites.
-pub use opentaskbar_design::SMALL_DOCK_SHELF_DIPS;
 /// Magnification never exceeds 2x (the presets stop at `HOVER_SCALE`).
 pub const MAX_FISHEYE_SCALE: f32 = 2.0;
 /// `DockMetrics.AutoHideDelayMs`: delayed hide after the pointer leaves the dock.
@@ -64,11 +57,12 @@ pub const WIDGET_GAP_DIPS: f32 = 6.0;
 
 pub use opentaskbar_design::small_dock_factor;
 pub use opentaskbar_ui::layout::{
-    CONTENT_EDGE_PAD_DIPS, ICON_RESERVED_SHELF_DIPS, PREVIEW_CARD_DIPS, PREVIEW_CARD_LARGE_DIPS,
-    PROFILE_CELL_DIPS, PROFILE_HEADROOM_DIPS, PROFILE_ICON_DIPS, PROFILE_RADIUS_DIPS,
-    PROFILE_SECONDARY_SHELF_DIPS, PROFILE_SHELF_DIPS, SizeProfile, effective_edge,
-    magnification_expands_dock, profile_index, size_profile, size_profile_for_height,
-    vertical_dock_enabled,
+    CONTENT_EDGE_PAD_DIPS, PREVIEW_CARD_DIPS, SizeProfile, effective_edge,
+    magnification_expands_dock, size_profile, size_profile_for_height,
+};
+#[cfg(test)]
+pub(crate) use opentaskbar_ui::layout::{
+    PREVIEW_CARD_LARGE_DIPS, PROFILE_CELL_DIPS, PROFILE_SHELF_DIPS, vertical_dock_enabled,
 };
 
 /// Top/bottom inset of widget, stack and tray hit cells inside the pill (6 DIP

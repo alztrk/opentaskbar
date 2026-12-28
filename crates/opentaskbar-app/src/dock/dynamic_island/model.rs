@@ -3,9 +3,10 @@
 use crate::dock::dynamic_island::*;
 
 pub(crate) const CLOCK_NOTE_MAX_CHARS: usize = 120;
+#[cfg(test)]
+pub(crate) use opentaskbar_platform::monitors::resolve_dynamic_island_displays;
 pub use opentaskbar_platform::monitors::{
-    resolve_dynamic_island_displays, resolve_effective_dynamic_island_displays,
-    resolve_island_target_monitor,
+    resolve_effective_dynamic_island_displays, resolve_island_target_monitor,
 };
 
 pub struct DynamicIslandManager {

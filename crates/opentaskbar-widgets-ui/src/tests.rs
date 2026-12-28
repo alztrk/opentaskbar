@@ -2477,7 +2477,6 @@ fn app_groups_flyout_handles_empty_groups_cleanly() {
 
 #[test]
 fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
-    use opentaskbar_ui::atmosphere::SurfaceAtmosphere;
     let runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
     assert!(
@@ -4053,8 +4052,6 @@ fn island_flip_clock_uses_the_page_city_for_digits_and_tooltip() {
 
 #[test]
 fn worldclock_chip_middle_click_cycle_and_flyout_atmosphere_shift() {
-    use opentaskbar_ui::atmosphere::SurfaceAtmosphere;
-
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings {
         worldclock_cities: vec![
@@ -4568,8 +4565,6 @@ fn awake_only_toggles_inside_the_visible_switch() {
 
 #[test]
 fn awake_chip_middle_click_toggles_and_reports_the_caffeine_atmosphere() {
-    use opentaskbar_ui::atmosphere::SurfaceAtmosphere;
-
     // The execution state is thread-affine; a private thread scopes it to this test.
     std::thread::spawn(|| {
         let mut runtime = WidgetRuntime::default();
@@ -5426,7 +5421,6 @@ fn period_progress_display_modes_reach_dock_chips_and_island_pills() {
 
 #[test]
 fn period_progress_flyout_uses_compact_sky_layout() {
-    use opentaskbar_ui::atmosphere::SurfaceAtmosphere;
     use opentaskbar_ui::flyout::PeriodVisual;
 
     for id in [

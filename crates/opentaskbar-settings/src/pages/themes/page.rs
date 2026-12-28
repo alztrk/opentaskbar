@@ -4,9 +4,9 @@
 use crate::components::{CONTROL_INNER_RADIUS, DisabledReasons, setting_section};
 use crate::*;
 use opentaskbar_design::tokens::TypeRole;
+use plainui::components::SegmentedControl;
 #[cfg(test)]
-use plainui::components::{Button, ButtonStyleOverride};
-use plainui::components::{ButtonVariant as PlainButtonVariant, SegmentedControl};
+use plainui::components::{Button, ButtonStyleOverride, ButtonVariant as PlainButtonVariant};
 use plainui::style::{Style, StyleColor};
 
 use crate::pages::themes::ThemeCardSpec;

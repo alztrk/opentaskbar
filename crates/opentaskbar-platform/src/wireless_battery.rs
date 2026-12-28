@@ -13,8 +13,6 @@
 //! gerçek WinRT `BluetoothLEDevice` + Battery Service (0x180F / 0x2A19) üzerinden
 //! yapılır; WinRT başlatılamazsa kayıt defteri önbelleğine düşülür.
 
-#![allow(unused_imports)]
-
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::io::{Read, Write};

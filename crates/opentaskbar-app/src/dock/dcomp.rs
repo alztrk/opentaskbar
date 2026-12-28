@@ -5,11 +5,8 @@
 //! 2D affine transforms (`IDCompositionMatrixTransform`) are updated and committed to DWM
 //! (`IDCompositionDevice::Commit`) with zero D3D11 draw calls and ~0-1% GPU usage.
 
-#![allow(unused_imports)]
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -25,13 +22,12 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES1,
     D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_CAP_STYLE_ROUND,
-    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB, D2D1_COMBINE_MODE_EXCLUDE,
+    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1,
     D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
-    ID2D1GradientStopCollection1, ID2D1LinearGradientBrush, ID2D1PathGeometry,
-    ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1StrokeStyle,
+    ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::DirectComposition::{
@@ -144,7 +140,7 @@ mod text;
 pub use self::chips::*;
 pub use self::glass::*;
 pub use self::model::*;
-pub use self::surfaces::*;
+pub(crate) use self::surfaces::*;
 pub(crate) use self::system_paint::*;
 pub use self::text::*;
 

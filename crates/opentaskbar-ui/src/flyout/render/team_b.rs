@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows_numerics::Vector2;
 
-use crate::atmosphere::{DayArcPhase, FocusMood, SurfaceAtmosphere};
+use crate::atmosphere::SurfaceAtmosphere;
 use crate::flyout::*;
 use opentaskbar_widgets::media_ambient::AmbientPalette;
 

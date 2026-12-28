@@ -11,7 +11,7 @@ use crate::widgets::{
 };
 pub use opentaskbar_ui::chip_spec::{
     PILL_AVATAR_SIZE, PILL_BAR_H, PILL_BAR_W, PILL_CHIP_H, PILL_CHIP_PAD, PILL_EYE_W, PILL_GAP,
-    PILL_LOGO_SIZE, PILL_LOGO_X, PILL_NAME_MAX_W, PILL_RIGHT_PAD, pill_chip_width, pill_name_left,
+    PILL_LOGO_SIZE, PILL_LOGO_X, PILL_RIGHT_PAD, pill_chip_width, pill_name_left,
 };
 use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1RenderTarget, ID2D1SolidColorBrush};
 use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE;

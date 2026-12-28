@@ -5,11 +5,9 @@
 use crate::dock::dcomp::ink::Ink;
 use crate::dock::dcomp::*;
 use crate::dock::dynamic_island::{IslandDetailLayout, pill_split_rects, quick_pill_layout};
-use crate::ui::flyout::FlyoutIcon;
 use crate::widgets::IslandDetailSpec;
 use crate::widgets::island_system::{
-    ProcessList, QuickNetworkStatus, SystemCard, SystemPill, SystemSlider, WirelessRow, glyph,
-    speaker_glyph,
+    QuickNetworkStatus, SystemCard, SystemPill, SystemSlider, WirelessRow, glyph, speaker_glyph,
 };
 use opentaskbar_core::settings::PeriodProgressChipMode;
 

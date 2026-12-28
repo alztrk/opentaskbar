@@ -321,8 +321,6 @@ pub const fn build_default_widget_order() -> [&'static str; catalog_widget_count
 pub const DEFAULT_WIDGET_ORDER_ARRAY: [&str; catalog_widget_count()] = build_default_widget_order();
 pub const DEFAULT_WIDGET_ORDER: &[&str] = &DEFAULT_WIDGET_ORDER_ARRAY;
 
-use opentaskbar_core::wide;
-
 /// Island-local rectangle in DIPs: `(left, top, right, bottom)`.
 pub type DipRect = (f32, f32, f32, f32);
 

@@ -9,8 +9,8 @@ use opentaskbar_design::fonts::TextCache;
 // Chip model types now live in `opentaskbar-ui` (shared with the widgets layer);
 // re-exported so every `crate::dock::dcomp::*` path keeps resolving.
 pub use opentaskbar_ui::chip_spec::{
-    AiQuotaRow, ChipChrome, GLASS_CHIP_RADIUS_DIPS, LucideScale, LucideStyle, SystemStatColumn,
-    WidgetChipSpec, WidgetIcon, WidgetInteraction, ai_dual_percent_dips, email_count_label,
+    ChipChrome, GLASS_CHIP_RADIUS_DIPS, LucideScale, LucideStyle, WidgetChipSpec, WidgetIcon,
+    WidgetInteraction, ai_dual_percent_dips, email_count_label,
 };
 
 const GRAPHICS_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);

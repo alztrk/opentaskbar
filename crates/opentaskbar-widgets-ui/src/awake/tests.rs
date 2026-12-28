@@ -1,5 +1,4 @@
 use super::*;
-use opentaskbar_ui::flyout::FlyoutButton;
 
 fn settings(minutes: u32, keep_display: bool) -> DockSettings {
     DockSettings {

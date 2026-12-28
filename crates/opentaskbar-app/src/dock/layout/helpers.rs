@@ -40,8 +40,7 @@ pub use opentaskbar_design::tokens::{
     MotionPolicy, effective_animations_enabled, resolve_motion_policy,
 };
 pub use opentaskbar_ui::chip_spec::{
-    QUICK_SETTINGS_ZONES, QuickSettingsLayout, quick_settings_drawn_zones, quick_settings_layout,
-    quick_settings_zone,
+    quick_settings_drawn_zones, quick_settings_layout, quick_settings_zone,
 };
 
 pub use opentaskbar_ui::layout::effective_decorative_motion_enabled;

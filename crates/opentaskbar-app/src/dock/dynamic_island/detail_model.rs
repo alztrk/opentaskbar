@@ -5,8 +5,6 @@
 //! snapshot. Only window-local interaction state (hover, press, scroll,
 //! selected clock day, note draft) is passed in by the caller.
 
-use std::fmt::Write as _;
-
 use crate::dock::dcomp::{
     IslandClockDetail, IslandClockNoteEntry, IslandDetailRender, IslandMediaDetail,
     IslandPack7Detail, IslandPrayerDetail, IslandWeatherDetail, IslandWeatherForecastRow,

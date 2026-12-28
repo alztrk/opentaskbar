@@ -32,7 +32,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 // Public API is re-exported for the dock and UI layers. Most of those re-exports are used by
 // other crates / test harnesses only, so silence `dead_code` at the re-export sites below.
-#![allow(unused_imports)]
 
 pub mod awake;
 pub mod catalog_ops;
@@ -119,15 +118,12 @@ pub mod telemetry {
 }
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use opentaskbar_core::i18n as loc;
-use opentaskbar_core::settings::{
-    AiUsageRing, AppTheme, AutoHideMode, ClockDateLayout, DockAppGroup, DockSettings,
-    WidgetDensityMode,
-};
+use opentaskbar_core::settings::{AiUsageRing, DockAppGroup, DockSettings, WidgetDensityMode};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
@@ -137,9 +133,7 @@ use opentaskbar_design::tokens::resolve_motion_policy;
 use opentaskbar_design::{self, Rgb};
 use opentaskbar_platform::{brightness, icon_cache, pins, toast, wireless_battery};
 use opentaskbar_ui::chip_spec::{SystemStatColumn, WidgetChipSpec, WidgetIcon};
-use opentaskbar_ui::flyout::{
-    self, BarTone, FlyoutBlock, FlyoutIcon, FlyoutSpec, LiveEvent, LiveOutcome,
-};
+use opentaskbar_ui::flyout::{self, FlyoutBlock, FlyoutIcon, FlyoutSpec, LiveEvent, LiveOutcome};
 use opentaskbar_ui::menu::BorderStyle;
 use telemetry::{BluetoothBatteryDevice, BluetoothDeviceKind};
 

@@ -1,5 +1,4 @@
 #![allow(clippy::struct_excessive_bools)]
-#![allow(unused_imports)]
 use crate::flyout::*;
 
 /// A pressed row of a drag group. It becomes a drag once the pointer moves far
@@ -147,7 +146,7 @@ mod screen_time;
 mod team_b;
 mod wireless_battery;
 
-pub use self::charts::*;
+pub(crate) use self::charts::*;
 pub use self::helpers::*;
 pub use self::methods::*;
 pub use self::paint::*;

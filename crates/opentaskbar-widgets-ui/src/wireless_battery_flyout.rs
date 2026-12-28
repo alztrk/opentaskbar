@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
-use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
+use opentaskbar_ui::chip_spec::WirelessChipState;
 use opentaskbar_ui::flyout::{
     FlyoutBlock, FlyoutSpec, WirelessBatteryFilterState, WirelessBatteryPanelSpec,
     WirelessChartLabels, WirelessFlyoutDevice, WirelessFlyoutEarbudPart, WirelessFlyoutToast,

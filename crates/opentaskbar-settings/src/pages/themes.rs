@@ -1,4 +1,3 @@
-#![allow(unused_imports)]
 use crate::*;
 
 #[derive(Clone)]
@@ -19,13 +18,10 @@ mod page;
 mod share;
 mod studio;
 
-pub use self::accent::*;
 pub use self::animations::*;
-pub use self::brush_picker::*;
-pub use self::cards::*;
-pub use self::page::*;
 pub(crate) use self::share::AppearanceShare;
-pub use self::studio::*;
+#[cfg(test)]
+pub(crate) use self::{brush_picker::*, cards::*, page::*, studio::*};
 
 /// Resolves an editor token (or the theme manager override) to RGBA, falling
 /// back to the supplied palette colour. Used by the Theme Studio swatches.

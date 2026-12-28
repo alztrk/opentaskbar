@@ -1,6 +1,5 @@
 use crate::dock::*;
 use crate::ui::flyout::FlyoutButton;
-pub use opentaskbar_platform::monitors::strip_display_prefix;
 
 #[derive(Eq, PartialEq)]
 pub struct HeapStackEntry {

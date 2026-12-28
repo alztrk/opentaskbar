@@ -13,8 +13,6 @@ use opentaskbar_core::settings::{AWAKE_DURATION_PRESETS, DockSettings};
 use opentaskbar_platform::keep_awake::{KeepAwakeRequest, KeepAwakeScope};
 
 use opentaskbar_design::Rgb;
-use opentaskbar_ui::atmosphere::SurfaceAtmosphere;
-use opentaskbar_ui::flyout::FlyoutButton;
 use opentaskbar_ui::flyout::{FlyoutBlock, FlyoutSpec};
 
 /// Minutes added by the flyout quick-extend action.

@@ -10,9 +10,11 @@
 //! live in other modules even when only a subset is used by the current host.
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use opentaskbar_core::settings::DockSize;
 use opentaskbar_core::settings::{
-    AutoHideMode, DockContentAlignment, DockEdge, DockPosition, DockSettings, DockSize,
-    SecondaryAppScope, StartButtonPlacement,
+    AutoHideMode, DockContentAlignment, DockEdge, DockPosition, DockSettings, SecondaryAppScope,
+    StartButtonPlacement,
 };
 
 use crate::platform::win32::MonitorInfo;

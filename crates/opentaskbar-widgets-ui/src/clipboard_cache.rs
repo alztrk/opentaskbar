@@ -191,7 +191,6 @@ pub fn decode_clipboard_thumbnail_bounded(b64: &str) -> Option<ClipboardThumbnai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine as _;
 
     fn encode_png_b64(width: u32, height: u32, px: [u8; 4]) -> String {
         let img = image::RgbaImage::from_pixel(width, height, image::Rgba(px));

@@ -19,8 +19,11 @@ use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use crate::dock::DockState;
 
 pub use opentaskbar_platform::clipboard_history::{
-    MAX_DIB_BYTES, MAX_IMAGE_SIDE, clipboard_payload, content_format, decode_bounded_png,
-    png_to_dib_v5, write_clipboard_entry, write_i32, write_u16, write_u32,
+    MAX_DIB_BYTES, MAX_IMAGE_SIDE, write_clipboard_entry,
+};
+#[cfg(test)]
+use opentaskbar_platform::clipboard_history::{
+    clipboard_payload, decode_bounded_png, png_to_dib_v5, write_i32, write_u16, write_u32,
 };
 
 pub(crate) const WM_CLIPBOARDUPDATE: u32 = 0x031D;

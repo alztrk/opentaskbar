@@ -10,8 +10,8 @@ use std::time::Instant;
 use crate::*;
 use opentaskbar_design::Rgb;
 use opentaskbar_ui::flyout::{
-    FlyoutBlock, FlyoutButton, FlyoutIcon, FlyoutSpec, LiveEvent, LiveOutcome, LiveUpdateHandle,
-    MetricTab, ProcessTableRow, ProcessTableSort, TrafficColumn,
+    FlyoutBlock, FlyoutButton, FlyoutSpec, LiveEvent, LiveOutcome, LiveUpdateHandle, MetricTab,
+    ProcessTableRow, ProcessTableSort, TrafficColumn,
 };
 /// Shared logical width (DIP) matching the 3-column HTML design gallery card width.
 pub const TEAM_A_FLYOUT_WIDTH_DIPS: f32 = 380.0;
@@ -44,7 +44,7 @@ pub const STORAGE_CHECK_BASE: u32 = 200;
 /// WCAG-AA palette tokens in light mode.
 /// Gallery tones come from the shared palette resolver so theme packs, editor
 /// overrides and the Windows accent reach every panel.
-pub(crate) use super::spec::{GalleryTones, gallery_tones};
+pub(crate) use super::spec::gallery_tones;
 
 /// Active source tab in the System Indicators flyout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -604,10 +604,10 @@ pub fn ble_gatt_readings_with_hid(
         BluetoothCacheMode, BluetoothConnectionStatus, BluetoothLEDevice,
     };
     use windows::Devices::Enumeration::DeviceInformation;
-    use windows::Foundation::{IPropertyValue, TypedEventHandler};
+    use windows::Foundation::TypedEventHandler;
     use windows::Storage::Streams::DataReader;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-    use windows::core::{GUID, HSTRING, IInspectable, Interface};
+    use windows::core::{GUID, HSTRING, IInspectable};
     use windows_collections::IIterable;
 
     const BATTERY_SERVICE: GUID = GUID::from_u128(0x0000180f_0000_1000_8000_00805f9b34fb);

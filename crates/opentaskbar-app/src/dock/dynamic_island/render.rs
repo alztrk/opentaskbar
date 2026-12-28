@@ -6,8 +6,7 @@
 use crate::dock::dcomp::{SystemCardState, SystemSurfacePaintOptions, recovery};
 use crate::dock::dynamic_island::*;
 use opentaskbar_core::settings::{
-    ClockDateLayout, SurfaceBackground, WidgetDensityMode, resolve_widget_density,
-    widget_density_for,
+    SurfaceBackground, WidgetDensityMode, resolve_widget_density, widget_density_for,
 };
 
 /// Destroys a partially constructed island window unless construction finished.

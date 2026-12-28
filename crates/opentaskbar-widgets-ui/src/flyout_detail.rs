@@ -1,4 +1,3 @@
-#![allow(unused_imports)]
 use crate::*;
 
 // Modularized facade: implementation lives in the sibling `mod` files below.
@@ -9,7 +8,7 @@ mod spec;
 pub(crate) use spec::{gallery, gallery_spec};
 mod team_a_panels;
 
-pub use self::actions::*;
-pub use self::helpers::*;
-pub use self::spec::*;
+pub use self::actions::queue_audio_default_device;
+pub(crate) use self::actions::*;
+pub(crate) use self::spec::*;
 pub use self::team_a_panels::*;

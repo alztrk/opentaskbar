@@ -10,7 +10,6 @@ use crate::design::spatial_glass::GlassRect;
 use crate::dock::badge_motion::BadgePose;
 use crate::dock::dcomp::color_rgba;
 use crate::dock::*;
-use crate::ui::flyout::FlyoutButton;
 use opentaskbar_core::settings::DockShellStyle;
 use opentaskbar_ui::chip_look::TailAction;
 use opentaskbar_ui::motion::snap_if_rest;

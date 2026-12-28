@@ -1286,9 +1286,7 @@ pub fn preview_studio_extra_flyouts(
     is_dark: bool,
 ) -> Vec<(&'static str, String, opentaskbar_ui::flyout::FlyoutSpec)> {
     use opentaskbar_core::local_widget_data::{ClipboardEntryContent, LocalWidgetData};
-    use telemetry::{
-        DeveloperData as Data, EmailAccountSnapshot, EmailAccountState, EmailProvider,
-    };
+    use telemetry::{EmailAccountSnapshot, EmailAccountState, EmailProvider};
 
     let mut out = Vec::new();
     let clock = runtime

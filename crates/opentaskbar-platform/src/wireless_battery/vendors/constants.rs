@@ -1,5 +1,3 @@
-use crate::wireless_battery::vendors::*;
-
 pub const HIDPP_SHORT_REPORT: u8 = 0x10;
 pub const HIDPP_LONG_REPORT: u8 = 0x11;
 pub const HIDPP_SOFTWARE_ID: u8 = 0x0A;

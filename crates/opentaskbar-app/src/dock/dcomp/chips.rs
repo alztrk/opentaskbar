@@ -1,5 +1,3 @@
-use crate::dock::dcomp::*;
-
 mod chip_marks;
 mod clock_styles;
 mod geometry;
@@ -20,7 +18,7 @@ pub(crate) mod wireless_battery;
 
 pub(crate) use self::chip_marks::QuotaRingStyle;
 pub use self::geometry::*;
-pub use self::ghost::*;
+pub(crate) use self::ghost::*;
 pub use self::helpers::*;
 pub use self::paint::*;
 pub(crate) use self::productivity::flip_clock_anim_active;

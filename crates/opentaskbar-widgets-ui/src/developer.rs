@@ -1,5 +1,4 @@
 //! Developer widget polling and presentation shared by all dock monitors.
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -7,8 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{
     DockSettings, FlyoutBlock, FlyoutSpec, IslandDevBadgeTone, IslandDevBody, IslandDevDetail,
-    IslandDevIcon, IslandDevListItem, IslandDevStatCell, IssueCount, Rgb, WidgetChipSpec, format,
-    loc,
+    IslandDevIcon, IslandDevListItem, IslandDevStatCell, IssueCount, WidgetChipSpec, format, loc,
     telemetry::{
         self, DeveloperData as Data, DeveloperError as Error, DeveloperWidget as Widget,
         HEATMAP_DOCK_DAYS,

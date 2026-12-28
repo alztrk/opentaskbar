@@ -26,8 +26,6 @@
 //! to-do polls) ride the visibility timer of a single owner island; disabled
 //! features arm no timers.
 
-#![allow(unused_imports)]
-
 use crate::platform::win32_helpers::set_window_long_ptr;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -64,9 +62,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dcomp::{
-    ChipChrome, DcompEngine, IslandButton, IslandChromeRender, IslandDetailRender,
-    IslandOverlayButton, IslandOverlayContent, IslandOverlayRender, VisualNode, WidgetChipSpec,
-    WidgetInteraction, capsule_clip_inset_px,
+    ChipChrome, DcompEngine, IslandButton, IslandChromeRender, IslandOverlayButton,
+    IslandOverlayContent, IslandOverlayRender, VisualNode, WidgetChipSpec, WidgetInteraction,
+    capsule_clip_inset_px,
 };
 use super::layout::{
     ISLAND_ANIM_MS, WheelDedup, WheelSource, cubic_ease_out, effective_animations_enabled,
@@ -113,9 +111,10 @@ pub(crate) use self::accessible::*;
 pub use self::atmosphere::*;
 pub(crate) use self::detail_model::*;
 pub use self::geometry::*;
-pub use self::input::*;
+pub(crate) use self::input::*;
 pub use self::model::*;
-pub use self::render::*;
+#[cfg(test)]
+pub(crate) use self::render::*;
 pub use self::strip::*;
 
 #[cfg(test)]
