@@ -27,6 +27,35 @@ fn install_channel_prefers_package_identity_then_location() {
 }
 
 #[test]
+fn install_channel_requires_a_component_boundary_under_program_files() {
+    let program_files = Path::new(r"C:\Program Files");
+    assert_eq!(
+        detect_install_channel(
+            false,
+            Path::new(r"C:\Program Files2\OpenTaskbar.exe"),
+            Some(program_files)
+        ),
+        InstallChannel::Portable
+    );
+    assert_eq!(
+        detect_install_channel(
+            false,
+            Path::new(r"C:\Program Files (x86)\OpenTaskbar\OpenTaskBar.exe"),
+            Some(program_files)
+        ),
+        InstallChannel::Portable
+    );
+    assert_eq!(
+        detect_install_channel(
+            false,
+            Path::new(r"C:\program files\OpenTaskbar\OpenTaskBar.exe"),
+            Some(program_files)
+        ),
+        InstallChannel::Msi
+    );
+}
+
+#[test]
 fn constants_match_the_manifest_contract() {
     assert_eq!(startup_task_id(), "OpenTaskbarStartup");
     assert_eq!(store_update_uri(), STORE_UPDATES_URI);

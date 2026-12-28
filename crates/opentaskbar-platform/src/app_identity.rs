@@ -107,9 +107,14 @@ pub enum InstallChannel {
 }
 
 fn path_under(path: &Path, root: &Path) -> bool {
+    if root.as_os_str().is_empty() {
+        return false;
+    }
     let path = path.to_string_lossy().to_lowercase();
     let root = root.to_string_lossy().to_lowercase();
-    !root.is_empty() && path.starts_with(&root)
+    // Component-aware containment so sibling prefixes such as
+    // `C:\Program Files2` are not treated as under `C:\Program Files`.
+    Path::new(&path).starts_with(Path::new(&root))
 }
 
 /// Installation channel from package identity and executable location.
