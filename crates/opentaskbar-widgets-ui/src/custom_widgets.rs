@@ -2060,7 +2060,42 @@ pub fn shutdown_watchdog(timeout: Duration) -> bool {
 
 /// Kills a request that is still active after `IO_TIMEOUT`, without relying on another poll.
 /// The request worker unblocks when the killed child's pipes close and reports the failure.
-fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: RequestKind) {
+/// Returns `false` when neither the shared watchdog nor the one-shot fallback could be
+/// armed, so the caller can fail the request before blocking on the sidecar.
+fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: RequestKind) -> bool {
+    spawn_watchdog_with(
+        sidecar,
+        token,
+        generation,
+        kind,
+        enqueue_shared_watchdog,
+        spawn_fallback_watchdog,
+    )
+}
+
+fn spawn_watchdog_with(
+    sidecar: &Arc<Sidecar>,
+    token: u64,
+    generation: u64,
+    kind: RequestKind,
+    shared: impl FnOnce(&Arc<Sidecar>, u64, u64, RequestKind) -> bool,
+    fallback: impl FnOnce(&Arc<Sidecar>, u64, u64, RequestKind) -> bool,
+) -> bool {
+    if shared(sidecar, token, generation, kind) {
+        return true;
+    }
+    // Shared worker unavailable (spawn failure, full buffer, disconnect): keep the timeout
+    // guarantee with a one-shot sleeper. This path is a last resort, not the per-request
+    // default, and never blocks the UI thread.
+    fallback(sidecar, token, generation, kind)
+}
+
+fn enqueue_shared_watchdog(
+    sidecar: &Arc<Sidecar>,
+    token: u64,
+    generation: u64,
+    kind: RequestKind,
+) -> bool {
     let worker = WATCHDOG_TX.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel::<WatchdogCommand>(MAX_PENDING_REQUESTS);
         std::thread::Builder::new()
@@ -2070,8 +2105,8 @@ fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: Req
             .ok()
             .map(|join| WorkerSlot::new(tx, join))
     });
-    if let Some(worker) = worker
-        && worker
+    worker.as_ref().is_some_and(|worker| {
+        worker
             .sender()
             .try_send(WatchdogCommand::Entry(WatchdogEntry {
                 deadline: Instant::now() + IO_TIMEOUT,
@@ -2081,20 +2116,24 @@ fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: Req
                 kind,
             }))
             .is_ok()
-    {
-        return;
-    }
-    // Shared worker unavailable (spawn failure, full buffer, disconnect): keep the timeout
-    // guarantee with a one-shot sleeper. This path is a last resort, not the per-request
-    // default, and never blocks the UI thread.
+    })
+}
+
+fn spawn_fallback_watchdog(
+    sidecar: &Arc<Sidecar>,
+    token: u64,
+    generation: u64,
+    kind: RequestKind,
+) -> bool {
     let handle = Arc::clone(sidecar);
-    let _ = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name(format!("otb-widget-watchdog-{token}"))
         .stack_size(WATCHDOG_STACK_BYTES)
         .spawn(move || {
             std::thread::sleep(IO_TIMEOUT);
             expire_request(&handle, token, generation, kind);
-        });
+        })
+        .is_ok()
 }
 
 /// Shared dispatcher for poll and click requests. Both kinds go through the sidecar's
@@ -2184,10 +2223,31 @@ impl Drop for WorkerRunningGuard<'_> {
 /// Executes one queued request: arms its watchdog, talks to the sidecar and applies the
 /// reply. Runs only on the sidecar's request worker, so requests never overlap.
 fn run_request(sidecar: &Arc<Sidecar>, id: String, spec: CustomWidgetSpec, kind: RequestKind) {
+    run_request_with_arm(sidecar, id, spec, kind, spawn_watchdog);
+}
+
+fn run_request_with_arm(
+    sidecar: &Arc<Sidecar>,
+    id: String,
+    spec: CustomWidgetSpec,
+    kind: RequestKind,
+    arm_watchdog: impl FnOnce(&Arc<Sidecar>, u64, u64, RequestKind) -> bool,
+) {
     let generation = sidecar.generation.load(Ordering::Acquire);
     let seq = sidecar.seq.fetch_add(1, Ordering::Relaxed) + 1;
     sidecar.active_token.store(seq, Ordering::Release);
-    spawn_watchdog(sidecar, seq, generation, kind);
+    if !arm_watchdog(sidecar, seq, generation, kind) {
+        sidecar.active_token.store(0, Ordering::Release);
+        let error = loc::t(loc::Key::SystemDataUnavailable).to_owned();
+        if matches!(kind, RequestKind::Poll) {
+            apply_reply_in_root(&id, Err(error), sidecar, generation, Some(&spec.root));
+        } else {
+            opentaskbar_core::log::warn(format!(
+                "Custom widget '{id}' click action failed: {error}"
+            ));
+        }
+        return;
+    }
     let command = match &kind {
         RequestKind::Poll => serde_json::json!({"cmd": "poll"}),
         RequestKind::Click(action_id) => serde_json::json!({"cmd": "click", "id": action_id}),

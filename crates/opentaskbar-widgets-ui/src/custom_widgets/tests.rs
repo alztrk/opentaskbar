@@ -432,6 +432,69 @@ fn poll_timeout_marks_unavailable_without_accepting_late_reply() {
 }
 
 #[test]
+fn failed_watchdog_arm_rejects_request_before_blocking() {
+    let sidecar = Arc::new(Sidecar::new());
+    let spec = CustomWidgetSpec {
+        id: "custom:watchdog-arm".to_owned(),
+        slug: "watchdog-arm".to_owned(),
+        name: "Watchdog".to_owned(),
+        names: HashMap::new(),
+        category: "Test",
+        width: 128.0,
+        poll_seconds: 60,
+        exec: vec!["never-started.exe".to_owned()],
+        root: std::env::temp_dir(),
+        manifest_hash: String::new(),
+        secrets: Vec::new(),
+    };
+    run_request_with_arm(
+        &sidecar,
+        "custom:watchdog-arm".to_owned(),
+        spec,
+        RequestKind::Poll,
+        |_, _, _, _| false,
+    );
+    assert_eq!(sidecar.active_token.load(Ordering::Acquire), 0);
+    assert_eq!(sidecar.failures.load(Ordering::Relaxed), 1);
+    let snapshot = sidecar.snapshot.read().unwrap();
+    assert_eq!(
+        snapshot.error.as_deref(),
+        Some(loc::t(loc::Key::SystemDataUnavailable).as_ref())
+    );
+}
+
+#[test]
+fn watchdog_arm_requires_both_shared_and_fallback_success() {
+    let sidecar = Arc::new(Sidecar::new());
+    let token = 7;
+    let generation = 0;
+    assert!(!spawn_watchdog_with(
+        &sidecar,
+        token,
+        generation,
+        RequestKind::Poll,
+        |_, _, _, _| false,
+        |_, _, _, _| false,
+    ));
+    assert!(spawn_watchdog_with(
+        &sidecar,
+        token,
+        generation,
+        RequestKind::Poll,
+        |_, _, _, _| false,
+        |_, _, _, _| true,
+    ));
+    assert!(spawn_watchdog_with(
+        &sidecar,
+        token,
+        generation,
+        RequestKind::Poll,
+        |_, _, _, _| true,
+        |_, _, _, _| false,
+    ));
+}
+
+#[test]
 fn manifest_parses_and_clamps() {
     let dir = TestDir::new(&unique_test_tag("manifest-parse"));
     let text = r#"{"name":"USD/TRY","category":"Time & Weather","width":9999,"pollSeconds":1,"exec":["python","widget.py"]}"#;
