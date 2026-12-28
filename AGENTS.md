@@ -74,6 +74,7 @@ These rules apply to all automated contributors and all changes in this reposito
 - Avoid unjustified `unwrap()`, `expect()`, panics and `Box::leak()` in production paths. Use explicit error propagation or recovery; document proven invariants where applicable.
 - Keep `unsafe` narrowly scoped and document its safety contract, especially for Win32 and COM boundaries. Prefer safe existing wrappers.
 - Keep visibility as narrow as practical. Avoid needless public APIs and lint suppressions.
+- **Do not add `#[allow(dead_code)]` or `#![allow(dead_code)]`.** Remove unused code instead. Gate test-only helpers with `#[cfg(test)]` and build-specific code with the matching `#[cfg(...)]` predicate (for example `#[cfg(feature = "store")]` or `#[cfg(not(feature = "store"))]`). Do not introduce new `dead_code` suppressions; remove existing ones whenever touched or confirmed unnecessary.
 
 ## Dependencies
 
