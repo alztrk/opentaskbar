@@ -29,29 +29,6 @@ fn main_dock_monitor<'a>(
         .and_then(|idx| monitors.get(idx))
 }
 
-/// Returns whether Dynamic Island is effectively active on `device_name` given the
-/// current connected monitor snapshot and settings (ignoring follow-mouse relocation).
-#[allow(dead_code)]
-pub fn is_dynamic_island_active_on_monitor(
-    monitors: &[MonitorInfo],
-    settings: &DockSettings,
-    device_name: &str,
-) -> bool {
-    if !settings.dynamic_island_enable {
-        return false;
-    }
-    let focus_filter = settings.focus_mode;
-    let show_focus_widgets = settings.dynamic_island_show_focus_widgets();
-    let selected: Vec<String> = widgets::active_widgets(settings)
-        .into_iter()
-        .map(|w| w.id.to_string())
-        .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
-        .collect();
-    resolve_effective_dynamic_island_displays(monitors, settings, &selected)
-        .iter()
-        .any(|(_, mon, _)| super::super::monitors::monitor_matches_target(mon, device_name))
-}
-
 impl DynamicIslandManager {
     pub fn new(runtime: SharedRuntime) -> Self {
         register_island_class();
@@ -724,11 +701,6 @@ impl IslandState {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn current_widget(&self) -> Option<&str> {
-        self.page_ids.get(self.page_index).map(String::as_str)
-    }
-
     /// `SetExpanded()`.
     pub fn set_expanded(&mut self, expanded: bool) -> bool {
         if self.expanded == expanded {
@@ -784,5 +756,33 @@ impl IslandState {
         self.details = None;
         self.details_requested = false;
         self.page_index = 0;
+    }
+}
+
+#[cfg(test)]
+pub fn is_dynamic_island_active_on_monitor(
+    monitors: &[MonitorInfo],
+    settings: &DockSettings,
+    device_name: &str,
+) -> bool {
+    if !settings.dynamic_island_enable {
+        return false;
+    }
+    let focus_filter = settings.focus_mode;
+    let show_focus_widgets = settings.dynamic_island_show_focus_widgets();
+    let selected: Vec<String> = widgets::active_widgets(settings)
+        .into_iter()
+        .map(|w| w.id.to_string())
+        .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
+        .collect();
+    resolve_effective_dynamic_island_displays(monitors, settings, &selected)
+        .iter()
+        .any(|(_, mon, _)| super::super::monitors::monitor_matches_target(mon, device_name))
+}
+
+#[cfg(test)]
+impl IslandState {
+    pub fn current_widget(&self) -> Option<&str> {
+        self.page_ids.get(self.page_index).map(String::as_str)
     }
 }

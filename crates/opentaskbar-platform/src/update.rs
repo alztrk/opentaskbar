@@ -1664,12 +1664,6 @@ fn valid_digest(digest: Option<&str>) -> bool {
     is_valid_sha256_digest(digest)
 }
 
-#[cfg(not(feature = "store"))]
-#[allow(dead_code)]
-fn escape_batch(value: &str) -> Result<String, &'static str> {
-    escape_batch_value(value).map_err(|_| "ErrorUpdatePath")
-}
-
 pub fn escape_batch_value(value: &str) -> Result<String, &'static str> {
     if value.trim().is_empty() {
         return Err("Updater path must not be empty.");

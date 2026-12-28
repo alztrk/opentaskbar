@@ -228,15 +228,10 @@ pub fn parse_dualshock4(report: &[u8], id: &str, name: &str) -> Option<BatteryRe
 
 /// Abstract HID I/O surface for gamepad probes so unit tests can prove that Bluetooth
 /// PlayStation (and Nintendo) probes never issue any feature read or output write.
+/// Keeping this trait strictly read-only enforces that guarantee at compile time.
 pub(crate) trait GamepadHidIo {
     fn read_report(&self, destination: &mut [u8], timeout_ms: u32) -> Option<usize>;
     fn get_feature(&self, buffer: &mut [u8]) -> bool;
-    #[allow(dead_code)]
-    fn set_feature(&self, buffer: &[u8]) -> bool;
-    #[allow(dead_code)]
-    fn write_report(&self, report: &[u8], timeout_ms: u32) -> bool;
-    #[allow(dead_code)]
-    fn set_output_report(&self, buffer: &[u8]) -> bool;
 }
 
 impl GamepadHidIo for HidSession {
@@ -246,18 +241,6 @@ impl GamepadHidIo for HidSession {
 
     fn get_feature(&self, buffer: &mut [u8]) -> bool {
         HidSession::get_feature(self, buffer)
-    }
-
-    fn set_feature(&self, buffer: &[u8]) -> bool {
-        HidSession::set_feature(self, buffer)
-    }
-
-    fn write_report(&self, report: &[u8], timeout_ms: u32) -> bool {
-        HidSession::write_report(self, report, timeout_ms)
-    }
-
-    fn set_output_report(&self, buffer: &[u8]) -> bool {
-        HidSession::set_output_report(self, buffer)
     }
 }
 
@@ -459,9 +442,6 @@ mod tests {
         feature_reply: Option<Vec<u8>>,
         read_calls: RefCell<usize>,
         get_feature_calls: RefCell<Vec<u8>>,
-        set_feature_calls: RefCell<usize>,
-        write_calls: RefCell<usize>,
-        set_output_calls: RefCell<usize>,
     }
 
     impl MockGamepadIo {
@@ -471,9 +451,6 @@ mod tests {
                 feature_reply,
                 read_calls: RefCell::new(0),
                 get_feature_calls: RefCell::new(Vec::new()),
-                set_feature_calls: RefCell::new(0),
-                write_calls: RefCell::new(0),
-                set_output_calls: RefCell::new(0),
             }
         }
     }
@@ -497,21 +474,6 @@ mod tests {
             let n = reply.len().min(buffer.len());
             buffer[..n].copy_from_slice(&reply[..n]);
             true
-        }
-
-        fn set_feature(&self, _buffer: &[u8]) -> bool {
-            *self.set_feature_calls.borrow_mut() += 1;
-            false
-        }
-
-        fn write_report(&self, _report: &[u8], _timeout_ms: u32) -> bool {
-            *self.write_calls.borrow_mut() += 1;
-            false
-        }
-
-        fn set_output_report(&self, _buffer: &[u8]) -> bool {
-            *self.set_output_calls.borrow_mut() += 1;
-            false
         }
     }
 
@@ -569,9 +531,6 @@ mod tests {
                     io_simple.get_feature_calls.borrow().is_empty(),
                     "BT PlayStation must NEVER call GetFeature (pid={pid:04X})"
                 );
-                assert_eq!(*io_simple.set_feature_calls.borrow(), 0);
-                assert_eq!(*io_simple.write_calls.borrow(), 0);
-                assert_eq!(*io_simple.set_output_calls.borrow(), 0);
 
                 // Case 2: silent controller -> no level, zero feature/write calls.
                 let io_silent = MockGamepadIo::new(vec![], None);
@@ -580,9 +539,6 @@ mod tests {
                         .is_none()
                 );
                 assert!(io_silent.get_feature_calls.borrow().is_empty());
-                assert_eq!(*io_silent.set_feature_calls.borrow(), 0);
-                assert_eq!(*io_silent.write_calls.borrow(), 0);
-                assert_eq!(*io_silent.set_output_calls.borrow(), 0);
 
                 // Case 3: passive extended report already being sent -> parsed with zero feature/write calls.
                 let mut ext = vec![0u8; 78];
@@ -601,9 +557,6 @@ mod tests {
                 assert!(sample.reading.is_charging);
                 assert_eq!(sample.mac, Some(0xAABB_CCDD_EEFF));
                 assert!(io_ext.get_feature_calls.borrow().is_empty());
-                assert_eq!(*io_ext.set_feature_calls.borrow(), 0);
-                assert_eq!(*io_ext.write_calls.borrow(), 0);
-                assert_eq!(*io_ext.set_output_calls.borrow(), 0);
             }
         }
     }

@@ -2,6 +2,8 @@ use super::*;
 // Tests exercise the same `policy::*` functions production calls, not copies.
 use opentaskbar_core::settings::{DynamicIslandVisibilityMode, WidgetDensityMode};
 
+const EXPANDED_HEIGHT_DIPS: f32 = island_geo::EXPANDED_HEIGHT_DIPS;
+
 #[test]
 fn collapsed_details_stay_parked_during_every_morph_frame() {
     // A zero-scale parked node must never receive a live transform, not

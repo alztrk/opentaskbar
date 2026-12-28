@@ -381,6 +381,7 @@ const ANCESTRY_DANGEROUS_RIGHTS: u32 = 0x0001_0000 // DELETE
     | 0x4000_0000 // GENERIC_WRITE
     | 0x1000_0000; // GENERIC_ALL
 /// Additionally reject ordinary write/append for our dedicated components.
+#[cfg(not(feature = "store"))]
 const DEDICATED_DANGEROUS_RIGHTS: u32 = ANCESTRY_DANGEROUS_RIGHTS
     | 0x0000_0002 // FILE_WRITE_DATA / FILE_ADD_FILE
     | 0x0000_0004 // FILE_APPEND_DATA / FILE_ADD_SUBDIRECTORY
@@ -388,26 +389,28 @@ const DEDICATED_DANGEROUS_RIGHTS: u32 = ANCESTRY_DANGEROUS_RIGHTS
     | 0x0000_0100; // FILE_WRITE_ATTRIBUTES
 
 /// How strictly a trusted directory's DACL is checked.
-// The variant set is build-dependent (`Dedicated` is portable-only,
-// `Package` is Store-only), so one is always unused in a given build.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 enum DaclScope {
     /// Shared OS ancestry: users may be allowed to create siblings by design,
     /// but must never be able to delete, rename or re-permission this entry.
     Ancestry,
     /// A dedicated component we own: no non-administrator write at all.
+    #[cfg(not(feature = "store"))]
     Dedicated,
     /// An OS-identified package location. Ownership is still checked: an
     /// owner implicitly holds WRITE_DAC, so only Administrators, SYSTEM or
     /// TrustedInstaller is acceptable.
+    #[cfg(feature = "store")]
     Package,
 }
 
 impl DaclScope {
     fn dangerous_rights(self) -> u32 {
         match self {
-            Self::Ancestry | Self::Package => ANCESTRY_DANGEROUS_RIGHTS,
+            Self::Ancestry => ANCESTRY_DANGEROUS_RIGHTS,
+            #[cfg(feature = "store")]
+            Self::Package => ANCESTRY_DANGEROUS_RIGHTS,
+            #[cfg(not(feature = "store"))]
             Self::Dedicated => DEDICATED_DANGEROUS_RIGHTS,
         }
     }
@@ -415,7 +418,13 @@ impl DaclScope {
     /// TrustedInstaller owns most OS install roots; it is acceptable only for
     /// OS-managed ancestry and package locations, never for our dedicated dirs.
     fn allows_trusted_installer(self) -> bool {
-        matches!(self, Self::Ancestry | Self::Package)
+        match self {
+            Self::Ancestry => true,
+            #[cfg(feature = "store")]
+            Self::Package => true,
+            #[cfg(not(feature = "store"))]
+            Self::Dedicated => false,
+        }
     }
 }
 

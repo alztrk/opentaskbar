@@ -2392,15 +2392,11 @@ fn match_pinned_app<'a>(apps: &'a [BackgroundApp], pin_key: &str) -> Option<&'a 
 #[derive(Clone, Copy)]
 struct PinnedMenuPlacement {
     point: POINT,
-    #[allow(dead_code)]
-    align_bottom: bool,
-    #[allow(dead_code)]
-    align_right: bool,
 }
 
-/// Resolves the screen point and alignment for a pinned tray icon's native menu:
-/// bottom dock menus anchor to the pill's top edge with `TPM_BOTTOMALIGN`, and
-/// right-edge dock menus anchor to the pill's left edge with `TPM_RIGHTALIGN`.
+/// Resolves the screen point for a pinned tray icon's native menu: bottom dock
+/// menus anchor to the pill's top edge, and right-edge dock menus anchor to the
+/// pill's left edge.
 #[must_use]
 fn pinned_menu_anchor_point(
     click_point: POINT,
@@ -2411,11 +2407,7 @@ fn pinned_menu_anchor_point(
         edge: Some(edge),
     }) = anchor
     else {
-        return PinnedMenuPlacement {
-            point: click_point,
-            align_bottom: false,
-            align_right: false,
-        };
+        return PinnedMenuPlacement { point: click_point };
     };
     match edge {
         menu::MenuEdge::Bottom => PinnedMenuPlacement {
@@ -2423,32 +2415,24 @@ fn pinned_menu_anchor_point(
                 x: click_point.x,
                 y: visible_rect.top,
             },
-            align_bottom: true,
-            align_right: false,
         },
         menu::MenuEdge::Top => PinnedMenuPlacement {
             point: POINT {
                 x: click_point.x,
                 y: visible_rect.bottom,
             },
-            align_bottom: false,
-            align_right: false,
         },
         menu::MenuEdge::Left => PinnedMenuPlacement {
             point: POINT {
                 x: visible_rect.right,
                 y: click_point.y,
             },
-            align_bottom: false,
-            align_right: false,
         },
         menu::MenuEdge::Right => PinnedMenuPlacement {
             point: POINT {
                 x: visible_rect.left,
                 y: click_point.y,
             },
-            align_bottom: false,
-            align_right: true,
         },
     }
 }

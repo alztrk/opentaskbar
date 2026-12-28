@@ -165,9 +165,6 @@ mod tests {
     struct MockNintendoIo {
         frames: RefCell<VecDeque<Vec<u8>>>,
         get_feature_calls: RefCell<usize>,
-        set_feature_calls: RefCell<usize>,
-        write_calls: RefCell<usize>,
-        set_output_calls: RefCell<usize>,
     }
 
     impl MockNintendoIo {
@@ -175,9 +172,6 @@ mod tests {
             Self {
                 frames: RefCell::new(frames.into()),
                 get_feature_calls: RefCell::new(0),
-                set_feature_calls: RefCell::new(0),
-                write_calls: RefCell::new(0),
-                set_output_calls: RefCell::new(0),
             }
         }
     }
@@ -192,21 +186,6 @@ mod tests {
 
         fn get_feature(&self, _buffer: &mut [u8]) -> bool {
             *self.get_feature_calls.borrow_mut() += 1;
-            false
-        }
-
-        fn set_feature(&self, _buffer: &[u8]) -> bool {
-            *self.set_feature_calls.borrow_mut() += 1;
-            false
-        }
-
-        fn write_report(&self, _report: &[u8], _timeout_ms: u32) -> bool {
-            *self.write_calls.borrow_mut() += 1;
-            false
-        }
-
-        fn set_output_report(&self, _buffer: &[u8]) -> bool {
-            *self.set_output_calls.borrow_mut() += 1;
             false
         }
     }
@@ -296,9 +275,6 @@ mod tests {
             let io_silent = MockNintendoIo::new(vec![]);
             assert!(probe_nintendo_device(&bt_dev, &io_silent, &budget, &cancel).is_none());
             assert_eq!(*io_silent.get_feature_calls.borrow(), 0);
-            assert_eq!(*io_silent.set_feature_calls.borrow(), 0);
-            assert_eq!(*io_silent.write_calls.borrow(), 0);
-            assert_eq!(*io_silent.set_output_calls.borrow(), 0);
 
             // Case 2: passive report 0x3F (simple) then 0x30 -> parsed, zero feature/write calls.
             let io_passive =
@@ -308,9 +284,6 @@ mod tests {
             assert_eq!(reading.level_percent(), 75);
             assert!(reading.is_charging);
             assert_eq!(*io_passive.get_feature_calls.borrow(), 0);
-            assert_eq!(*io_passive.set_feature_calls.borrow(), 0);
-            assert_eq!(*io_passive.write_calls.borrow(), 0);
-            assert_eq!(*io_passive.set_output_calls.borrow(), 0);
 
             // Case 3: USB Nintendo controller is skipped without opening or touching I/O.
             let usb_dev = make_nintendo(pid, false);
@@ -318,7 +291,6 @@ mod tests {
             let io_usb = MockNintendoIo::new(vec![vec![0x30, 0x02, 0x80]]);
             assert!(probe_nintendo_device(&usb_dev, &io_usb, &budget, &cancel).is_none());
             assert_eq!(*io_usb.get_feature_calls.borrow(), 0);
-            assert_eq!(*io_usb.write_calls.borrow(), 0);
         }
     }
 }

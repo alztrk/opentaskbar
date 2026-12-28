@@ -276,16 +276,18 @@ fn fallback_goes_to_english_for_a_missing_key() {
 
 /// Serializes tests that mutate the process-wide active language, and restores
 /// the default even when an assertion fails.
-struct LanguageGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+struct LanguageGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
 
 impl LanguageGuard {
     fn new() -> Self {
         static LANGUAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        Self(
-            LANGUAGE_LOCK
+        Self {
+            _lock: LANGUAGE_LOCK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        }
     }
 }
 

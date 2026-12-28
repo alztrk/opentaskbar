@@ -165,7 +165,7 @@ impl SettingsView {
     fn new_inner(
         settings: DockSettings,
         settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
-        settings_window_size: gpui::Size<gpui::Pixels>,
+        _settings_window_size: gpui::Size<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
         isolated_preview: bool,
@@ -452,7 +452,6 @@ impl SettingsView {
             page: initial_page,
             selected_account_provider: "aiusage_codex",
             focus,
-            settings_window_size,
             disabled_hint_focus,
             switch_focus: std::cell::RefCell::new(HashMap::new()),
             plain_inputs: std::cell::RefCell::new(HashMap::new()),

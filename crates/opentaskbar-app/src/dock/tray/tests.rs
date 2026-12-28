@@ -408,8 +408,6 @@ fn pinned_menu_anchor_places_bottom_and_side_dock_menus_away_from_pill() {
     };
     let bottom = pinned_menu_anchor_point(click, Some(bottom_anchor));
     assert_eq!((bottom.point.x, bottom.point.y), (1400, 1020));
-    assert!(bottom.align_bottom);
-    assert!(!bottom.align_right);
 
     let right_anchor = menu::MenuAnchor {
         visible_rect: windows::Win32::Foundation::RECT {
@@ -422,8 +420,6 @@ fn pinned_menu_anchor_places_bottom_and_side_dock_menus_away_from_pill() {
     };
     let right = pinned_menu_anchor_point(POINT { x: 1885, y: 540 }, Some(right_anchor));
     assert_eq!((right.point.x, right.point.y), (1860, 540));
-    assert!(!right.align_bottom);
-    assert!(right.align_right);
 
     let left_anchor = menu::MenuAnchor {
         visible_rect: windows::Win32::Foundation::RECT {
@@ -436,8 +432,6 @@ fn pinned_menu_anchor_places_bottom_and_side_dock_menus_away_from_pill() {
     };
     let left = pinned_menu_anchor_point(POINT { x: 32, y: 540 }, Some(left_anchor));
     assert_eq!((left.point.x, left.point.y), (60, 540));
-    assert!(!left.align_bottom);
-    assert!(!left.align_right);
 
     assert_eq!(
         pack_point_wparam(POINT {

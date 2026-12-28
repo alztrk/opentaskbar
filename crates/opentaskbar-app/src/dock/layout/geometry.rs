@@ -134,27 +134,12 @@ pub fn gap_for_with(settings: &DockSettings, profile: SizeProfile, baseline: f32
 
 // Nominal-profile entry point kept for the layout API and unit tests; the live
 // dock resolves gaps from its per-monitor profile through `slot_gap_with`.
-#[allow(dead_code)]
-pub fn slot_gap(settings: &DockSettings) -> f32 {
-    slot_gap_with(settings, size_profile(settings))
-}
-
 pub fn slot_gap_with(settings: &DockSettings, profile: SizeProfile) -> f32 {
     gap_for_with(settings, profile, BASE_CELL_GAP_DIPS).max(min_icon_gap_with(profile))
 }
 
-#[allow(dead_code)]
-pub fn shell_gap(settings: &DockSettings) -> f32 {
-    shell_gap_with(settings, size_profile(settings))
-}
-
 pub fn shell_gap_with(settings: &DockSettings, profile: SizeProfile) -> f32 {
     gap_for_with(settings, profile, SHELL_GAP_DIPS).max(min_icon_gap_with(profile))
-}
-
-#[allow(dead_code)]
-pub fn widget_gap(settings: &DockSettings) -> f32 {
-    widget_gap_with(settings, size_profile(settings))
 }
 
 pub fn widget_gap_with(settings: &DockSettings, profile: SizeProfile) -> f32 {
@@ -1054,6 +1039,21 @@ pub fn needed_shelf_px(shelf_dips: f32, dpi: f32) -> i32 {
 #[cfg(test)]
 pub fn missing_shelf_pixels(shelf_dips: f32, existing_shelf_px: i32, dpi: f32) -> i32 {
     (needed_shelf_px(shelf_dips, dpi) - existing_shelf_px).max(0)
+}
+
+#[cfg(test)]
+pub fn slot_gap(settings: &DockSettings) -> f32 {
+    slot_gap_with(settings, size_profile(settings))
+}
+
+#[cfg(test)]
+pub fn shell_gap(settings: &DockSettings) -> f32 {
+    shell_gap_with(settings, size_profile(settings))
+}
+
+#[cfg(test)]
+pub fn widget_gap(settings: &DockSettings) -> f32 {
+    widget_gap_with(settings, size_profile(settings))
 }
 
 /// `SHAppBarMessage` position flags: `ABE_LEFT=0, ABE_TOP=1, ABE_RIGHT=2, ABE_BOTTOM=3`;

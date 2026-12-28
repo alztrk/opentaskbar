@@ -115,12 +115,13 @@ use self::layout::{
     fisheye_enabled, group_reorder, has_scroll_overflow, hide_offset, is_full_screen_on_monitor,
     is_injected_key_event, keyboard_escape_owns_foreground, keyboard_escape_should_route,
     keyboard_next_index, launch_bounce_dips, magnification_expands_dock, restore_hop_dips,
-    revealed_guard_should_hide, section_width, shell_gap, show_search_button,
-    show_task_view_button, slot_gap, start_menu_hide_fallback, step_scalar_spring,
-    step_shell_spring, theme_frame_wanted, vsync_tick_allowed, wheel_scroll_step,
-    wheel_to_axis_delta, widget_gap, win_key_modifier_pressed, win_key_reveal_allowed,
-    win_key_reveal_enabled, win_tap_decide,
+    revealed_guard_should_hide, section_width, show_search_button, show_task_view_button,
+    start_menu_hide_fallback, step_scalar_spring, step_shell_spring, theme_frame_wanted,
+    vsync_tick_allowed, wheel_scroll_step, wheel_to_axis_delta, win_key_modifier_pressed,
+    win_key_reveal_allowed, win_key_reveal_enabled, win_tap_decide,
 };
+#[cfg(test)]
+pub use self::layout::{shell_gap, slot_gap, widget_gap};
 use self::preview::{PreviewItem, PreviewPopup};
 use self::show_desktop::ShowDesktopCorner;
 use crate::design;

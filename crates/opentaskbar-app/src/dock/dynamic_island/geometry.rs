@@ -51,8 +51,6 @@ pub(crate) fn set_widget_context_placement(
 }
 
 pub const COMPACT_HEIGHT_DIPS: f32 = island_geo::COMPACT_HEIGHT_DIPS;
-#[allow(dead_code)]
-pub const EXPANDED_HEIGHT_DIPS: f32 = island_geo::EXPANDED_HEIGHT_DIPS;
 /// Chip height when the header has no page dots (single page).
 pub const CHIP_H_DIPS: f32 = 38.0;
 /// Chip height when the bottom of the header carries the page dots.

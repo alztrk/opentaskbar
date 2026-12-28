@@ -134,14 +134,11 @@ fn rejects_invalid_digests_and_batch_values() {
     assert!(valid_digest(Some(
         "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     )));
-    #[cfg(not(feature = "store"))]
-    {
-        assert_eq!(
-            escape_batch("C:\\path\\100%\\app.exe").unwrap(),
-            "C:\\path\\100%%\\app.exe"
-        );
-        assert!(escape_batch("bad\"quote").is_err());
-    }
+    assert_eq!(
+        escape_batch_value("C:\\path\\100%\\app.exe").unwrap(),
+        "C:\\path\\100%%\\app.exe"
+    );
+    assert!(escape_batch_value("bad\"quote").is_err());
 }
 
 #[test]
