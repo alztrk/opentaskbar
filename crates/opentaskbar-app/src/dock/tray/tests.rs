@@ -12,13 +12,13 @@ fn tray_flyout_options_arm_external_native_menu_retention() {
 
 #[test]
 fn tray_flyout_distinguishes_loading_unavailable_and_empty_results() {
-    let loading = build_tray_flyout_spec(None, &TrayDiscoveryState::Loading);
+    let loading = build_tray_flyout_spec(None, &TrayDiscoveryState::Loading, true);
     assert!(loading.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::Note(text) if text == loc::t(loc::Key::QuickLoading)
     )));
 
-    let unavailable = build_tray_flyout_spec(None, &TrayDiscoveryState::Failed);
+    let unavailable = build_tray_flyout_spec(None, &TrayDiscoveryState::Failed, true);
     assert!(unavailable.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::Note(text) if text == loc::t(loc::Key::SystemDataUnavailable)
@@ -29,7 +29,7 @@ fn tray_flyout_distinguishes_loading_unavailable_and_empty_results() {
         rows: Vec::new(),
         icons: HashMap::new(),
     };
-    let ready = build_tray_flyout_spec(Some(&empty), &TrayDiscoveryState::Loading);
+    let ready = build_tray_flyout_spec(Some(&empty), &TrayDiscoveryState::Loading, true);
     assert!(ready.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::Note(text) if text == loc::t(loc::Key::TrayEmpty)
@@ -74,7 +74,7 @@ fn tray_double_click_survives_refresh_of_the_same_icon() {
             rows: build_tray_flyout_rows(apps, &[], false),
             icons: HashMap::new(),
         };
-        build_tray_flyout_spec(Some(&snapshot), &TrayDiscoveryState::Loading)
+        build_tray_flyout_spec(Some(&snapshot), &TrayDiscoveryState::Loading, true)
     };
     let initial = spec_for(&[first.clone(), second.clone()]);
     let refreshed = spec_for(&[second.clone(), first.clone()]);
@@ -1026,7 +1026,7 @@ fn the_flyout_is_one_icon_grid_without_heading_or_buttons() {
         named_app("Alpha", 1, None),
         named_app("Beta", 1, None),
     ]);
-    let spec = build_tray_flyout_spec(Some(&snapshot), &TrayDiscoveryState::Loading);
+    let spec = build_tray_flyout_spec(Some(&snapshot), &TrayDiscoveryState::Loading, true);
     assert_eq!(spec.title, "");
     assert_eq!(spec.subtitle, None);
     assert!(matches!(
@@ -1043,7 +1043,7 @@ fn a_single_note_stands_in_for_the_grid_while_there_is_nothing_to_show() {
         (None, TrayDiscoveryState::Failed, "SystemDataUnavailable"),
         (Some(&empty), TrayDiscoveryState::Loading, "TrayEmpty"),
     ] {
-        let spec = build_tray_flyout_spec(snapshot, &state);
+        let spec = build_tray_flyout_spec(snapshot, &state, true);
         assert_eq!(spec.blocks, [FlyoutBlock::Note(Cow::Borrowed(loc::t(key)))]);
     }
 }
@@ -1057,7 +1057,7 @@ fn stop_feedback_appears_below_the_grid() {
         running: None,
         last: Some(("Alpha".to_owned(), StopOutcome::Stopped)),
     });
-    let spec = build_live_tray_spec(&state, &status);
+    let spec = build_live_tray_spec(&state, &status, true);
     assert!(matches!(
         spec.blocks.as_slice(),
         [FlyoutBlock::TrayIconGrid(_), FlyoutBlock::Note(_)]
@@ -1077,7 +1077,7 @@ fn grid_icons_follow_the_row_order_with_pins_first() {
         apps,
         icons: HashMap::new(),
     };
-    let cells = tray_grid_cells(&snapshot, &[]);
+    let cells = tray_grid_cells(&snapshot, &[], true);
     let names: Vec<_> = cells.iter().map(|cell| cell.name.as_str()).collect();
     assert_eq!(names, ["Gamma", "Alpha", "Beta"]);
     for (index, (cell, row)) in cells.iter().zip(&snapshot.rows).enumerate() {
@@ -1093,11 +1093,105 @@ fn icons_sharing_an_app_name_are_named_by_their_own_tooltip() {
         named_app("Sync", 2, Some("Sync - personal")),
         named_app("Chat", 1, Some("Chat - 3 unread")),
     ]);
-    let names: Vec<_> = tray_grid_cells(&snapshot, &[])
+    let names: Vec<_> = tray_grid_cells(&snapshot, &[], true)
         .into_iter()
         .map(|cell| cell.name)
         .collect();
     assert_eq!(names, ["Sync - work", "Sync - personal", "Chat"]);
+}
+
+#[test]
+fn a_glyph_the_panel_would_swallow_takes_the_text_colour_and_keeps_its_shape() {
+    let icon = |visible: [u8; 4]| FlyoutIcon {
+        width: 2,
+        height: 2,
+        bgra: [
+            visible,
+            [0; 4],
+            [visible[0], visible[1], visible[2], 90],
+            [0; 4],
+        ]
+        .concat()
+        .into(),
+    };
+    let palette_for = |is_dark| {
+        let palette = crate::design::palette(is_dark);
+        (palette.text_primary, palette.surface)
+    };
+    let (dark_ink, dark_panel) = palette_for(true);
+    let (light_ink, light_panel) = palette_for(false);
+    let (black, white, red) = (
+        icon([0, 0, 0, 255]),
+        icon([255, 255, 255, 255]),
+        icon([40, 40, 230, 255]),
+    );
+    for ((ink, panel), hidden, visible) in [
+        ((dark_ink, dark_panel), &black, &white),
+        ((light_ink, light_panel), &white, &black),
+    ] {
+        let shown = readable_on(hidden.clone(), ink, panel);
+        assert_eq!(shown.bgra[..4], [ink.2, ink.1, ink.0, 255]);
+        let alpha = |icon: &FlyoutIcon| icon.bgra.iter().skip(3).step_by(4).copied().collect();
+        let (before, after): (Vec<u8>, Vec<u8>) = (alpha(hidden), alpha(&shown));
+        assert_eq!(before, after);
+        // What already stands out, and artwork with a colour of its own, is left alone.
+        assert_eq!(&readable_on(visible.clone(), ink, panel), visible);
+        assert_eq!(readable_on(red.clone(), ink, panel), red);
+    }
+
+    // Saturated blue and yellow, including dark/light tints within MAX_TONE_SPREAD, stay untouched.
+    let (blue, yellow) = (icon([255, 0, 0, 255]), icon([0, 255, 255, 255]));
+    let (dark_blue, light_blue) = (icon([32, 0, 0, 255]), icon([255, 240, 223, 255]));
+    assert_eq!(readable_on(blue.clone(), dark_ink, dark_panel), blue);
+    assert_eq!(readable_on(yellow.clone(), light_ink, light_panel), yellow);
+    assert_eq!(
+        readable_on(dark_blue.clone(), dark_ink, dark_panel),
+        dark_blue
+    );
+    assert_eq!(
+        readable_on(light_blue.clone(), light_ink, light_panel),
+        light_blue
+    );
+    // A black or white logo keeps its status badge, but noise in a faint edge is no colour.
+    let with_corner = |glyph: [u8; 4], corner: [u8; 4]| {
+        let mut pixels = [glyph; 36];
+        pixels[..12].fill([0; 4]);
+        pixels[35] = corner;
+        FlyoutIcon {
+            width: 6,
+            height: 6,
+            bgra: pixels.concat().into(),
+        }
+    };
+    for ((ink, panel), glyph) in [
+        ((dark_ink, dark_panel), [0, 0, 0, 255]),
+        ((light_ink, light_panel), [255; 4]),
+    ] {
+        for badge in [[40, 40, 230, 255], [128, 128, 128, 255]] {
+            let badged = with_corner(glyph, badge);
+            assert_eq!(readable_on(badged.clone(), ink, panel), badged);
+        }
+        let noisy = with_corner(glyph, [40, 40, 230, 8]);
+        assert_ne!(readable_on(noisy.clone(), ink, panel), noisy);
+    }
+
+    // Anti-aliased greyscale glyphs within neutral chroma and spread still take the text colour.
+    let aa_dark = with_corner([0, 0, 0, 255], [24, 24, 27, 255]);
+    assert_ne!(readable_on(aa_dark.clone(), dark_ink, dark_panel), aa_dark);
+
+    // A glyph may fill nearly the whole icon. The colours of the panel decide, not the theme.
+    let mut pixels = [[0, 0, 0, 255]; 256];
+    pixels[..16].fill([0; 4]);
+    let full = FlyoutIcon {
+        width: 16,
+        height: 16,
+        bgra: pixels.concat().into(),
+    };
+    let (yellow, black, white) = ((255, 255, 0), (0, 0, 0), (255, 255, 255));
+    let shown = readable_on(full.clone(), yellow, black);
+    assert_eq!(shown.bgra[1020..], [0, 255, 255, 255]);
+    assert_eq!(readable_on(full.clone(), black, white), full);
+    assert_eq!(single_grey_tone(&[0; 16]), None);
 }
 
 #[test]
@@ -1136,4 +1230,272 @@ fn tray_owner_is_found_when_the_app_uses_its_window_handle_as_icon_uid() {
     // No icon at all, and an ambiguous owner, stay hidden.
     assert_eq!(registered_tray_owner(&windows, 5, |_, _| false), None);
     assert_eq!(registered_tray_owner(&windows, 5, |_, uid| uid == 5), None);
+}
+
+#[test]
+fn dedupe_drops_registry_row_sharing_live_display_name() {
+    // NVIDIA: one live icon plus a registry supplement from another binary,
+    // same display name and tooltip. Only the live row may remain.
+    let live = BackgroundApp {
+        name: "NVIDIA Container".into(),
+        tooltip: Some("NVIDIA 設定".into()),
+        exe_path: r"C:\Windows\System32\nvcontainer.exe".into(),
+        pid: 100,
+        tray_hwnd: 10,
+        tray_uid: Some(1),
+        callback_message: 0x8000,
+        ..Default::default()
+    };
+    let registry = BackgroundApp {
+        name: "NVIDIA Container".into(),
+        tooltip: Some("NVIDIA 設定".into()),
+        exe_path: r"C:\Program Files\NVIDIA Corporation\NVIDIA App\NVIDIA App.exe".into(),
+        pid: 200,
+        ..Default::default()
+    };
+    let other = BackgroundApp {
+        name: "Other App".into(),
+        tooltip: Some("Other".into()),
+        exe_path: r"C:\Apps\Other.exe".into(),
+        pid: 300,
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, registry, other]);
+    assert_eq!(out.len(), 2);
+    assert_eq!(
+        out.iter()
+            .filter(|app| app.name == "NVIDIA Container")
+            .count(),
+        1
+    );
+    assert!(out.iter().any(|app| app.tray_hwnd == 10));
+}
+
+fn live_row(name: &str, tooltip: Option<&str>, exe: &str, hwnd: usize) -> BackgroundApp {
+    BackgroundApp {
+        name: name.into(),
+        tooltip: tooltip.map(str::to_owned),
+        exe_path: exe.into(),
+        pid: hwnd as u32,
+        tray_hwnd: hwnd,
+        tray_uid: Some(hwnd as u32),
+        callback_message: 0x8000,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn dedupe_collapses_same_name_live_rows_when_one_tooltip_is_empty() {
+    // NVIDIA/MAONO-style: two binaries, same display name, and only one
+    // row carries a tooltip, so the pair is indistinguishable in the grid.
+    let out = dedupe_background_rows(vec![
+        live_row(
+            "NVIDIA Container",
+            Some("NVIDIA 設定"),
+            r"C:\Windows\System32\nvcontainer.exe",
+            10,
+        ),
+        live_row(
+            "NVIDIA Container",
+            None,
+            r"C:\Program Files\NVIDIA Corporation\NVIDIA App\NVIDIA App.exe",
+            20,
+        ),
+    ]);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn dedupe_keeps_same_name_live_rows_with_distinct_tooltips() {
+    // Same name and artwork but different functions with different
+    // tooltips: both stay.
+    let out = dedupe_background_rows(vec![
+        live_row(
+            "Maono",
+            Some("Maono Link"),
+            r"C:\Apps\Maono\MaonoLink.exe",
+            10,
+        ),
+        live_row(
+            "Maono",
+            Some("Maono AI noise reduction"),
+            r"C:\Apps\Maono\MaonoAIServices.exe",
+            20,
+        ),
+    ]);
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn dedupe_collapses_same_exe_live_rows_sharing_a_tooltip() {
+    // Name source differs per row (PE name vs tooltip) while the tooltip
+    // itself is identical: one app, one icon.
+    let out = dedupe_background_rows(vec![
+        live_row("Container", Some("NVIDIA 設定"), r"C:\Apps\host.exe", 10),
+        live_row("NVIDIA 設定", Some("NVIDIA 設定"), r"C:\Apps\host.exe", 20),
+    ]);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn dedupe_drops_registry_row_with_swapped_name_and_tooltip() {
+    let live = live_row(
+        "NVIDIA Container",
+        Some("NVIDIA 設定"),
+        r"C:\Windows\System32\nvcontainer.exe",
+        10,
+    );
+    let registry = BackgroundApp {
+        name: "NVIDIA 設定".into(),
+        tooltip: Some("NVIDIA Container".into()),
+        exe_path: r"C:\Program Files\NVIDIA Corporation\NVIDIA App\NVIDIA App.exe".into(),
+        pid: 200,
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, registry]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].tray_hwnd, 10);
+}
+
+#[test]
+fn dedupe_winner_keeps_its_own_tooltip_when_lower_score_row_is_discarded() {
+    // Regression: a discarded empty-tooltip duplicate (B) must not overwrite
+    // the kept winner's tooltip (A) and cause a distinct third row (C) to be
+    // collapsed against A.
+    let winner = BackgroundApp {
+        name: "Maono".into(),
+        tooltip: Some("Maono Link".into()),
+        exe_path: r"C:\Apps\Maono\MaonoLink.exe".into(),
+        pid: 10,
+        hwnd: 1,
+        tray_hwnd: 10,
+        tray_uid: Some(1),
+        tray_guid: Some("guid-a".into()),
+        callback_message: 0x8000,
+        tray_version: Some(4),
+        key: Some("k-a".into()),
+        ..Default::default()
+    };
+    let empty_duplicate = live_row("Maono", None, r"C:\Apps\Maono\Other.exe", 20);
+    let distinct = BackgroundApp {
+        name: "Maono".into(),
+        tooltip: Some("Maono AI noise reduction".into()),
+        exe_path: r"C:\Apps\Maono\MaonoAIServices.exe".into(),
+        pid: 30,
+        tray_hwnd: 30,
+        tray_uid: Some(3),
+        callback_message: 0x8000,
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![empty_duplicate, winner, distinct]);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().any(|app| app.tray_hwnd == 10));
+    assert!(out.iter().any(|app| app.tray_hwnd == 30));
+}
+
+#[test]
+fn dedupe_higher_score_winner_leaves_no_stale_index_entries() {
+    // A low-score row sharing a GUID with a higher-score row must not poison
+    // the name/tooltip index and suppress an unrelated row that matches the
+    // discarded row's labels.
+    let low = BackgroundApp {
+        name: "Old Name".into(),
+        tooltip: Some("Old Tip".into()),
+        exe_path: r"C:\Apps\Host.exe".into(),
+        pid: 1,
+        tray_hwnd: 10,
+        tray_uid: Some(1),
+        tray_guid: Some("  1234-ABCD ".into()),
+        callback_message: 0x8000,
+        ..Default::default()
+    };
+    let high = BackgroundApp {
+        name: "New Name".into(),
+        tooltip: Some("New Tip".into()),
+        exe_path: r"C:\Apps\Host.exe".into(),
+        pid: 2,
+        hwnd: 200,
+        tray_hwnd: 20,
+        tray_uid: Some(2),
+        tray_guid: Some("1234-abcd".into()),
+        callback_message: 0x8000,
+        tray_version: Some(4),
+        key: Some("k-high".into()),
+        ..Default::default()
+    };
+    let unrelated = live_row("Old Name", Some("Old Tip"), r"C:\Apps\Other.exe", 30);
+    let out = dedupe_background_rows(vec![low, unrelated, high]);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().any(|app| app.tray_hwnd == 20));
+    assert!(out.iter().any(|app| app.tray_hwnd == 30));
+}
+
+#[test]
+fn dedupe_preserves_registry_row_with_distinct_tooltip_on_same_or_different_exe() {
+    let live = live_row("Sync", Some("Sync - work"), r"C:\Apps\Sync\sync.exe", 10);
+    let same_exe_registry = BackgroundApp {
+        name: "Sync".into(),
+        tooltip: Some("Sync - personal".into()),
+        exe_path: r"C:\Apps\Sync\sync.exe".into(),
+        pid: 10,
+        tray_uid: Some(2),
+        ..Default::default()
+    };
+    let other_exe_registry = BackgroundApp {
+        name: "Sync".into(),
+        tooltip: Some("Sync - archive".into()),
+        exe_path: r"C:\Apps\Sync\sync-archive.exe".into(),
+        pid: 20,
+        tray_uid: Some(3),
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, same_exe_registry, other_exe_registry]);
+    assert_eq!(out.len(), 3);
+}
+
+#[test]
+fn dedupe_preserves_registry_row_on_non_swapped_cross_binary_label_collision() {
+    let live = live_row("Helper", Some("Main UI"), r"C:\Apps\Main\main.exe", 10);
+    let registry = BackgroundApp {
+        name: "Control".into(),
+        tooltip: Some("Helper".into()),
+        exe_path: r"C:\Apps\Control\control.exe".into(),
+        pid: 20,
+        tray_uid: Some(2),
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, registry]);
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn is_spawned_helper_host_matches_only_script_and_console_hosts() {
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Program Files\PowerShell\7\pwsh.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\conhost.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\cmd.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\wscript.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\cscript.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\mshta.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\rundll32.exe"
+    ));
+    assert!(!super::is_spawned_helper_host(
+        r"C:\Program Files\App\app.exe"
+    ));
+    assert!(!super::is_spawned_helper_host(r"C:\Windows\explorer.exe"));
 }
