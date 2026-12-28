@@ -306,16 +306,30 @@ pub fn read_for(dark: bool) -> WindowsPalette {
         return WindowsPalette::build(dark, stops, true);
     }
 
+    dwm_fallback_palette(
+        dark,
+        read_dword(DWM_KEY, "AccentColor"),
+        read_dword(DWM_KEY, "ColorizationColor"),
+    )
+}
+
+/// Builds the eight-stop palette from DWM's fallback color values.
+fn dwm_fallback_palette(
+    dark: bool,
+    accent_color: Option<u32>,
+    colorization_color: Option<u32>,
+) -> WindowsPalette {
     // AccentColor is ABGR; ColorizationColor is ARGB.
-    let accent = read_dword(DWM_KEY, "AccentColor")
+    let accent = accent_color
         .map(|v| Rgba::new(v as u8, (v >> 8) as u8, (v >> 16) as u8, (v >> 24) as u8))
         .or_else(|| {
-            read_dword(DWM_KEY, "ColorizationColor")
+            colorization_color
                 .map(|v| Rgba::new((v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8))
         });
     let Some(accent) = accent else {
         return WindowsPalette::default();
     };
+    let mut stops = [Rgba::from_rgb(0, 0, 0); 8];
     stops[3] = accent;
     stops[0] = accent.mix(Rgba::from_rgb(255, 255, 255), 0.75);
     stops[1] = accent.mix(Rgba::from_rgb(255, 255, 255), 0.55);

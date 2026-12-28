@@ -17,7 +17,7 @@
 //! counts as a pass either: a black screen is usually left through the power button.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -33,6 +33,10 @@ const FROZEN_AFTER: Duration = Duration::from_secs(5);
 /// Session ends inside the trial window, in a row, that pause the look.
 const MAX_CUT_TRIALS: u32 = 2;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Fixed maximum size of the persisted guard record. A valid record is a small
+/// JSON object; anything larger is treated as corrupt instead of allocating
+/// and parsing unbounded local data during startup.
+const MAX_RECORD_BYTES: u64 = 4 * 1024;
 
 /// Persisted state shared across launches under `%LOCALAPPDATA%\OpenTaskbar\glass-guard.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -308,9 +312,21 @@ pub fn look_hash(settings: &DockSettings) -> u64 {
 }
 
 fn read_record(path: &Path) -> Option<Result<GuardRecord, ()>> {
-    let raw = match fs::read_to_string(path) {
-        Ok(raw) => raw,
+    let mut file = match File::open(path) {
+        Ok(file) => file,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(Err(())),
+    };
+    let mut bytes = Vec::new();
+    let mut limited = (&mut file).take(MAX_RECORD_BYTES + 1);
+    if limited.read_to_end(&mut bytes).is_err() {
+        return Some(Err(()));
+    }
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        return Some(Err(()));
+    }
+    let raw = match String::from_utf8(bytes) {
+        Ok(raw) => raw,
         Err(_) => return Some(Err(())),
     };
     Some(GuardRecord::from_json(&raw).ok_or(()))
@@ -1176,7 +1192,20 @@ mod tests {
             cut_trials: 0,
         };
         write_record_synced(&path, &record).unwrap();
+        assert_eq!(read_record(&path), Some(Ok(record.clone())));
+
+        // A record at the exact byte limit is still read; one byte over is corrupt.
+        let mut exact = record.to_json_bytes();
+        assert!((exact.len() as u64) < MAX_RECORD_BYTES);
+        exact.resize(MAX_RECORD_BYTES as usize, b' ');
+        fs::write(&path, &exact).unwrap();
         assert_eq!(read_record(&path), Some(Ok(record)));
+        exact.push(b' ');
+        fs::write(&path, &exact).unwrap();
+        assert_eq!(read_record(&path), Some(Err(())));
+        // An oversized damaged record is rejected as corrupt without parsing it.
+        fs::write(&path, vec![b'x'; (MAX_RECORD_BYTES + 1) as usize]).unwrap();
+        assert_eq!(read_record(&path), Some(Err(())));
         let _ = fs::remove_dir_all(&dir);
     }
 }
