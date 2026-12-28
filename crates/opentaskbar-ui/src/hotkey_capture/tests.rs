@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn failed_subclass_installation_leaves_capture_inactive() {
+    STATE.with(|state| {
+        let mut s = state.borrow_mut();
+        s.active = false;
+        s.queue.clear();
+    });
+    let started = begin_with(0, |_| false);
+    assert!(!started);
+    STATE.with(|state| {
+        let s = state.borrow();
+        assert!(!s.active);
+        assert!(s.queue.is_empty());
+        assert_eq!(s.installed_hwnd, 0);
+    });
+}
+
+#[test]
 fn modifier_vk_classification_covers_generic_and_sided_keys() {
     for vk in [
         0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5,

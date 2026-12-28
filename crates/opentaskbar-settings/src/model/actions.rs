@@ -5,12 +5,38 @@ use crate::*;
 // GPUI test windows have no HWND or Common Controls v6 activation context, so
 // static `comctl32.dll` v6 subclass imports must stay out of test binaries.
 #[cfg(not(test))]
-fn begin_hotkey_capture_hwnd(hwnd: isize) {
-    hotkey_capture::begin(hwnd);
+fn begin_hotkey_capture_hwnd(hwnd: isize) -> bool {
+    hotkey_capture::begin(hwnd)
 }
 
 #[cfg(test)]
-fn begin_hotkey_capture_hwnd(_hwnd: isize) {}
+fn begin_hotkey_capture_hwnd(_hwnd: isize) -> bool {
+    true
+}
+
+/// Applies the outcome of native hotkey capture installation to the recorder state.
+/// A failed installation leaves the recorder inactive and shows a localized error.
+fn apply_hotkey_capture_start(
+    recording: &mut Option<HotkeyRecording>,
+    error: &mut Option<(HotkeySlot, String)>,
+    slot: HotkeySlot,
+    generation: u64,
+    started: bool,
+) -> bool {
+    if started {
+        *recording = Some(HotkeyRecording {
+            slot,
+            modifiers: 0,
+            generation,
+        });
+        *error = None;
+        true
+    } else {
+        *recording = None;
+        *error = Some((slot, loc::t(loc::Key::SystemDataUnavailable).to_owned()));
+        false
+    }
+}
 
 #[cfg(not(test))]
 fn end_hotkey_capture_hwnd(hwnd: isize) {
@@ -160,12 +186,17 @@ impl SettingsView {
         self.open_dropdown = None;
         self.recording_generation = self.recording_generation.wrapping_add(1);
         let generation = self.recording_generation;
-        self.recording_hotkey = Some(HotkeyRecording {
+        let started = begin_hotkey_capture_hwnd(hwnd);
+        if !apply_hotkey_capture_start(
+            &mut self.recording_hotkey,
+            &mut self.hotkey_error,
             slot,
-            modifiers: 0,
             generation,
-        });
-        begin_hotkey_capture_hwnd(hwnd);
+            started,
+        ) {
+            cx.notify();
+            return;
+        }
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -897,5 +928,40 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_hotkey_capture_start_aborts_recording_with_localized_error() {
+        let mut recording = None;
+        let mut error = None;
+        let started = apply_hotkey_capture_start(
+            &mut recording,
+            &mut error,
+            HotkeySlot::Launcher,
+            3,
+            false,
+        );
+        assert!(!started);
+        assert!(recording.is_none());
+        assert_eq!(
+            error,
+            Some((HotkeySlot::Launcher, loc::t(loc::Key::SystemDataUnavailable).to_owned()))
+        );
+
+        let started = apply_hotkey_capture_start(
+            &mut recording,
+            &mut error,
+            HotkeySlot::Launcher,
+            4,
+            true,
+        );
+        assert!(started);
+        assert_eq!(recording.map(|rec| (rec.slot, rec.generation)), Some((HotkeySlot::Launcher, 4)));
+        assert!(error.is_none());
     }
 }

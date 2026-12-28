@@ -312,7 +312,13 @@ unsafe extern "system" fn capture_subclass_proc(
 
 /// Starts capturing raw key chords on `hwnd` and suspends global hotkeys in the dock process.
 pub fn begin(hwnd: isize) -> bool {
-    if !ensure_subclass_installed(hwnd as HWND) {
+    begin_with(hwnd, ensure_subclass_installed)
+}
+
+/// [`begin`] with an injectable subclass-installation step. Capture never becomes
+/// active and global hotkeys are not suspended when installation fails.
+fn begin_with(hwnd: isize, install: impl FnOnce(HWND) -> bool) -> bool {
+    if !install(hwnd as HWND) {
         return false;
     }
     let initial_mods = current_modifiers();

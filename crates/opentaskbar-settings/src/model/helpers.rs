@@ -897,7 +897,7 @@ pub(crate) struct StepperEdit {
     pub(crate) write: std::rc::Rc<super::state::StepperWrite>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeySlot {
     Launcher,
     Dock,
