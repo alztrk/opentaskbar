@@ -1545,6 +1545,22 @@ fn japanese_ime_symbol() -> Option<&'static str> {
         if fg.is_null() {
             return None;
         }
+        // The conversion mode (katakana/fullshape) lives on the focused
+        // window's input context; querying the top-level window's default
+        // IME window returns a stale mode until the window is reactivated,
+        // while the open status (A vs native) still updates. Ask the
+        // focused window first and fall back to the foreground window.
+        let thread = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+        let mut gui = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let focus = if thread != 0 && GetGUIThreadInfo(thread, &raw mut gui) != 0 {
+            gui.hwndFocus
+        } else {
+            std::ptr::null_mut()
+        };
+        let targets = [focus, fg];
         // ImmGetDefaultIMEWnd lives in imm32.dll; resolve it dynamically so
         // no extra windows-sys feature is needed.
         let dll: Vec<u16> = "imm32.dll\0".encode_utf16().collect();
@@ -1559,23 +1575,32 @@ fn japanese_ime_symbol() -> Option<&'static str> {
         };
         let imm_get_default_ime_wnd: unsafe extern "system" fn(*mut core::ffi::c_void) -> *mut core::ffi::c_void =
             core::mem::transmute(proc);
-        let ime_wnd = imm_get_default_ime_wnd(fg.cast());
+        let ime_wnds: Vec<_> = targets
+            .into_iter()
+            .filter(|hwnd| !hwnd.is_null())
+            .map(|hwnd| imm_get_default_ime_wnd(hwnd.cast()))
+            .filter(|hwnd| !hwnd.is_null())
+            .collect();
         FreeLibrary(module);
-        if ime_wnd.is_null() {
+        if ime_wnds.is_empty() {
             return None;
         }
         let query = |command: usize| -> Option<isize> {
-            let mut result: usize = 0;
-            let sent = SendMessageTimeoutW(
-                ime_wnd.cast(),
-                WM_IME_CONTROL,
-                command,
-                0,
-                SMTO_ABORTIFHUNG,
-                100,
-                &mut result,
-            );
-            (sent != 0).then_some(result as isize)
+            // Focus window first; the foreground window is the fallback
+            // when the focused window has no IME window of its own.
+            ime_wnds.iter().find_map(|ime_wnd| {
+                let mut result: usize = 0;
+                let sent = SendMessageTimeoutW(
+                    ime_wnd.cast(),
+                    WM_IME_CONTROL,
+                    command,
+                    0,
+                    SMTO_ABORTIFHUNG,
+                    100,
+                    &mut result,
+                );
+                (sent != 0).then_some(result as isize)
+            })
         };
         let open = query(IMC_GETOPENSTATUS)?;
         if open == 0 {
