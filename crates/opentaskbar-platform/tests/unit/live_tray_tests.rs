@@ -743,7 +743,7 @@ fn store_build_never_registers_a_shell_tray_wnd_class() {
 
     assert_eq!(snapshot(), Vec::new());
     assert!(!is_running());
-    assert!(cached_snapshot().is_empty());
+    assert_eq!(cached_snapshot(), Vec::new());
     assert!(observed_pin_keys().is_empty());
     assert_eq!(taskbar_generation(), 0);
     let class = crate::win32_helpers::wide("Shell_TrayWnd");
