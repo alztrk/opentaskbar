@@ -175,6 +175,24 @@ fn numbers_are_clamped_like_the_settings_file() {
 
 #[test]
 fn a_missing_file_is_an_io_error() {
-    let path = std::env::temp_dir().join("opentaskbar-no-such-look.otlook");
+    let mut owned = None;
+    for sequence in 0..1024u32 {
+        let directory = std::env::temp_dir().join(format!(
+            "opentaskbar-appearance-share-missing-{}-{sequence}",
+            std::process::id()
+        ));
+        match std::fs::create_dir(&directory) {
+            Ok(()) => {
+                owned = Some(directory);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("isolated test directory: {error}"),
+        }
+    }
+    let directory = owned.expect("unique isolated test directory");
+    let path = directory.join("no-such-look.otlook");
+    assert!(!path.exists(), "the probe path must be absent");
     assert_eq!(SharedAppearance::load(&path), Err(AppearanceShareError::Io));
+    let _ = std::fs::remove_dir_all(&directory);
 }

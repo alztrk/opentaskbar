@@ -9,18 +9,25 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> Self {
         static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "opentaskbar-google-fonts-{tag}-{}-{}",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).expect("temp dir");
-        Self(path)
+        for _ in 0..1024 {
+            let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "opentaskbar-google-fonts-{tag}-{}-{sequence}",
+                std::process::id()
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create isolated temp dir {}: {error}", path.display()),
+            }
+        }
+        panic!("cannot allocate a unique google fonts temp dir");
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
+        // Only directories exclusively created by `new` reach Drop.
         let _ = fs::remove_dir_all(&self.0);
     }
 }
