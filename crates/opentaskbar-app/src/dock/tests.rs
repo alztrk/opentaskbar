@@ -2023,6 +2023,23 @@ fn session_unlock_releases_physical_modifiers() {
 }
 
 #[test]
+fn session_lock_and_unlock_gate_global_hook_recovery_on_primary_dock() {
+    let src = include_str!("messages/wndproc.rs");
+    let lock = src
+        .find("if matches!(event, WTS_SESSION_LOGOFF | WTS_SESSION_LOCK) {")
+        .expect("lock arm");
+    let unlock = src
+        .find("if event == WTS_SESSION_UNLOCK {")
+        .expect("unlock arm");
+    let lock_arm = &src[lock..unlock];
+    assert!(lock_arm.contains("if !state.is_secondary {"));
+    assert!(lock_arm.contains("reset_input_state_after_session()"));
+    let unlock_arm = &src[unlock..unlock + 900];
+    assert!(unlock_arm.contains("if !state.is_secondary {"));
+    assert!(unlock_arm.contains("reconcile_input_state_after_unlock()"));
+}
+
+#[test]
 fn auto_width_mode_does_not_clamp_dock_to_min_surface_width() {
     let settings = DockSettings::default();
     let eff = EffectiveMetrics::for_monitor(&settings, 1920.0, 1.0);
