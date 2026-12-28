@@ -1550,24 +1550,6 @@ pub fn reset_input_state_after_session() {
     }
 }
 
-/// Reconciles owned synthetic Win state on `DockHookThread` after session
-/// unlock: clears stale bits when the OS already released the key without
-/// emitting a spurious key-up, and drains any owned bit that is still down.
-pub fn reconcile_input_state_after_unlock() {
-    let tid = HOOK_THREAD_ID.load(Ordering::Acquire);
-    if tid != 0 {
-        // SAFETY: `tid` is the live `DockHookThread` message queue.
-        unsafe {
-            let _ = windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
-                tid,
-                WM_HOOK_RESET_INPUT,
-                1,
-                0,
-            );
-        }
-    }
-}
-
 /// Installs or removes the global `WH_KEYBOARD_LL` hook on the dedicated
 /// [`DockHookThread`].
 /// The hook serves three consumers: the Win-key dock reveal (gated per event by
@@ -1873,46 +1855,17 @@ fn inject_win_key_down(vk_code: u16) {
 }
 
 /// Finish only the synthetic Win DOWN actually injected by this hook.
-/// Always emits UP when owned (without consulting `GetAsyncKeyState`) so a
-/// fast chord released before the synthetic DOWN settles is still balanced.
-fn release_replayed_win_down_with(vk_code: u16, send_up: impl FnOnce(u16) -> bool) -> bool {
+fn release_replayed_win_down(vk_code: u16) {
     let bit = replayed_win_bit(vk_code);
     if bit == 0 || !REPLAYED_WIN_DOWN.with(|held| held.get() & bit != 0) {
-        return false;
+        return;
     }
-    if send_up(vk_code) {
+    if send_win_inputs(&[win_input(vk_code, true)]) == 1 {
         REPLAYED_WIN_DOWN.with(|held| held.set(held.get() & !bit));
-        true
     } else {
         opentaskbar_core::log::warn(format!(
             "Could not release owned replayed Win DOWN (vk=0x{vk_code:02X})."
         ));
-        false
-    }
-}
-
-fn release_replayed_win_down(vk_code: u16) {
-    let _ =
-        release_replayed_win_down_with(vk_code, |vk| send_win_inputs(&[win_input(vk, true)]) == 1);
-}
-
-/// Reconciles owned replayed Win bits after a secure-desktop transition:
-/// drops stale bits quietly when the OS reports the key is already up, and
-/// sends UP only for owned sides that are still actually down.
-fn reconcile_replayed_win_down_with(
-    system_down: impl Fn(u32) -> bool,
-    mut send_up: impl FnMut(u16) -> bool,
-) {
-    for vk_code in [VK_LWIN, VK_RWIN] {
-        let bit = replayed_win_bit(vk_code);
-        if bit == 0 || !REPLAYED_WIN_DOWN.with(|held| held.get() & bit != 0) {
-            continue;
-        }
-        if !system_down(u32::from(vk_code)) {
-            REPLAYED_WIN_DOWN.with(|held| held.set(held.get() & !bit));
-        } else {
-            let _ = release_replayed_win_down_with(vk_code, &mut send_up);
-        }
     }
 }
 
@@ -1954,7 +1907,8 @@ fn buffered_win_press(time: u32, system_down: impl Fn(u32) -> bool) -> Option<Bu
 /// still held, clear the Show Desktop latch while `D` is held (letting the next
 /// auto-repeat dispatch a second toggle), or clear the consumed flag before the
 /// Win key-up and open the Start menu.
-fn clear_win_key_hook_latches() {
+fn reset_win_key_hook_state() {
+    drain_replayed_win_down();
     WIN_KEY_ALONE.with(|flag| flag.set(false));
     WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
     WIN_SLOT_KEY_LATCH.with(|latch| latch.set(0));
@@ -1965,18 +1919,6 @@ fn clear_win_key_hook_latches() {
     // A buffered press whose keyup will now pass unanswered must not leak into
     // the next press after the hook is reinstalled.
     BUFFERED_WIN_KEY.with(|slot| slot.set(None));
-}
-
-fn reset_win_key_hook_state() {
-    drain_replayed_win_down();
-    clear_win_key_hook_latches();
-}
-
-fn reconcile_win_key_hook_after_unlock() {
-    reconcile_replayed_win_down_with(win_side_down, |vk| {
-        send_win_inputs(&[win_input(vk, true)]) == 1
-    });
-    clear_win_key_hook_latches();
 }
 
 /// Injects a complete Win tap in one `SendInput` batch, so the down and up stay
@@ -2933,11 +2875,7 @@ impl DockHookThread {
                     let _ = tx.send(Some(tid));
                     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                         if msg.hwnd.is_null() && msg.message == WM_HOOK_RESET_INPUT {
-                            if msg.wParam != 0 {
-                                reconcile_win_key_hook_after_unlock();
-                            } else {
-                                reset_win_key_hook_state();
-                            }
+                            reset_win_key_hook_state();
                             LAST_ESCAPE_KEYDOWN.with(|last| last.set(None));
                             continue;
                         }
@@ -4035,8 +3973,7 @@ mod run_fix_tests {
     use super::{
         BUFFERED_WIN_KEY, BufferedWinKey, HOOK_CALLBACK_WARN, REPLAYED_WIN_DOWN, VK_LWIN, VK_RWIN,
         answering_docks, buffered_win_press, group_editor_dock_reserve, hotkey_signature,
-        inject_win_key_down_with, reconcile_replayed_win_down_with, release_replayed_win_down_with,
-        replace_volume_osd_enabled, replayed_win_bit, slow_hook_warning,
+        inject_win_key_down_with, replace_volume_osd_enabled, replayed_win_bit, slow_hook_warning,
         win_key_reveal_debounce_allowed,
     };
     use opentaskbar_core::hotkey::HotkeyChoice;
@@ -4107,19 +4044,10 @@ mod run_fix_tests {
     }
 
     #[test]
-    fn failed_release_recovers_on_next_win_shortcut_when_os_key_is_up() {
+    fn stale_replayed_win_down_recovers_on_next_shortcut_when_os_key_is_up() {
         let (left, right) = (replayed_win_bit(VK_LWIN), replayed_win_bit(VK_RWIN));
-        REPLAYED_WIN_DOWN.set(0);
-        BUFFERED_WIN_KEY.set(None);
+        REPLAYED_WIN_DOWN.set(left | right);
 
-        // Win+L, UAC, or an elevated window blocks the release after DOWN succeeded.
-        assert!(inject_win_key_down_with(VK_LWIN, |_| false, |_| true));
-        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
-        assert!(!release_replayed_win_down_with(VK_LWIN, |_| false));
-        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
-
-        // Next Win+E: OS reports LWIN is no longer down, so stale ownership is cleared
-        // and DOWN is re-injected immediately on the first press.
         let mut injected = Vec::new();
         assert!(inject_win_key_down_with(
             VK_LWIN,
@@ -4130,23 +4058,27 @@ mod run_fix_tests {
             }
         ));
         assert_eq!(injected, vec![VK_LWIN]);
-        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
+        assert_eq!(REPLAYED_WIN_DOWN.get(), left | right);
 
-        // Release on the subsequent Win UP clears only the matching side.
-        REPLAYED_WIN_DOWN.set(left | right);
-        assert!(release_replayed_win_down_with(VK_RWIN, |_| true));
-        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
-        assert!(release_replayed_win_down_with(VK_LWIN, |_| true));
+        // If re-injection fails after dropping the stale bit, keep the bit cleared.
+        REPLAYED_WIN_DOWN.set(left);
+        assert!(!inject_win_key_down_with(VK_LWIN, |_| false, |_| false));
         assert_eq!(REPLAYED_WIN_DOWN.get(), 0);
+
+        // Non-Win virtual keys are ignored without invoking send_down.
+        assert!(!inject_win_key_down_with(
+            0,
+            |_| false,
+            |_| { panic!("non-Win vk must not emit input") }
+        ));
+        REPLAYED_WIN_DOWN.set(0);
     }
 
     #[test]
-    fn held_win_key_is_not_duplicated_or_released_when_os_reports_down() {
+    fn replayed_win_down_is_not_duplicated_while_os_reports_key_down() {
         let left = replayed_win_bit(VK_LWIN);
         REPLAYED_WIN_DOWN.set(left);
-        BUFFERED_WIN_KEY.set(None);
 
-        // Owned bit set and OS reports key still down: do not emit duplicate DOWN.
         let mut downs = 0usize;
         assert!(!inject_win_key_down_with(
             VK_LWIN,
@@ -4157,47 +4089,6 @@ mod run_fix_tests {
             }
         ));
         assert_eq!(downs, 0);
-        assert_eq!(REPLAYED_WIN_DOWN.get(), left);
-
-        // Unowned physically held key: neither release nor reconcile sends UP.
-        REPLAYED_WIN_DOWN.set(0);
-        let mut ups = Vec::new();
-        assert!(!release_replayed_win_down_with(VK_LWIN, |vk| {
-            ups.push(vk);
-            true
-        }));
-        reconcile_replayed_win_down_with(
-            |_| true,
-            |vk| {
-                ups.push(vk);
-                true
-            },
-        );
-        assert_eq!(ups, [] as [u16; 0]);
-        assert_eq!(REPLAYED_WIN_DOWN.get(), 0);
-    }
-
-    #[test]
-    fn unlock_reconciliation_clears_stale_bits_quietly_and_drains_truly_stuck_keys() {
-        let (left, right) = (replayed_win_bit(VK_LWIN), replayed_win_bit(VK_RWIN));
-        REPLAYED_WIN_DOWN.set(left | right);
-        BUFFERED_WIN_KEY.set(None);
-
-        // LWIN is already up (stale bit); RWIN is still down in the OS.
-        let mut ups = Vec::new();
-        reconcile_replayed_win_down_with(
-            |vk| vk == u32::from(VK_RWIN),
-            |vk| {
-                ups.push(vk);
-                true
-            },
-        );
-        assert_eq!(ups, vec![VK_RWIN]);
-        assert_eq!(REPLAYED_WIN_DOWN.get(), 0);
-
-        // If releasing a truly stuck key fails, keep its bit set for later recovery.
-        REPLAYED_WIN_DOWN.set(left);
-        reconcile_replayed_win_down_with(|_| true, |_| false);
         assert_eq!(REPLAYED_WIN_DOWN.get(), left);
         REPLAYED_WIN_DOWN.set(0);
     }

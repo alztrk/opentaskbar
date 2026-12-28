@@ -1532,14 +1532,13 @@ unsafe extern "system" fn dock_wnd_proc(
                 opentaskbar_shell::native_tray::invalidate_discovery_cache();
             }
             if matches!(event, WTS_SESSION_LOGOFF | WTS_SESSION_LOCK) {
-                if !state.is_secondary {
-                    // A keyup lost across the secure desktop can leave a synthetic
-                    // modifier held down; release once from the primary dock so
-                    // secondary docks do not duplicate hook resets and warnings.
-                    opentaskbar_shell::taskbar::release_held_keys();
-                    crate::dock::run::reset_input_state_after_session();
-                    crate::dock::alt_tab_3d::disable();
-                }
+                // A keyup lost across the secure desktop can leave a synthetic
+                // modifier held down; release before the session is suspended.
+                opentaskbar_shell::taskbar::release_held_keys();
+                // Same for this process's hook bookkeeping and Alt+Tab
+                // gesture: the physical key-ups never arrive while locked.
+                crate::dock::run::reset_input_state_after_session();
+                crate::dock::alt_tab_3d::disable();
                 state.update_suspension_state(true, state.display_off);
             }
             if matches!(
@@ -1549,18 +1548,20 @@ unsafe extern "system" fn dock_wnd_proc(
                 state.reset_transient_ui();
             }
             if event == WTS_SESSION_UNLOCK {
+                // A secure-desktop transition can drop key-ups and unregister
+                // hotkeys. Release *physical* left/right modifiers with real
+                // Win32 key-up injection, then the shell's generic key cleanup,
+                // re-register both hotkeys and resync the cached state.
+                crate::platform::shell_shortcuts_ex::release_stuck_modifiers();
+                opentaskbar_shell::taskbar::release_held_keys();
+                // The switcher was dropped on lock; recreate it if enabled.
+                crate::dock::alt_tab_3d::apply_settings(&state.settings);
                 if !state.is_secondary {
-                    // A secure-desktop transition can drop key-ups and unregister
-                    // hotkeys. Release physical modifiers, reconcile stale replayed
-                    // Win state, recreate the switcher, and re-register hotkeys.
-                    crate::platform::shell_shortcuts_ex::release_stuck_modifiers();
-                    opentaskbar_shell::taskbar::release_held_keys();
-                    crate::dock::run::reconcile_input_state_after_unlock();
-                    crate::dock::alt_tab_3d::apply_settings(&state.settings);
                     register_global_hotkeys(hwnd, &state.settings);
                 }
                 state.resync_foreground_after_session();
-                // Unlocking guarantees the display is active; resume timers.
+                // Unlocking the interactive session guarantees the display is active;
+                // clear any missed display-off state so timers always resume.
                 state.update_suspension_state(false, false);
             }
             0
