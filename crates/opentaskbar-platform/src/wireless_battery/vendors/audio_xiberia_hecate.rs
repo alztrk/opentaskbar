@@ -633,17 +633,41 @@ fn probe_moondrop_control(
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if map.len() < 8 {
-        map.insert(
-            id.to_owned(),
-            MoondropCachedState {
-                last_query_at: Instant::now(),
-                level,
-            },
-        );
-    }
+    remember_moondrop_state(&mut map, id, level, Instant::now());
     drop(map);
     level
+}
+
+/// Keeps the Moondrop poll cache bounded while always refreshing existing identities,
+/// pruning entries past their poll interval first and otherwise evicting the oldest.
+fn remember_moondrop_state(
+    map: &mut HashMap<String, MoondropCachedState>,
+    id: &str,
+    level: Option<u8>,
+    now: Instant,
+) {
+    const CAPACITY: usize = 8;
+    if !map.contains_key(id) && map.len() >= CAPACITY {
+        map.retain(|_, st| {
+            now.saturating_duration_since(st.last_query_at) < MOONDROP_MIN_POLL_INTERVAL
+        });
+    }
+    if !map.contains_key(id) && map.len() >= CAPACITY {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, st)| st.last_query_at)
+            .map(|(key, _)| key.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(
+        id.to_owned(),
+        MoondropCachedState {
+            last_query_at: now,
+            level,
+        },
+    );
 }
 
 /// Probes connected Xiberia, HECATE G5 Max, and Moondrop GM01 Pro headsets.
@@ -900,6 +924,35 @@ mod tests {
             )),
             Ok(XhmCollectionKind::MoondropUsbCablePresence)
         );
+    }
+
+    #[test]
+    fn moondrop_cache_refreshes_existing_entries_and_evicts_at_capacity() {
+        let t0 = Instant::now();
+        let mut map: HashMap<String, MoondropCachedState> = HashMap::new();
+        for i in 0..8 {
+            remember_moondrop_state(&mut map, &format!("dev{i}"), Some(i as u8), t0);
+        }
+        assert_eq!(map.len(), 8);
+        // Refreshing an existing identity works even at capacity.
+        let refreshed_at = t0 + Duration::from_secs(30);
+        remember_moondrop_state(&mut map, "dev0", Some(80), refreshed_at);
+        assert_eq!(map.len(), 8);
+        assert_eq!(map["dev0"].level, Some(80));
+        assert_eq!(map["dev0"].last_query_at, refreshed_at);
+
+        // A ninth identity makes room by evicting the oldest entry while fresh entries stay.
+        let ninth_at = refreshed_at + Duration::from_secs(1);
+        remember_moondrop_state(&mut map, "dev8", Some(8), ninth_at);
+        assert_eq!(map.len(), 8);
+        assert!(map.contains_key("dev8"));
+        assert!(map.contains_key("dev0"));
+
+        // Once entries age past the poll interval, all stale identities are pruned.
+        let later = ninth_at + MOONDROP_MIN_POLL_INTERVAL + Duration::from_secs(1);
+        remember_moondrop_state(&mut map, "dev9", Some(9), later);
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key("dev9"));
     }
 
     #[test]
