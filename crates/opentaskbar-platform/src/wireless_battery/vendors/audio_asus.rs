@@ -602,9 +602,19 @@ fn logical_id(d: &HidDevice, profile: AsusAudioProfile) -> String {
         if !serial.is_empty() {
             return build_device_id("asus", ASUS_AUDIO_VID, profile.logical_pid, serial, "");
         }
-        return format!(
-            "asus:{ASUS_AUDIO_VID:04X}:{:04X}:paired",
-            profile.logical_pid
+        // Without a serial, keep cable/dongle dedup tied to the physical container or
+        // device path so two separately connected Pelta sets stay distinct rows.
+        let identity = if d.container.is_empty() {
+            d.path.as_str()
+        } else {
+            d.container.as_str()
+        };
+        return build_device_id(
+            "asus",
+            ASUS_AUDIO_VID,
+            profile.logical_pid,
+            "",
+            identity,
         );
     }
     d.id("asus")
@@ -1026,6 +1036,83 @@ mod tests {
             container: String::new(),
             battery_caps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn pelta_logical_ids_keep_distinct_units_apart() {
+        let cable = asus_audio_profile(ASUS_AUDIO_VID, ASUS_ROG_PELTA_CABLE_PID).unwrap();
+        let dongle = asus_audio_profile(ASUS_AUDIO_VID, ASUS_ROG_PELTA_DONGLE_PID).unwrap();
+        let mut first_cable = hid(
+            ASUS_ROG_PELTA_CABLE_PID,
+            0xFF00,
+            0x0001,
+            64,
+            64,
+            0,
+            r"\\?\HID#VID_0B05&PID_1B82&MI_03#1",
+        );
+        let mut first_dongle = hid(
+            ASUS_ROG_PELTA_DONGLE_PID,
+            0xFF00,
+            0x0001,
+            64,
+            64,
+            0,
+            r"\\?\HID#VID_0B05&PID_1B84&MI_03#1",
+        );
+        let mut second_dongle = hid(
+            ASUS_ROG_PELTA_DONGLE_PID,
+            0xFF00,
+            0x0001,
+            64,
+            64,
+            0,
+            r"\\?\HID#VID_0B05&PID_1B84&MI_03#2",
+        );
+        let mut second_cable = hid(
+            ASUS_ROG_PELTA_CABLE_PID,
+            0xFF00,
+            0x0001,
+            64,
+            64,
+            0,
+            r"\\?\HID#VID_0B05&PID_1B82&MI_03#2",
+        );
+
+        // No serial, shared container: cable and dongle of one physical set deduplicate.
+        first_cable.container = "SET-A".to_owned();
+        first_dongle.container = "SET-A".to_owned();
+        assert_eq!(logical_id(&first_cable, cable), logical_id(&first_dongle, dongle));
+
+        // No serial, different containers or paths: two separately connected sets stay apart.
+        second_dongle.container = "SET-B".to_owned();
+        assert_ne!(
+            logical_id(&first_dongle, dongle),
+            logical_id(&second_dongle, dongle)
+        );
+        assert_ne!(
+            logical_id(&first_cable, cable),
+            logical_id(&hid(
+                ASUS_ROG_PELTA_CABLE_PID,
+                0xFF00,
+                0x0001,
+                64,
+                64,
+                0,
+                r"\\?\HID#VID_0B05&PID_1B82&MI_03#3"
+            ), cable)
+        );
+
+        // Present serials identify distinct units regardless of container.
+        first_cable.serial = "SN-A".to_owned();
+        first_dongle.serial = "SN-A".to_owned();
+        second_cable.serial = "SN-B".to_owned();
+        second_dongle.serial = "SN-B".to_owned();
+        assert_eq!(logical_id(&first_cable, cable), logical_id(&first_dongle, dongle));
+        assert_ne!(
+            logical_id(&first_dongle, dongle),
+            logical_id(&second_dongle, dongle)
+        );
     }
 
     #[test]
