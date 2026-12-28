@@ -111,6 +111,48 @@ pub enum AppIcon {
     SignOut,
 }
 
+impl AppIcon {
+    /// Every variant in discriminant order; the exhaustive list backs catalog tests.
+    pub const ALL: [Self; 36] = [
+        Self::Search,
+        Self::TaskView,
+        Self::TrayChevron,
+        Self::RecycleBinEmpty,
+        Self::RecycleBinFull,
+        Self::Folder,
+        Self::LayoutGrid,
+        Self::Settings,
+        Self::Activity,
+        Self::Terminal,
+        Self::Shield,
+        Self::Play,
+        Self::Monitor,
+        Self::RefreshCw,
+        Self::Power,
+        Self::Plus,
+        Self::Pin,
+        Self::Close,
+        Self::Trash2,
+        Self::ChevronLeft,
+        Self::ChevronRight,
+        Self::Layers,
+        Self::Bell,
+        Self::Moon,
+        Self::NavDock,
+        Self::NavWidgets,
+        Self::NavDynamicIsland,
+        Self::NavThemes,
+        Self::NavAbout,
+        Self::Scan,
+        Self::Group,
+        Self::Sort,
+        Self::Check,
+        Self::Profile,
+        Self::Drive,
+        Self::SignOut,
+    ];
+}
+
 /// Official Windows 11 `Segoe Fluent Icons` Unicode codepoint for each icon.
 pub const fn fluent_glyph(icon: AppIcon) -> &'static str {
     GLYPHS[icon as usize].0

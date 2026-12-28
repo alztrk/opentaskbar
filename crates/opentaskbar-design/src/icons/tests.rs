@@ -20,41 +20,20 @@ fn group_editor_icons_keep_their_fluent_and_mdl2_glyphs() {
 
 #[test]
 fn all_fluent_icons_map_to_private_use_codepoints() {
-    let all = [
-        AppIcon::Search,
-        AppIcon::TaskView,
-        AppIcon::TrayChevron,
-        AppIcon::RecycleBinEmpty,
-        AppIcon::RecycleBinFull,
-        AppIcon::Folder,
-        AppIcon::LayoutGrid,
-        AppIcon::Settings,
-        AppIcon::Activity,
-        AppIcon::Terminal,
-        AppIcon::Shield,
-        AppIcon::Play,
-        AppIcon::Monitor,
-        AppIcon::RefreshCw,
-        AppIcon::Power,
-        AppIcon::Plus,
-        AppIcon::Pin,
-        AppIcon::Close,
-        AppIcon::Trash2,
-        AppIcon::ChevronLeft,
-        AppIcon::ChevronRight,
-        AppIcon::Layers,
-        AppIcon::Bell,
-        AppIcon::Moon,
-        AppIcon::Scan,
-    ];
-    for icon in all {
-        let g = fluent_glyph(icon);
-        assert_eq!(g.chars().count(), 1, "expected single glyph for {icon:?}");
-        let cp = g.chars().next().unwrap() as u32;
-        assert!(
-            (0xE000..=0xF8FF).contains(&cp),
-            "expected PUA Fluent glyph for {icon:?}, got U+{cp:04X}"
-        );
+    for (discriminant, icon) in AppIcon::ALL.into_iter().enumerate() {
+        assert_eq!(icon as usize, discriminant, "AppIcon::ALL is out of order");
+        for (font, g) in [("Fluent", fluent_glyph(icon)), ("MDL2", mdl2_glyph(icon))] {
+            assert_eq!(
+                g.chars().count(),
+                1,
+                "expected single {font} glyph for {icon:?}"
+            );
+            let cp = g.chars().next().unwrap() as u32;
+            assert!(
+                (0xE000..=0xF8FF).contains(&cp),
+                "expected PUA {font} glyph for {icon:?}, got U+{cp:04X}"
+            );
+        }
     }
 }
 
