@@ -597,8 +597,10 @@ const EXCLUDED_UNINSTALL_PREFIXES: &[&str] = &["unins", "uninstall"];
 /// uninstaller executables (`unins*.exe`, `uninstall*.exe`).
 fn is_excluded_item_path(path: &str) -> bool {
     let file_name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    // Match the final extension, so multi-dot names such as `Readme.v2.pdf` or
+    // `uninstall-helper.v2.exe` are still recognised.
     let (stem, extension) = file_name
-        .split_once('.')
+        .rsplit_once('.')
         .map_or((file_name, ""), |(stem, ext)| (stem, ext));
     let extension = extension.trim();
     if EXCLUDED_DOCUMENT_EXTENSIONS

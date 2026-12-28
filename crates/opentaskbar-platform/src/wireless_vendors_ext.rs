@@ -1875,6 +1875,7 @@ pub fn keyboard_24g_default_name(vendor_id: u16, product_id: u16) -> &'static st
 /// `Stereo`, `Avrcp Transport`, etc.) so PnP readings show clean device names.
 pub fn clean_bluetooth_device_name(raw: &str) -> String {
     let text = raw.trim();
+    let lower = text.to_ascii_lowercase();
     for suffix in [
         " Hands-Free AG Audio",
         " Hands-Free HF Audio",
@@ -1885,10 +1886,11 @@ pub fn clean_bluetooth_device_name(raw: &str) -> String {
         " Stereo",
         " A2DP",
     ] {
-        if let Some(idx) = text.to_ascii_lowercase().find(&suffix.to_ascii_lowercase())
-            && idx > 0
+        let suffix_lower = suffix.to_ascii_lowercase();
+        if let Some(prefix) = lower.strip_suffix(&suffix_lower)
+            && !prefix.is_empty()
         {
-            return text[..idx].trim().to_owned();
+            return text[..prefix.len()].trim().to_owned();
         }
     }
     text.to_owned()

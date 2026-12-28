@@ -1599,18 +1599,31 @@ fn probe_feature07(
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if map.len() < 16 {
-        map.insert(
-            logical_id.to_owned(),
-            Feature07CachedState {
-                last_query_at: Instant::now(),
-                next_tid,
-                reading,
-            },
-        );
-    }
+    refresh_feature07_cache(&mut map, logical_id, now, next_tid, reading);
     drop(map);
     reading
+}
+
+/// A full cache still refreshes existing identities; only new identities are
+/// limited to 16 entries.
+fn refresh_feature07_cache(
+    map: &mut HashMap<String, Feature07CachedState>,
+    logical_id: &str,
+    now: Instant,
+    next_tid: u8,
+    reading: Option<(u8, bool)>,
+) {
+    if !map.contains_key(logical_id) && map.len() >= 16 {
+        return;
+    }
+    map.insert(
+        logical_id.to_owned(),
+        Feature07CachedState {
+            last_query_at: now,
+            next_tid,
+            reading,
+        },
+    );
 }
 
 fn query_hammerhead_cmd(
@@ -1923,6 +1936,42 @@ mod tests {
             container: "{11111111-1111-1111-1111-111111111111}".to_owned(),
             battery_caps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn feature07_cache_refreshes_existing_entries_when_full() {
+        let mut map: HashMap<String, Feature07CachedState> = HashMap::new();
+        let start = Instant::now();
+        for index in 0..16 {
+            refresh_feature07_cache(
+                &mut map,
+                &format!("razer:{index}"),
+                start,
+                index as u8,
+                Some((50, false)),
+            );
+        }
+        assert_eq!(map.len(), 16);
+
+        // A new identity is refused while the cache is full.
+        refresh_feature07_cache(
+            &mut map,
+            "razer:new",
+            start + RAZER_V3X_MIN_QUERY_INTERVAL,
+            9,
+            Some((90, true)),
+        );
+        assert!(!map.contains_key("razer:new"));
+
+        // After the 300 s boundary an existing entry still refreshes.
+        let refreshed_at = start + RAZER_V3X_MIN_QUERY_INTERVAL + Duration::from_secs(1);
+        refresh_feature07_cache(&mut map, "razer:3", refreshed_at, 77, Some((88, true)));
+        let entry = map.get("razer:3").expect("existing entry");
+        assert_eq!(entry.last_query_at, refreshed_at);
+        assert_eq!(entry.next_tid, 77);
+        assert_eq!(entry.reading, Some((88, true)));
+        assert!(entry.last_query_at.duration_since(start) >= RAZER_V3X_MIN_QUERY_INTERVAL);
+        assert_eq!(map.len(), 16);
     }
 
     #[test]

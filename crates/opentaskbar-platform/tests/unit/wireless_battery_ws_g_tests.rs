@@ -396,9 +396,8 @@ fn outlier_guard_survives_a_fresh_aggregator() {
 
 #[test]
 fn disk_cache_handles_future_skew_and_minus_one_override() {
-    let dir = std::env::temp_dir().join(format!("otb-wb-cache-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("cache.json");
+    let dir = TempCacheDir::new("cache");
+    let path = dir.cache_path();
     let wall_now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -430,8 +429,7 @@ fn disk_cache_handles_future_skew_and_minus_one_override() {
     assert!(!path.with_extension("json.tmp").exists());
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("\"SampledAt\""));
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_dir(&dir);
+    drop(dir);
 }
 
 #[test]
@@ -455,14 +453,14 @@ fn aggregator_settings_privacy_and_merge() {
     let summary = privacy_diagnostic_summary(&desc);
     assert!(!summary.contains("2E3C"));
     assert!(summary.contains("0B05"));
-    let cache_path = std::env::temp_dir().join("otb-wireless-battery-test-cache.json");
-    let _ = std::fs::remove_file(&cache_path);
-    let mut agg = WirelessBatteryAggregator::new(settings).with_cache_path(cache_path.clone());
+    let cache_dir = TempCacheDir::new("settings");
+    let cache_path = cache_dir.cache_path();
+    let mut agg = WirelessBatteryAggregator::new(settings).with_cache_path(cache_path);
     good.name = "My Mouse".into();
     let result = agg.merge(vec![hidden, good]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].name, "My Mouse");
-    let _ = std::fs::remove_file(cache_path);
+    drop(cache_dir);
 }
 
 #[test]
@@ -575,16 +573,15 @@ fn steelseries_expanded_pids_and_spare_dock_battery_roundtrip() {
     assert_eq!(br.secondary_level, Some(20));
     assert_eq!(br.device_kind, WirelessDeviceKind::Headphones);
 
-    let cache_path = std::env::temp_dir().join(format!("otb-ss-spare-{}.json", std::process::id()));
-    let _ = std::fs::remove_file(&cache_path);
+    let cache_dir = TempCacheDir::new("ss-spare");
     let mut agg = WirelessBatteryAggregator::new(AggregatorSettings::default())
-        .with_cache_path(cache_path.clone());
+        .with_cache_path(cache_dir.cache_path());
     let merged = agg.merge(vec![br]);
     assert_eq!(merged.len(), 1);
     let restored = to_wireless_reading(merged[0].clone());
     assert_eq!(restored.secondary_level, Some(0.20));
     assert_eq!(restored.device_kind, WirelessDeviceKind::Headphones);
-    let _ = std::fs::remove_file(cache_path);
+    drop(cache_dir);
 }
 
 #[test]
@@ -675,12 +672,38 @@ fn razer_reply_tx_id_distinguishes_hyperspeed_slots() {
     assert_eq!(razer_parse_reply(&reply_b, RAZER_CMD_BATTERY), Some(90));
 }
 
-fn temp_cache(tag: &str) -> PathBuf {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    std::env::temp_dir().join(format!("otb-wb-{tag}-{}-{unique}.json", std::process::id()))
+/// Exclusive per-fixture temporary directory removed by its RAII guard.
+struct TempCacheDir(PathBuf);
+
+impl TempCacheDir {
+    fn new(tag: &str) -> Self {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "otb-wb-{tag}-{}-{unique}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        std::fs::create_dir(&path).expect("create exclusive cache directory");
+        Self(path)
+    }
+
+    fn cache_path(&self) -> PathBuf {
+        self.0.join("cache.json")
+    }
+}
+
+impl Drop for TempCacheDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_cache(tag: &str) -> TempCacheDir {
+    TempCacheDir::new(tag)
 }
 
 #[test]
@@ -707,19 +730,20 @@ fn accuracy_live_gatt_beats_windows_pnp_for_same_physical_device() {
     );
     assert!(prefer(&gatt, &pnp));
     assert!(!prefer(&pnp, &gatt));
-    let path = temp_cache("gatt-vs-pnp");
-    let mut agg =
-        WirelessBatteryAggregator::new(AggregatorSettings::default()).with_cache_path(path.clone());
+    let cache_dir = temp_cache("gatt-vs-pnp");
+    let mut agg = WirelessBatteryAggregator::new(AggregatorSettings::default())
+        .with_cache_path(cache_dir.cache_path());
     let merged = agg.merge(vec![to_battery_reading(&pnp), to_battery_reading(&gatt)]);
     assert_eq!(merged.len(), 1, "one physical battery -> one row");
     assert_eq!(merged[0].level, 42);
     assert_eq!(merged[0].source, BatterySource::BluetoothGatt);
-    let _ = std::fs::remove_file(path);
+    drop(cache_dir);
 }
 
 #[test]
 fn accuracy_disconnected_device_expires_after_31_minutes_without_renewal() {
-    let path = temp_cache("expiry31");
+    let cache_dir = temp_cache("expiry31");
+    let path = cache_dir.cache_path();
     let id = "hid:046D:C52B:EXPIRY31";
     let now = Instant::now();
     let wall0 = wall_clock_secs();
@@ -763,12 +787,13 @@ fn accuracy_disconnected_device_expires_after_31_minutes_without_renewal() {
         agg.merge_at(vec![echo], now, wall0 + 40 * 60).is_empty(),
         "a stale re-report must not resurrect an expired device"
     );
-    let _ = std::fs::remove_file(path);
+    drop(cache_dir);
 }
 
 #[test]
 fn accuracy_identical_name_peripherals_stay_separate_rows() {
-    let path = temp_cache("same-name");
+    let cache_dir = temp_cache("same-name");
+    let path = cache_dir.cache_path();
     let a = BatteryReading::new(
         "logitech:046D:C548:AAAA1111:01",
         "MX Master 3",
@@ -790,7 +815,7 @@ fn accuracy_identical_name_peripherals_stay_separate_rows() {
     let mut levels: Vec<i32> = rows.iter().map(|r| r.level).collect();
     levels.sort_unstable();
     assert_eq!(levels, vec![30, 90]);
-    let _ = std::fs::remove_file(path);
+    drop(cache_dir);
 }
 
 #[test]
@@ -820,7 +845,8 @@ fn unknown_charge_is_preserved_not_clamped_to_zero() {
 
 #[test]
 fn large_drop_guard_holds_only_uncertain_sources() {
-    let path = temp_cache("drop-guard");
+    let cache_dir = temp_cache("drop-guard");
+    let path = cache_dir.cache_path();
     let now = Instant::now();
     let wall = wall_clock_secs();
     let mk = |source, level| {
@@ -850,7 +876,7 @@ fn large_drop_guard_holds_only_uncertain_sources() {
         "held sample keeps its sample time"
     );
     agg.guard.pending.remove(&physical_key(pnp_key));
-    let _ = std::fs::remove_file(path);
+    drop(cache_dir);
 }
 
 #[test]

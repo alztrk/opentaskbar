@@ -114,10 +114,62 @@ pub const RONGYUAN_OEM_VID_PIDS: &[(u16, u16)] = &[
     (0x39AB, 0x7009),
 ];
 
-static RONGYUAN_EXT_CACHE: OnceLock<Mutex<HashMap<String, u8>>> = OnceLock::new();
+const RONGYUAN_EXT_CACHE_LIMIT: usize = 32;
+const RONGYUAN_EXT_CACHE_TTL: Duration = Duration::from_hours(12);
 
-fn rongyuan_ext_cache() -> &'static Mutex<HashMap<String, u8>> {
+#[derive(Clone, Copy)]
+struct RongyuanExtCacheEntry {
+    level: u8,
+    observed_at: Instant,
+}
+
+static RONGYUAN_EXT_CACHE: OnceLock<Mutex<HashMap<String, RongyuanExtCacheEntry>>> =
+    OnceLock::new();
+
+fn rongyuan_ext_cache() -> &'static Mutex<HashMap<String, RongyuanExtCacheEntry>> {
     RONGYUAN_EXT_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn rongyuan_cache_get(
+    map: &mut HashMap<String, RongyuanExtCacheEntry>,
+    id: &str,
+    now: Instant,
+) -> Option<u8> {
+    let expired = map.get(id).is_some_and(|entry| {
+        now.saturating_duration_since(entry.observed_at) >= RONGYUAN_EXT_CACHE_TTL
+    });
+    if expired {
+        map.remove(id);
+        return None;
+    }
+    map.get(id).map(|entry| entry.level)
+}
+
+fn rongyuan_cache_insert(
+    map: &mut HashMap<String, RongyuanExtCacheEntry>,
+    id: &str,
+    level: u8,
+    now: Instant,
+) {
+    map.retain(|_, entry| {
+        now.saturating_duration_since(entry.observed_at) < RONGYUAN_EXT_CACHE_TTL
+    });
+    if !map.contains_key(id)
+        && map.len() >= RONGYUAN_EXT_CACHE_LIMIT
+        && let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.observed_at)
+            .map(|(key, _)| key.clone())
+    {
+        map.remove(&oldest);
+    }
+    map.insert(
+        id.to_owned(),
+        RongyuanExtCacheEntry {
+            level,
+            observed_at: now,
+        },
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,10 +335,10 @@ pub(crate) fn probe_akko_rongyuan(
                     };
                     if paired_cable {
                         let cached_pct = {
-                            let guard = rongyuan_ext_cache()
+                            let mut guard = rongyuan_ext_cache()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard.get(&kb_id).copied()
+                            rongyuan_cache_get(&mut guard, &kb_id, Instant::now())
                         };
                         let mut r = reading_with_meta(
                             kb_id,
@@ -307,7 +359,7 @@ pub(crate) fn probe_akko_rongyuan(
                             let mut guard = rongyuan_ext_cache()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard.insert(kb_id.clone(), kb_pct);
+                            rongyuan_cache_insert(&mut guard, &kb_id, kb_pct, Instant::now());
                         }
                         result.push(reading_with_meta(
                             kb_id,
@@ -474,5 +526,39 @@ mod tests {
             parse_akko_8k_reply(&[0x04, 0x72, 0x00, 0x1A, 0x03, 0, 0, 0x55, 0x00, 0x00]),
             None
         );
+    }
+
+    #[test]
+    fn rongyuan_cache_is_bounded_and_expires_stale_entries() {
+        let start = Instant::now();
+        let mut map = HashMap::new();
+        for index in 0..RONGYUAN_EXT_CACHE_LIMIT + 10 {
+            rongyuan_cache_insert(
+                &mut map,
+                &format!("rx:{index}"),
+                (index % 100) as u8,
+                start + Duration::from_millis(index as u64),
+            );
+        }
+        assert_eq!(map.len(), RONGYUAN_EXT_CACHE_LIMIT);
+        assert!(
+            rongyuan_cache_get(&mut map, "rx:0", start).is_none(),
+            "oldest entry was evicted"
+        );
+        assert!(
+            rongyuan_cache_get(
+                &mut map,
+                &format!("rx:{}", RONGYUAN_EXT_CACHE_LIMIT + 9),
+                start + Duration::from_secs(1),
+            )
+            .is_some()
+        );
+
+        // A reconnect after the TTL must not surface the old percentage.
+        let key = format!("rx:{}", RONGYUAN_EXT_CACHE_LIMIT + 9);
+        let entry = map.get(&key).expect("newest entry present");
+        let expired_at = entry.observed_at + RONGYUAN_EXT_CACHE_TTL;
+        assert!(rongyuan_cache_get(&mut map, &key, expired_at).is_none());
+        assert!(!map.contains_key(&key));
     }
 }

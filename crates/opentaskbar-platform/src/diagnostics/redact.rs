@@ -7,9 +7,11 @@
 //! Rules, applied in order:
 //! 1. URL user-info, fragments and sensitive query values are redacted on the
 //!    raw text, while the URL structure is still intact.
-//! 2. Known identity terms from the environment (user, machine, home and
+//! 2. Complete UNC and drive-letter paths (including descendants and spaces)
+//!    become `<unc-path>` / `<path>`, before identity replacement so no path
+//!    suffix can survive under a shorter placeholder.
+//! 3. Known identity terms from the environment (user, machine, home and
 //!    other well-known folders) are replaced by stable placeholders.
-//! 3. UNC and drive-letter paths become `<unc-path>` / `<path>`.
 //! 4. `key=value` assignments with a sensitive key are redacted.
 
 use std::path::Path;
@@ -109,10 +111,10 @@ impl RedactionTerms {
         // URLs first: identity placeholders contain `<`/`>`, which end a URL
         // token, so substituting terms earlier would hide the URL structure.
         let mut out = redact_urls(text);
+        out = redact_paths(&out, &self.replacements);
         for (needle, placeholder) in &self.replacements {
             out = replace_term(&out, needle, placeholder);
         }
-        out = redact_paths(&out);
         redact_sensitive_assignments(&out)
     }
 }
@@ -154,9 +156,65 @@ fn is_path_delimiter(ch: char) -> bool {
         )
 }
 
+/// Length of one path token starting at `start`, honoring surrounding quotes
+/// and path-internal spaces (`C:\Program Files\App\x.txt`). For an unquoted
+/// path a space continues the path only when a later token still carries a
+/// separator or extension, so trailing prose (`a.rs and ...`) stays readable.
+fn path_len(text: &str, quoted: bool) -> usize {
+    let mut len = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((offset, ch)) = chars.next() {
+        if (ch == ' ' || ch == '\t') && !quoted {
+            // Look past the whitespace run: continue only if the next token
+            // still looks like part of a path (has a separator or extension).
+            let mut probe = chars.clone();
+            while let Some(&(_, next)) = probe.peek() {
+                if next == ' ' || next == '\t' {
+                    probe.next();
+                } else {
+                    break;
+                }
+            }
+            let mut token = String::new();
+            for (_, next) in probe {
+                if next.is_whitespace() || is_path_delimiter(next) {
+                    break;
+                }
+                token.push(next);
+            }
+            let has_extension = token.rsplit_once('.').is_some_and(|(stem, ext)| {
+                !stem.is_empty()
+                    && !ext.is_empty()
+                    && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            });
+            if !(token.contains('\\') || token.contains('/') || has_extension) {
+                break;
+            }
+            // Continue through the whole whitespace run.
+            while let Some(&(_, next)) = chars.peek() {
+                if next == ' ' || next == '\t' {
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        if is_path_delimiter(ch) && !matches!(ch, ' ' | '\t') {
+            break;
+        }
+        if (ch == ' ' || ch == '\t') && quoted {
+            len = offset + ch.len_utf8();
+            continue;
+        }
+        len = offset + ch.len_utf8();
+    }
+    len
+}
+
 /// Replaces UNC and drive-letter paths with placeholders. Runs on UTF-8 char
 /// boundaries only, so non-ASCII path components stay valid.
-fn redact_paths(text: &str) -> String {
+fn redact_paths(text: &str, replacements: &[(String, &'static str)]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while index < text.len() {
@@ -168,17 +226,38 @@ fn redact_paths(text: &str) -> String {
         let previous = out.chars().last();
         let token_start = previous.is_none_or(|ch| !ch.is_ascii_alphanumeric());
         let after_colon = previous == Some(':');
-        let path = unc_path_len(rest)
-            .filter(|_| token_start && !after_colon)
-            .or_else(|| drive_path_len(rest).filter(|_| token_start));
-        if let Some(consumed) = path {
-            out.push_str(if rest.starts_with("\\\\") || rest.starts_with("//") {
-                UNC_PLACEHOLDER
-            } else {
-                PATH_PLACEHOLDER
-            });
-            // Keep a trailing separator out of the placeholder so punctuation
-            // such as a closing quote still reads naturally.
+        let is_drive = drive_path_prefix(rest);
+        // UNC paths also need a path-like next segment, so a URL's `https://`
+        // scheme separator never starts a path token.
+        let is_unc = unc_path_len(rest, previous).is_some();
+        if token_start && !after_colon && (is_unc || is_drive) {
+            // A quoted path keeps its spaces; an unquoted one only continues
+            // through a space when the next token still looks like a path.
+            let quote_closed = previous.is_some_and(|ch| matches!(ch, '"' | '\'' | '`'));
+            let consumed = path_len(rest, quote_closed);
+            // A complete path under a known identity folder becomes that
+            // folder's placeholder (the whole path is hidden, no suffix left).
+            let path = &rest[..consumed];
+            let placeholder = replacements
+                .iter()
+                .find(|(needle, placeholder)| {
+                    placeholder.starts_with('<')
+                        && path.len() >= needle.len()
+                        && path.as_bytes()[..needle.len()].eq_ignore_ascii_case(needle.as_bytes())
+                        && path
+                            .as_bytes()
+                            .get(needle.len())
+                            .is_none_or(|&byte| matches!(byte, b'\\' | b'/'))
+                })
+                .map_or(
+                    if is_unc {
+                        UNC_PLACEHOLDER
+                    } else {
+                        PATH_PLACEHOLDER
+                    },
+                    |(_, placeholder)| *placeholder,
+                );
+            out.push_str(placeholder);
             index += consumed;
         } else {
             let ch = rest.chars().next().unwrap_or('\u{fffd}');
@@ -189,44 +268,44 @@ fn redact_paths(text: &str) -> String {
     out
 }
 
-fn unc_path_len(text: &str) -> Option<usize> {
+/// Length of a UNC or extended-length path token, or `None` when the leading
+/// slashes are not a path (a URL scheme separator after `:` or an alphanumeric
+/// host).
+fn unc_path_len(text: &str, previous: Option<char>) -> Option<usize> {
     let bytes = text.as_bytes();
-    let starts = bytes.starts_with(b"\\\\") || bytes.starts_with(b"//");
-    if !starts {
+    if !(bytes.starts_with(b"\\\\") || bytes.starts_with(b"//")) {
         return None;
     }
-    // `\\?\` and `\\.\` are extended device paths, not network shares, but
-    // they are just as personal and are redacted the same way.
-    let mut len = 0;
-    for ch in text.chars() {
-        if len > 0 && is_path_delimiter(ch) {
-            break;
-        }
-        len += ch.len_utf8();
+    if previous.is_some_and(|ch| ch == ':' || ch.is_ascii_alphanumeric()) {
+        return None;
     }
-    (len > 2).then_some(len)
+    let rest = &text[2..];
+    let mut chars = rest.chars();
+    match chars.next()? {
+        '?' | '.' => {
+            if !matches!(chars.next(), Some('\\' | '/')) {
+                return None;
+            }
+        }
+        _ => {
+            let host_end = rest.find(['\\', '/'])?;
+            let host = &rest[..host_end];
+            if host.is_empty() || host.contains(':') {
+                return None;
+            }
+        }
+    }
+    Some(path_len(text, false))
 }
 
-fn drive_path_len(text: &str) -> Option<usize> {
+fn drive_path_prefix(text: &str) -> bool {
     let mut chars = text.chars();
-    let drive = chars.next()?;
-    if !drive.is_ascii_alphabetic() {
-        return None;
-    }
-    if chars.next()? != ':' {
-        return None;
-    }
-    if !matches!(chars.next()?, '\\' | '/') {
-        return None;
-    }
-    let mut len = 0;
-    for ch in text.chars() {
-        if len > 0 && is_path_delimiter(ch) {
-            break;
-        }
-        len += ch.len_utf8();
-    }
-    Some(len)
+    let Some(drive) = chars.next() else {
+        return false;
+    };
+    drive.is_ascii_alphabetic()
+        && chars.next() == Some(':')
+        && matches!(chars.next(), Some('\\' | '/'))
 }
 
 /// Redacts URL user-info, fragments and sensitive query values. Non-sensitive
@@ -411,10 +490,42 @@ mod tests {
     }
 
     #[test]
-    fn home_path_wins_over_the_bare_user_name() {
+    fn home_relative_filename_has_no_surviving_suffix() {
         let redacted = terms().redact(r"failed to open C:\Users\alice\settings.json");
-        assert_eq!(redacted, r"failed to open <home>\settings.json");
+        assert_eq!(redacted, r"failed to open <home>");
         assert!(!redacted.contains("alice"));
+        assert!(!redacted.contains("settings.json"));
+        // A profile directory containing consecutive dots is not traversal.
+        let profile = RedactionTerms::new(
+            Some("alice"),
+            None,
+            Some(Path::new(r"C:\Users\alice..work")),
+            None,
+            None,
+            None,
+        );
+        let redacted = profile.redact(r"failed C:\Users\alice..work\AppData\Local\x.txt");
+        assert_eq!(redacted, "failed <home>");
+        assert!(!redacted.contains("AppData"));
+    }
+
+    #[test]
+    fn paths_with_spaces_are_redacted_whole_quoted_or_unquoted() {
+        let quoted = terms().redact(r#"saved "D:\Program Files\Private\report.txt" ok"#);
+        assert_eq!(quoted, r#"saved "<path>" ok"#);
+        let unquoted = terms().redact(r"opened D:\Program Files\Private\report.txt today");
+        assert_eq!(unquoted, "opened <path> today");
+        let home_relative = terms().redact(r"home path D:\Users\Work..2\AppData\x.txt failed");
+        assert_eq!(home_relative, "home path <path> failed");
+        assert!(!unquoted.contains("Private"));
+        assert!(!quoted.contains("report.txt"));
+    }
+
+    #[test]
+    fn prose_after_an_unquoted_path_is_not_swallowed() {
+        let redacted = terms()
+            .redact(r"source D:\projects\secret\a.rs and \\fileserver\share\private.txt done");
+        assert_eq!(redacted, "source <path> and <unc-path> done");
     }
 
     #[test]
@@ -451,6 +562,24 @@ mod tests {
     }
 
     #[test]
+    fn urls_keep_their_structure_instead_of_being_treated_as_paths() {
+        for url in [
+            "https://example.com/status",
+            "http://example.com/a/b/c.txt",
+            "  https://example.com/done  ",
+            "link https://example.com/x.",
+        ] {
+            let redacted = terms().redact(url);
+            assert!(
+                redacted.contains("https://example.com/")
+                    || redacted.contains("http://example.com/"),
+                "URL must survive path redaction: {redacted}"
+            );
+            assert!(!redacted.contains(PATH_PLACEHOLDER), "{redacted}");
+        }
+    }
+
+    #[test]
     fn opaque_query_values_are_redacted_even_under_benign_keys() {
         let redacted = redact_urls("https://example.com/x?data=abcdefghijklmnopqrstuvwxyz012345");
         assert_eq!(redacted, "https://example.com/x?data=<redacted>");
@@ -458,7 +587,16 @@ mod tests {
 
     #[test]
     fn sensitive_assignments_are_redacted() {
-        let redacted = terms().redact("EVENT Auth token=abc123 password=hunter2 ok=1");
+        // `password=` starts with the identity needle `alice`? No: keep a
+        // literal fixture that contains no environment term so the assignment
+        // rule is what gets exercised.
+        let redacted = terms().redact("EVENT Auth token=abc123 passcode=hunter2 ok=1");
+        assert!(
+            redacted.contains("token=<redacted>") && redacted.contains("passcode=hunter2"),
+            "{redacted}"
+        );
+        let redacted =
+            RedactionTerms::default().redact("EVENT Auth token=abc123 password=hunter2 ok=1");
         assert_eq!(
             redacted,
             "EVENT Auth token=<redacted> password=<redacted> ok=1"
@@ -482,7 +620,8 @@ mod tests {
             None,
         );
         let redacted = redaction.redact(r"Şükrü opened C:\Users\Şükrü\notes.txt, tamam");
-        assert_eq!(redacted, "<user> opened <home>\\notes.txt, tamam");
+        assert_eq!(redacted, "<user> opened <home>, tamam");
+        assert!(!redacted.contains("notes.txt"));
     }
 
     #[test]

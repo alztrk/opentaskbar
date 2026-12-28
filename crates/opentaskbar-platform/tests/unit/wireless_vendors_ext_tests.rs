@@ -843,6 +843,24 @@ fn wireless_device_kind_classification_covers_all_categories() {
         clean_bluetooth_device_name("AirPods Pro Stereo"),
         "AirPods Pro"
     );
+    assert_eq!(
+        clean_bluetooth_device_name("airpods pro stereo"),
+        "airpods pro"
+    );
+    // A transport word inside the name is not a suffix and must be kept.
+    assert_eq!(
+        clean_bluetooth_device_name("Headset Stereo Edition"),
+        "Headset Stereo Edition"
+    );
+    assert_eq!(
+        clean_bluetooth_device_name("Studio Monitor Audio"),
+        "Studio Monitor Audio"
+    );
+    assert_eq!(
+        clean_bluetooth_device_name("Stereo"),
+        "Stereo",
+        "a bare suffix is not stripped to empty"
+    );
 }
 
 #[test]

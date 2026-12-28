@@ -569,17 +569,29 @@ fn probe_maono_mic(d: &HidDevice, id: &str, budget: &Budget, cancel: &AtomicBool
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if map.len() < 8 {
-        map.insert(
-            id.to_owned(),
-            MaonoCachedState {
-                last_query_at: Instant::now(),
-                level,
-            },
-        );
-    }
+    refresh_maono_state(&mut map, id, now, level);
     drop(map);
     level
+}
+
+/// Refreshes an existing identity even when the cache is full; only new
+/// identities beyond 8 are dropped, so cached polls stay throttled.
+fn refresh_maono_state(
+    map: &mut HashMap<String, MaonoCachedState>,
+    id: &str,
+    now: Instant,
+    level: Option<u8>,
+) {
+    if !map.contains_key(id) && map.len() >= 8 {
+        return;
+    }
+    map.insert(
+        id.to_owned(),
+        MaonoCachedState {
+            last_query_at: now,
+            level,
+        },
+    );
 }
 
 /// Probes connected ENDORFY Viro, Alienware AW920H, Fractal Scape, FIFINE HT6, and MAONO
@@ -724,6 +736,27 @@ mod tests {
             container: String::new(),
             battery_caps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn maono_cache_refreshes_existing_entries_when_full() {
+        let mut map: HashMap<String, MaonoCachedState> = HashMap::new();
+        let start = Instant::now();
+        for index in 0..8 {
+            refresh_maono_state(&mut map, &format!("maono:{index}"), start, Some(50));
+        }
+        assert_eq!(map.len(), 8);
+
+        refresh_maono_state(&mut map, "maono:new", start, Some(90));
+        assert!(!map.contains_key("maono:new"));
+
+        let refreshed_at = start + MAONO_MIN_POLL_INTERVAL + Duration::from_secs(1);
+        refresh_maono_state(&mut map, "maono:2", refreshed_at, Some(77));
+        let entry = map.get("maono:2").expect("existing entry");
+        assert_eq!(entry.last_query_at, refreshed_at);
+        assert_eq!(entry.level, Some(77));
+        assert!(entry.last_query_at.duration_since(start) >= MAONO_MIN_POLL_INTERVAL);
+        assert_eq!(map.len(), 8);
     }
 
     #[test]

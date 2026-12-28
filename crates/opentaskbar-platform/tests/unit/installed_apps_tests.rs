@@ -139,6 +139,15 @@ fn excluded_item_paths_are_documents_and_uninstallers_only() {
     ] {
         assert!(is_excluded_item_path(path), "expected exclusion: {path}");
     }
+    // Multi-dot documents and uninstaller names still match their final extension/stem.
+    for path in [
+        r"C:\Apps\Readme.v2.pdf",
+        r"C:\Apps\Manual.release.2026.md",
+        r"C:\Apps\unins-helper.v2.exe",
+        r"C:\Apps\Uninstall.Example.v3.exe",
+    ] {
+        assert!(is_excluded_item_path(path), "expected exclusion: {path}");
+    }
     // Uninstaller executables, case-insensitive stems.
     assert!(is_excluded_item_path(r"C:\Apps\unins000.exe"));
     assert!(is_excluded_item_path(r"C:\Apps\Uninstall Example.exe"));
@@ -154,6 +163,7 @@ fn excluded_item_paths_are_documents_and_uninstallers_only() {
         r"C:\Apps\Console.msc",
         r"C:\Apps\Setup.dll",
         r"C:\Apps\unins.dat",
+        r"C:\Apps\Example.v2.exe",
     ] {
         assert!(!is_excluded_item_path(path), "unexpected exclusion: {path}");
     }
@@ -293,6 +303,18 @@ fn excluded_apps_folder_items_map_to_none() {
             "{6D809377-6AF0-444B-8957-A3773F02200E}\\unins000.exe",
             None,
             Some(r"C:\Apps\unins000.exe"),
+        ),
+        entry(
+            "Multi-dot Readme",
+            "{6D809377-6AF0-444B-8957-A3773F02200E}\\Readme.v2.pdf",
+            None,
+            Some(r"C:\Apps\Readme.v2.pdf"),
+        ),
+        entry(
+            "Multi-dot Uninstaller",
+            "{6D809377-6AF0-444B-8957-A3773F02200E}\\Uninstall.Example.v2.exe",
+            None,
+            Some(r"C:\Apps\Uninstall.Example.v2.exe"),
         ),
         entry(
             "Help Shortcut",
