@@ -1297,7 +1297,12 @@ mod tests {
         let _theme_guard = crate::design::theme::theme_test_guard();
         let _font_guard = opentaskbar_design::fonts::lock_font_size();
         let renderer = DockChipPreviewRenderer::new();
-        let settings = DockSettings::default();
+        // Exact-pixel parity compares separate draws that may cross a charging-wave
+        // phase step. Freeze motion here; animation behavior is covered separately.
+        let settings = DockSettings {
+            animations_enabled: false,
+            ..DockSettings::default()
+        };
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
         let engine = renderer.engine().as_ref().expect("DComp preview engine");
 
