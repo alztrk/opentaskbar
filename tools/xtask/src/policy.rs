@@ -11,7 +11,11 @@ fn has_allow_dead_code(line: &str) -> bool {
     if trimmed.starts_with("//") {
         return false;
     }
-    (trimmed.contains("#[allow(") || trimmed.contains("#![allow(")) && trimmed.contains("dead_code")
+    let has_allow_attr = trimmed.contains("#[allow(")
+        || trimmed.contains("#![allow(")
+        || ((trimmed.contains("#[cfg_attr(") || trimmed.contains("#![cfg_attr("))
+            && trimmed.contains("allow("));
+    has_allow_attr && trimmed.contains("dead_code")
 }
 
 fn has_plain_println(line: &str) -> bool {
@@ -873,6 +877,12 @@ mod tests {
         assert!(has_allow_dead_code("#[allow(dead_code)]"));
         assert!(has_allow_dead_code("#![allow(dead_code)]"));
         assert!(has_allow_dead_code("#[allow(unused_imports, dead_code)]"));
+        assert!(has_allow_dead_code(
+            "#[cfg_attr(not(test), allow(dead_code))]"
+        ));
+        assert!(has_allow_dead_code(
+            "#![cfg_attr(not(windows), allow(dead_code))]"
+        ));
         assert!(!has_allow_dead_code("// #[allow(dead_code)]"));
         assert!(!has_allow_dead_code("#[allow(clippy::too_many_arguments)]"));
     }

@@ -454,14 +454,12 @@ impl DynamicIslandWindow {
                 KillTimer(self.hwnd as HWND, id);
             }
         }
-        self.atmosphere.reset_clock();
         self.maximize_motion
             .jump(if self.maximized { 1.0 } else { 0.0 });
         self.maximize_last_tick = None;
         let reset_capsule = TimedState {
             fast_tick: &mut self.fast_tick,
             waveform_timer: &mut self.waveform_timer,
-            atmosphere_timer: &mut self.atmosphere_timer,
             hide_last_tick: &mut self.hide_last_tick,
             slide_anim: &mut self.slide_anim,
             slide_offset_px: &mut self.slide_offset_px,

@@ -171,8 +171,6 @@ pub const TIMER_AUTO_CLOSE: usize = 7;
 pub const TIMER_WAVEFORM: usize = 8;
 /// Advances both the entrance fade and the expand/collapse morph.
 pub const TIMER_TRANSITION: usize = 10;
-/// ~15 Hz atmospheric particle/sky layer for Weather & Clock when visible and animated.
-pub const TIMER_ATMOSPHERE: usize = 11;
 /// Height multiplier for the functional Maximized host state relative to Expanded.
 pub const MAXIMIZED_HEIGHT_FACTOR: f32 = 1.45;
 /// Minimum DIP height of the functional Maximized host state when monitor space allows.
@@ -211,13 +209,12 @@ pub fn maximized_height_dips(base_expanded_h: f32, monitor_h_px: i32, dpi: f32) 
 /// Timers paused on modal flyout entry / session suspend and killed on destroy.
 /// `TIMER_VISIBILITY` is managed separately because it stays armed while a modal
 /// flyout runs only to be killed explicitly on `suspend` and `destroy`.
-pub(crate) const PAUSABLE_TIMERS: [usize; 9] = [
+pub(crate) const PAUSABLE_TIMERS: [usize; 8] = [
     TIMER_WIDGETS,
     TIMER_ANIM,
     TIMER_HIDE_ANIM,
     TIMER_TRANSITION,
     TIMER_WAVEFORM,
-    TIMER_ATMOSPHERE,
     TIMER_HOVER_EXPAND,
     TIMER_AUTO_CLOSE,
     TIMER_OVERLAY,
@@ -226,9 +223,6 @@ pub(crate) const PAUSABLE_TIMERS: [usize; 9] = [
 /// 10 Hz waveform; the bars are smoothed toward their target, so a slower
 /// cadence changes smoothness, not the motion itself.
 pub const WAVEFORM_INTERVAL_MS: u32 = 100;
-/// ~15 Hz atmospheric particle/sky layer; it is a slow ambient drift, so half
-/// the frames are visually indistinguishable while halving the wakes.
-pub const ATMOSPHERE_INTERVAL_MS: u32 = 66;
 /// Minimal (slim resting) capsule geometry.
 pub const MINIMAL_HEIGHT_DIPS: f32 = 30.0;
 pub const MINIMAL_MIN_WIDTH_DIPS: f32 = 120.0;

@@ -427,7 +427,6 @@ fn island_production_sources(sources: &[&str]) -> String {
 fn position_window_is_the_single_placement_source() {
     let code = island_production_sources(&[
         include_str!("accessible.rs"),
-        include_str!("atmosphere.rs"),
         include_str!("geometry.rs"),
         include_str!("render.rs"),
         include_str!("input/pointer.rs"),
@@ -456,7 +455,6 @@ fn position_window_is_the_single_placement_source() {
 fn island_flyouts_and_menus_open_below_the_island() {
     let code = island_production_sources(&[
         include_str!("accessible.rs"),
-        include_str!("atmosphere.rs"),
         include_str!("geometry.rs"),
         include_str!("input.rs"),
         include_str!("input/actions.rs"),
@@ -2087,23 +2085,8 @@ fn prayer_atmosphere_is_static_distinct_and_meets_wcag_aa_contrast() {
         (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
     }
 
-    assert!(
-        AtmosphereScene::Clock {
-            minutes_of_day: 600
-        }
-        .is_animated()
-    );
-    assert!(
-        AtmosphereScene::Weather {
-            kind: crate::widgets::WeatherKind::Clear,
-            minutes_of_day: 600,
-        }
-        .is_animated()
-    );
-
     let mut dark_palettes = Vec::new();
     for period in PrayerPeriod::ALL {
-        assert!(!AtmosphereScene::Prayer { period }.is_animated());
         let dark = prayer_ambient_palette(period, true);
         let light = prayer_ambient_palette(period, false);
         dark_palettes.push(dark.colors);
@@ -2493,47 +2476,6 @@ fn caffeine_atmosphere_meets_wcag_aa_on_every_stop_and_glass_blend() {
             caffeine_ambient_palette(CaffeineMood::ActiveTimed, dark).colors,
             caffeine_ambient_palette(CaffeineMood::ActiveIndefinite, dark).colors
         );
-    }
-}
-
-#[test]
-fn cloud_resources_are_built_once_per_key() {
-    let mut entries: Vec<(u32, u32)> = Vec::new();
-    let mut builds = 0;
-    for key in [1, 2, 1, 1, 2] {
-        let value = atmosphere::cached_or_insert(&mut entries, key, || {
-            builds += 1;
-            Ok(key * 10)
-        })
-        .expect("cached value");
-        assert_eq!(value, key * 10);
-    }
-    assert_eq!(builds, 2);
-    assert_eq!(entries.len(), 2);
-}
-
-#[test]
-fn a_failed_build_is_not_cached() {
-    let mut entries: Vec<(u32, u32)> = Vec::new();
-    let failed =
-        atmosphere::cached_or_insert(&mut entries, 1, || Err(windows::core::Error::empty()));
-    assert!(failed.is_err());
-    assert_eq!(entries, Vec::new());
-    assert_eq!(
-        atmosphere::cached_or_insert(&mut entries, 1, || Ok(5)).ok(),
-        Some(5)
-    );
-}
-
-#[test]
-fn caffeine_island_sky_is_a_static_cached_scene() {
-    use crate::widgets::CaffeineMood;
-    for mood in [
-        CaffeineMood::Off,
-        CaffeineMood::ActiveTimed,
-        CaffeineMood::ActiveIndefinite,
-    ] {
-        assert!(!AtmosphereScene::Caffeine { mood }.is_animated());
     }
 }
 
@@ -3781,7 +3723,6 @@ mod suspension_state {
     struct Fields {
         fast_tick: bool,
         waveform_timer: bool,
-        atmosphere_timer: bool,
         hide_last_tick: Option<Instant>,
         slide_anim: Option<SlideAnim>,
         slide_offset_px: f32,
@@ -3795,7 +3736,6 @@ mod suspension_state {
             Self {
                 fast_tick: false,
                 waveform_timer: false,
-                atmosphere_timer: false,
                 hide_last_tick: None,
                 slide_anim: None,
                 slide_offset_px: 0.0,
@@ -3809,7 +3749,6 @@ mod suspension_state {
             TimedState {
                 fast_tick: &mut self.fast_tick,
                 waveform_timer: &mut self.waveform_timer,
-                atmosphere_timer: &mut self.atmosphere_timer,
                 hide_last_tick: &mut self.hide_last_tick,
                 slide_anim: &mut self.slide_anim,
                 slide_offset_px: &mut self.slide_offset_px,
@@ -3826,12 +3765,11 @@ mod suspension_state {
         let mut fields = Fields {
             fast_tick: true,
             waveform_timer: true,
-            atmosphere_timer: true,
             hide_last_tick: Some(Instant::now()),
             ..Fields::resting()
         };
         assert!(!fields.settle());
-        assert!(!fields.fast_tick && !fields.waveform_timer && !fields.atmosphere_timer);
+        assert!(!fields.fast_tick && !fields.waveform_timer);
         assert!(fields.hide_last_tick.is_none());
     }
 
@@ -3984,7 +3922,6 @@ mod suspension_state {
             TIMER_HIDE_ANIM,
             TIMER_TRANSITION,
             TIMER_WAVEFORM,
-            TIMER_ATMOSPHERE,
             TIMER_HOVER_EXPAND,
             TIMER_AUTO_CLOSE,
             TIMER_OVERLAY,

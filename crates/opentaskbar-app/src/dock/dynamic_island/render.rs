@@ -147,11 +147,6 @@ impl DynamicIslandWindow {
         if let Some(ref ambient) = media_ambient {
             entrance_node.add_child(&ambient.clip_node);
         }
-        let atmosphere_node = dcomp.create_node().ok()?;
-        let atmosphere_clip = dcomp.create_rect_clip().ok()?;
-        atmosphere_node.set_clip(&atmosphere_clip);
-        atmosphere_node.hide();
-        entrance_node.add_child(&atmosphere_node);
         let bar_clip = dcomp.create_rect_clip().ok()?;
         DcompEngine::update_clip_rect(&bar_clip, 0.0, 0.0, 8.0, 16.0);
         for node in &wave_nodes {
@@ -215,10 +210,6 @@ impl DynamicIslandWindow {
             chrome_node,
             chrome_surface: None,
             media_ambient,
-            atmosphere_node,
-            atmosphere_clip,
-            atmosphere: IslandAtmosphereState::default(),
-            atmosphere_timer: false,
             viewport_node,
             viewport_clip,
             page_nodes: Vec::new(),
@@ -531,18 +522,6 @@ impl DynamicIslandWindow {
             && ambient.bound_mode.is_active()
         {
             ambient.hide_and_pause();
-            dirty = true;
-        }
-        if self.atmosphere_timer {
-            unsafe {
-                KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
-            }
-            self.atmosphere_timer = false;
-            self.atmosphere.reset_clock();
-        }
-        if self.atmosphere_node.try_set_content(None).is_ok() {
-            self.atmosphere_node.hide();
-            self.atmosphere.release_surface();
             dirty = true;
         }
         if dirty {
@@ -1350,29 +1329,20 @@ impl DynamicIslandWindow {
         }
     }
 
-    fn current_atmosphere_scene(&mut self) -> Option<AtmosphereScene> {
-        // Atmosphere backdrops are kept only for Media, Twitch, and Kick via
-        // `sync_media_ambient`; all other Dynamic Island pages stay neutral.
-        None
-    }
-
     /// Synchronizes the GPU-driven organic ambient mesh gradient behind Media
-    /// (cover art), live pages (artwork or brand), Weather and Clock,
-    /// plus the atmospheric particle/celestial Direct2D layer for Weather & Clock.
+    /// (cover art) and live pages (artwork or brand).
     pub(crate) fn sync_media_ambient(&mut self) {
         use crate::widgets::media_ambient::{
             AmbientModeInput, AmbientRenderMode, resolve_ambient_mode,
         };
 
-        // Artwork and atmospheric colours must not cover the system palette.
+        // Artwork and live brand colours must not cover the system palette.
         if self.system_colors.is_some() {
             if let Some(ambient) = self.media_ambient.as_deref_mut() {
                 ambient.hide_and_pause();
             }
-            self.stop_atmosphere();
             return;
         }
-        let scene = self.current_atmosphere_scene();
         let is_media = self.is_visible && self.is_media_page_active();
         let live = self
             .current_widget_id()
@@ -1382,58 +1352,25 @@ impl DynamicIslandWindow {
                     && widgets::LivePlatform::from_widget_id(id).is_some()
             })
             .and_then(|id| self.island_chip_spec(id).live_ambient());
-        if !is_media && scene.is_none() && live.is_none() {
+        if !is_media && live.is_none() {
             if let Some(ambient) = self.media_ambient.as_deref_mut() {
                 ambient.hide_and_pause();
             }
-            self.stop_atmosphere();
             return;
         }
 
         let (palette, animate_mesh) = if let Some(source) = live {
             (Some(source.palette), source.playing)
-        } else if is_media {
+        } else {
             let pal = self.runtime.get().media_ambient_palette();
             let playing = self.runtime.get().is_media_playing();
             (pal, playing)
-        } else if let Some(AtmosphereScene::Weather {
-            kind,
-            minutes_of_day,
-        }) = scene
-        {
-            (Some(weather_ambient_palette(kind, minutes_of_day)), true)
-        } else if let Some(AtmosphereScene::Clock { minutes_of_day }) = scene {
-            (Some(clock_sky_palette(minutes_of_day)), true)
-        } else if let Some(AtmosphereScene::Prayer { period }) = scene {
-            // The prayer sky uses the dark family whenever the island paints on a
-            // dark family surface (Dark, or True Black even under a light theme).
-            let dark_family = self.is_dark
-                || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
-            (
-                Some(crate::dock::dynamic_island::prayer_ambient_palette(
-                    period,
-                    dark_family,
-                )),
-                false,
-            )
-        } else if let Some(AtmosphereScene::Caffeine { mood }) = scene {
-            let dark_family = self.is_dark
-                || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
-            (
-                Some(crate::dock::dynamic_island::caffeine_ambient_palette(
-                    mood,
-                    dark_family,
-                )),
-                false,
-            )
-        } else {
-            (None, false)
         };
 
         let os_animations = crate::platform::win32::client_area_animations_enabled();
         let base_mode = if live.is_some() {
             live_ambient_mode(live, &self.settings, true, os_animations)
-        } else if is_media {
+        } else {
             resolve_ambient_mode(
                 &self.settings,
                 AmbientModeInput {
@@ -1443,23 +1380,6 @@ impl DynamicIslandWindow {
                     visible: true,
                 },
             )
-        } else if palette.is_some() {
-            let anim_on = os_animations
-                && animate_mesh
-                && effective_animations_enabled(
-                    self.settings.animations_enabled,
-                    self.settings.focus_mode,
-                );
-            if anim_on {
-                AmbientRenderMode::Animated {
-                    opacity: 0.92,
-                    cycle_secs: 20.0,
-                }
-            } else {
-                AmbientRenderMode::Static { opacity: 0.85 }
-            }
-        } else {
-            AmbientRenderMode::Disabled
         };
 
         let surface_scale = match self.settings.dynamic_island_background {
@@ -1515,19 +1435,10 @@ impl DynamicIslandWindow {
                 radius_px,
             );
         }
-
-        if let Some(sc) = scene {
-            // Render once per frame for animated scenes; the static Prayer sky is
-            // drawn on a cache miss only (never arms the timer, zero idle redraws).
-            self.render_atmosphere_frame(sc);
-            self.update_atmosphere_timer(sc.is_animated());
-        } else {
-            self.stop_atmosphere();
-        }
     }
 
-    /// `[left, top, right, bottom, top radius, bottom radius]` in pixels of the sky and
-    /// ambient clips: inside the capsule border, flush where a notch has none.
+    /// `[left, top, right, bottom, top radius, bottom radius]` in pixels of the
+    /// ambient clip: inside the capsule border, flush where a notch has none.
     fn backdrop_clip(&self, w_px: f32, h_px: f32) -> [f32; 6] {
         let dpi = self.dpi();
         let inset = capsule_clip_inset_px(
@@ -1543,94 +1454,6 @@ impl DynamicIslandWindow {
             (inset, radius)
         };
         [inset, top, w_px - inset, h_px - inset, top_radius, radius]
-    }
-
-    pub(crate) fn stop_atmosphere(&mut self) {
-        if self.atmosphere_timer {
-            unsafe {
-                KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
-            }
-            self.atmosphere_timer = false;
-            self.atmosphere.reset_clock();
-        }
-        self.atmosphere_node.hide();
-        let _ = self.atmosphere_node.try_set_content(None);
-        self.atmosphere.release_surface();
-    }
-
-    pub(crate) fn update_atmosphere_timer(&mut self, active_scene: bool) {
-        let wanted = active_scene
-            && self.is_visible
-            && !self.suspended
-            && !self.flyout_open
-            && !is_modal_flyout_active()
-            && effective_animations_enabled(
-                self.settings.animations_enabled,
-                self.settings.focus_mode,
-            );
-        if wanted == self.atmosphere_timer {
-            return;
-        }
-        self.atmosphere_timer = wanted;
-        // SAFETY: `self.hwnd` is this island's live window on the owning UI thread.
-        unsafe {
-            if wanted {
-                self.atmosphere.reset_clock();
-                SetTimer(
-                    self.hwnd as HWND,
-                    TIMER_ATMOSPHERE,
-                    ATMOSPHERE_INTERVAL_MS,
-                    None,
-                );
-            } else {
-                KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
-                self.atmosphere.reset_clock();
-            }
-        }
-    }
-
-    fn render_atmosphere_frame(&mut self, scene: AtmosphereScene) {
-        let dpi = self.dpi();
-        let w = self.capsule_width();
-        let h = self.height_dips();
-        let w_px = crate::dock::dcomp::surface_px(w, dpi) as f32;
-        let h_px = crate::dock::dcomp::surface_px(h, dpi) as f32;
-        let [left, top, right, bottom, top_radius_px, radius_px] = self.backdrop_clip(w_px, h_px);
-        DcompEngine::update_rounded_clip_rect(
-            &self.atmosphere_clip,
-            left,
-            top,
-            right,
-            bottom,
-            top_radius_px,
-            radius_px,
-        );
-        let dark_family =
-            self.is_dark || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
-        if let Ok(surf) = self
-            .atmosphere
-            .render_surface(&self.dcomp, scene, w, h, dpi, dark_family)
-            && self.atmosphere_node.try_set_content(Some(&surf)).is_ok()
-        {
-            self.atmosphere_node.set_opacity(1.0);
-            self.atmosphere_node.set_transform(1.0, 1.0, 0.0, 0.0);
-        }
-    }
-
-    pub(crate) fn step_atmosphere(&mut self) {
-        if !self.atmosphere_timer || !self.is_visible || is_modal_flyout_active() {
-            return;
-        }
-        let Some(scene) = self.current_atmosphere_scene() else {
-            self.stop_atmosphere();
-            self.dcomp.commit_if_dirty();
-            return;
-        };
-        let w = self.capsule_width();
-        let h = self.height_dips();
-        self.atmosphere.step(scene, w, h);
-        self.render_atmosphere_frame(scene);
-        self.dcomp.commit_if_dirty();
     }
 
     pub(crate) fn render_all(&mut self) {

@@ -96,7 +96,6 @@ thread_local! {
 }
 
 mod accessible;
-mod atmosphere;
 pub(crate) mod card_kit;
 mod detail_model;
 mod geometry;
@@ -108,7 +107,6 @@ mod suspension;
 mod tooltip;
 
 pub(crate) use self::accessible::*;
-pub use self::atmosphere::*;
 pub(crate) use self::detail_model::*;
 pub use self::geometry::*;
 pub(crate) use self::input::*;
@@ -116,6 +114,27 @@ pub use self::model::*;
 #[cfg(test)]
 pub(crate) use self::render::*;
 pub use self::strip::*;
+pub use opentaskbar_ui::atmosphere::*;
+
+/// Live pages and dock chips share Media's speed, intensity and idle policy.
+/// Offline pages have no mesh, even if animation while paused is enabled.
+pub(crate) fn live_ambient_mode(
+    live: Option<crate::widgets::LiveAmbient>,
+    settings: &opentaskbar_core::settings::DockSettings,
+    visible: bool,
+    os_animations: bool,
+) -> crate::widgets::media_ambient::AmbientRenderMode {
+    use crate::widgets::media_ambient::{AmbientModeInput, resolve_ambient_mode};
+    resolve_ambient_mode(
+        settings,
+        AmbientModeInput {
+            has_palette: live.is_some(),
+            playing: live.is_some_and(|source| source.playing),
+            os_animations,
+            visible,
+        },
+    )
+}
 
 #[cfg(test)]
 mod tests;

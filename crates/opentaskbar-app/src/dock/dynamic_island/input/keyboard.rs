@@ -925,7 +925,6 @@ pub unsafe extern "system" fn island_wnd_proc(
                 TIMER_AUTO_CLOSE => state.on_auto_close_timer(),
                 TIMER_WAVEFORM => state.step_waveform(),
                 TIMER_TRANSITION => state.step_transition(),
-                TIMER_ATMOSPHERE => state.step_atmosphere(),
                 _ => {}
             }
             0

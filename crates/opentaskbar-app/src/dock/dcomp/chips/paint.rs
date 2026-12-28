@@ -6,11 +6,9 @@ use super::squeeze::Squeeze;
 use crate::dock::dcomp::*;
 use crate::dock::dynamic_island::SurfaceAtmosphere;
 use crate::widgets::{stats_column_layout, stats_row_layout, weather_show_range};
+pub use opentaskbar_ui::atmosphere_motif::draw_atmosphere_motif;
 #[cfg(test)]
 pub(crate) use opentaskbar_ui::atmosphere_motif::draw_atmosphere_motif_with_progress;
-pub use opentaskbar_ui::atmosphere_motif::{
-    draw_atmosphere_motif, draw_atmosphere_motif_scaled, fill_radial_glow,
-};
 pub use opentaskbar_ui::chip_spec::ChipPaintData;
 use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
 

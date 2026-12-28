@@ -457,13 +457,8 @@ pub struct DynamicIslandWindow {
     pub(crate) chrome_node: VisualNode,
     /// Long-lived texture behind `chrome_node`, reused across resize frames.
     pub(crate) chrome_surface: Option<crate::dock::dcomp::OwnedSurface>,
-    /// GPU-composited organic mesh gradient behind Media, Weather, and Clock pages.
+    /// GPU-composited organic mesh gradient behind Media, Twitch, and Kick pages.
     pub(crate) media_ambient: Option<Box<crate::dock::state::MediaAmbientVisuals>>,
-    /// Atmospheric particle/celestial Direct2D visual behind Weather and Clock pages.
-    pub(crate) atmosphere_node: VisualNode,
-    pub(crate) atmosphere_clip: IDCompositionRectangleClip,
-    pub(crate) atmosphere: IslandAtmosphereState,
-    pub(crate) atmosphere_timer: bool,
     pub(crate) viewport_node: VisualNode,
     pub(crate) viewport_clip: IDCompositionRectangleClip,
     /// One visual per widget (`page_ids`), positioned by its page group.

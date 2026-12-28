@@ -6,7 +6,6 @@ use super::*;
 pub(super) struct TimedState<'a> {
     pub(super) fast_tick: &'a mut bool,
     pub(super) waveform_timer: &'a mut bool,
-    pub(super) atmosphere_timer: &'a mut bool,
     pub(super) hide_last_tick: &'a mut Option<Instant>,
     pub(super) slide_anim: &'a mut Option<SlideAnim>,
     pub(super) slide_offset_px: &'a mut f32,
@@ -23,7 +22,6 @@ impl TimedState<'_> {
     pub(super) fn settle(self) -> bool {
         *self.fast_tick = false;
         *self.waveform_timer = false;
-        *self.atmosphere_timer = false;
         *self.hide_last_tick = None;
         if let Some(slide) = self.slide_anim.take() {
             *self.slide_offset_px = slide.to_px;
