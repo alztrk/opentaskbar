@@ -658,7 +658,9 @@ fn probe_corsair_bragi_device_with_io(
     let in_len = (device.input_len as usize).max(64);
 
     if is_corsair_slipstream_hub_pid(device.pid) {
-        let linked = bragi_read_once(
+        // Distinguish a valid zero bitmap (no linked slots) from a failed query, where older
+        // firmware compatibility kept probing slot 1.
+        let Some(bitmap) = bragi_read_once(
             io,
             device.pid,
             0x08,
@@ -667,11 +669,11 @@ fn probe_corsair_bragi_device_with_io(
             in_len,
             budget,
             cancel,
-        )
-        .map(slipstream_linked_slots)
-        .unwrap_or_default();
-
-        let slots = if linked.is_empty() { vec![1u8] } else { linked };
+        ) else {
+            let reading = bragi_query_slot_with_io(device, io, 0x09, Some(1), true, budget, cancel);
+            return reading.into_iter().collect();
+        };
+        let slots = slipstream_linked_slots(bitmap);
         for slot in slots {
             if budget.expired(cancel) {
                 break;
@@ -1017,6 +1019,81 @@ mod tests {
         assert!(readings[1].is_charging);
         assert_eq!(readings[1].device_kind, WirelessDeviceKind::Keyboard);
         assert_ne!(readings[0].id, readings[1].id);
+    }
+
+    struct FailedBitmapIo(MockCorsairIo);
+
+    impl CorsairIo for FailedBitmapIo {
+        fn drain(&mut self, in_len: usize) {
+            self.0.drain(in_len);
+        }
+
+        fn transact(
+            &mut self,
+            request: &[u8],
+            in_len: usize,
+            timeout_ms: u32,
+            cancel: &AtomicBool,
+            validator: &dyn Fn(&[u8]) -> bool,
+        ) -> Option<Vec<u8>> {
+            if request.get(1) == Some(&0x08) || request.first() == Some(&0x08) {
+                self.0.sent.push(request.to_vec());
+                return None;
+            }
+            self.0
+                .transact(request, in_len, timeout_ms, cancel, validator)
+        }
+    }
+
+    #[test]
+    fn corsair_hub_zero_bitmap_skips_probe_and_failed_query_falls_back() {
+        let hub = mock_corsair(
+            0x1BA6,
+            BRAGI_USAGE_PAGE,
+            0x0001,
+            65,
+            "CORSAIR SLIPSTREAM WIRELESS USB Receiver",
+        );
+        let cancel = AtomicBool::new(false);
+        let budget = Budget::new(2000);
+        let reply = |route: u8, val: u16| -> Vec<u8> {
+            let mut pkt = vec![0u8; 65];
+            pkt[0] = 0x00;
+            pkt[1] = route;
+            pkt[2] = 0x02;
+            pkt[3] = 0x00;
+            pkt[4..6].copy_from_slice(&val.to_le_bytes());
+            pkt
+        };
+
+        // Explicit zero bitmap: no linked slots, so no child slot is queried.
+        let mut io_zero = MockCorsairIo {
+            sent: Vec::new(),
+            replies: VecDeque::from(vec![reply(0x00, 0x0000)]),
+        };
+        let readings = probe_corsair_bragi_device_with_io(&hub, &mut io_zero, &budget, &cancel);
+        assert!(readings.is_empty());
+        assert!(
+            io_zero.sent.iter().all(|p| p[1] == 0x08 || p[1] == 0x00),
+            "zero bitmap must not probe child slots: {:?}",
+            io_zero.sent
+        );
+
+        // Failed bitmap query: fall back to probing slot 1 for compatibility.
+        let mut io_failed = FailedBitmapIo(MockCorsairIo {
+            sent: Vec::new(),
+            replies: VecDeque::from(vec![
+                // slot 1 returns 50%, charge state 2 twice, paired PID 0x1BB5
+                reply(0x01, 500),
+                reply(0x01, 500),
+                reply(0x01, 2),
+                reply(0x01, 2),
+                reply(0x01, 0x1BB5),
+            ]),
+        });
+        let readings = probe_corsair_bragi_device_with_io(&hub, &mut io_failed, &budget, &cancel);
+        assert_eq!(readings.len(), 1);
+        assert_eq!(readings[0].name, "Corsair M65 RGB Ultra Wireless");
     }
 
     #[test]
