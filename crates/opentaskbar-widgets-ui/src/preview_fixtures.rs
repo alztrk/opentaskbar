@@ -29,6 +29,16 @@ pub const SAMPLE_AWAKE_MINUTES: u32 = 90;
 pub const SAMPLE_STOPWATCH_SECS: u64 = 154;
 pub const SAMPLE_STOPWATCH_CS: u32 = 56;
 
+/// Synthetic Audio Mixer endpoints available only in Preview Studio.
+pub const PREVIEW_AUDIO_OUTPUT_DEVICES: [(&str, &str); 2] = [
+    ("preview-out-0", "Speakers · Realtek Audio"),
+    ("preview-out-1", "Headphones · USB"),
+];
+pub const PREVIEW_AUDIO_INPUT_DEVICES: [(&str, &str); 2] = [
+    ("preview-mic-0", "Microphone · Studio USB"),
+    ("preview-mic-1", "Microphone · Realtek"),
+];
+
 /// Deterministic render configuration for future visual regression tests
 /// (fixed clock, theme polarity, locale, DPI scale, and logical viewport).
 #[derive(Clone, Debug, PartialEq)]
@@ -634,8 +644,8 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
     runtime.audio_muted = false;
     runtime.audio_detail_cache = Some(AudioDetailCache {
         checked: now,
-        out_name: Some("Speakers · Realtek Audio".to_owned()),
-        in_name: Some("Microphone · Studio USB".to_owned()),
+        out_name: Some(PREVIEW_AUDIO_OUTPUT_DEVICES[0].1.to_owned()),
+        in_name: Some(PREVIEW_AUDIO_INPUT_DEVICES[0].1.to_owned()),
         mic: Some((48, false)),
     });
     runtime.radio_loading = false;
@@ -1957,7 +1967,7 @@ mod tests {
         assert_eq!(
             runtime.cached_audio_detail(),
             (
-                Some("Speakers · Realtek Audio".to_owned()),
+                Some(PREVIEW_AUDIO_OUTPUT_DEVICES[0].1.to_owned()),
                 Some((48, false))
             )
         );

@@ -52,6 +52,47 @@ pub(crate) fn slider_ratio(kind: SystemSlider, percent: u8) -> f32 {
     }
 }
 
+fn preview_audio_devices(input: bool) -> Vec<(String, String)> {
+    let fixtures = if input {
+        &widgets::preview_fixtures::PREVIEW_AUDIO_INPUT_DEVICES
+    } else {
+        &widgets::preview_fixtures::PREVIEW_AUDIO_OUTPUT_DEVICES
+    };
+    fixtures
+        .iter()
+        .map(|&(id, name)| (id.to_owned(), name.to_owned()))
+        .collect()
+}
+
+fn select_preview_audio_device(
+    runtime: &mut widgets::WidgetRuntime,
+    input: bool,
+    device_name: &str,
+) {
+    let checked = runtime.now_instant();
+    let cache = runtime
+        .audio_detail_cache
+        .get_or_insert_with(|| widgets::AudioDetailCache {
+            checked,
+            out_name: Some(
+                widgets::preview_fixtures::PREVIEW_AUDIO_OUTPUT_DEVICES[0]
+                    .1
+                    .to_owned(),
+            ),
+            in_name: Some(
+                widgets::preview_fixtures::PREVIEW_AUDIO_INPUT_DEVICES[0]
+                    .1
+                    .to_owned(),
+            ),
+            mic: Some((48, false)),
+        });
+    if input {
+        cache.in_name = Some(device_name.to_owned());
+    } else {
+        cache.out_name = Some(device_name.to_owned());
+    }
+}
+
 /// The value currently presented by the card, including muted audio.
 pub(crate) fn slider_value(kind: SystemSlider, card: &island_system::SystemCard) -> Option<u8> {
     match (kind, card) {
@@ -507,26 +548,7 @@ impl DynamicIslandWindow {
 
     fn show_audio_device_menu(&mut self, input: bool) {
         let devices = if self.preview_mode {
-            if input {
-                vec![
-                    (
-                        "preview-mic-0".to_owned(),
-                        "Microphone · Studio USB".to_owned(),
-                    ),
-                    (
-                        "preview-mic-1".to_owned(),
-                        "Microphone · Realtek".to_owned(),
-                    ),
-                ]
-            } else {
-                vec![
-                    (
-                        "preview-out-0".to_owned(),
-                        "Speakers · Realtek Audio".to_owned(),
-                    ),
-                    ("preview-out-1".to_owned(), "Headphones · USB".to_owned()),
-                ]
-            }
+            preview_audio_devices(input)
         } else {
             let runtime = self.runtime.get();
             let notify = runtime.notify_data_ready_cb.clone().map(|callback| {
@@ -576,21 +598,7 @@ impl DynamicIslandWindow {
             .and_then(|index| devices.get(index))
         {
             if self.preview_mode {
-                let runtime = self.runtime.get();
-                let cache =
-                    runtime
-                        .audio_detail_cache
-                        .get_or_insert_with(|| widgets::AudioDetailCache {
-                            checked: std::time::Instant::now(),
-                            out_name: Some("Speakers · Realtek Audio".to_owned()),
-                            in_name: Some("Microphone · Studio USB".to_owned()),
-                            mic: Some((48, false)),
-                        });
-                if input {
-                    cache.in_name = Some(device_name.clone());
-                } else {
-                    cache.out_name = Some(device_name.clone());
-                }
+                select_preview_audio_device(self.runtime.get(), input, device_name);
             } else if widgets::queue_audio_default_device(
                 device_id.clone(),
                 self.runtime.get().notify_data_ready_cb.clone(),
@@ -607,6 +615,53 @@ impl DynamicIslandWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_audio_device_catalog_and_selection_are_isolated() {
+        let settings = widgets::preview_fixtures::preview_studio_settings(
+            &opentaskbar_core::settings::DockSettings::default(),
+        );
+        let mut runtime = widgets::WidgetRuntime::for_preview(&settings);
+        widgets::preview_fixtures::seed_preview_studio_runtime(&mut runtime, &settings);
+
+        let outputs = preview_audio_devices(false);
+        let inputs = preview_audio_devices(true);
+        assert_eq!(
+            outputs,
+            vec![
+                (
+                    "preview-out-0".to_owned(),
+                    "Speakers · Realtek Audio".to_owned(),
+                ),
+                ("preview-out-1".to_owned(), "Headphones · USB".to_owned()),
+            ]
+        );
+        assert_eq!(
+            inputs,
+            vec![
+                (
+                    "preview-mic-0".to_owned(),
+                    "Microphone · Studio USB".to_owned(),
+                ),
+                (
+                    "preview-mic-1".to_owned(),
+                    "Microphone · Realtek".to_owned()
+                ),
+            ]
+        );
+
+        select_preview_audio_device(&mut runtime, false, &outputs[1].1);
+        select_preview_audio_device(&mut runtime, true, &inputs[1].1);
+
+        let cache = runtime
+            .audio_detail_cache
+            .as_ref()
+            .expect("seeded preview audio");
+        assert_eq!(cache.out_name.as_deref(), Some("Headphones · USB"));
+        assert_eq!(cache.in_name.as_deref(), Some("Microphone · Realtek"));
+        assert_eq!(cache.mic, Some((48, false)));
+        assert!(runtime.is_preview());
+    }
 
     #[test]
     fn slider_keyboard_steps_respect_direction_and_limits() {
