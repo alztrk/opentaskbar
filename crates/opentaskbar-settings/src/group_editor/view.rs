@@ -2514,7 +2514,6 @@ mod worker_failure_tests {
     #[test]
     fn poll_keeps_running_while_worker_is_active() {
         assert!(poll_should_continue(false, false, false, true));
-        assert!(poll_should_continue(true, true, false, true));
         // Worker finished with a catalog and no pending icons: retire.
         assert!(!poll_should_continue(true, true, false, true));
         // Failed worker without a catalog: retire too.

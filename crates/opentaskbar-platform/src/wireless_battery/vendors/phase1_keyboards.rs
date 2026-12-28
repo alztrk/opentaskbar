@@ -807,9 +807,28 @@ where
             continue;
         }
         let cable_4015_present = devices.iter().any(|d| {
-            d.vid == RONGYUAN_VID
-                && d.pid == RONGYUAN_4015_CABLE_PID
-                && rongyuan_same_unit(device, d)
+            if d.vid != RONGYUAN_VID || d.pid != RONGYUAN_4015_CABLE_PID {
+                return false;
+            }
+            if rongyuan_same_unit(device, d) {
+                return true;
+            }
+            // Older records/descriptors without container ids: pair only when
+            // the collection is unambiguous (one receiver and one cable).
+            let receivers = devices
+                .iter()
+                .filter(|other| is_rongyuan_4011_collection(other))
+                .count();
+            let cables = devices
+                .iter()
+                .filter(|other| {
+                    other.vid == RONGYUAN_VID && other.pid == RONGYUAN_4015_CABLE_PID
+                })
+                .count();
+            receivers == 1
+                && cables == 1
+                && device.container.trim().is_empty()
+                && d.container.trim().is_empty()
         });
         let Some(mut io) = open_io(device) else {
             continue;
@@ -1864,6 +1883,8 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let budget = Budget::new(2000);
         let mut cache = HashMap::new();
+        let key_a = format!("{}:KB", kb_a.id("kbd24g"));
+        cache.insert(key_a, 77);
         let mut seen = HashSet::new();
         let readings = probe_rongyuan_with_io(
             &[kb_a, kb_b, cable_a],

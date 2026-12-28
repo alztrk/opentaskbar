@@ -1087,7 +1087,8 @@ mod observed_bound_tests {
         assert!(store.observed.len() <= MAX_OBSERVED_PIN_KEYS);
         assert_eq!(store.observed_order.len(), store.observed.len());
         let keys = store.observed_pin_keys();
-        assert!(keys.contains(r"path:c:\apps\tray63.exe|1"));
+        let last = MAX_OBSERVED_PIN_KEYS + 64 - 1;
+        assert!(keys.contains(&format!(r"path:c:\apps\tray{last}.exe|1")));
         assert!(!keys.contains(r"path:c:\apps\tray0.exe|1"));
         store.clear();
         assert!(store.observed_pin_keys().is_empty());

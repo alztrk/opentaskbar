@@ -12,6 +12,12 @@ use plainui::tokens::{TextSize, Weight};
 /// original catalogue labels are always displayed unchanged.
 pub use opentaskbar_core::text::fold_search_text;
 
+thread_local! {
+    static SEARCH_WHEEL_RESIDUALS: std::cell::RefCell<
+        std::collections::HashMap<SharedString, f32>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 /// Indices of options matching every whitespace-separated query token.
 pub fn filter_dropdown_options(options: &[DropdownOption], query: &str) -> Vec<usize> {
     let tokens: Vec<String> = fold_search_text(query.trim())
@@ -337,7 +343,9 @@ pub fn searchable_dropdown_with_state(
             if changed {
                 slot.scroll_top = 0;
                 slot.user_scrolled = false;
-                slot.wheel_residual_rows = 0.0;
+                SEARCH_WHEEL_RESIDUALS.with(|r| {
+                    r.borrow_mut().remove(&scroll_id);
+                });
             }
             let settled = !changed && slot.debounce.settled(now);
             if !settled
@@ -406,7 +414,9 @@ pub fn searchable_dropdown_with_state(
                                 // Keyboard navigation resumes following the active
                                 // row after a wheel-driven offset.
                                 slot.user_scrolled = false;
-                                slot.wheel_residual_rows = 0.0;
+                                SEARCH_WHEEL_RESIDUALS.with(|r| {
+                                    r.borrow_mut().remove(&key_scroll_id);
+                                });
                                 slot.scroll_top = clamp_scroll_top(
                                     scroll_top_for_active(
                                         next_active,
@@ -492,13 +502,19 @@ pub fn searchable_dropdown_with_state(
                 }
                 SEARCH_LISTS.with(|lists| {
                     if let Some(slot) = lists.borrow_mut().get_mut(&wheel_id) {
+                        let mut residual = SEARCH_WHEEL_RESIDUALS.with(|r| {
+                            r.borrow().get(&wheel_id).copied().unwrap_or(0.0)
+                        });
                         slot.scroll_top = scroll_top_from_wheel_accumulated(
                             slot.scroll_top,
-                            &mut slot.wheel_residual_rows,
+                            &mut residual,
                             delta_px,
                             slot.cached.len(),
                             SEARCH_VIEWPORT_ROWS,
                         );
+                        SEARCH_WHEEL_RESIDUALS.with(|r| {
+                            r.borrow_mut().insert(wheel_id.clone(), residual);
+                        });
                         // Keep the new offset across the repaint triggered below.
                         slot.user_scrolled = true;
                     }

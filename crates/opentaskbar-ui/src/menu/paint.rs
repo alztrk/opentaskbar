@@ -668,9 +668,13 @@ pub fn draw_menu_entries_rt(
                 bottom: clip_bottom_dips,
             };
             rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            let _clip = opentaskbar_design::d2d::ScopedClip::new(rt, |rt: &ID2D1RenderTarget| {
-                rt.PopAxisAlignedClip();
-            });
+            struct ClipPop<'a>(&'a ID2D1RenderTarget);
+            impl Drop for ClipPop<'_> {
+                fn drop(&mut self) {
+                    unsafe { self.0.PopAxisAlignedClip() };
+                }
+            }
+            let _clip = ClipPop(rt);
 
             let mut y_px = initial_y_px;
             for idx in range {

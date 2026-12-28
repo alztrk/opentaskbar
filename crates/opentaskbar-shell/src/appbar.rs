@@ -592,5 +592,28 @@ pub fn remove_before_destroy(mut remove: impl FnMut() -> usize) -> bool {
 }
 
 #[cfg(test)]
+mod yield_failure_tests {
+    use super::after_spy_yield;
+
+    #[test]
+    fn unacknowledged_spy_yield_skips_shell_appbar_call() {
+        let mut called = false;
+        let result = after_spy_yield(false, || {
+            called = true;
+            1
+        });
+        assert_eq!(result, None);
+        assert!(!called, "SHAppBarMessage must not run after a spy yield timeout");
+        let mut called = false;
+        let result = after_spy_yield(true, || {
+            called = true;
+            7
+        });
+        assert_eq!(result, Some(7));
+        assert!(called);
+    }
+}
+
+#[cfg(test)]
 #[path = "../tests/unit/appbar_tests.rs"]
 mod tests;

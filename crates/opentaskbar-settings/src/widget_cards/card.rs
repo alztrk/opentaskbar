@@ -871,8 +871,8 @@ mod custom_widget_action_tests {
     fn persisted_removal_cleanup_is_mirrored_when_folder_delete_fails() {
         let mut settings = DockSettings::default();
         let mut saved = DockSettings::default();
-        settings.extra.insert("custom:demo".into(), serde_json::json!({"a": 1}));
-        saved.extra.insert("custom:demo".into(), serde_json::json!({"a": 1}));
+        settings.enabled_widgets.push("custom:demo".into());
+        saved.enabled_widgets.push("custom:demo".into());
         // Simulate: settings purge written to disk succeeded, folder delete failed.
         let persisted = true;
         let mut reloads = 0;
@@ -888,8 +888,8 @@ mod custom_widget_action_tests {
         assert!(changed);
         assert_eq!(reloads, 1);
         assert_eq!(notifies, 1);
-        assert!(!settings.extra.contains_key("custom:demo"));
-        assert!(!saved.extra.contains_key("custom:demo"));
+        assert!(!settings.enabled_widgets.contains(&"custom:demo".to_owned()));
+        assert!(!saved.enabled_widgets.contains(&"custom:demo".to_owned()));
     }
 
     #[test]

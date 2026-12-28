@@ -4033,8 +4033,8 @@ mod tray_fix_tests {
     use super::{
         BackgroundApp, LiveTrayIcon, LiveTrayWakeMatch, TrayFlyoutRow, TrayIconInfo,
         apply_promoted_tray_import, classify_tray_wake_live_icon, collect_promoted_pins,
-        filter_and_deduplicate_live_apps, matching_live_tray_icon, select_tray_wake_enumerated_app,
-        sort_pinned_tray_rows_to_front, tray_pins_in_flyout_only,
+        filter_and_deduplicate_live_apps, matching_live_tray_icon, merge_live_and_registry_apps,
+        select_tray_wake_enumerated_app, sort_pinned_tray_rows_to_front, tray_pins_in_flyout_only,
     };
     use opentaskbar_core::settings::DockSettings;
 
@@ -4486,6 +4486,48 @@ mod tray_fix_tests {
             classify_tray_wake_live_icon(&multiple_visible, target),
             LiveTrayWakeMatch::Ambiguous
         );
+    }
+
+    #[test]
+    fn filter_and_deduplicate_keeps_distinct_guids_with_same_process_uid_and_name() {
+        let row = |guid: &str| BackgroundApp {
+            name: "Vendor Tool".into(),
+            exe_path: r"C:\Apps\Vendor\agent.exe".into(),
+            hwnd: 100,
+            pid: 9001,
+            key: Some(format!("guid:{guid}")),
+            tray_uid: Some(7),
+            tray_guid: Some(guid.to_owned()),
+            ..Default::default()
+        };
+        let apps = vec![
+            row("11111111-2222-3333-4444-555555555555"),
+            row("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+        ];
+        let kept = filter_and_deduplicate_live_apps(apps, |_| true);
+        assert_eq!(kept.len(), 2, "distinct GUID registrations must stay separate");
+    }
+
+    #[test]
+    fn merge_live_and_registry_keeps_registry_icon_with_different_guid() {
+        let live = BackgroundApp {
+            name: "Vendor Tool".into(),
+            exe_path: r"C:\Apps\Vendor\agent.exe".into(),
+            pid: 9001,
+            tray_uid: Some(7),
+            tray_guid: Some("11111111-2222-3333-4444-555555555555".into()),
+            ..Default::default()
+        };
+        let registry = BackgroundApp {
+            name: "Vendor Tool".into(),
+            exe_path: r"C:\Apps\Vendor\agent.exe".into(),
+            pid: 9001,
+            tray_uid: Some(7),
+            tray_guid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into()),
+            ..Default::default()
+        };
+        let merged = merge_live_and_registry_apps(vec![live], vec![registry]);
+        assert_eq!(merged.len(), 2, "different GUIDs are different tray icons");
     }
 
     #[test]
