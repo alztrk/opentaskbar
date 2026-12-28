@@ -816,6 +816,39 @@ pub fn slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
     slot.icon_key.as_deref().map(Cow::Borrowed)
 }
 
+fn chromium_hwnd_icon_key(
+    pinned_pwa: bool,
+    aumid: Option<&str>,
+    icon_candidates: &[String],
+    rep_hwnd: Option<isize>,
+    rep_title: Option<&str>,
+) -> Option<String> {
+    if pinned_pwa {
+        return None;
+    }
+    let id = aumid?;
+    let hwnd = rep_hwnd.filter(|&hwnd| hwnd != 0)?;
+    let is_pwa = is_chromium_pwa_aumid(id);
+    if !(is_pwa
+        || icon_candidates
+            .iter()
+            .any(|source| is_chromium_browser_exe(source)))
+    {
+        return None;
+    }
+    let id_lower = id.to_ascii_lowercase();
+    // Include the representative window title only for unpinned Chromium
+    // web-app windows: a PWA window first appears with the browser icon and
+    // only later gets its own favicon/title, and a settled hwnd-keyed icon
+    // is never reloaded. Ordinary browser windows keep a title-independent
+    // key so tab switches do not churn extraction, cache, and DComp surfaces.
+    if is_pwa && let Some(title) = rep_title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(format!("hwnd:{hwnd}:{id_lower}:{title}"))
+    } else {
+        Some(format!("hwnd:{hwnd}:{id_lower}"))
+    }
+}
+
 /// Computes [`slot_icon_key`] for `slot`. Chrome exposes profile-badged window
 /// icons, so each live profile needs its own window key even when all profiles
 /// share the same executable icon source. When a slot has no `exe_path` or
@@ -823,41 +856,29 @@ pub fn slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
 /// Manager), falls back to `"hwnd:<handle>"` so `extract_hwnd_icon_bgra` still
 /// runs and caches cleanly.
 pub fn compute_slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
+    let source = slot.icon_source.trim();
     // A pinned Chromium PWA keeps its pin artwork while running: the
     // window's class icon is the browser's, so the hwnd route below would
     // swap the PWA icon (e.g. X) for the Chrome icon on launch. Unpinned
     // PWA windows and browser profile slots keep the hwnd route.
     let pinned_pwa = slot.pinned
-        && slot
-            .aumid
-            .as_deref()
-            .is_some_and(is_chromium_pwa_aumid)
-        && !slot.icon_source.trim().is_empty();
-    if !pinned_pwa
-        && let Some(id) = slot.aumid.as_deref()
-        && let Some(hwnd) = slot.rep_hwnd.filter(|&hwnd| hwnd != 0)
-        && (is_chromium_pwa_aumid(id)
-            || slot
-                .icon_candidates
-                .iter()
-                .any(|source| is_chromium_browser_exe(source)))
-    {
-        // Include the representative window title: a Chromium web-app
-        // window first appears with the browser icon and only later gets
-        // its own favicon/title, and a settled hwnd-keyed icon is never
-        // reloaded. The title change re-keys the icon so it reloads.
-        let rep_title = slot
-            .windows
+        && slot.aumid.as_deref().is_some_and(is_chromium_pwa_aumid)
+        && !source.is_empty();
+    let rep_title = slot.rep_hwnd.filter(|&hwnd| hwnd != 0).and_then(|hwnd| {
+        slot.windows
             .iter()
             .find(|w| w.hwnd as isize == hwnd)
-            .map(|w| w.title.trim())
-            .unwrap_or_default();
-        return Some(Cow::Owned(format!(
-            "hwnd:{hwnd}:{}:{rep_title}",
-            id.to_ascii_lowercase()
-        )));
+            .map(|w| w.title.as_str())
+    });
+    if let Some(key) = chromium_hwnd_icon_key(
+        pinned_pwa,
+        slot.aumid.as_deref(),
+        &slot.icon_candidates,
+        slot.rep_hwnd,
+        rep_title,
+    ) {
+        return Some(Cow::Owned(key));
     }
-    let source = slot.icon_source.trim();
     // Ordinary running Win32 windows can supply artwork that differs from
     // their executable (for example an Electron window's class HICON).
     if !slot.pinned
@@ -884,20 +905,22 @@ pub fn compute_slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
 /// [`slot_icon_key`]'s Chromium-profile rule for a member that has no slot
 /// of its own in the collapsed strip.
 pub fn group_member_icon_key(member: &GroupMemberIcon) -> Option<Cow<'_, str>> {
-    if let Some(id) = member.aumid.as_deref()
-        && let Some(hwnd) = member.rep_hwnd.filter(|&hwnd| hwnd != 0)
-        && (is_chromium_pwa_aumid(id)
-            || member
-                .icon_candidates
-                .iter()
-                .any(|source| is_chromium_browser_exe(source)))
-    {
-        return Some(Cow::Owned(format!(
-            "hwnd:{hwnd}:{}",
-            id.to_ascii_lowercase()
-        )));
-    }
     let source = member.icon_source.trim();
+    // Group members do not carry a `pinned` flag or window titles. Treat a
+    // Chromium PWA member with non-browser artwork as pinned so it keeps its
+    // pin icon, matching `compute_slot_icon_key`.
+    let pinned_pwa = member.aumid.as_deref().is_some_and(is_chromium_pwa_aumid)
+        && !source.is_empty()
+        && !is_chromium_browser_exe(source);
+    if let Some(key) = chromium_hwnd_icon_key(
+        pinned_pwa,
+        member.aumid.as_deref(),
+        &member.icon_candidates,
+        member.rep_hwnd,
+        None,
+    ) {
+        return Some(Cow::Owned(key));
+    }
     if !source.is_empty() {
         Some(Cow::Borrowed(source))
     } else {

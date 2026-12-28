@@ -2023,21 +2023,23 @@ fn extract_private_icon_by_path_index(
     }
     let edges = native_frame_edges(path, index);
     let preferred_px = select_best_icon_frame_edge(&edges, size).unwrap_or(size);
-    let Some(raw) = private_icon_frame(path, index, preferred_px)
-        .or_else(|| (preferred_px != size).then(|| private_icon_frame(path, index, size)).flatten())
-    else {
-        return None;
-    };
+    let raw = private_icon_frame(path, index, preferred_px).or_else(|| {
+        (preferred_px != size)
+            .then(|| private_icon_frame(path, index, size))
+            .flatten()
+    })?;
     if !is_plated_square_tile(&raw) {
         return normalize_to_square_with_upscale(raw, size, allow_upscale);
     }
     // The largest frame is plated tile art (glyph inset in a solid square)
     // while smaller frames often carry the plain glyph the window shows
-    // (WinAuth). Prefer the largest non-plated native frame; only when
-    // every frame is plated keep the plate, without the extra 86% shrink.
+    // (WinAuth). Prefer the largest non-plated native frame that is still
+    // >= 16px so tiny frames are never accepted as non-plated and upscaled
+    // blurry; only when every eligible frame is plated keep the plate,
+    // without the extra 86% shrink.
     let mut smaller: Vec<u32> = edges
         .into_iter()
-        .filter(|&edge| edge != preferred_px)
+        .filter(|&edge| (16..preferred_px).contains(&edge))
         .collect();
     smaller.sort_unstable_by(|a, b| b.cmp(a));
     smaller.dedup();
@@ -2444,6 +2446,22 @@ fn is_plated_square_tile(icon: &RawIcon) -> bool {
     }
     let (bw, bh) = (right - left, bottom - top);
     if bw < 16 || bh < 16 {
+        return false;
+    }
+    // Judge either the full canvas or a uniformly padded centered square
+    // (the shape produced by `normalize_to_square_scaled`). An icon with a
+    // single stripped outer edge or an off-center/rectangular shape (such as
+    // a folder silhouette) must not crop into a false plated tile.
+    let (left_pad, right_pad, top_pad, bottom_pad) = (left, w - right, top, h - bottom);
+    let full_canvas = left_pad == 0 && right_pad == 0 && top_pad == 0 && bottom_pad == 0;
+    let centered_square_padding = left_pad > 0
+        && right_pad > 0
+        && top_pad > 0
+        && bottom_pad > 0
+        && left_pad.abs_diff(right_pad) <= 1
+        && top_pad.abs_diff(bottom_pad) <= 1
+        && bw.min(bh) * 100 >= bw.max(bh) * 90;
+    if !full_canvas && !centered_square_padding {
         return false;
     }
     // Near-opaque overall: a rounded tile still covers ~96% of its box,
@@ -3532,17 +3550,34 @@ pub fn resolve_ranked(specs: &[String], size: u32) -> Option<(usize, RawIcon)> {
         return None;
     }
     let mut worker = WorkerLease::new();
-    // A plated tile from an early candidate (AppsFolder/shell tiers) must
-    // not win over a later candidate's plain glyph; keep it only as the
-    // fallback when nothing better resolves.
+    // A plated tile from an AppsFolder/shell/shortcut candidate must not
+    // win over a later executable or image candidate's plain glyph; keep it
+    // only as the fallback when nothing better resolves. Non-shell specs
+    // (such as `.exe` or `.ico`) are returned directly so genuinely square
+    // brand artwork never triggers needless probing or regresses to a `.lnk`.
     let mut plated_fallback: Option<(usize, RawIcon)> = None;
+    let mut first_failed: Option<usize> = None;
     for (rank, spec) in specs.iter().enumerate() {
         if let Some(icon) = resolve_single_with_worker(&mut worker, spec, size) {
-            if is_plated_square_tile(&icon) {
+            let defer_plated = is_shell_spec(spec)
+                || Path::new(spec.trim())
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
+            if rank + 1 < specs.len() && defer_plated && is_plated_square_tile(&icon) {
                 plated_fallback.get_or_insert((rank, icon));
             } else {
-                return Some((rank, icon));
+                // Do not report a deferred plated candidate as a missed prefix,
+                // or `sync/icons.rs` would re-query it alone and overwrite this icon.
+                let reported_rank = if plated_fallback.is_some() {
+                    first_failed.unwrap_or(0)
+                } else {
+                    rank
+                };
+                return Some((reported_rank, icon));
             }
+        } else {
+            first_failed.get_or_insert(rank);
         }
     }
     plated_fallback
@@ -3899,6 +3934,42 @@ mod bounded_cache_tests {
             pixels: Arc::from(pixels),
         };
         assert!(!is_plated_square_tile(&unplated));
+    }
+
+    #[test]
+    fn plated_detection_handles_normalized_padding_and_rejects_tiny_boxes() {
+        let make_plate = |canvas: usize, start: usize, end: usize| -> RawIcon {
+            let mut pixels = vec![0u8; canvas * canvas * 4];
+            let glyph_pad = (end - start) / 3;
+            for y in start..end {
+                for x in start..end {
+                    let idx = (y * canvas + x) * 4;
+                    let in_glyph = (start + glyph_pad..end - glyph_pad).contains(&x)
+                        && (start + glyph_pad..end - glyph_pad).contains(&y);
+                    let color = if in_glyph {
+                        [255, 255, 255, 255]
+                    } else {
+                        [215, 120, 0, 255]
+                    };
+                    pixels[idx..idx + 4].copy_from_slice(&color);
+                }
+            }
+            RawIcon {
+                width: canvas as u32,
+                height: canvas as u32,
+                pixels: Arc::from(pixels),
+            }
+        };
+
+        // Matches normalize_to_square_scaled(64, 86%): 55x55 plate at offset 4.
+        let normalized_plate = make_plate(64, 4, 59);
+        assert!(is_plated_square_tile(&normalized_plate));
+
+        // Plates smaller than 16x16 must be rejected both by canvas and by bbox.
+        let tiny_canvas = make_plate(15, 0, 15);
+        assert!(!is_plated_square_tile(&tiny_canvas));
+        let tiny_padded_box = make_plate(32, 9, 23);
+        assert!(!is_plated_square_tile(&tiny_padded_box));
     }
 
     #[test]
