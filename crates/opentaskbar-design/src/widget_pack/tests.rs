@@ -269,3 +269,32 @@ fn token_keys_are_stored_canonically_and_canonical_wins() {
     assert!(!dark.tokens.contains_key("accentbrush"));
     assert!(!dark.tokens.contains_key("widgetaccent"));
 }
+
+#[test]
+fn noncanonical_token_order_breaks_ties_in_authored_order() {
+    let first_wins = WidgetPackManifest::from_str(
+        r##"{"dark": {
+            "accentbrush": "#FF112233",
+            "ACCENTBRUSH": "#FF445566"
+        }}"##,
+    )
+    .unwrap();
+    let dark = resolve_widget_tokens(&first_wins, AppTheme::Dark, |_| None);
+    assert_eq!(
+        dark.tokens.get("AccentBrush"),
+        Some(&TokenValue::Solid(Rgba::from_rgb(0x11, 0x22, 0x33)))
+    );
+
+    let second_wins = WidgetPackManifest::from_str(
+        r##"{"dark": {
+            "ACCENTBRUSH": "#FF445566",
+            "accentbrush": "#FF112233"
+        }}"##,
+    )
+    .unwrap();
+    let dark = resolve_widget_tokens(&second_wins, AppTheme::Dark, |_| None);
+    assert_eq!(
+        dark.tokens.get("AccentBrush"),
+        Some(&TokenValue::Solid(Rgba::from_rgb(0x44, 0x55, 0x66)))
+    );
+}

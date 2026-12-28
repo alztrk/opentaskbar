@@ -49,6 +49,57 @@ been modified by another party, use a trusted installer or verified release
 instead. Preserve unknown files for inspection. A protected installation can
 require administrator access to write the terminal journal or reclaim files.
 
+## Signed update manifest v1
+
+The staged updater manifest contract lives in
+`crates/opentaskbar-platform/src/update_manifest.rs`. The signed bytes are
+never reparsed leniently: the JSON wire form is compact UTF-8 with exactly
+these 14 fields in this order: `schema_version`, `key_id`, `repository`,
+`channel`, `release_tag`, `version`, `artifact_type`, `architecture`,
+`asset_name`, `size`, `sha256`, `minimum_client`, `release_sequence`,
+`signature`. No whitespace, escapes, BOM or trailing data is accepted.
+`schema_version` is `1`, `repository` is `alztrk/opentaskbar`, `artifact_type`
+is `app-exe`, `channel` is one of `stable`, `dev`, `prerelease` or `commit`,
+and `version`/`minimum_client` are four-element unsigned integer arrays.
+
+Validation is fail-closed: `release_tag` must be a valid updater tag whose
+channel and four-part version equal the signed fields, `asset_name` must match
+the architecture/tag templates, `size` is bounded by the executable payload
+limits, `sha256` is a non-zero 32-byte lowercase hex digest,
+`minimum_client` may not be newer than `version`, `release_sequence` is
+non-zero, `signature` is a 64-byte lowercase hex value and `key_id` is 3 to
+32 bytes of `[a-z0-9-]`.
+
+### Canonical signed bytes
+
+`canonical_bytes()` produces the complete Ed25519 message:
+`OpenTaskbar-Update-Manifest\0` (domain separator) followed by the v1
+encoding. All integers are little-endian. Text fields are ASCII,
+length-prefixed with a `u16` byte count and bounded by the field limits:
+`schema_version` (`u32`), `key_id`, `repository`, `channel`, `release_tag`,
+`version` (four `u32`s), `artifact_type`, `architecture`, `asset_name`,
+`size` (`u64`), `sha256` (32 raw bytes), `minimum_client` (four `u32`s) and
+`release_sequence` (`u64`). Callers must not prepend the domain separator a
+second time.
+
+### Trusted keys and release ordering
+
+A trusted key carries a `key_id`, a 32-byte Ed25519 public key, a status and
+an optional `max_sequence`. `Active` keys may sign any sequence; `Retired`
+keys must carry a `max_sequence` and may only verify manifests up to it;
+`Revoked` keys never verify. Keyrings are validated before lookup: duplicate,
+malformed or inconsistent entries fail closed. The production keyring stays
+empty until an approved key ceremony embeds real keys.
+
+Release ordering compares the padded numeric version first and then the
+channel class `Dev < Prerelease < Commit < Stable`; the channel payload is not
+part of the final ordering key. The planned update order is: verify the
+manifest signature and trusted-key policy, apply `minimum_client` and
+`release_sequence` gates, download and verify the payload digest, then hand
+the verified artifact to the updater transaction recovery described above.
+Ed25519 verification and `InstallRequest` construction remain staged for the
+updater integration slice.
+
 ## Display profiles and recovery
 
 The main dock remains the owner of global hotkeys and native taskbar

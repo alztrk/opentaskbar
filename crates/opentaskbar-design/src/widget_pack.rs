@@ -2,7 +2,6 @@
 //! `widgets/pack.json`. `Tokens` apply to both themes; `Dark` / `Light` layer on top.
 #![allow(clippy::unnested_or_patterns)]
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -140,9 +139,9 @@ fn major_version(value: &Value) -> Option<u64> {
 #[derive(Clone, Debug, Default)]
 pub struct WidgetPackManifest {
     pub name: Option<String>,
-    pub tokens: BTreeMap<String, Value>,
-    pub dark: BTreeMap<String, Value>,
-    pub light: BTreeMap<String, Value>,
+    pub tokens: Map<String, Value>,
+    pub dark: Map<String, Value>,
+    pub light: Map<String, Value>,
 }
 
 impl PartialEq for WidgetPackManifest {
@@ -167,10 +166,10 @@ impl WidgetPackManifest {
             return Err("widget pack manifest must be an object".into());
         };
         check_manifest_compatibility(value, "widgets/pack.json", WIDGET_PACK_FIELDS)?;
-        let map = |key: &str| -> BTreeMap<String, Value> {
+        let map = |key: &str| -> Map<String, Value> {
             object_get_ci(object, key)
                 .and_then(Value::as_object)
-                .map(|map| map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .cloned()
                 .unwrap_or_default()
         };
         Ok(Self {
@@ -249,11 +248,12 @@ impl WidgetPackManifest {
         Self::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Merged raw layers for a concrete theme (system resolved by the caller).
-    pub fn raw_for(&self, theme: AppTheme) -> BTreeMap<&str, &Value> {
-        let mut raw: BTreeMap<&str, &Value> = BTreeMap::new();
+    /// Merged raw layers for a concrete theme (system resolved by the caller), in
+    /// authored order so the first non-canonical alias can win a conflict.
+    pub fn raw_for(&self, theme: AppTheme) -> Vec<(&str, &Value)> {
+        let mut raw: Vec<(&str, &Value)> = Vec::with_capacity(self.tokens.len());
         for (key, value) in &self.tokens {
-            raw.insert(key, value);
+            raw.push((key.as_str(), value));
         }
         let layer = if theme == AppTheme::Dark {
             &self.dark
@@ -261,7 +261,11 @@ impl WidgetPackManifest {
             &self.light
         };
         for (key, value) in layer {
-            raw.insert(key, value);
+            if let Some(existing) = raw.iter_mut().find(|(name, _)| *name == key) {
+                existing.1 = value;
+            } else {
+                raw.push((key.as_str(), value));
+            }
         }
         raw
     }

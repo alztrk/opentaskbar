@@ -145,6 +145,27 @@ where
     }
 }
 
+/// Mirrors a persisted custom-widget cleanup into the live snapshots when the
+/// folder delete later failed, so UI and docks match the settings file while
+/// the removal error remains visible.
+fn sync_persisted_removal_after_failure(
+    persisted: bool,
+    wid: &str,
+    settings: &mut DockSettings,
+    saved_settings: &mut DockSettings,
+    reload_widgets: impl FnOnce(),
+    notify_docks: impl FnOnce(),
+) -> bool {
+    if !persisted {
+        return false;
+    }
+    purge_custom_widget(settings, wid);
+    purge_custom_widget(saved_settings, wid);
+    reload_widgets();
+    notify_docks();
+    true
+}
+
 fn spawn_command_checked(program: &str, path: &Path) -> std::io::Result<()> {
     std::process::Command::new(program)
         .arg(path)
@@ -267,6 +288,7 @@ impl SettingsView {
                         if this.isolated_preview {
                             return;
                         }
+                        let mut persisted_cleanup = false;
                         let succeeded = run_custom_widget_action_with(
                             &wid,
                             action,
@@ -285,6 +307,7 @@ impl SettingsView {
                                 // half-deleted widget, so the committed cleanup is
                                 // kept on purpose.
                                 purge_custom_widget_from_disk(&wid)?;
+                                persisted_cleanup = true;
                                 std::fs::remove_dir_all(path)
                             },
                             || {
@@ -301,6 +324,19 @@ impl SettingsView {
                             // Let every dock drop the removed widget now instead of on
                             // its next restart.
                             crate::notify_docks_reload();
+                        } else if action == CustomWidgetAction::Remove
+                            && sync_persisted_removal_after_failure(
+                                persisted_cleanup,
+                                &wid,
+                                &mut this.settings,
+                                &mut this.saved_settings,
+                                || {
+                                    let _ = widgets::custom_widgets::reload();
+                                },
+                                crate::notify_docks_reload,
+                            )
+                        {
+                            this.finish_widget_editor(true, window, cx);
                         }
                         cx.notify();
                     }),
@@ -829,6 +865,31 @@ mod custom_widget_action_tests {
         assert!(!dir.exists());
         assert_eq!(reloads.load(Ordering::Relaxed), 1);
         assert!(!errors.contains_key("custom_demo"));
+    }
+
+    #[test]
+    fn persisted_removal_cleanup_is_mirrored_when_folder_delete_fails() {
+        let mut settings = DockSettings::default();
+        let mut saved = DockSettings::default();
+        settings.extra.insert("custom:demo".into(), serde_json::json!({"a": 1}));
+        saved.extra.insert("custom:demo".into(), serde_json::json!({"a": 1}));
+        // Simulate: settings purge written to disk succeeded, folder delete failed.
+        let persisted = true;
+        let mut reloads = 0;
+        let mut notifies = 0;
+        let changed = sync_persisted_removal_after_failure(
+            persisted,
+            "custom:demo",
+            &mut settings,
+            &mut saved,
+            || reloads += 1,
+            || notifies += 1,
+        );
+        assert!(changed);
+        assert_eq!(reloads, 1);
+        assert_eq!(notifies, 1);
+        assert!(!settings.extra.contains_key("custom:demo"));
+        assert!(!saved.extra.contains_key("custom:demo"));
     }
 
     #[test]

@@ -226,9 +226,11 @@ pub struct AppAudioSession {
 fn executable_name(value: &str) -> &str {
     let name = value.trim();
     let name = name.rsplit(['\\', '/']).next().unwrap_or(name);
-    name.strip_suffix(".exe")
-        .or_else(|| name.strip_suffix(".EXE"))
-        .unwrap_or(name)
+    if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &name[..name.len() - 4]
+    } else {
+        name
+    }
 }
 
 /// Scoring: 2 = AUMID match, 1 = executable match, 0 = no match.

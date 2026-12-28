@@ -877,6 +877,8 @@ struct VirtualList {
     cached_query: String,
     cached_fingerprint: u64,
     scroll_top: usize,
+    /// Fractional row movement carried between wheel events.
+    wheel_residual_rows: f32,
     /// True after a wheel scroll so the render pass does not drag the viewport
     /// back to the active row. Keyboard navigation clears it again.
     user_scrolled: bool,

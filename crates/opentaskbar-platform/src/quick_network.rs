@@ -59,21 +59,27 @@ pub const fn wifi_band_from_khz(freq_khz: i32) -> Option<WifiBand> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WifiSecurity {
     Open,
+    Wep,
     Wpa,
     Wpa2,
     Wpa3,
+    /// A secured network whose authentication method is not one of the known
+    /// WPA generations. The picker shows a generic label, never a guessed one.
     Secured,
 }
 
 impl WifiSecurity {
     #[must_use]
-    pub const fn short_label(self) -> Option<&'static str> {
+    pub fn short_label(self) -> Option<&'static str> {
         match self {
             Self::Open => None,
+            Self::Wep => Some("WEP"),
             Self::Wpa => Some("WPA"),
             Self::Wpa2 => Some("WPA2"),
             Self::Wpa3 => Some("WPA3"),
-            Self::Secured => Some("WPA2"),
+            Self::Secured => Some(opentaskbar_core::i18n::t(
+                opentaskbar_core::i18n::Key::Unknown,
+            )),
         }
     }
 }
@@ -91,13 +97,14 @@ const fn wifi_security_from_dot11_auth(
     auth: windows_sys::Win32::NetworkManagement::WiFi::DOT11_AUTH_ALGORITHM,
 ) -> WifiSecurity {
     use windows_sys::Win32::NetworkManagement::WiFi::{
-        DOT11_AUTH_ALGO_80211_OPEN, DOT11_AUTH_ALGO_OWE, DOT11_AUTH_ALGO_RSNA,
-        DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA, DOT11_AUTH_ALGO_WPA_NONE,
-        DOT11_AUTH_ALGO_WPA_PSK, DOT11_AUTH_ALGO_WPA3, DOT11_AUTH_ALGO_WPA3_ENT,
-        DOT11_AUTH_ALGO_WPA3_SAE,
+        DOT11_AUTH_ALGO_80211_OPEN, DOT11_AUTH_ALGO_80211_SHARED_KEY, DOT11_AUTH_ALGO_OWE,
+        DOT11_AUTH_ALGO_RSNA, DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA,
+        DOT11_AUTH_ALGO_WPA_NONE, DOT11_AUTH_ALGO_WPA_PSK, DOT11_AUTH_ALGO_WPA3,
+        DOT11_AUTH_ALGO_WPA3_ENT, DOT11_AUTH_ALGO_WPA3_SAE,
     };
     match auth {
         DOT11_AUTH_ALGO_80211_OPEN => WifiSecurity::Open,
+        DOT11_AUTH_ALGO_80211_SHARED_KEY => WifiSecurity::Wep,
         DOT11_AUTH_ALGO_WPA | DOT11_AUTH_ALGO_WPA_PSK | DOT11_AUTH_ALGO_WPA_NONE => {
             WifiSecurity::Wpa
         }
@@ -118,6 +125,7 @@ const fn wifi_security_from_dot11_auth(
 fn wifi_security_from_auth(auth: NetworkAuthenticationType) -> WifiSecurity {
     match auth {
         NetworkAuthenticationType::Open80211 => WifiSecurity::Open,
+        NetworkAuthenticationType::SharedKey80211 => WifiSecurity::Wep,
         NetworkAuthenticationType::Wpa | NetworkAuthenticationType::WpaPsk => WifiSecurity::Wpa,
         NetworkAuthenticationType::Rsna | NetworkAuthenticationType::RsnaPsk => WifiSecurity::Wpa2,
         NetworkAuthenticationType::Wpa3
@@ -762,10 +770,17 @@ mod tests {
     #[test]
     fn wifi_security_short_labels() {
         assert_eq!(WifiSecurity::Open.short_label(), None);
+        assert_eq!(WifiSecurity::Wep.short_label(), Some("WEP"));
         assert_eq!(WifiSecurity::Wpa.short_label(), Some("WPA"));
         assert_eq!(WifiSecurity::Wpa2.short_label(), Some("WPA2"));
         assert_eq!(WifiSecurity::Wpa3.short_label(), Some("WPA3"));
-        assert_eq!(WifiSecurity::Secured.short_label(), Some("WPA2"));
+        assert_eq!(
+            WifiSecurity::Secured.short_label(),
+            Some(opentaskbar_core::i18n::t(
+                opentaskbar_core::i18n::Key::Unknown
+            )),
+            "an unknown authentication method must not be labeled WPA2"
+        );
     }
 
     fn network(ssid: &str, sign_in: WifiSignIn, connected: bool) -> WifiNetwork {
@@ -900,7 +915,33 @@ mod tests {
         );
         assert_eq!(
             wifi_security_from_dot11_auth(DOT11_AUTH_ALGO_80211_SHARED_KEY),
+            WifiSecurity::Wep
+        );
+        // Unknown/future algorithms stay generic instead of claiming WPA2.
+        assert_eq!(
+            wifi_security_from_dot11_auth(0xFFFF),
             WifiSecurity::Secured
+        );
+        assert_eq!(
+            wifi_security_from_auth(NetworkAuthenticationType::SharedKey80211),
+            WifiSecurity::Wep
+        );
+        assert_eq!(
+            wifi_security_from_auth(NetworkAuthenticationType::Unknown),
+            WifiSecurity::Secured
+        );
+        assert_eq!(
+            wifi_security_from_auth(NetworkAuthenticationType::Ihv),
+            WifiSecurity::Secured
+        );
+        // The picker label for each legacy/unknown state stays generic.
+        assert_eq!(
+            wifi_security_from_auth(NetworkAuthenticationType::SharedKey80211).short_label(),
+            Some("WEP")
+        );
+        assert_ne!(
+            wifi_security_from_auth(NetworkAuthenticationType::Unknown).short_label(),
+            Some("WPA2")
         );
     }
 }

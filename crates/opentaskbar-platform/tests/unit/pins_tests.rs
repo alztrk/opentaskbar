@@ -1,5 +1,37 @@
 use super::*;
 
+struct TempDir {
+    path: std::path::PathBuf,
+}
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir();
+        for _ in 0..32 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos());
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("{tag}-{}-{nanos}-{seq}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self { path },
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => panic!("create unique temp dir for {tag}: {err}"),
+            }
+        }
+        panic!("could not create unique temp dir for {tag}");
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+
 #[test]
 fn package_name_in_buffer_validates_offsets() {
     let buffer: Vec<u16> = "ab\0\0cd\0".encode_utf16().collect();
@@ -445,7 +477,8 @@ fn windowsapps_aumid_resolution_is_memoized_until_invalidation() {
     let _guard = IDENTITY_MEMO_TEST_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let root = std::env::temp_dir().join(format!("otb-memo-{}", std::process::id()));
+    let tmp = TempDir::new("otb-memo");
+    let root = tmp.path.clone();
     let package_root = root
         .join("WindowsApps")
         .join("OtbMemo.Test_1.2.3.4_x64__abcdefghjk1me");
@@ -483,7 +516,6 @@ fn windowsapps_aumid_resolution_is_memoized_until_invalidation() {
         Some("OtbMemo.Test_abcdefghjk1me!Other"),
         "invalidation must re-resolve from the manifest"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -509,7 +541,8 @@ fn packaged_app_resolution_is_stable_across_memo_warmup() {
 
 #[test]
 fn pin_cache_roundtrips_and_revalidates_entries() {
-    let root = std::env::temp_dir().join(format!("otb-pin-cache-{}", std::process::id()));
+    let tmp = TempDir::new("otb-pin-cache");
+    let root = tmp.path.clone();
     let cache_path = root.join("nested").join("pin-cache.json");
     let shortcut = root.join("App.lnk");
     std::fs::create_dir_all(&root).unwrap();
@@ -561,12 +594,12 @@ fn pin_cache_roundtrips_and_revalidates_entries() {
     let changed = std::fs::metadata(&shortcut).unwrap();
     assert!(cache.cached(&launch_path, &changed, language).is_none());
 
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn pin_cache_ignores_corrupt_or_foreign_schema_files() {
-    let root = std::env::temp_dir().join(format!("otb-pin-cache-corrupt-{}", std::process::id()));
+    let tmp = TempDir::new("otb-pin-cache-corrupt");
+    let root = tmp.path.clone();
     std::fs::create_dir_all(&root).unwrap();
     let cache_path = root.join("pin-cache.json");
 
@@ -583,12 +616,12 @@ fn pin_cache_ignores_corrupt_or_foreign_schema_files() {
     let cache = PinCache::load(&cache_path);
     assert!(cache.dirty, "a foreign schema must be rewritten on save");
 
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn pin_cache_rejects_entries_whose_target_disappeared() {
-    let root = std::env::temp_dir().join(format!("otb-pin-cache-target-{}", std::process::id()));
+    let tmp = TempDir::new("otb-pin-cache-target");
+    let root = tmp.path.clone();
     std::fs::create_dir_all(&root).unwrap();
     let shortcut = root.join("App.lnk");
     std::fs::write(&shortcut, b"x").unwrap();
@@ -628,7 +661,6 @@ fn pin_cache_rejects_entries_whose_target_disappeared() {
         .target_exe = Some(r"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\App.exe".to_owned());
     assert!(cache.cached(&launch_path, &meta, "en-US").is_some());
 
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn test_cache_entry(target_exe: Option<&str>, aumid: Option<&str>) -> PinCacheEntry {
@@ -691,7 +723,8 @@ fn pin_cache_evicts_the_oldest_entry_instead_of_clearing() {
 
 #[test]
 fn pin_cache_load_bounds_file_size_and_entry_count() {
-    let root = std::env::temp_dir().join(format!("otb-pin-cache-bounds-{}", std::process::id()));
+    let tmp = TempDir::new("otb-pin-cache-bounds");
+    let root = tmp.path.clone();
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join("pin-cache.json");
 
@@ -722,5 +755,4 @@ fn pin_cache_load_bounds_file_size_and_entry_count() {
     assert_eq!(cache.entries.len(), PIN_CACHE_MAX_ENTRIES);
     assert!(cache.dirty);
 
-    let _ = std::fs::remove_dir_all(&root);
 }

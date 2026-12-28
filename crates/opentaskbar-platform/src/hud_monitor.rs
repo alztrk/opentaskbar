@@ -555,8 +555,6 @@ mod probe {
         join: Mutex<Option<std::thread::JoinHandle<()>>>,
     }
 
-    static WORKER: OnceLock<Option<Worker>> = OnceLock::new();
-
     /// Clears an in-flight flag on every exit path, including a panic in the probe.
     struct InFlight(&'static AtomicBool);
 
@@ -581,31 +579,58 @@ mod probe {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The shared worker, spawned on first use. `None` when it could not be spawned.
-    fn worker_handle() -> Option<&'static Worker> {
-        WORKER
-            .get_or_init(|| {
-                let queue = Arc::new(Queue {
-                    pending: Mutex::new(Pending::default()),
-                    wake: Condvar::new(),
-                });
-                let worker_queue = Arc::clone(&queue);
-                let join = std::thread::Builder::new()
-                    .name("hud-probe".to_owned())
-                    .stack_size(WORKER_STACK_BYTES)
-                    .spawn(move || worker(worker_queue))
-                    .ok()?;
-                Some(Worker {
-                    queue,
+    type SpawnFn<'a> = dyn Fn(
+        Box<dyn FnOnce() + Send + 'static>,
+    ) -> std::io::Result<std::thread::JoinHandle<()>> + 'a;
+    type WorkerSlot = Mutex<Option<Worker>>;
+    /// The worker slot. A failed spawn leaves `None` and is retried on the
+    /// next request instead of permanently disabling both HUD probes.
+    static WORKER_SLOT: WorkerSlot = Mutex::new(None);
+
+    fn ensure_worker_with(
+        slot: &WorkerSlot,
+        spawn: &SpawnFn<'_>,
+        run: impl FnOnce(Arc<Queue>) + Send + 'static,
+    ) -> Option<Arc<Queue>> {
+        let mut guard = slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(worker) = guard.as_ref() {
+            return Some(Arc::clone(&worker.queue));
+        }
+        let queue = Arc::new(Queue {
+            pending: Mutex::new(Pending::default()),
+            wake: Condvar::new(),
+        });
+        let worker_queue = Arc::clone(&queue);
+        match spawn(Box::new(move || run(worker_queue))) {
+            Ok(join) => {
+                *guard = Some(Worker {
+                    queue: Arc::clone(&queue),
                     join: Mutex::new(Some(join)),
-                })
-            })
-            .as_ref()
+                });
+                Some(queue)
+            }
+            Err(error) => {
+                opentaskbar_core::log::warn(format!("HUD probe worker could not start: {error}"));
+                None
+            }
+        }
     }
 
-    /// The shared request queue; `None` when the worker could not be spawned.
-    fn queue() -> Option<&'static Arc<Queue>> {
-        worker_handle().map(|worker| &worker.queue)
+    /// The shared request queue; a failed spawn is retried on the next request.
+    fn queue_with(slot: &WorkerSlot, spawn: &SpawnFn<'_>) -> Option<Arc<Queue>> {
+        ensure_worker_with(slot, spawn, |queue| worker(queue))
+    }
+
+    fn queue() -> Option<Arc<Queue>> {
+        let spawn = |run: Box<dyn FnOnce() + Send + 'static>| {
+            std::thread::Builder::new()
+                .name("hud-probe".to_owned())
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn(move || run())
+        };
+        queue_with(&WORKER_SLOT, &spawn)
     }
 
     fn worker(queue: Arc<Queue>) {
@@ -677,7 +702,7 @@ mod probe {
             return;
         };
         {
-            let mut pending = pending(queue);
+            let mut pending = pending(&queue);
             match kind {
                 Request::Brightness => pending.brightness = true,
                 Request::Network => pending.network = true,
@@ -694,7 +719,10 @@ mod probe {
     /// no-op when the worker never started.
     pub(super) fn shutdown(timeout: Duration) -> bool {
         SHUTDOWN.store(true, Ordering::Release);
-        let Some(worker) = WORKER.get().and_then(Option::as_ref) else {
+        let guard = WORKER_SLOT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(worker) = guard.as_ref() else {
             return true;
         };
         // Wake the worker so it observes the flag even with an empty queue.
@@ -782,6 +810,50 @@ mod probe {
         }
         *seen = generation;
         Some(latest_network().clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn probe_worker_retry_test() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let attempts = AtomicUsize::new(0);
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_worker = Arc::clone(&woke);
+        let slot: WorkerSlot = Mutex::new(None);
+        let spawn = |run: Box<dyn FnOnce() + Send + 'static>| {
+            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            if attempt == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::Other, "spawn failed"));
+            }
+            std::thread::Builder::new().spawn(move || run())
+        };
+        let first = ensure_worker_with(&slot, &spawn, |_queue| {});
+        assert!(first.is_none(), "first spawn fails");
+        assert!(slot.lock().unwrap().is_none(), "failed spawn must not be cached");
+        let second = ensure_worker_with(&slot, &spawn, move |queue| {
+            let mut pending = queue
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            while !pending.brightness && !pending.network {
+                pending = queue
+                    .wake
+                    .wait(pending)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            woke_worker.store(true, Ordering::SeqCst);
+        });
+        assert!(second.is_some(), "a later request must retry the spawn");
+        let queue = second.unwrap();
+        queue.pending.lock().unwrap().network = true;
+        queue.wake.notify_one();
+        for _ in 0..200 {
+            if woke.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(woke.load(Ordering::SeqCst), "retried worker must run");
     }
 }
 
@@ -1356,3 +1428,13 @@ mod win {
 #[cfg(test)]
 #[path = "../tests/unit/hud_monitor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod worker_retry_tests {
+    use super::probe::probe_worker_retry_test;
+
+    #[test]
+    fn failed_first_spawn_retries_and_succeeds_later() {
+        probe_worker_retry_test();
+    }
+}

@@ -1126,16 +1126,18 @@ impl DockState {
         let Some(r) = self.edit.removal.as_ref() else {
             return;
         };
-        let mut delta = 0.0;
-        for cell in cells {
-            let (l, rgt) = cell.axis.main_span(cell.rect);
-            let (top, bottom) = cell.axis.cross_span(cell.rect);
-            let matches_removed = match (&r.item, cell.item) {
+        if !r.item.collapses_cell() {
+            return;
+        }
+        apply_placed_removal_gap(
+            &r.item,
+            cells,
+            |item| match (&r.item, item) {
                 (RemovableItem::Widget(id), ContentItem::Widget(index)) => {
-                    self.widget_visuals[index].id == *id
+                    self.widget_visuals[*index].id == *id
                 }
                 (RemovableItem::PinnedApp { key, .. }, ContentItem::App(index)) => {
-                    self.slots.get(index).is_some_and(|slot| slot.key == *key)
+                    self.slots.get(*index).is_some_and(|slot| slot.key == *key)
                 }
                 (
                     RemovableItem::Group {
@@ -1145,28 +1147,50 @@ impl DockState {
                     },
                     ContentItem::App(index),
                 ) => {
-                    index == *slot_index
+                    *index == *slot_index
                         || self
                             .slots
-                            .get(index)
+                            .get(*index)
                             .is_some_and(|slot| slot.group_id.eq_ignore_ascii_case(group_id))
                 }
                 (RemovableItem::Stack { path }, ContentItem::Stack(index)) => self
                     .stack_visuals
-                    .get(index)
+                    .get(*index)
                     .is_some_and(|stack| stack.path.eq_ignore_ascii_case(path)),
                 (RemovableItem::Tray, ContentItem::Tray) => true,
                 _ => false,
-            };
-            if matches_removed {
-                let spacing = match cell.item {
+            },
+            |cell_item, size| {
+                let spacing = match cell_item {
                     ContentItem::App(_) => self.slot_gap(),
                     _ => self.widget_gap(),
                 };
-                delta = r.gap(rgt - l, spacing);
-            } else if delta > 0.0 {
-                cell.rect = cell.axis.rect(l - delta, top, rgt - delta, bottom);
-            }
+                r.gap(size, spacing)
+            },
+        );
+    }
+}
+
+/// Pure gap-closing pass for `PlacedCell`s. The caller applies the
+/// `collapses_cell` policy before invoking it so a remaining running-only icon
+/// keeps its cell while other removals collapse theirs.
+pub(super) fn apply_placed_removal_gap(
+    item: &RemovableItem,
+    cells: &mut [layout::PlacedCell],
+    matches: impl Fn(&ContentItem) -> bool,
+    gap: impl Fn(ContentItem, f32) -> f32,
+) {
+    if !item.collapses_cell() {
+        return;
+    }
+    let mut delta = 0.0;
+    for cell in cells {
+        let (l, rgt) = cell.axis.main_span(cell.rect);
+        let (top, bottom) = cell.axis.cross_span(cell.rect);
+        if matches(&cell.item) {
+            delta = gap(cell.item, rgt - l);
+        } else if delta > 0.0 {
+            cell.rect = cell.axis.rect(l - delta, top, rgt - delta, bottom);
         }
     }
 }

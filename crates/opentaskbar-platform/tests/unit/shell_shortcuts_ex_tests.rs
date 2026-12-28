@@ -1,18 +1,6 @@
 #![allow(clippy::semicolon_if_nothing_returned)]
 use super::*;
 
-#[test]
-fn system_tool_command_splits_filename_and_arguments() {
-    let file = r"C:\Windows\System32\control.exe";
-    let command = format!("{file} netconnections");
-    let (name, args) = match command.find(' ') {
-        Some(split) => (&command[..split], command[split + 1..].trim()),
-        None => (command.as_str(), ""),
-    };
-    assert_eq!(name, file);
-    assert_eq!(args, "netconnections");
-}
-
 static HELD_MODIFIERS_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]

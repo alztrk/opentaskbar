@@ -212,6 +212,30 @@ struct WorkerShared {
     catalog: Mutex<Option<Catalog>>,
     icons: Mutex<Vec<(String, Arc<RenderImage>)>>,
     done: AtomicBool,
+    /// The worker could not be started or finished without producing a catalog.
+    failed: AtomicBool,
+}
+
+fn poll_should_continue(done: bool, installed_catalog: bool, failed: bool, icons_empty: bool) -> bool {
+    !(done && (installed_catalog || failed) && icons_empty)
+}
+
+/// Publishes a worker-start failure so the poll task retires and the dialog can
+/// show a recoverable error instead of spinning forever in the loading state.
+fn mark_worker_failed(shared: &WorkerShared, error: &str) {
+    opentaskbar_core::log::error(format!("App group editor: {error}"));
+    shared.failed.store(true, Ordering::Release);
+    shared.done.store(true, Ordering::Release);
+}
+
+fn spawn_worker_thread(
+    shared: &Arc<WorkerShared>,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+    run: impl FnOnce(Arc<WorkerShared>) + Send + 'static,
+) -> Result<(), String> {
+    let shared = Arc::clone(shared);
+    spawn(Box::new(move || run(shared)))
+        .map_err(|error| format!("worker thread failed to start: {error}"))
 }
 
 /// Fixed inputs of the view.
@@ -380,9 +404,15 @@ impl EditorView {
             .max(16.0) as u32;
         let shared = Arc::clone(&self.shared);
         let target = self.config.target.clone();
-        let spawned = std::thread::Builder::new()
-            .name("app-group-editor-catalog".into())
-            .spawn(move || {
+        let spawned = spawn_worker_thread(
+            &shared,
+            |run| {
+                std::thread::Builder::new()
+                    .name("app-group-editor-catalog".into())
+                    .spawn(run)
+                    .map(|_| ())
+            },
+            move |shared| {
                 let _com = opentaskbar_platform::com::ComApartment::sta();
                 let started = std::time::Instant::now();
                 let apps = opentaskbar_platform::installed_apps::enumerate_installed_apps();
@@ -423,12 +453,10 @@ impl EditorView {
                     }
                 }
                 shared.done.store(true, Ordering::Release);
-            });
+            },
+        );
         if let Err(error) = spawned {
-            opentaskbar_core::log::error(format!(
-                "App group editor: worker thread failed to start: {error}"
-            ));
-            self.shared.done.store(true, Ordering::Release);
+            mark_worker_failed(&self.shared, &error);
         }
         cx.spawn(async move |this, cx| {
             loop {
@@ -466,10 +494,19 @@ impl EditorView {
             self.icons.extend(icons.drain(..));
             changed = true;
         }
+        if done && self.model.is_none() && self.error.is_none() {
+            self.error = Some(loc::t(loc::Key::SystemDataUnavailable).into());
+            changed = true;
+        }
         if changed {
             cx.notify();
         }
-        !(done && self.model.is_some() && self.shared_icons_empty())
+        poll_should_continue(
+            done,
+            self.model.is_some(),
+            self.shared.failed.load(Ordering::Acquire),
+            self.shared_icons_empty(),
+        )
     }
 
     /// Takes over the worker's model, keeping what the user typed while the
@@ -2447,5 +2484,40 @@ mod tests {
     fn render_image_rejects_short_buffers() {
         assert_eq!(render_image(2, 2, vec![0; 8]).map(|_| ()), None);
         assert_eq!(render_image(1, 1, vec![0; 4]).map(|_| ()), Some(()));
+    }
+}
+
+#[cfg(test)]
+mod worker_failure_tests {
+    use super::*;
+
+    #[test]
+    fn failed_worker_start_publishes_terminal_state() {
+        let shared = Arc::new(WorkerShared::default());
+        let result = spawn_worker_thread(
+            &shared,
+            |_| Err(std::io::Error::new(std::io::ErrorKind::Other, "spawn failed")),
+            |_| unreachable!("worker must not run"),
+        );
+        assert!(result.is_err());
+        mark_worker_failed(&shared, &result.unwrap_err());
+        assert!(shared.done.load(Ordering::Acquire));
+        assert!(shared.failed.load(Ordering::Acquire));
+        assert!(!poll_should_continue(
+            shared.done.load(Ordering::Acquire),
+            false,
+            shared.failed.load(Ordering::Acquire),
+            true
+        ));
+    }
+
+    #[test]
+    fn poll_keeps_running_while_worker_is_active() {
+        assert!(poll_should_continue(false, false, false, true));
+        assert!(poll_should_continue(true, true, false, true));
+        // Worker finished with a catalog and no pending icons: retire.
+        assert!(!poll_should_continue(true, true, false, true));
+        // Failed worker without a catalog: retire too.
+        assert!(!poll_should_continue(true, false, true, true));
     }
 }

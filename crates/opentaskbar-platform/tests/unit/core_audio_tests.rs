@@ -66,6 +66,13 @@ fn matcher_select_rejects_ties() {
 fn executable_name_strips_path_and_extension() {
     assert_eq!(executable_name(r"C:\Program Files\App.exe"), "App");
     assert_eq!(executable_name("msedge.EXE"), "msedge");
+    assert_eq!(executable_name(r"C:\Program Files\Player.ExE"), "Player");
+    assert_eq!(executable_name("tool.exE"), "tool");
+    assert_eq!(
+        match_score("player.exe", None, "player.Exe", None),
+        1,
+        "mixed-case .exe suffixes must match"
+    );
 }
 
 #[test]

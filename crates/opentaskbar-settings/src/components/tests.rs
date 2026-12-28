@@ -2,7 +2,8 @@ use super::{
     DropdownOption, Duration, Instant, SearchDebounce, SharedString, StepKind, StepMode,
     clamp_scroll_top, compute_popover_placement, filter_dropdown_options, fold_search_text,
     no_results_message, options_fingerprint, repeat_delay, scroll_top_for_active,
-    scroll_top_from_wheel, step_amount, step_index, visible_row_range,
+    scroll_top_from_wheel, scroll_top_from_wheel_accumulated, step_amount, step_index,
+    visible_row_range,
 };
 
 #[test]
@@ -325,6 +326,30 @@ fn wheel_delta_moves_rows_and_clamps_at_both_ends() {
         assert!(top >= prev);
         prev = top;
     }
+}
+
+#[test]
+fn sub_row_wheel_events_accumulate_in_both_directions() {
+    let (len, viewport) = (100, 6);
+    let mut residual = 0.0_f32;
+    let mut top = 0;
+    // Five 6 px down events = 30 px = exactly one row, not five zeros.
+    for _ in 0..4 {
+        top = scroll_top_from_wheel_accumulated(top, &mut residual, -6.0, len, viewport);
+        assert_eq!(top, 0, "four 6px events have not completed a row");
+    }
+    top = scroll_top_from_wheel_accumulated(top, &mut residual, -6.0, len, viewport);
+    assert_eq!(top, 1, "the accumulated fifth event advances one row");
+
+    // Scrolling back up also accumulates fractional movement.
+    let mut residual = 0.0_f32;
+    let mut top = 5;
+    for _ in 0..4 {
+        top = scroll_top_from_wheel_accumulated(top, &mut residual, 6.0, len, viewport);
+        assert_eq!(top, 5);
+    }
+    top = scroll_top_from_wheel_accumulated(top, &mut residual, 6.0, len, viewport);
+    assert_eq!(top, 4, "upward sub-row deltas accumulate too");
 }
 
 #[test]

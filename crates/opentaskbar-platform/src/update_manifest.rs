@@ -1,10 +1,11 @@
 //! Signed update manifest v1: strict JSON wire parsing, canonical byte
 //! encoding, trusted-key model and version-class ordering helpers.
 //!
-//! The wire format and the canonical encoding follow the frozen G1 contract in
-//! `SIGNED-MANIFEST-DESIGN.md` (§5.3/§5.4/§6). This module is staged ahead of
-//! the updater integration: Ed25519 verification and `InstallRequest`
-//! construction are deliberately not part of this slice.
+//! The wire format, canonical encoding, trusted-key lifecycle and release
+//! ordering are specified in `docs/development/update-recovery.md`
+//! ("Signed update manifest v1"). This module is staged ahead of the updater
+//! integration: Ed25519 verification and `InstallRequest` construction are
+//! deliberately not part of this slice.
 // Const-qualification cannot be validated in this environment (no build is
 // run for this slice); the integration slice decides it against the final code.
 #![allow(clippy::missing_const_for_fn)]
@@ -247,7 +248,8 @@ pub struct ManifestFieldsDraft {
 }
 
 impl ManifestFields {
-    /// Validates the manifest-internal invariants from design §6.3.
+    /// Validates the manifest-internal invariants documented in
+    /// `docs/development/update-recovery.md`.
     pub fn new(draft: ManifestFieldsDraft) -> Result<Self, ManifestError> {
         if !key_id_is_valid(&draft.key_id) {
             return Err(ManifestError::InvalidKeyId);
@@ -784,7 +786,8 @@ const _: () = assert!(
     "production keyring violates the trusted-key invariants"
 );
 
-/// Whether `key` may authenticate a manifest with `sequence`, per design §11.1.
+/// Whether `key` may authenticate a manifest with `sequence`, per the
+/// trusted-key lifecycle in `docs/development/update-recovery.md`.
 pub fn usable(key: &TrustedKey, sequence: u64) -> bool {
     match (key.status, key.max_sequence) {
         (KeyStatus::Active, None) => true,

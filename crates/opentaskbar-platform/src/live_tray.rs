@@ -428,15 +428,35 @@ pub fn parse_shell_tray_data(bytes: &[u8]) -> Option<ParsedTrayEvent> {
 /// below this; the cap only stops orphaned registrations (apps that died
 /// without `NIM_DELETE`) from growing the table without limit.
 pub const MAX_LIVE_TRAY_ICONS: usize = 128;
+/// Upper bound on remembered observed pin keys. The set is consulted only for
+/// pinned background-app reconciliation, so older identities are evicted FIFO
+/// once the bound is reached instead of growing for the whole Explorer session.
+pub const MAX_OBSERVED_PIN_KEYS: usize = 512;
 
 /// Pure in-memory table of live notification icons.
 #[derive(Default, Debug)]
 pub struct LiveTrayStore {
     icons: HashMap<LiveTrayKey, LiveTrayIcon>,
     observed: std::collections::HashSet<String>,
+    observed_order: std::collections::VecDeque<String>,
 }
 
 impl LiveTrayStore {
+    fn observe(&mut self, key: String) -> bool {
+        if key.is_empty() || self.observed.contains(&key) {
+            return false;
+        }
+        while self.observed.len() >= MAX_OBSERVED_PIN_KEYS {
+            let Some(oldest) = self.observed_order.pop_front() else {
+                break;
+            };
+            self.observed.remove(&oldest);
+        }
+        self.observed.insert(key.clone());
+        self.observed_order.push_back(key);
+        true
+    }
+
     /// Applies a `Shell_NotifyIcon` event to the store.
     ///
     /// - `NIM_ADD` / `NIM_MODIFY`: upserts the icon in-place without duplicating
@@ -461,19 +481,11 @@ impl LiveTrayStore {
             });
         if !known_pin_keys && matches!(event.message, NIM_ADD | NIM_MODIFY | NIM_DELETE) {
             if !exe_path.is_empty() {
-                changed |= self
-                    .observed
-                    .insert(tray_host::pin_key(None, Some(&exe_path), None));
-                changed |= self.observed.insert(tray_host::pin_key(
-                    None,
-                    Some(&exe_path),
-                    Some(event.uid),
-                ));
+                changed |= self.observe(tray_host::pin_key(None, Some(&exe_path), None));
+                changed |= self.observe(tray_host::pin_key(None, Some(&exe_path), Some(event.uid)));
             }
             if let Some(guid) = event.guid.as_deref() {
-                changed |= self
-                    .observed
-                    .insert(tray_host::pin_key(Some(guid), None, None));
+                changed |= self.observe(tray_host::pin_key(Some(guid), None, None));
             }
         }
 
@@ -670,6 +682,7 @@ impl LiveTrayStore {
     pub fn clear(&mut self) {
         self.icons.clear();
         self.observed.clear();
+        self.observed_order.clear();
     }
 
     #[must_use]
@@ -1052,6 +1065,32 @@ fn post_tray_messages(
         TrayContextMenuResult::Posted
     } else {
         TrayContextMenuResult::Unavailable
+    }
+}
+
+#[cfg(test)]
+mod observed_bound_tests {
+    use super::*;
+
+    #[test]
+    fn observed_pin_keys_are_bounded_under_process_churn() {
+        let mut store = LiveTrayStore::default();
+        for index in 0..(MAX_OBSERVED_PIN_KEYS + 64) {
+            let event = ParsedTrayEvent {
+                message: NIM_ADD,
+                hwnd: 0x1000 + index,
+                uid: 1,
+                ..Default::default()
+            };
+            store.apply(event, 1000 + index as u32, format!(r"C:\Apps\tray{index}.exe"));
+        }
+        assert!(store.observed.len() <= MAX_OBSERVED_PIN_KEYS);
+        assert_eq!(store.observed_order.len(), store.observed.len());
+        let keys = store.observed_pin_keys();
+        assert!(keys.contains(r"path:c:\apps\tray63.exe|1"));
+        assert!(!keys.contains(r"path:c:\apps\tray0.exe|1"));
+        store.clear();
+        assert!(store.observed_pin_keys().is_empty());
     }
 }
 

@@ -2458,8 +2458,10 @@ impl DcompEngine {
                     && chip_motif_fits(width_dips, content_end, chrome)
                     && height_dips >= 22.0
                 {
-                    dc.PushAxisAlignedClip(
-                        &rect(0.0, 0.0, width_dips, height_dips),
+                    let clip_rect = rect(0.0, 0.0, width_dips, height_dips);
+                    let _clip = DrawingClip::push(
+                        dc,
+                        &raw const clip_rect,
                         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                     );
                     let motif = draw_atmosphere_motif(
@@ -2472,7 +2474,7 @@ impl DcompEngine {
                         dark_sky,
                         0.22,
                     );
-                    dc.PopAxisAlignedClip();
+                    drop(_clip);
                     motif?;
                     Ok(width_dips - 28.0)
                 } else {
@@ -3215,7 +3217,11 @@ impl DcompEngine {
                         let out_alpha = (1.0 - out_t) * base_fg.a;
                         let in_alpha = in_t * base_fg.a;
                         let clip_rc = rect(text_l, 0.0, text_r, height_dips);
-                        dc.PushAxisAlignedClip(&clip_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        let _clip = DrawingClip::push(
+                            dc,
+                            &raw const clip_rc,
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
                         if out_alpha > 0.01 {
                             let dy = -4.5 * out_t;
                             let b_out = dc.CreateSolidColorBrush(
@@ -3248,7 +3254,6 @@ impl DcompEngine {
                                 &b_in,
                             );
                         }
-                        dc.PopAxisAlignedClip();
                     } else {
                         draw_text(
                             to_label,
@@ -5727,8 +5732,10 @@ impl DcompEngine {
                             && let Some(pal6) = pal6.as_ref()
                             && let Some(period) = period
                         {
-                            dc.PushAxisAlignedClip(
-                                &rect(0.0, 0.0, width_dips, height_dips),
+                            let clip_rect = rect(0.0, 0.0, width_dips, height_dips);
+                            let _clip = DrawingClip::push(
+                                dc,
+                                &raw const clip_rect,
                                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                             );
                             let motif_res = draw_atmosphere_motif(
@@ -5741,7 +5748,7 @@ impl DcompEngine {
                                 dark_sky,
                                 0.22,
                             );
-                            dc.PopAxisAlignedClip();
+                            drop(_clip);
                             motif_res?;
                         }
                     }

@@ -57,13 +57,15 @@ pub fn roccat_audio_collection_match(d: &HidDevice) -> Result<&'static str, &'st
     if d.usage_page != ROCCAT_USAGE_PAGE || d.usage != ROCCAT_USAGE {
         return Err("usage_page_or_usage");
     }
-    if d.input_len < 64 || d.output_len < 64 {
+    if d.input_len < 64 || d.output_len < 65 {
         return Err("report_length");
     }
     Ok("roccat_syn_max_ff00")
 }
 
-/// Builds the 65-byte (or declared output length) unnumbered Syn Max Air status query.
+/// Builds the protocol's 65-byte (or larger declared output) unnumbered Syn Max
+/// Air status query. Collections declaring only 64 output bytes are rejected
+/// by [`roccat_audio_collection_match`] so a report is never oversized.
 pub fn build_roccat_syn_max_request(out_len: usize) -> Vec<u8> {
     let mut frame = vec![0u8; out_len.max(65)];
     frame[0] = 0x00;
@@ -267,6 +269,34 @@ mod tests {
             )),
             Err("deferred_pid")
         );
+    }
+
+    #[test]
+    fn roccat_requires_65_byte_output_descriptor() {
+        let out64 = hid(
+            ROCCAT_SYN_MAX_AIR_PID,
+            0xFF00,
+            0x0001,
+            65,
+            64,
+            r"\\?\HID#VID_1E7D&PID_3A3F&MI_00#1",
+        );
+        assert_eq!(
+            roccat_audio_collection_match(&out64),
+            Err("report_length"),
+            "a 64-byte output collection must not receive a 65-byte report"
+        );
+        let out65 = hid(
+            ROCCAT_SYN_MAX_AIR_PID,
+            0xFF00,
+            0x0001,
+            65,
+            65,
+            r"\\?\HID#VID_1E7D&PID_3A3F&MI_00#1",
+        );
+        assert_eq!(roccat_audio_collection_match(&out65), Ok("roccat_syn_max_ff00"));
+        assert_eq!(build_roccat_syn_max_request(65).len(), 65);
+        assert_eq!(build_roccat_syn_max_request(64).len(), 65);
     }
 
     #[test]

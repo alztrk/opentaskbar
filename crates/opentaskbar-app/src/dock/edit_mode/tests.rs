@@ -744,3 +744,48 @@ fn done_button_is_never_removable_and_badge_name_is_localized() {
     assert_ne!(widget_accessible_name("clock"), "");
     assert_ne!(widget_accessible_name("weather:1"), "");
 }
+
+#[test]
+fn placed_removal_gap_preserves_running_pinned_app_cell() {
+    use layout::PlacedCell;
+
+    let cell = |item, x: f32| PlacedCell {
+        item,
+        rect: (x, 0.0, x + 40.0, 40.0),
+        axis: layout::axis_for_edge(DockEdge::Bottom),
+    };
+    let running = RemovableItem::PinnedApp {
+        slot_index: 0,
+        key: "notepad".to_owned(),
+        pin_target: "notepad".to_owned(),
+        running: true,
+    };
+    let mut cells = vec![cell(ContentItem::App(0), 0.0), cell(ContentItem::App(1), 50.0)];
+    let before = cells.iter().map(|c| c.rect).collect::<Vec<_>>();
+    apply_placed_removal_gap(
+        &running,
+        &mut cells,
+        |item| matches!(item, ContentItem::App(0)),
+        |_, size| size + 10.0,
+    );
+    assert_eq!(
+        cells.iter().map(|c| c.rect).collect::<Vec<_>>(),
+        before,
+        "a running pinned app keeps its cell during the unpin animation"
+    );
+
+    let idle = RemovableItem::PinnedApp {
+        slot_index: 0,
+        key: "notepad".to_owned(),
+        pin_target: "notepad".to_owned(),
+        running: false,
+    };
+    apply_placed_removal_gap(
+        &idle,
+        &mut cells,
+        |item| matches!(item, ContentItem::App(0)),
+        |_, size| size + 10.0,
+    );
+    assert_eq!(cells[0].rect, (0.0, 0.0, 40.0, 40.0));
+    assert_eq!(cells[1].rect, (0.0, 0.0, 40.0, 40.0));
+}

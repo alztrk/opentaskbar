@@ -66,11 +66,23 @@ pub fn relaxed_json(input: &str) -> String {
             continue;
         }
         if c == '/' && chars.get(i + 1) == Some(&'*') {
+            let start = i;
             i += 2;
-            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+            let mut closed = false;
+            while i + 1 < chars.len() {
+                if chars[i] == '*' && chars[i + 1] == '/' {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
                 i += 1;
             }
-            i = (i + 2).min(chars.len());
+            if !closed {
+                // Leave the unterminated opener in place so the following JSON
+                // parse fails instead of silently accepting the file.
+                out.extend(chars[start..].iter());
+                break;
+            }
             continue;
         }
         if c == ','
@@ -90,7 +102,7 @@ pub fn relaxed_json(input: &str) -> String {
 /// `JsonSerializerOptions { ReadCommentHandling.Skip, AllowTrailingCommas = true }`).
 pub fn parse_json_lenient(text: &str) -> Result<Value, String> {
     // One string/comment scanner; the second pass only handles trailing commas.
-    fn strip_comments(text: &str) -> String {
+    fn strip_comments(text: &str) -> Result<String, String> {
         let chars: Vec<char> = text.chars().collect();
         let mut cleaned = String::with_capacity(text.len());
         let (mut i, mut in_string, mut escaped) = (0usize, false, false);
@@ -115,26 +127,35 @@ pub fn parse_json_lenient(text: &str) -> Result<Value, String> {
                 continue;
             }
             if c == '/' && chars.get(i + 1) == Some(&'/') {
-                while i < chars.len() && chars[i] != '\n' {
+                i += 2;
+                while i < chars.len() && chars[i] != '\n' && chars[i] != '\r' {
                     i += 1;
                 }
                 continue;
             }
             if c == '/' && chars.get(i + 1) == Some(&'*') {
                 i += 2;
-                while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                let mut closed = false;
+                while i + 1 < chars.len() {
+                    if chars[i] == '*' && chars[i + 1] == '/' {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
                     i += 1;
                 }
-                i = (i + 2).min(chars.len());
+                if !closed {
+                    return Err("unterminated block comment".to_owned());
+                }
                 continue;
             }
             cleaned.push(c);
             i += 1;
         }
-        cleaned
+        Ok(cleaned)
     }
 
-    let cleaned = strip_comments(text);
+    let cleaned = strip_comments(text)?;
     // Drop commas directly followed by a closing brace/bracket.
     let chars: Vec<char> = cleaned.chars().collect();
     let mut result = String::with_capacity(cleaned.len());

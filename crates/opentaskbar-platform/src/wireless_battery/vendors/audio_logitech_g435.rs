@@ -147,6 +147,13 @@ impl G435PollGate {
     }
 }
 
+fn record_g435_offline(id: &str, now: Instant, map: &mut HashMap<String, G435PollGate>) {
+    let gate = map
+        .entry(id.to_owned())
+        .or_insert_with(|| G435PollGate::new(now));
+    gate.record_offline(now);
+}
+
 static G435_POLL_GATES: OnceLock<Mutex<HashMap<String, G435PollGate>>> = OnceLock::new();
 
 pub fn clear_g435_state() {
@@ -263,6 +270,12 @@ pub(crate) fn probe_g435(
         }
 
         let Some(session) = HidSession::open(&d.path, false) else {
+            let now = Instant::now();
+            let mut map = G435_POLL_GATES
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            record_g435_offline(&id, now, &mut map);
             continue;
         };
         let mut close_guard = G435SessionCloseGuard {
@@ -443,4 +456,15 @@ mod tests {
         assert!(!gate.is_due(t0 + Duration::from_secs(959)));
         assert!(gate.is_due(t0 + Duration::from_mins(16)));
     }
+    #[test]
+    fn g435_failed_open_applies_offline_backoff() {
+        let now = Instant::now();
+        let mut map = HashMap::new();
+        record_g435_offline("g435-open-fail", now, &mut map);
+        let gate = map.get("g435-open-fail").expect("gate recorded");
+        assert_eq!(gate.cached_level, None);
+        assert!(!gate.is_due(now + Duration::from_secs(1)), "open failure must not stay immediately due");
+        assert!(gate.is_due(now + G435_OFFLINE_BACKOFF + Duration::from_millis(1)));
+    }
+
 }

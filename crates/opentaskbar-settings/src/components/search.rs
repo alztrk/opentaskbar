@@ -73,6 +73,25 @@ pub fn scroll_top_from_wheel(
     clamp_scroll_top((scroll_top as isize + rows).max(0) as usize, len, viewport)
 }
 
+/// Stateful wheel variant preserving fractional row movement between events so
+/// repeated sub-row pixel deltas accumulate instead of rounding to zero.
+#[must_use]
+pub fn scroll_top_from_wheel_accumulated(
+    scroll_top: usize,
+    pending_rows: &mut f32,
+    delta_px: f32,
+    len: usize,
+    viewport: usize,
+) -> usize {
+    if delta_px == 0.0 || !delta_px.is_finite() {
+        return clamp_scroll_top(scroll_top, len, viewport);
+    }
+    let total = *pending_rows - delta_px / SEARCH_ROW_H_PX;
+    let whole = total.trunc() as isize;
+    *pending_rows = total - whole as f32;
+    clamp_scroll_top((scroll_top as isize + whole).max(0) as usize, len, viewport)
+}
+
 /// Half-open range of filtered rows that should be materialised by the
 /// virtualized dropdown. Overscan is clamped at both ends so a short list never
 /// produces indices outside `0..total`.
@@ -318,6 +337,7 @@ pub fn searchable_dropdown_with_state(
             if changed {
                 slot.scroll_top = 0;
                 slot.user_scrolled = false;
+                slot.wheel_residual_rows = 0.0;
             }
             let settled = !changed && slot.debounce.settled(now);
             if !settled
@@ -386,6 +406,7 @@ pub fn searchable_dropdown_with_state(
                                 // Keyboard navigation resumes following the active
                                 // row after a wheel-driven offset.
                                 slot.user_scrolled = false;
+                                slot.wheel_residual_rows = 0.0;
                                 slot.scroll_top = clamp_scroll_top(
                                     scroll_top_for_active(
                                         next_active,
@@ -471,8 +492,9 @@ pub fn searchable_dropdown_with_state(
                 }
                 SEARCH_LISTS.with(|lists| {
                     if let Some(slot) = lists.borrow_mut().get_mut(&wheel_id) {
-                        slot.scroll_top = scroll_top_from_wheel(
+                        slot.scroll_top = scroll_top_from_wheel_accumulated(
                             slot.scroll_top,
+                            &mut slot.wheel_residual_rows,
                             delta_px,
                             slot.cached.len(),
                             SEARCH_VIEWPORT_ROWS,

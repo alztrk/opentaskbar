@@ -186,7 +186,10 @@ struct SpyYieldGuard {
 }
 
 impl SpyYieldGuard {
-    fn enter() -> Self {
+    /// Returns `None` when a live-tray spy is registered but did not acknowledge
+    /// the yield within the bounded timeout. Running `SHAppBarMessage` while the
+    /// spy remains above Explorer would target the spy instead of Explorer.
+    fn enter() -> Option<Self> {
         let prev = SPY_YIELD_DEPTH.fetch_add(1, Ordering::AcqRel);
         let hwnd = SHELL_TRAY_SPY_HWND.load(Ordering::Acquire);
         if prev == 0 && hwnd != 0 {
@@ -195,7 +198,7 @@ impl SpyYieldGuard {
             // itself to `HWND_BOTTOM` via a bounded `SendMessageTimeoutW` avoids
             // the unbounded cross-thread `SetWindowPos` deadlock when the spy
             // thread is simultaneously forwarding `WM_COPYDATA` to Explorer.
-            unsafe {
+            let acknowledged = unsafe {
                 SendMessageTimeoutW(
                     hwnd as HWND,
                     WM_SHELL_TRAY_SPY_YIELD,
@@ -204,11 +207,25 @@ impl SpyYieldGuard {
                     SMTO_ABORTIFHUNG | SMTO_BLOCK,
                     SPY_YIELD_TIMEOUT_MS,
                     std::ptr::null_mut(),
-                );
+                )
+            };
+            if acknowledged == 0 {
+                let prev = SPY_YIELD_DEPTH.fetch_sub(1, Ordering::AcqRel);
+                if prev == 1 && SHELL_TRAY_SPY_HWND.load(Ordering::Acquire) == hwnd {
+                    unsafe {
+                        PostMessageW(hwnd as HWND, WM_SHELL_TRAY_SPY_YIELD, 0, 0);
+                    }
+                }
+                return None;
             }
         }
-        Self { hwnd }
+        Some(Self { hwnd })
     }
+}
+
+/// Runs `send` only when the spy yield was acknowledged. Kept pure for tests.
+fn after_spy_yield<F: FnOnce() -> usize>(yield_ok: bool, send: F) -> Option<usize> {
+    yield_ok.then(send)
 }
 
 impl Drop for SpyYieldGuard {
@@ -324,12 +341,23 @@ fn send_inner(message: u32, data: &mut APPBARDATA, reason: &str) -> Option<usize
     }
 
     let sequence = log::next_sequence();
-    let result = {
+    let Some(_spy_yield) = SpyYieldGuard::enter() else {
+        log::event(
+            "AppBarSkipped",
+            &[
+                ("reason", reason.to_owned()),
+                ("message", message.to_string()),
+                ("hwnd", format!("{:#x}", data.hWnd as usize)),
+                ("cause", "spy-yield-timeout".to_owned()),
+            ],
+        );
+        return None;
+    };
+    let result = after_spy_yield(true, || {
         let _scope = NotificationScope::suspend();
-        let _spy_yield = SpyYieldGuard::enter();
         // SAFETY: properly sized `APPBARDATA`, sent on the caller's UI thread.
         unsafe { SHAppBarMessage(message, data) }
-    };
+    })?;
 
     // APPBARDATA is packed: copy fields out by value so formatting never
     // forms a misaligned reference (E0793 on x86). `uEdge.to_string()` would

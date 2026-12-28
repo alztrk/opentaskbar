@@ -668,6 +668,9 @@ pub fn draw_menu_entries_rt(
                 bottom: clip_bottom_dips,
             };
             rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            let _clip = opentaskbar_design::d2d::ScopedClip::new(rt, |rt: &ID2D1RenderTarget| {
+                rt.PopAxisAlignedClip();
+            });
 
             let mut y_px = initial_y_px;
             for idx in range {
@@ -978,7 +981,6 @@ pub fn draw_menu_entries_rt(
                 }
             }
 
-            rt.PopAxisAlignedClip();
         };
 
         // 1. Scrollable top section.

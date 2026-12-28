@@ -245,7 +245,7 @@ fn plural_write_into_matches_owned_and_handles_negatives_and_grouping() {
     );
     assert_eq!(
         crate::l10n_format::format_integer("fr-FR", 1_234_567),
-        "1\u{00A0}234\u{00A0}567"
+        "1\u{202F}234\u{202F}567"
     );
     assert_eq!(
         crate::l10n_format::format_integer("de-DE", -1_234_567),

@@ -27,17 +27,21 @@ pub fn is_leadjoy_collection(device: &HidDevice) -> bool {
         && path_matches_interface(&device.path, 4)
 }
 
-/// Builds LeadJoy `{"c":14}` 65-byte request (`00 A5 08 CC 81 A1 63 0E 0C 0...`).
+/// Builds the LeadJoy `{"c":14}` request for the descriptor's output report:
+/// unnumbered 64-byte form (`A5 08 CC 81 A1 63 0E 0C 0...`) or the 65-byte
+/// prefixed form (`00 A5 08 CC 81 A1 63 0E 0C 0...`).
 pub fn build_leadjoy_request(out_len: usize) -> Vec<u8> {
-    let mut req = vec![0u8; out_len.max(65)];
     let payload = [0xA5, 0x08, 0xCC, 0x81, 0xA1, 0x63, 0x0E, 0x0C];
-    if req.len() >= 65 {
+    if out_len >= 65 {
+        let mut req = vec![0u8; out_len];
         req[0] = 0x00;
         req[1..9].copy_from_slice(&payload);
+        req
     } else {
+        let mut req = vec![0u8; out_len.max(8)];
         req[..8].copy_from_slice(&payload);
+        req
     }
-    req
 }
 
 // ---------------------------------------------------------------------------
@@ -315,6 +319,22 @@ pub fn format_diagnostics(device: &HidDevice, probe: &mut dyn FnMut(&str, Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leadjoy_request_matches_64_and_65_byte_descriptors() {
+        let payload = [0xA5, 0x08, 0xCC, 0x81, 0xA1, 0x63, 0x0E, 0x0C];
+        let unnumbered = build_leadjoy_request(64);
+        assert_eq!(unnumbered.len(), 64);
+        assert_eq!(&unnumbered[..8], &payload);
+        assert!(unnumbered[8..].iter().all(|&b| b == 0));
+        assert_eq!(sum8(&unnumbered[..7]), 0x0C);
+        let prefixed = build_leadjoy_request(65);
+        assert_eq!(prefixed.len(), 65);
+        assert_eq!(prefixed[0], 0x00);
+        assert_eq!(&prefixed[1..9], &payload);
+        assert!(prefixed[9..].iter().all(|&b| b == 0));
+        assert_eq!(sum8(&prefixed[1..8]), 0x0C);
+    }
 
     #[test]
     fn leadjoy_spec_56_msgpack_vector_and_validation() {

@@ -113,6 +113,61 @@ impl<'a> DrawingLayer<'a> {
     }
 }
 
+/// Minimal push/pop sink for [`DrawingClip`], implemented for the real D2D
+/// render target and for deterministic failure-path test doubles.
+pub(crate) trait ClipSink {
+    /// # Safety
+    /// `rect` must remain valid for the duration of the push call.
+    unsafe fn push_clip(
+        &self,
+        rect: *const D2D_RECT_F,
+        antialias: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE,
+    );
+    unsafe fn pop_clip(&self);
+}
+
+impl ClipSink for ID2D1RenderTarget {
+    unsafe fn push_clip(
+        &self,
+        rect: *const D2D_RECT_F,
+        antialias: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE,
+    ) {
+        unsafe { self.PushAxisAlignedClip(rect, antialias) };
+    }
+
+    unsafe fn pop_clip(&self) {
+        unsafe { self.PopAxisAlignedClip() };
+    }
+}
+
+/// RAII axis-aligned D2D clip: guarantees `PopAxisAlignedClip` even when an
+/// intermediate draw returns early with `?`.
+pub(crate) struct DrawingClip<'a, T: ClipSink + ?Sized> {
+    target: &'a T,
+}
+
+impl<'a, T: ClipSink + ?Sized> DrawingClip<'a, T> {
+    /// `target` must be in an active draw that outlives the clip.
+    ///
+    /// # Safety
+    /// The caller must have an active draw and `rect` must remain valid for
+    /// the duration of the `PushAxisAlignedClip` call.
+    pub(crate) unsafe fn push(
+        target: &'a T,
+        rect: *const D2D_RECT_F,
+        antialias: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE,
+    ) -> Self {
+        unsafe { target.push_clip(rect, antialias) };
+        Self { target }
+    }
+}
+
+impl<T: ClipSink + ?Sized> Drop for DrawingClip<'_, T> {
+    fn drop(&mut self) {
+        unsafe { self.target.pop_clip() };
+    }
+}
+
 impl Drop for DrawingLayer<'_> {
     fn drop(&mut self) {
         unsafe {
@@ -149,3 +204,51 @@ pub(crate) use self::chips::with_test_system_colors;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod clip_guard_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct FakeClipSink {
+        depth: RefCell<i32>,
+    }
+
+    impl ClipSink for FakeClipSink {
+        unsafe fn push_clip(
+            &self,
+            _rect: *const D2D_RECT_F,
+            _antialias: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE,
+        ) {
+            *self.depth.borrow_mut() += 1;
+        }
+
+        unsafe fn pop_clip(&self) {
+            *self.depth.borrow_mut() -= 1;
+        }
+    }
+
+    #[test]
+    fn clip_guard_pairs_pop_before_end_draw_on_error() {
+        let sink = FakeClipSink::default();
+        let clip_rc = D2D_RECT_F::default();
+        let result: std::result::Result<(), &str> = (|| {
+            let _clip = unsafe {
+                DrawingClip::push(
+                    &sink,
+                    &raw const clip_rc,
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                )
+            };
+            Err("brush creation failed")?;
+            Ok(())
+        })();
+        assert!(result.is_err());
+        assert_eq!(
+            *sink.depth.borrow(),
+            0,
+            "clip push must be paired with pop before EndDraw even on early error"
+        );
+    }
+}

@@ -326,19 +326,24 @@ struct FlipLayout {
 
 const FLIP_CLOCK_DURATION: std::time::Duration = std::time::Duration::from_millis(360);
 
+const FLIP_CLOCK_KEY_STALE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const FLIP_CLOCK_MAX_KEYS: usize = 32;
+
 #[derive(Clone, Debug)]
 struct FlipClockAnim {
     digits: [char; 4],
     prev_digits: [char; 4],
     started: [Option<std::time::Instant>; 4],
+    last_seen: std::time::Instant,
 }
 
 impl FlipClockAnim {
-    fn new(digits: [char; 4]) -> Self {
+    fn new(digits: [char; 4], now: std::time::Instant) -> Self {
         Self {
             digits,
             prev_digits: digits,
             started: [None; 4],
+            last_seen: now,
         }
     }
 
@@ -367,10 +372,17 @@ impl FlipClockAnim {
         Some((self.prev_digits[index], flip_clock_ease(raw)))
     }
 
-    fn is_active(&self, _now: std::time::Instant) -> bool {
+    fn is_active(&self, now: std::time::Instant) -> bool {
         // Stay active until `update()` observes `>= FLIP_CLOCK_DURATION` and clears
         // `started[i]`, so the compositor always paints the final resting frame.
+        // A key that stopped being rendered is allowed to expire so stale entries
+        // cannot keep the compositor awake forever.
         self.started.iter().any(Option::is_some)
+            && now.saturating_duration_since(self.last_seen) < FLIP_CLOCK_KEY_STALE
+    }
+
+    fn is_recent(&self, now: std::time::Instant) -> bool {
+        now.saturating_duration_since(self.last_seen) < FLIP_CLOCK_KEY_STALE
     }
 }
 
@@ -393,19 +405,42 @@ pub(crate) fn flip_clock_anim_active(now: std::time::Instant) -> bool {
     FLIP_CLOCK_ANIMS.with(|map| map.borrow().values().any(|anim| anim.is_active(now)))
 }
 
+/// Stable animation identity for a flip-clock chip. The 12-hour tooltip
+/// appends the formatted time (e.g. `London <sep> 14:05`) to show AM/PM;
+/// stripping that trailing clock segment keeps minute changes on one cached
+/// animation instead of creating a new key per minute.
+fn flip_clock_anim_key(tooltip: &str) -> &str {
+    if let Some((prefix, suffix)) = tooltip.rsplit_once(" \u{00B7} ")
+        && suffix.contains(':')
+        && !suffix.trim_start().starts_with("UTC")
+    {
+        return prefix;
+    }
+    tooltip
+}
+
 fn step_flip_clock_anim(
     key: &str,
     digits: [char; 4],
     now: std::time::Instant,
 ) -> [Option<(char, f32)>; 4] {
+    let key = flip_clock_anim_key(key);
     FLIP_CLOCK_ANIMS.with(|map| {
         let mut map = map.borrow_mut();
-        if map.len() > 32 && !map.contains_key(key) {
-            map.retain(|_, anim| anim.is_active(now));
+        map.retain(|_, anim| anim.is_recent(now));
+        if map.len() >= FLIP_CLOCK_MAX_KEYS && !map.contains_key(key) {
+            if let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, anim)| anim.last_seen)
+                .map(|(key, _)| key.clone())
+            {
+                map.remove(&oldest);
+            }
         }
         let anim = map
             .entry(key.to_owned())
-            .or_insert_with(|| FlipClockAnim::new(digits));
+            .or_insert_with(|| FlipClockAnim::new(digits, now));
+        anim.last_seen = now;
         anim.update(digits, now);
         [
             anim.progress(0, now),
@@ -440,6 +475,40 @@ fn flip_layout(width: f32, height: f32) -> FlipLayout {
 }
 
 #[test]
+fn flip_clock_stale_minute_keys_are_reclaimed() {
+    let t0 = std::time::Instant::now();
+    for minute in 0..(FLIP_CLOCK_MAX_KEYS + 8) {
+        let tooltip = format!("London \u{00B7} 14:{minute:02}");
+        let now = t0 + std::time::Duration::from_secs(minute as u64 * 60);
+        let key = flip_clock_anim_key(&tooltip);
+        assert_eq!(key, "London", "minute changes keep the stable city key");
+        let digits = [
+            '1',
+            '4',
+            char::from(b'0' + (minute / 10) as u8 % 6),
+            char::from(b'0' + (minute % 10) as u8),
+        ];
+        let _ = step_flip_clock_anim(&tooltip, digits, now);
+    }
+    FLIP_CLOCK_ANIMS.with(|map| {
+        assert!(
+            map.borrow().len() <= 2,
+            "stale 12-hour minute keys must expire instead of accumulating"
+        );
+    });
+}
+
+#[test]
+fn flip_clock_expired_keys_do_not_keep_compositor_active() {
+    let t0 = std::time::Instant::now();
+    let mut anim = FlipClockAnim::new(['1', '2', '0', '0'], t0);
+    anim.update(['1', '2', '0', '1'], t0);
+    let stale = t0 + FLIP_CLOCK_DURATION + FLIP_CLOCK_KEY_STALE;
+    assert!(!anim.is_recent(stale));
+    assert!(!anim.is_active(stale));
+}
+
+#[test]
 fn flip_clock_keeps_all_four_digits_inside_a_shrunken_chip() {
     for (width, height) in [(66.0, 40.0), (54.0, 48.0), (96.0, 40.0)] {
         let layout = flip_layout(width, height);
@@ -452,7 +521,7 @@ fn flip_clock_keeps_all_four_digits_inside_a_shrunken_chip() {
 #[test]
 fn flip_clock_anim_stays_active_until_resting_frame_is_drawn() {
     let t0 = std::time::Instant::now();
-    let mut anim = FlipClockAnim::new(['1', '7', '0', '9']);
+    let mut anim = FlipClockAnim::new(['1', '7', '0', '9'], t0);
     assert!(!anim.is_active(t0));
     anim.update(['1', '7', '1', '0'], t0);
     assert!(anim.is_active(t0));

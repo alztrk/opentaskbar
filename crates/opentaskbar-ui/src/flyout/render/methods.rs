@@ -246,11 +246,7 @@ pub fn show_flyout_impl<'a>(
     let hover_anchor = NEXT_HOVER_ANCHOR.with(|slot| slot.borrow_mut().take());
     let has_live_callback = on_live.is_some();
     let tick_enabled = has_live_callback && live_tick_tag(tag);
-    let live_tick_ms = if tick_enabled {
-        live_tick_ms_for_spec(&spec)
-    } else {
-        None
-    };
+    let live_tick_ms = None;
     let screen_time_anim = spec.blocks.iter().find_map(|block| match block {
         FlyoutBlock::ScreenTimePanel(panel) => Some(Box::new(ScreenTimeMotion::open(
             panel,
@@ -415,8 +411,21 @@ pub fn show_flyout_impl<'a>(
         if has_background_tick() {
             SetTimer(hwnd, TIMER_BACKGROUND_TICK, BACKGROUND_TICK_MS, None);
         }
-        if tick_enabled && let Some(interval) = state.live_tick_ms {
-            SetTimer(hwnd, TIMER_LIVE, live_tick_delay_now(interval), None);
+        if tick_enabled {
+            let interval = live_tick_ms_for_spec(&state.spec);
+            let _ = crate::flyout::input::apply_live_tick_update(
+                &mut state.live_tick_ms,
+                interval,
+                |interval| match interval {
+                    Some(interval) => {
+                        SetTimer(hwnd, TIMER_LIVE, live_tick_delay_now(interval), None) != 0
+                    }
+                    None => {
+                        KillTimer(hwnd, TIMER_LIVE);
+                        true
+                    }
+                },
+            );
         }
     }
     if let Some(ref handle) = state.live_update {

@@ -828,6 +828,9 @@ pub fn ctrl_digit_page(vk: u16) -> Option<usize> {
 }
 
 pub fn truncate_line(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
     let text = text.trim();
     if opentaskbar_core::text::grapheme_count(text) <= max_chars {
         return text.to_owned();
@@ -3637,4 +3640,16 @@ pub fn pill_split_rects(main: DipRect, more: DipRect, is_rtl: bool) -> (DipRect,
     let whole = (main.0.min(more.0), main.1, main.2.max(more.2), main.3);
     let divider = if is_rtl { more.2 } else { more.0 };
     (whole, divider)
+}
+
+
+#[cfg(test)]
+mod truncate_line_tests {
+    use super::truncate_line;
+
+    #[test]
+    fn zero_limit_returns_no_text() {
+        assert_eq!(truncate_line("abcdef", 0), "");
+        assert_eq!(truncate_line("  ", 0), "");
+    }
 }

@@ -199,11 +199,16 @@ pub fn safe_backup_path(name: &str) -> Option<std::path::PathBuf> {
         return None;
     }
     let mut any = false;
+    let mut components = 0usize;
     for component in path.components() {
         if !matches!(component, std::path::Component::Normal(_)) {
             return None;
         }
+        components += 1;
         any = true;
+    }
+    if components > MAX_THEME_PATH_COMPONENTS {
+        return None;
     }
     any.then(|| path.to_path_buf())
 }
@@ -277,8 +282,10 @@ fn push_backup_entry(
     Ok(())
 }
 
-/// Maximum nesting accepted while collecting theme assets for export.
+/// Maximum nesting accepted while collecting or importing theme assets.
 const MAX_THEME_DEPTH: usize = 32;
+/// `theme/` plus up to `MAX_THEME_DEPTH` directories plus the file name.
+const MAX_THEME_PATH_COMPONENTS: usize = MAX_THEME_DEPTH + 2;
 
 /// Logs a bounded, single-line reason for leaving a theme entry out of an
 /// export. Import remains strict; export skips only what it cannot safely pack.
@@ -948,5 +955,53 @@ impl PreparedBackupImport {
             staging: Some(staging),
             themes: themes.into_iter().map(|(rel, _)| rel).collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    fn deep_backup(depth: usize) -> Vec<u8> {
+        let mut entries = vec![
+            (
+                "manifest.json".to_owned(),
+                br#"{"Format":"OpenTaskbarFullBackup","Version":1}"#.to_vec(),
+            ),
+            (
+                "settings.json".to_owned(),
+                br#"{"ThemePack":"catppuccin"}"#.to_vec(),
+            ),
+        ];
+        let dirs = vec!["d"; depth].join("/");
+        entries.push((format!("theme/{dirs}/accent.json"), b"{}".to_vec()));
+        zip_store(&entries)
+    }
+
+    #[test]
+    fn deeply_nested_theme_paths_are_rejected_without_staging_residue() {
+        let root = std::env::temp_dir().join(format!(
+            "ot-backup-depth-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let bytes = deep_backup(MAX_THEME_DEPTH + 8);
+        assert!(
+            theme_entries(&zip_unstore(&bytes).unwrap()).is_err(),
+            "paths beyond MAX_THEME_DEPTH must be rejected before disk writes"
+        );
+        assert!(PreparedBackupImport::prepare(&bytes, &root).is_err());
+        let residue: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".staging-"))
+            .collect();
+        assert!(residue.is_empty(), "rejected import left staging dirs: {residue:?}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -768,6 +768,24 @@ impl RongyuanIo for HidRongyuanIo {
     }
 }
 
+/// Whether a 4011 receiver and a 4015 cable collection belong to the same
+/// physical unit. The PnP container is authoritative; without one, compare
+/// the interface-independent path prefix so sibling collections pair.
+fn rongyuan_same_unit(receiver: &HidDevice, cable: &HidDevice) -> bool {
+    let left = receiver.container.trim();
+    let right = cable.container.trim();
+    if !left.is_empty() && !right.is_empty() {
+        return left.eq_ignore_ascii_case(right);
+    }
+    let base = |path: &str| {
+        let lower = path.to_ascii_lowercase();
+        lower
+            .split_once("&mi_")
+            .map_or(lower.clone(), |(prefix, _)| prefix.to_owned())
+    };
+    base(&receiver.path) == base(&cable.path)
+}
+
 fn probe_rongyuan_with_io<F, I>(
     devices: &[HidDevice],
     cancel: &AtomicBool,
@@ -780,9 +798,6 @@ where
     F: FnMut(&HidDevice) -> Option<I>,
     I: RongyuanIo,
 {
-    let cable_4015_present = devices
-        .iter()
-        .any(|d| d.vid == RONGYUAN_VID && d.pid == RONGYUAN_4015_CABLE_PID);
     let mut result = Vec::new();
     for device in devices {
         if budget.expired(cancel) {
@@ -791,6 +806,11 @@ where
         if !is_rongyuan_4011_collection(device) || seen.contains(&device.id("hid")) {
             continue;
         }
+        let cable_4015_present = devices.iter().any(|d| {
+            d.vid == RONGYUAN_VID
+                && d.pid == RONGYUAN_4015_CABLE_PID
+                && rongyuan_same_unit(device, d)
+        });
         let Some(mut io) = open_io(device) else {
             continue;
         };
@@ -1809,6 +1829,68 @@ mod tests {
         assert_eq!(wired.len(), 1);
         assert_eq!(wired[0].level_percent(), 77);
         assert!(wired[0].is_charging);
+    }
+
+    #[test]
+    fn k2_rongyuan_pairs_sibling_cable_per_physical_unit() {
+        let mut kb_a = mock_dev(
+            RONGYUAN_VID,
+            RONGYUAN_4011_PID,
+            0xFFFF,
+            0x0002,
+            0,
+            0,
+            65,
+            r"\\?\hid#vid_3151&pid_4011&mi_02#7&1",
+            "Keyboard A",
+        );
+        kb_a.container = "unit-a".to_owned();
+        let mut kb_b = kb_a.clone();
+        kb_b.path = r"\\?\hid#vid_3151&pid_4011&mi_02#7&2".to_owned();
+        kb_b.product = "Keyboard B".to_owned();
+        kb_b.container = "unit-b".to_owned();
+        let mut cable_a = mock_dev(
+            RONGYUAN_VID,
+            RONGYUAN_4015_CABLE_PID,
+            0xFF02,
+            0x0002,
+            64,
+            64,
+            0,
+            r"\\?\hid#vid_3151&pid_4015&mi_01#7&3",
+            "Keyboard A Cable",
+        );
+        cable_a.container = "unit-a".to_owned();
+        let cancel = AtomicBool::new(false);
+        let budget = Budget::new(2000);
+        let mut cache = HashMap::new();
+        let mut seen = HashSet::new();
+        let readings = probe_rongyuan_with_io(
+            &[kb_a, kb_b, cable_a],
+            &cancel,
+            &budget,
+            &mut seen,
+            &mut cache,
+            |d| {
+                let pct = if d.product.contains('B') { 55 } else { 77 };
+                Some(MockRongyuanIo {
+                    reply: vec![0x00, 0x01, pct, 0x00, 0x00, 0x00, 0x01, 0x01],
+                })
+            },
+        );
+        assert_eq!(readings.len(), 2, "both same-model keyboards must report");
+        let unit_a = readings
+            .iter()
+            .find(|r| r.name.contains('A'))
+            .expect("unit A reading");
+        let unit_b = readings
+            .iter()
+            .find(|r| r.name.contains('B'))
+            .expect("unit B reading");
+        assert!(unit_a.is_charging, "only the unit with its own cable charges");
+        assert_eq!(unit_a.level_percent(), 77);
+        assert!(!unit_b.is_charging);
+        assert_eq!(unit_b.level_percent(), 55);
     }
 
     // --- K3 tests ---

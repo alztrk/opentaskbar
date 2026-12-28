@@ -101,10 +101,12 @@ pub fn normalize_decimal_digit(ch: char) -> Option<char> {
     char::from_u32(u32::from(b'0') + digit)
 }
 
-/// Editing-only conjunct linkers outside Unicode 18.0.0 `InCB=Linker`
-/// (`094D`, `09CD`, `0ACD`, `0B4D`, `0C4D`, `0D4D`). Kept separate from
-/// [`grapheme_boundaries_standard`] so UAX #29 conformance and interactive
-/// Indic/Sinhala editing tailoring (`hi-IN`, `ta-LK`, `si-LK`) never mix.
+/// Editing-only conjunct linkers tailored for Gurmukhi (U+0A4D), Tamil
+/// (U+0BCD), Kannada (U+0CCD) and Sinhala (U+0DCA). These are outside
+/// standard `InCB=Linker` handling (for example Devanagari U+094D is handled by
+/// GB9c in [`grapheme_boundaries_standard`]). Kept separate from that function
+/// so UAX #29 conformance and interactive Indic/Sinhala editing tailoring
+/// (`hi-IN`, `ta-LK`, `si-LK`) never mix.
 #[inline]
 const fn is_editing_tailoring_linker(ch: char) -> bool {
     matches!(

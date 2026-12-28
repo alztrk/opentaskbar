@@ -26,6 +26,25 @@ pub fn with_surface_draw<R, E>(
     }
 }
 
+/// RAII axis-aligned Direct2D clip: pops the clip when dropped so an early
+/// `?` return cannot leave an unbalanced clip on the target.
+pub struct ScopedClip<'a, T, F: Fn(&T)> {
+    target: &'a T,
+    pop: F,
+}
+
+impl<'a, T, F: Fn(&T)> ScopedClip<'a, T, F> {
+    pub fn new(target: &'a T, pop: F) -> Self {
+        Self { target, pop }
+    }
+}
+
+impl<T, F: Fn(&T)> Drop for ScopedClip<'_, T, F> {
+    fn drop(&mut self) {
+        (self.pop)(self.target);
+    }
+}
+
 /// Restores a saved device-context transform when it goes out of scope,
 /// including on early `?` returns. The setter is a closure so this works with
 /// both `ID2D1DeviceContext` and lightweight test doubles.

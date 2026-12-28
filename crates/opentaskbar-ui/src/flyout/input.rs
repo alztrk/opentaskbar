@@ -13,6 +13,24 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_CONTEXTMENU, WM_TOUCH,
 };
 
+/// Applies a live-tick interval change only when the timer arm actually
+/// succeeds. On failure the previous cached interval stays in place so a later
+/// update retries instead of believing the timer is armed.
+pub(crate) fn apply_live_tick_update(
+    current: &mut Option<u32>,
+    interval: Option<u32>,
+    arm: impl FnOnce(Option<u32>) -> bool,
+) -> bool {
+    if interval == *current {
+        return false;
+    }
+    let ok = arm(interval);
+    if ok {
+        *current = interval;
+    }
+    ok
+}
+
 /// Focus-loss close delay; long enough for a capture overlay to take over.
 const BLUR_CLOSE_DELAY_MS: u32 = 180;
 
@@ -1361,16 +1379,15 @@ impl FlyoutState<'_> {
             // centiseconds stay live; an idle or paused one disarms the timer
             // entirely (0-FPS idle) and Start/Resume re-arms it immediately.
             let interval = live_tick_ms_for_spec(&self.spec);
-            if interval != self.live_tick_ms {
-                self.live_tick_ms = interval;
-                unsafe {
-                    if let Some(interval) = interval {
-                        SetTimer(self.hwnd, TIMER_LIVE, live_tick_delay_now(interval), None);
-                    } else {
-                        KillTimer(self.hwnd, TIMER_LIVE);
-                    }
+            let hwnd = self.hwnd;
+            let _ = apply_live_tick_update(&mut self.live_tick_ms, interval, |interval| unsafe {
+                if let Some(interval) = interval {
+                    SetTimer(hwnd, TIMER_LIVE, live_tick_delay_now(interval), None) != 0
+                } else {
+                    KillTimer(hwnd, TIMER_LIVE);
+                    true
                 }
-            }
+            });
         }
         if self.screen_time_anim_active() {
             self.arm_screen_time_timer();
@@ -3252,5 +3269,32 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod live_timer_retry_tests {
+    use super::apply_live_tick_update;
+
+    #[test]
+    fn failed_first_arm_keeps_interval_unset_and_retries() {
+        let mut cached = None;
+        let armed = apply_live_tick_update(&mut cached, Some(1000), |_| false);
+        assert!(!armed);
+        assert_eq!(cached, None, "a failed arm is not cached as active");
+        let armed = apply_live_tick_update(&mut cached, Some(1000), |_| true);
+        assert!(armed);
+        assert_eq!(cached, Some(1000));
+    }
+
+    #[test]
+    fn failed_interval_change_retains_previous_cached_interval() {
+        let mut cached = Some(1000);
+        let armed = apply_live_tick_update(&mut cached, Some(100), |_| false);
+        assert!(!armed);
+        assert_eq!(cached, Some(1000), "next update still sees the mismatch");
+        let armed = apply_live_tick_update(&mut cached, Some(100), |_| true);
+        assert!(armed);
+        assert_eq!(cached, Some(100));
     }
 }

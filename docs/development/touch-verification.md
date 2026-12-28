@@ -1,6 +1,6 @@
 # Touch input verification matrix
 
-> **What this is:** a checklist for testers, not a guide for users. It lists the touch, pen and fallback situations to try on a real Windows touch device before a release. The gesture recognizer itself is covered by 18 unit tests in `crates/opentaskbar-ui/src/touch/tests.rs`; this matrix covers the Win32 glue and the three surfaces around it.
+> **What this is:** a checklist for testers, not a guide for users. It lists the touch, pen and fallback situations to try on a real Windows touch device before a release. The gesture recognizer itself is covered by the automated unit tests in `crates/opentaskbar-ui/src/touch/tests.rs`; this matrix covers the real-device Win32 glue and the three surfaces around it.
 >
 > **How to read it:** "not run" means nobody has tried it yet. A passing automated test does not count as a real Windows check. The development machine has no touch hardware, so every row below is **not run** until verified on a touch device.
 

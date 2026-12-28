@@ -271,8 +271,14 @@ pub fn number_symbols(locale: &str) -> NumberSymbols {
             group: '.',
             indian_grouping: false,
         }
-    } else if primary.eq_ignore_ascii_case("fr")
-        || primary.eq_ignore_ascii_case("ru")
+    } else if primary.eq_ignore_ascii_case("fr") {
+        // CLDR fr uses U+202F NARROW NO-BREAK SPACE for digit grouping.
+        NumberSymbols {
+            decimal: ',',
+            group: '\u{202F}',
+            indian_grouping: false,
+        }
+    } else if primary.eq_ignore_ascii_case("ru")
         || primary.eq_ignore_ascii_case("uk")
         || primary.eq_ignore_ascii_case("pl")
         || primary.eq_ignore_ascii_case("sv")
@@ -793,6 +799,11 @@ mod tests {
         assert_eq!(format_integer("hi-IN", 1_234_567), "12,34,567");
         assert_eq!(format_integer("en-US", 1_234_567), "1,234,567");
         assert_eq!(format_integer("de-DE", 1_234_567), "1.234.567");
+        assert_eq!(
+            format_integer("fr-FR", 1_234_567),
+            "1\u{202F}234\u{202F}567"
+        );
+        assert_eq!(number_symbols("fr-FR").group, '\u{202F}');
         assert_eq!(format_percent("tr-TR", 50.0, 0), "%50");
         assert_eq!(format_percent("fr-FR", 50.0, 0), "50\u{00A0}%");
         assert_eq!(format_percent("pl-PL", 50.0, 0), "50%");

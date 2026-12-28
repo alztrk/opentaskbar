@@ -2187,6 +2187,13 @@ impl SettingsView {
         {
             self.theme_studio_focus.focus(window, cx);
         }
+        if brush_overlay.is_some()
+            && self.brush_picker_open
+            && !self.email_consent_open
+            && !self.brush_picker_focus.contains_focused(window, cx)
+        {
+            self.brush_picker_focus.focus(window, cx);
+        }
         let canvas_bg = t.canvas_bg;
         let root = div()
             .id("settings")

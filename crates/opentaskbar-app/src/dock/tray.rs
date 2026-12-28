@@ -1096,7 +1096,7 @@ fn filter_and_deduplicate_live_apps(
     path_exists: impl Fn(&str) -> bool,
 ) -> Vec<BackgroundApp> {
     let mut out: Vec<BackgroundApp> = Vec::with_capacity(apps.len());
-    let mut by_identity: HashMap<(String, Option<String>, Option<u32>), usize> = HashMap::new();
+    let mut by_identity: HashMap<(String, String), usize> = HashMap::new();
     let mut by_process: HashMap<(u32, String, Option<u32>, String), usize> = HashMap::new();
 
     let score = |app: &BackgroundApp| -> (u8, u8, u8, u8) {
@@ -1113,26 +1113,42 @@ fn filter_and_deduplicate_live_apps(
             continue;
         }
         let exe_key = exe_lower(&app.exe_path);
-        let guid_key = app.tray_guid.as_ref().map(|g| g.to_ascii_lowercase());
-        let identity_key = (exe_key, guid_key, app.tray_uid);
+        let guid_key = app
+            .tray_guid
+            .as_ref()
+            .map(|g| g.trim().to_ascii_lowercase())
+            .filter(|g| !g.is_empty());
+        // Canonical registration identity: GUID when present, otherwise the exact
+        // owner (HWND, UID) pair. Executable/name matching is only a fallback for
+        // rows whose registration identity is unavailable.
+        let identity = guid_key
+            .map(|g| format!("guid:{g}"))
+            .or_else(|| {
+                (app.tray_hwnd != 0)
+                    .then(|| format!("hwnd:{}:{}", app.tray_hwnd, app.tray_uid.unwrap_or(0)))
+            });
+        let identity_key = identity.as_ref().map(|id| (exe_key.clone(), id.clone()));
         let process_key = (
             app.pid,
             file_lower(&app.exe_path),
             app.tray_uid,
             app.name.trim().to_lowercase(),
         );
-        let existing_idx = by_identity
-            .get(&identity_key)
-            .copied()
-            .or_else(|| by_process.get(&process_key).copied());
+        let existing_idx = identity_key
+            .as_ref()
+            .and_then(|key| by_identity.get(key).copied())
+            .or_else(|| (identity.is_none()).then(|| by_process.get(&process_key).copied()).flatten());
         if let Some(idx) = existing_idx {
             if score(&app) > score(&out[idx]) {
                 out[idx] = app;
             }
         } else {
             let idx = out.len();
-            by_identity.insert(identity_key, idx);
-            by_process.insert(process_key, idx);
+            if let Some(key) = identity_key {
+                by_identity.insert(key, idx);
+            } else {
+                by_process.insert(process_key, idx);
+            }
             out.push(app);
         }
     }
@@ -1384,12 +1400,23 @@ pub(crate) fn merge_live_and_registry_apps(
     let mut out = live_apps;
     for reg in registry_apps {
         let reg_exe = exe_lower(&reg.exe_path);
-        let reg_guid = reg.tray_guid.as_deref().map(str::to_ascii_lowercase);
+        let reg_guid = reg
+            .tray_guid
+            .as_deref()
+            .map(|g| g.trim().to_ascii_lowercase())
+            .filter(|g| !g.is_empty());
         let already_live = out.iter().any(|live| {
-            let same_guid = reg_guid.is_some()
-                && live.tray_guid.as_deref().map(str::to_ascii_lowercase) == reg_guid;
+            let live_guid = live
+                .tray_guid
+                .as_deref()
+                .map(|g| g.trim().to_ascii_lowercase())
+                .filter(|g| !g.is_empty());
+            let same_guid = reg_guid.is_some() && live_guid == reg_guid;
+            // Two distinct GUID registrations from one executable are distinct icons.
+            let guid_conflict = reg_guid.is_some() && live_guid.is_some() && reg_guid != live_guid;
             let same_exe = !reg_exe.is_empty() && exe_lower(&live.exe_path) == reg_exe;
-            let same_exe_and_uid = same_exe
+            let same_exe_and_uid = !guid_conflict
+                && same_exe
                 && match (live.tray_uid, reg.tray_uid) {
                     (Some(a), Some(b)) => a == b,
                     _ => true,
@@ -1494,15 +1521,20 @@ fn dedupe_background_rows(apps: Vec<BackgroundApp>) -> Vec<BackgroundApp> {
             }
         }
 
+        let has_guid = guid.is_some();
         let is_duplicate = guid.as_deref().is_some_and(|g| guid_seen.contains(g))
-            || (!tooltip.is_empty() && exe_tooltip_seen.contains(&(exe.clone(), tooltip.clone())))
-            || (!name.is_empty()
+            || (!has_guid
+                && !tooltip.is_empty()
+                && exe_tooltip_seen.contains(&(exe.clone(), tooltip.clone())))
+            || (!has_guid
+                && !name.is_empty()
                 && name_rows.get(&name).is_some_and(|kept_tooltips| {
                     kept_tooltips.iter().any(|kept_tooltip| {
                         kept_tooltip.is_empty() || tooltip.is_empty() || *kept_tooltip == tooltip
                     })
                 }))
-            || (!name.is_empty()
+            || (!has_guid
+                && !name.is_empty()
                 && !tooltip.is_empty()
                 && label_pairs_seen.contains(&(tooltip.clone(), name.clone())))
             || (!live

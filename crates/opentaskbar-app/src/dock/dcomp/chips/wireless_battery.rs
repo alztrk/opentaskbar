@@ -533,7 +533,8 @@ pub(super) unsafe fn draw_horizontal_charge_sheen(
     let peak_a = env * if is_dark { 0.42 } else { 0.52 } * alpha;
     unsafe {
         let clip_rc = rect(x, y, x + fill_w, y + h);
-        dc.PushAxisAlignedClip(
+        let _clip = DrawingClip::push(
+            dc,
             &raw const clip_rc,
             windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         );
@@ -567,7 +568,6 @@ pub(super) unsafe fn draw_horizontal_charge_sheen(
             &stops,
         )?;
         dc.FillRectangle(&raw const clip_rc, &brush);
-        dc.PopAxisAlignedClip();
     }
     Ok(())
 }
@@ -1499,20 +1499,17 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                     let clip_geom = engine
                         .d2d_factory
                         .CreateRoundedRectangleGeometry(&rrect(pl, pt, pr, pb, pill_r))?;
-                    let layer = dc.CreateLayer(None)?;
-                    dc.PushLayer(
-                        &windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS {
-                            contentBounds: rect(pl, pt, pr, pb),
-                            geometricMask: std::mem::ManuallyDrop::new(Some(clip_geom.into())),
-                            maskAntialiasMode:
-                                windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                            maskTransform: Matrix3x2::identity(),
-                            opacity: 1.0,
-                            opacityBrush: std::mem::ManuallyDrop::new(None),
-                            layerOptions: D2D1_LAYER_OPTIONS_NONE,
-                        },
-                        &layer,
-                    );
+                    let layer_params = windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: rect(pl, pt, pr, pb),
+                        geometricMask: std::mem::ManuallyDrop::new(Some(clip_geom.into())),
+                        maskAntialiasMode:
+                            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: 1.0,
+                        opacityBrush: std::mem::ManuallyDrop::new(None),
+                        layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
+                    };
+                    let _layer = DrawingLayer::push(dc, layer_params);
 
                     if fill_w >= 1.0 && dev.state != WirelessChipState::Disconnected {
                         let chamber_a = if is_dark { 0.24 } else { 0.18 } * alpha;
@@ -1567,7 +1564,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                             .CreateSolidColorBrush(&color_rgba(cbg.0, cbg.1, cbg.2, alpha), None)?;
                         dc.FillRectangle(&rect(pl, pt, pl + 3.0, pb), &cb);
                     }
-                    dc.PopLayer();
+                    drop(_layer);
 
                     // Pill border (dashed sleeping, dotted disconnected, danger critical).
                     let bd_col = match dev.state {
