@@ -8,6 +8,32 @@ use plainui::semantic::SemanticColor;
 use plainui::style::Style;
 use plainui::tokens::{TextSize, Weight};
 
+thread_local! {
+    /// Per-view highlight generations: reopening the same search row starts a new
+    /// generation so the earlier delayed clear cannot shorten the newer highlight.
+    static HIGHLIGHT_GENERATIONS:
+        std::cell::RefCell<std::collections::HashMap<u64, u64>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn next_highlight_generation(entity: u64) -> u64 {
+    HIGHLIGHT_GENERATIONS.with(|map| {
+        let mut map = map.borrow_mut();
+        let next = map
+            .get(&entity)
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(1)
+            .max(1);
+        map.insert(entity, next);
+        next
+    })
+}
+
+fn current_highlight_generation(entity: u64) -> u64 {
+    HIGHLIGHT_GENERATIONS.with(|map| map.borrow().get(&entity).copied().unwrap_or(0))
+}
+
 impl SettingsView {
     /// Catalog built from the live settings so conditionally rendered rows
     /// are searchable only while their row is actually rendered.
@@ -98,6 +124,7 @@ impl SettingsView {
         // Give GPUI a frame to lay out the new page/filter, force the frame that applies the
         // anchor offset, then let the highlight fade so it never sticks around forever.
         let target = anchor_row;
+        let generation = next_highlight_generation(cx.entity_id().as_u64());
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(50))
@@ -109,7 +136,9 @@ impl SettingsView {
                 .timer(Duration::from_millis(1800))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.highlight_row.as_deref() == Some(target.as_str()) {
+                if current_highlight_generation(cx.entity_id().as_u64()) == generation
+                    && view.highlight_row.as_deref() == Some(target.as_str())
+                {
                     view.highlight_row = None;
                     view.scroll_anchor = None;
                     cx.notify();
