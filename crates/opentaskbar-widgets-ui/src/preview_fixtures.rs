@@ -1040,7 +1040,18 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
         );
         ai.providers.insert(
             "aiusage_opencode".to_owned(),
-            quota("Go", win("5h", 0.28, "3h 08m"), win("7d", 0.46, "5d")),
+            telemetry::AiUsageSnapshot {
+                has_cred: true,
+                plan: Some("Go".to_owned()),
+                windows: vec![
+                    win("5h", 0.28, "3h 08m"),
+                    win("7d", 0.46, "5d"),
+                    win("30d", 0.32, "12d"),
+                ],
+                last_fetch: Some(now),
+                data_at: Some(now),
+                ..Default::default()
+            },
         );
         ai.providers.insert(
             "aiusage_copilot".to_owned(),
@@ -1672,6 +1683,21 @@ mod tests {
         );
         assert!(runtime.twitch.lock().expect("twitch").live_count() > 0);
         assert!(runtime.kick.lock().expect("kick").live_count() > 0);
+        let ai = runtime.ai_usage.lock().expect("AI usage");
+        let opencode = ai
+            .providers
+            .get("aiusage_opencode")
+            .expect("OpenCode Preview fixture");
+        assert_eq!(
+            opencode
+                .windows
+                .iter()
+                .map(|window| window.label.as_str())
+                .collect::<Vec<_>>(),
+            ["5h", "7d", "30d"]
+        );
+        assert_eq!(opencode.windows[2].used, 0.32);
+        drop(ai);
         let analytics = runtime.analytics.lock().expect("analytics");
         assert!(analytics.providers.contains_key("dev_plausible"));
         assert!(analytics.providers.contains_key("dev_datafast"));
