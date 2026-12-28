@@ -603,7 +603,10 @@ mod yield_failure_tests {
             1
         });
         assert_eq!(result, None);
-        assert!(!called, "SHAppBarMessage must not run after a spy yield timeout");
+        assert!(
+            !called,
+            "SHAppBarMessage must not run after a spy yield timeout"
+        );
         let mut called = false;
         let result = after_spy_yield(true, || {
             called = true;

@@ -216,7 +216,12 @@ struct WorkerShared {
     failed: AtomicBool,
 }
 
-fn poll_should_continue(done: bool, installed_catalog: bool, failed: bool, icons_empty: bool) -> bool {
+fn poll_should_continue(
+    done: bool,
+    installed_catalog: bool,
+    failed: bool,
+    icons_empty: bool,
+) -> bool {
     !(done && (installed_catalog || failed) && icons_empty)
 }
 
@@ -2496,7 +2501,12 @@ mod worker_failure_tests {
         let shared = Arc::new(WorkerShared::default());
         let result = spawn_worker_thread(
             &shared,
-            |_| Err(std::io::Error::new(std::io::ErrorKind::Other, "spawn failed")),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "spawn failed",
+                ))
+            },
             |_| unreachable!("worker must not run"),
         );
         assert!(result.is_err());

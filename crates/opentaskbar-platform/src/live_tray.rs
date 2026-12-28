@@ -1082,7 +1082,11 @@ mod observed_bound_tests {
                 uid: 1,
                 ..Default::default()
             };
-            store.apply(event, 1000 + index as u32, format!(r"C:\Apps\tray{index}.exe"));
+            store.apply(
+                event,
+                1000 + index as u32,
+                format!(r"C:\Apps\tray{index}.exe"),
+            );
         }
         assert!(store.observed.len() <= MAX_OBSERVED_PIN_KEYS);
         assert_eq!(store.observed_order.len(), store.observed.len());

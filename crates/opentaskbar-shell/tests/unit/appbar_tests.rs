@@ -212,21 +212,3 @@ fn bottom_delta_rect_avoids_double_stacking_and_compensates_autohide_slop() {
         (1920, 1023, 3840, 1080)
     );
 }
-
-#[test]
-fn unacknowledged_spy_yield_skips_shell_appbar_call() {
-    let mut called = false;
-    let result = after_spy_yield(false, || {
-        called = true;
-        1
-    });
-    assert_eq!(result, None);
-    assert!(!called, "SHAppBarMessage must not run after a spy yield timeout");
-    let mut called = false;
-    let result = after_spy_yield(true, || {
-        called = true;
-        7
-    });
-    assert_eq!(result, Some(7));
-    assert!(called);
-}

@@ -760,7 +760,10 @@ fn placed_removal_gap_preserves_running_pinned_app_cell() {
         pin_target: "notepad".to_owned(),
         running: true,
     };
-    let mut cells = vec![cell(ContentItem::App(0), 0.0), cell(ContentItem::App(1), 50.0)];
+    let mut cells = vec![
+        cell(ContentItem::App(0), 0.0),
+        cell(ContentItem::App(1), 50.0),
+    ];
     let before = cells.iter().map(|c| c.rect).collect::<Vec<_>>();
     apply_placed_removal_gap(
         &running,

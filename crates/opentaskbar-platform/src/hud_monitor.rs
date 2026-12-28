@@ -579,9 +579,8 @@ mod probe {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    type SpawnFn<'a> = dyn Fn(
-        Box<dyn FnOnce() + Send + 'static>,
-    ) -> std::io::Result<std::thread::JoinHandle<()>> + 'a;
+    type SpawnFn<'a> = dyn Fn(Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<std::thread::JoinHandle<()>>
+        + 'a;
     type WorkerSlot = Mutex<Option<Worker>>;
     /// The worker slot. A failed spawn leaves `None` and is retried on the
     /// next request instead of permanently disabling both HUD probes.
@@ -592,9 +591,7 @@ mod probe {
         spawn: &SpawnFn<'_>,
         run: impl FnOnce(Arc<Queue>) + Send + 'static,
     ) -> Option<Arc<Queue>> {
-        let mut guard = slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(worker) = guard.as_ref() {
             return Some(Arc::clone(&worker.queue));
         }
@@ -823,13 +820,19 @@ mod probe {
         let spawn = |run: Box<dyn FnOnce() + Send + 'static>| {
             let attempt = attempts.fetch_add(1, Ordering::SeqCst);
             if attempt == 0 {
-                return Err(std::io::Error::new(std::io::ErrorKind::Other, "spawn failed"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "spawn failed",
+                ));
             }
             std::thread::Builder::new().spawn(move || run())
         };
         let first = ensure_worker_with(&slot, &spawn, |_queue| {});
         assert!(first.is_none(), "first spawn fails");
-        assert!(slot.lock().unwrap().is_none(), "failed spawn must not be cached");
+        assert!(
+            slot.lock().unwrap().is_none(),
+            "failed spawn must not be cached"
+        );
         let second = ensure_worker_with(&slot, &spawn, move |queue| {
             let mut pending = queue
                 .pending

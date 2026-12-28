@@ -1121,12 +1121,10 @@ fn filter_and_deduplicate_live_apps(
         // Canonical registration identity: GUID when present, otherwise the exact
         // owner (HWND, UID) pair. Executable/name matching is only a fallback for
         // rows whose registration identity is unavailable.
-        let identity = guid_key
-            .map(|g| format!("guid:{g}"))
-            .or_else(|| {
-                (app.tray_hwnd != 0)
-                    .then(|| format!("hwnd:{}:{}", app.tray_hwnd, app.tray_uid.unwrap_or(0)))
-            });
+        let identity = guid_key.map(|g| format!("guid:{g}")).or_else(|| {
+            (app.tray_hwnd != 0)
+                .then(|| format!("hwnd:{}:{}", app.tray_hwnd, app.tray_uid.unwrap_or(0)))
+        });
         let identity_key = identity.as_ref().map(|id| (exe_key.clone(), id.clone()));
         let process_key = (
             app.pid,
@@ -1137,7 +1135,11 @@ fn filter_and_deduplicate_live_apps(
         let existing_idx = identity_key
             .as_ref()
             .and_then(|key| by_identity.get(key).copied())
-            .or_else(|| (identity.is_none()).then(|| by_process.get(&process_key).copied()).flatten());
+            .or_else(|| {
+                (identity.is_none())
+                    .then(|| by_process.get(&process_key).copied())
+                    .flatten()
+            });
         if let Some(idx) = existing_idx {
             if score(&app) > score(&out[idx]) {
                 out[idx] = app;
@@ -4505,7 +4507,11 @@ mod tray_fix_tests {
             row("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
         ];
         let kept = filter_and_deduplicate_live_apps(apps, |_| true);
-        assert_eq!(kept.len(), 2, "distinct GUID registrations must stay separate");
+        assert_eq!(
+            kept.len(),
+            2,
+            "distinct GUID registrations must stay separate"
+        );
     }
 
     #[test]

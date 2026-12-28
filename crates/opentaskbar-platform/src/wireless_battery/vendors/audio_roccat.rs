@@ -294,7 +294,10 @@ mod tests {
             65,
             r"\\?\HID#VID_1E7D&PID_3A3F&MI_00#1",
         );
-        assert_eq!(roccat_audio_collection_match(&out65), Ok("roccat_syn_max_ff00"));
+        assert_eq!(
+            roccat_audio_collection_match(&out65),
+            Ok("roccat_syn_max_ff00")
+        );
         assert_eq!(build_roccat_syn_max_request(65).len(), 65);
         assert_eq!(build_roccat_syn_max_request(64).len(), 65);
     }

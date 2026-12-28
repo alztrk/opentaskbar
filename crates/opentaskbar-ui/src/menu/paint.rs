@@ -984,7 +984,6 @@ pub fn draw_menu_entries_rt(
                     }
                 }
             }
-
         };
 
         // 1. Scrollable top section.

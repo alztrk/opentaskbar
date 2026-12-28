@@ -502,9 +502,8 @@ pub fn searchable_dropdown_with_state(
                 }
                 SEARCH_LISTS.with(|lists| {
                     if let Some(slot) = lists.borrow_mut().get_mut(&wheel_id) {
-                        let mut residual = SEARCH_WHEEL_RESIDUALS.with(|r| {
-                            r.borrow().get(&wheel_id).copied().unwrap_or(0.0)
-                        });
+                        let mut residual = SEARCH_WHEEL_RESIDUALS
+                            .with(|r| r.borrow().get(&wheel_id).copied().unwrap_or(0.0));
                         slot.scroll_top = scroll_top_from_wheel_accumulated(
                             slot.scroll_top,
                             &mut residual,

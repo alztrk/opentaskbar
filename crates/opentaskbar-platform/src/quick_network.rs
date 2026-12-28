@@ -918,10 +918,7 @@ mod tests {
             WifiSecurity::Wep
         );
         // Unknown/future algorithms stay generic instead of claiming WPA2.
-        assert_eq!(
-            wifi_security_from_dot11_auth(0xFFFF),
-            WifiSecurity::Secured
-        );
+        assert_eq!(wifi_security_from_dot11_auth(0xFFFF), WifiSecurity::Secured);
         assert_eq!(
             wifi_security_from_auth(NetworkAuthenticationType::SharedKey80211),
             WifiSecurity::Wep

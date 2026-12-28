@@ -821,9 +821,7 @@ where
                 .count();
             let cables = devices
                 .iter()
-                .filter(|other| {
-                    other.vid == RONGYUAN_VID && other.pid == RONGYUAN_4015_CABLE_PID
-                })
+                .filter(|other| other.vid == RONGYUAN_VID && other.pid == RONGYUAN_4015_CABLE_PID)
                 .count();
             receivers == 1
                 && cables == 1
@@ -1908,7 +1906,10 @@ mod tests {
             .iter()
             .find(|r| r.name.contains('B'))
             .expect("unit B reading");
-        assert!(unit_a.is_charging, "only the unit with its own cable charges");
+        assert!(
+            unit_a.is_charging,
+            "only the unit with its own cable charges"
+        );
         assert_eq!(unit_a.level_percent(), 77);
         assert!(!unit_b.is_charging);
         assert_eq!(unit_b.level_percent(), 55);

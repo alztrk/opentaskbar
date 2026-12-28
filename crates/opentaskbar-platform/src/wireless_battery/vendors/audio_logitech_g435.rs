@@ -463,8 +463,10 @@ mod tests {
         record_g435_offline("g435-open-fail", now, &mut map);
         let gate = map.get("g435-open-fail").expect("gate recorded");
         assert_eq!(gate.cached_level, None);
-        assert!(!gate.is_due(now + Duration::from_secs(1)), "open failure must not stay immediately due");
+        assert!(
+            !gate.is_due(now + Duration::from_secs(1)),
+            "open failure must not stay immediately due"
+        );
         assert!(gate.is_due(now + G435_OFFLINE_BACKOFF + Duration::from_millis(1)));
     }
-
 }

@@ -1001,7 +1001,10 @@ mod depth_tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| name.contains(".staging-"))
             .collect();
-        assert!(residue.is_empty(), "rejected import left staging dirs: {residue:?}");
+        assert!(
+            residue.is_empty(),
+            "rejected import left staging dirs: {residue:?}"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

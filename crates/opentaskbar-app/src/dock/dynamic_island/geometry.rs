@@ -3642,7 +3642,6 @@ pub fn pill_split_rects(main: DipRect, more: DipRect, is_rtl: bool) -> (DipRect,
     (whole, divider)
 }
 
-
 #[cfg(test)]
 mod truncate_line_tests {
     use super::truncate_line;

@@ -31,7 +31,6 @@ impl Drop for TempDir {
     }
 }
 
-
 #[test]
 fn package_name_in_buffer_validates_offsets() {
     let buffer: Vec<u16> = "ab\0\0cd\0".encode_utf16().collect();
@@ -593,7 +592,6 @@ fn pin_cache_roundtrips_and_revalidates_entries() {
     std::fs::write(&shortcut, b"shortcut-bytes-changed").unwrap();
     let changed = std::fs::metadata(&shortcut).unwrap();
     assert!(cache.cached(&launch_path, &changed, language).is_none());
-
 }
 
 #[test]
@@ -615,7 +613,6 @@ fn pin_cache_ignores_corrupt_or_foreign_schema_files() {
     .unwrap();
     let cache = PinCache::load(&cache_path);
     assert!(cache.dirty, "a foreign schema must be rewritten on save");
-
 }
 
 #[test]
@@ -660,7 +657,6 @@ fn pin_cache_rejects_entries_whose_target_disappeared() {
         .unwrap()
         .target_exe = Some(r"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\App.exe".to_owned());
     assert!(cache.cached(&launch_path, &meta, "en-US").is_some());
-
 }
 
 fn test_cache_entry(target_exe: Option<&str>, aumid: Option<&str>) -> PinCacheEntry {
@@ -754,5 +750,4 @@ fn pin_cache_load_bounds_file_size_and_entry_count() {
     let cache = PinCache::load(&path);
     assert_eq!(cache.entries.len(), PIN_CACHE_MAX_ENTRIES);
     assert!(cache.dirty);
-
 }
