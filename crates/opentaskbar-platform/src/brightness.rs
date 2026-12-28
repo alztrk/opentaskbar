@@ -367,10 +367,14 @@ pub fn apply_step(
         return (Vec::new(), None);
     };
 
+    let stepped = |level: u8| -> u8 {
+        // Widen before adding so extreme `i16` deltas cannot overflow before clamping.
+        (i32::from(level) + i32::from(delta_pct)).clamp(0, 100) as u8
+    };
     let mut changed = Vec::new();
     if unison {
         for mon in monitors.iter_mut().filter(|m| m.is_supported()) {
-            let updated = (i16::from(mon.level) + delta_pct).clamp(0, 100) as u8;
+            let updated = stepped(mon.level);
             if updated != mon.level {
                 mon.level = updated;
                 changed.push((mon.id.clone(), updated));
@@ -378,7 +382,7 @@ pub fn apply_step(
         }
     } else {
         let mon = &mut monitors[rep_idx];
-        let updated = (i16::from(mon.level) + delta_pct).clamp(0, 100) as u8;
+        let updated = stepped(mon.level);
         if updated != mon.level {
             mon.level = updated;
             changed.push((mon.id.clone(), updated));

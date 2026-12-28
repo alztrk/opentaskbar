@@ -367,6 +367,56 @@ fn apply_step_handles_preferred_device_unison_and_fallbacks() {
 }
 
 #[test]
+fn apply_step_saturates_extreme_boundary_deltas() {
+    let mut monitors = vec![
+        mon(
+            r"\\.\display1",
+            "Primary",
+            r"\\.\DISPLAY1",
+            true,
+            true,
+            50,
+            BrightnessSource::InternalWmi,
+        ),
+        mon(
+            r"\\.\display2",
+            "Secondary",
+            r"\\.\DISPLAY2",
+            false,
+            true,
+            0,
+            BrightnessSource::InternalWmi,
+        ),
+    ];
+    let (changed, level) = apply_step(&mut monitors, Some(r"\\.\DISPLAY2"), i16::MAX, false);
+    assert_eq!(changed, vec![(r"\\.\display2".to_owned(), 100)]);
+    assert_eq!(level, Some(100));
+    assert_eq!(monitors[0].level, 50);
+    let (changed, level) = apply_step(&mut monitors, Some(r"\\.\DISPLAY2"), i16::MIN, false);
+    assert_eq!(changed, vec![(r"\\.\display2".to_owned(), 0)]);
+    assert_eq!(level, Some(0));
+
+    let (changed, level) = apply_step(&mut monitors, None, i16::MAX, true);
+    assert_eq!(
+        changed,
+        vec![
+            (r"\\.\display1".to_owned(), 100),
+            (r"\\.\display2".to_owned(), 100),
+        ]
+    );
+    assert_eq!(level, Some(100));
+    let (changed, level) = apply_step(&mut monitors, None, i16::MIN, true);
+    assert_eq!(
+        changed,
+        vec![
+            (r"\\.\display1".to_owned(), 0),
+            (r"\\.\display2".to_owned(), 0),
+        ]
+    );
+    assert_eq!(level, Some(0));
+}
+
+#[test]
 fn error_display_and_monitor_support_flag() {
     assert_ne!(BrightnessError::DdcUnavailable.to_string(), "");
     assert_ne!(BrightnessError::WmiUnavailable.to_string(), "");
@@ -641,8 +691,24 @@ fn stepping_a_missing_monitor_id_writes_nothing() {
         controller.step_monitor_brightness("monitor-1", 10, false),
         Some(60)
     );
-    // Untargeted chip and island steps keep their fallback.
+    // Untargeted chip and island steps keep their fallback, including extreme deltas.
     assert_eq!(controller.step_brightness(Some("gone"), 5, false), Some(65));
+    assert_eq!(
+        controller.step_monitor_brightness("monitor-1", i16::MIN, false),
+        Some(0)
+    );
+    assert_eq!(
+        controller.step_monitor_brightness("monitor-1", i16::MAX, false),
+        Some(100)
+    );
+    assert_eq!(
+        controller.step_brightness(Some("monitor-1"), i16::MIN, true),
+        Some(0)
+    );
+    assert_eq!(
+        controller.step_brightness(Some("monitor-1"), i16::MAX, true),
+        Some(100)
+    );
 }
 
 #[test]
