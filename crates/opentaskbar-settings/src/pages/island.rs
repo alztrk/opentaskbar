@@ -525,6 +525,11 @@ impl SettingsView {
                                 loc::t(loc::Key::DynamicIslandStyleLabel),
                                 None,
                                 {
+                                    use plainui::accessibility::{
+                                        AccessibilityInfo, SemanticRole, wrap_accessible,
+                                        wrap_accessible_with_actions,
+                                    };
+                                    use plainui::semantic_actions::{ActionError, SemanticAction};
                                     let current = self.settings.dynamic_island_style();
                                     let choices = [
                                         (
@@ -543,9 +548,47 @@ impl SettingsView {
                                             DynamicIslandStyle::Notch,
                                         ),
                                     ];
+                                    let count = choices.len();
+                                    let active_index = choices
+                                        .iter()
+                                        .position(|(_, _, value)| *value == current)
+                                        .unwrap_or(0);
+                                    let handles: Vec<gpui::FocusHandle> = choices
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(i, (id, _, _))| {
+                                            self.switch_focus_handle(
+                                                &gpui::ElementId::from(SharedString::from(*id)),
+                                                cx,
+                                            )
+                                            .tab_index(0)
+                                            .tab_stop(enabled && i == active_index)
+                                        })
+                                        .collect();
+                                    let values = choices.map(|(_, _, value)| value);
+                                    let select_focus = handles.clone();
+                                    let select = std::rc::Rc::new(cx.listener(
+                                        move |this, index: &usize, window, cx| {
+                                            let Some(&value) = values.get(*index) else {
+                                                return;
+                                            };
+                                            if let Some(handle) = select_focus.get(*index) {
+                                                handle.focus(window, cx);
+                                            }
+                                            this.settings.set_dynamic_island_style(value);
+                                            this.auto_save(cx);
+                                            cx.notify();
+                                        },
+                                    ));
+                                    let focus_targets = handles.clone();
+                                    let focus_select = select.clone();
+                                    let key_select = select.clone();
+                                    let invoke_select = select.clone();
                                     let mut row = div().flex().items_center().gap(px(6.0));
-                                    for (id, label, value) in choices {
+                                    for (index, (id, label, value)) in choices.into_iter().enumerate() {
                                         let active = current == value;
+                                        let focus = handles[index].clone();
+                                        let focus_focus = focus_targets[index].clone();
                                         let preview = match value {
                                             DynamicIslandStyle::Attached => div()
                                                 .w(px(34.0))
@@ -648,9 +691,15 @@ impl SettingsView {
                                                         })),
                                                 ),
                                         };
-                                        row = row.child(
+                                        let click = focus_select.clone();
+                                        let key = key_select.clone();
+                                        let invoke = invoke_select.clone();
+                                        let frame = apply_focus_ring(
                                             div()
                                                 .id(SharedString::from(id))
+                                                .track_focus(&focus)
+                                                .tab_index(if enabled { 0 } else { -1 })
+                                                .tab_stop(enabled && index == active_index)
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(6.0))
@@ -671,14 +720,33 @@ impl SettingsView {
                                                 .when(enabled, gpui::Styled::cursor_pointer)
                                                 .when(!enabled, |el| el.opacity(0.5))
                                                 .when(enabled, |el| {
-                                                    el.on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            this.settings
-                                                                .set_dynamic_island_style(value);
-                                                            this.auto_save(cx);
-                                                            cx.notify();
-                                                        },
-                                                    ))
+                                                    el.on_click(move |_, win, app| {
+                                                        click(&index, win, app);
+                                                    })
+                                                    .on_key_down(move |ev: &KeyDownEvent, win, app| {
+                                                        let modifiers = &ev.keystroke.modifiers;
+                                                        if modifiers.control
+                                                            || modifiers.alt
+                                                            || modifiers.platform
+                                                            || modifiers.function
+                                                            || modifiers.shift
+                                                        {
+                                                            return;
+                                                        }
+                                                        let target = match ev.keystroke.key.as_str() {
+                                                            "enter" | "space" => index,
+                                                            "left" | "up" => {
+                                                                (index + count - 1) % count
+                                                            }
+                                                            "right" | "down" => (index + 1) % count,
+                                                            "home" => 0,
+                                                            "end" => count - 1,
+                                                            _ => return,
+                                                        };
+                                                        focus_focus.focus(win, app);
+                                                        key(&target, win, app);
+                                                        app.stop_propagation();
+                                                    })
                                                 })
                                                 .child(preview)
                                                 .child(
@@ -692,9 +760,44 @@ impl SettingsView {
                                                         .text_color(rgba(t.text_primary))
                                                         .child(label),
                                                 ),
+                                            t,
+                                            FocusPolicy::FocusVisible,
                                         );
+                                        let mut info = AccessibilityInfo::for_role(
+                                            SemanticRole::RadioButton,
+                                        );
+                                        info.name = Some(label.into());
+                                        info.checked = Some(active);
+                                        info.selected = Some(active);
+                                        info.disabled = !enabled;
+                                        if !enabled {
+                                            row = row.child(frame);
+                                            continue;
+                                        }
+                                        row = row.child(wrap_accessible_with_actions(
+                                            frame.into_any_element(),
+                                            info,
+                                            Some(focus),
+                                            std::rc::Rc::new(move |action, _, win, app| {
+                                                match action {
+                                                    SemanticAction::Select
+                                                    | SemanticAction::AddToSelection
+                                                    | SemanticAction::Invoke => {
+                                                        invoke(&index, win, app);
+                                                        Ok(())
+                                                    }
+                                                    _ => Err(ActionError::Unsupported),
+                                                }
+                                            }),
+                                        ));
                                     }
-                                    row.into_any_element()
+                                    let mut group_info =
+                                        AccessibilityInfo::for_role(SemanticRole::RadioGroup);
+                                    group_info.name =
+                                        Some(loc::t(loc::Key::DynamicIslandStyleLabel).into());
+                                    group_info.selection_required = true;
+                                    group_info.disabled = !enabled;
+                                    wrap_accessible(row.into_any_element(), group_info, None)
                                 },
                                 SettingRowLayout::Inline,
                             )

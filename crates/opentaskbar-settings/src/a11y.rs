@@ -695,6 +695,80 @@ mod tests {
     }
 
     #[gpui::test]
+    fn island_style_is_a_keyboard_operable_radio_group(cx: &mut TestAppContext) {
+        use opentaskbar_core::settings::DynamicIslandStyle;
+
+        let _window_guard = crate::window_chrome::settings_view_test_guard();
+        let (view, cx) = open(cx);
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                this.page = crate::SettingsPage::DynamicIsland;
+                cx.notify();
+            });
+        });
+        redraw(cx);
+        let style = |cx: &mut VisualTestContext| {
+            cx.update(|_, app| view.read(app).settings.dynamic_island_style())
+        };
+        let label = |style: DynamicIslandStyle| match style {
+            DynamicIslandStyle::Attached => loc::t(loc::Key::DynamicIslandStyleAttached),
+            DynamicIslandStyle::Floating => loc::t(loc::Key::DynamicIslandStyleFloating),
+            DynamicIslandStyle::Notch => loc::t(loc::Key::DynamicIslandStyleNotch),
+        };
+        let radio = |cx: &mut VisualTestContext, style: DynamicIslandStyle| {
+            named(&tree(cx), SemanticRole::RadioButton, label(style))
+        };
+
+        named(
+            &tree(cx),
+            SemanticRole::RadioGroup,
+            loc::t(loc::Key::DynamicIslandStyleLabel),
+        );
+        for style in [
+            DynamicIslandStyle::Attached,
+            DynamicIslandStyle::Floating,
+            DynamicIslandStyle::Notch,
+        ] {
+            let node = radio(cx, style);
+            assert!(node.focusable, "{style:?}");
+            assert_eq!(
+                node.info.checked,
+                Some(style == DynamicIslandStyle::Attached),
+                "{style:?}"
+            );
+            assert_eq!(
+                node.info.selected,
+                Some(style == DynamicIslandStyle::Attached),
+                "{style:?}"
+            );
+        }
+        assert_eq!(style(cx), DynamicIslandStyle::Attached);
+
+        let floating = radio(cx, DynamicIslandStyle::Floating);
+        dispatch(cx, &floating, SemanticAction::Select);
+        assert_eq!(style(cx), DynamicIslandStyle::Floating);
+
+        for (key, expected) in [
+            ("right", DynamicIslandStyle::Notch),
+            ("left", DynamicIslandStyle::Floating),
+            ("down", DynamicIslandStyle::Notch),
+            ("home", DynamicIslandStyle::Attached),
+            ("end", DynamicIslandStyle::Notch),
+        ] {
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+            assert_eq!(style(cx), expected, "{key}");
+            assert_eq!(
+                radio(cx, expected).info.checked,
+                Some(true),
+                "{key} selected state"
+            );
+        }
+
+        crate::window_chrome::reset_window_change_signal();
+    }
+
+    #[gpui::test]
     fn media_appearance_is_a_keyboard_operable_radio_group(cx: &mut TestAppContext) {
         use opentaskbar_core::settings::MediaChipStyle;
 
