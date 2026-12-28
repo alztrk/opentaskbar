@@ -314,9 +314,12 @@ mod tests {
             const IS_SEND: bool = true;
         }
 
-        assert!(Probe::<u32>::IS_SEND);
+        // Compile-time trait probes: `u32` satisfies Send, BackgroundScope does not.
+        let sendable: bool = Probe::<u32>::IS_SEND;
+        assert!(sendable);
+        let background_sendable: bool = Probe::<super::BackgroundScope>::IS_SEND;
         assert!(
-            !Probe::<super::BackgroundScope>::IS_SEND,
+            !background_sendable,
             "BackgroundScope must stay bound to its creating thread"
         );
     }

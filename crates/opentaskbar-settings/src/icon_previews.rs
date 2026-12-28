@@ -751,13 +751,11 @@ mod tests {
         assert!(!spawn_worker_if_needed(&shared, |_| {
             Err(std::io::Error::other("spawn failed"))
         }));
-        {
-            let state = shared.state.lock().unwrap();
-            assert!(!state.running);
-            assert!(state.queue.is_empty());
-        }
+        let state = shared.state.lock().unwrap();
+        assert!(!state.running);
+        assert_eq!(state.queue.len(), 0);
         // The view rolls the failed claims back; the next sync must retry.
-        cache.release_in_flight(&[key.clone()]);
+        cache.release_in_flight(std::slice::from_ref(&key));
         assert_eq!(
             cache.sync_requests(std::slice::from_ref(&key)),
             vec![key.clone()]
@@ -787,9 +785,15 @@ mod tests {
             cache.sync_requests(std::slice::from_ref(&key)),
             vec![key.clone()]
         );
-        assert!(cache.sync_requests(std::slice::from_ref(&key)).is_empty());
+        assert_eq!(
+            cache.sync_requests(std::slice::from_ref(&key)),
+            Vec::<PreviewKey>::new()
+        );
         cache.complete(key.clone(), None);
-        assert!(cache.sync_requests(std::slice::from_ref(&key)).is_empty());
+        assert_eq!(
+            cache.sync_requests(std::slice::from_ref(&key)),
+            Vec::<PreviewKey>::new()
+        );
     }
 
     #[test]

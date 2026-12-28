@@ -207,7 +207,7 @@ impl PriceAlert {
             && symbol
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '^' | '='));
-        (valid_symbol && self.price.is_finite() && self.price > 0.0).then(|| Self {
+        (valid_symbol && self.price.is_finite() && self.price > 0.0).then_some(Self {
             market: self.market,
             symbol,
             direction: self.direction,
@@ -390,13 +390,13 @@ mod tests {
             },
             PriceAlert {
                 market: AlertMarket::Crypto,
-                symbol: "".into(),
+                symbol: String::new(),
                 direction: AlertDirection::Below,
                 price: -5.0,
             },
         ];
         settings.set_price_alerts(&invalid);
-        assert!(settings.price_alerts().is_empty());
+        assert_eq!(settings.price_alerts(), Vec::<PriceAlert>::new());
 
         // Invalid entries must not consume cap slots ahead of valid ones.
         let mut mixed: Vec<PriceAlert> = invalid.to_vec();

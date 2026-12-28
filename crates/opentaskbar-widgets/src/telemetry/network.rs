@@ -154,13 +154,12 @@ fn request_net_totals_with(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() {
-            match spawn() {
-                Ok(tx) => *slot = Some(tx),
-                Err(_) => {
-                    drop(slot);
-                    NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
-                    return;
-                }
+            if let Ok(tx) = spawn() {
+                *slot = Some(tx);
+            } else {
+                drop(slot);
+                NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
+                return;
             }
         }
         match slot.as_ref().map(|tx| tx.try_send(())) {
