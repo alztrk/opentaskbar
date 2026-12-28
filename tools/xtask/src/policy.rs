@@ -541,6 +541,114 @@ const UNDOCUMENTED_MARKERS: &[&str] = &[
     "Shell_TrayWnd",
 ];
 
+/// Contributor guide facts that mirror the workspace manifest and locale catalogs.
+fn check_contributing_facts(root: &Path, errors: &mut Vec<String>) {
+    let cargo = match fs::read_to_string(root.join("Cargo.toml")) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!("Cannot read Cargo.toml: {error}"));
+            return;
+        }
+    };
+    let guide = match fs::read_to_string(root.join(".github/CONTRIBUTING.md")) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!("Cannot read .github/CONTRIBUTING.md: {error}"));
+            return;
+        }
+    };
+    let Ok(table) = cargo.parse::<toml::Table>() else {
+        errors.push("Cannot parse Cargo.toml".to_owned());
+        return;
+    };
+    let profile_debug = table
+        .get("profile")
+        .and_then(|profile| profile.get("dev"))
+        .and_then(|dev| dev.get("debug"))
+        .and_then(toml::Value::as_integer);
+    let release_units = table
+        .get("profile")
+        .and_then(|profile| profile.get("release"))
+        .and_then(|release| release.get("codegen-units"))
+        .and_then(toml::Value::as_integer);
+    let fast_units = table
+        .get("profile")
+        .and_then(|profile| profile.get("release-fast"))
+        .and_then(|fast| fast.get("codegen-units"))
+        .and_then(toml::Value::as_integer);
+    let locales = match fs::read_dir(root.join("crates/opentaskbar-core/locales")) {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .count(),
+        Err(error) => {
+            errors.push(format!("Cannot read locale catalog directory: {error}"));
+            return;
+        }
+    };
+    errors.extend(contributing_fact_errors(
+        &guide,
+        profile_debug,
+        release_units,
+        fast_units,
+        locales,
+    ));
+}
+
+fn contributing_fact_errors(
+    guide: &str,
+    profile_debug: Option<i64>,
+    release_units: Option<i64>,
+    fast_units: Option<i64>,
+    locales: usize,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    if profile_debug != Some(0) {
+        errors.push(format!(
+            "Cargo.toml [profile.dev] debug must be 0 for the contributor guide; found {profile_debug:?}"
+        ));
+    }
+    if release_units != Some(1) {
+        errors.push(format!(
+            "Cargo.toml [profile.release] codegen-units must be 1; found {release_units:?}"
+        ));
+    }
+    if fast_units != Some(16) {
+        errors.push(format!(
+            "Cargo.toml [profile.release-fast] codegen-units must be 16; found {fast_units:?}"
+        ));
+    }
+    if !guide.contains("`debug = 0`") {
+        errors.push(
+            ".github/CONTRIBUTING.md: dev profile table must state `debug = 0`".to_owned(),
+        );
+    }
+    if guide.contains("line-tables-only") {
+        errors.push(
+            ".github/CONTRIBUTING.md: still claims dev builds use line-tables-only debug info"
+                .to_owned(),
+        );
+    }
+    if !guide.contains("`codegen-units = 1`") || !guide.contains("16 codegen units") {
+        errors.push(
+            ".github/CONTRIBUTING.md: release/release-fast codegen-units description drifted"
+                .to_owned(),
+        );
+    }
+    if guide.contains("16 codegen units in that profile") {
+        errors.push(
+            ".github/CONTRIBUTING.md: claims the release profile uses 16 codegen units".to_owned(),
+        );
+    }
+    let expected = format!("all {locales} locale catalogs");
+    if !guide.contains(&expected) {
+        errors.push(format!(
+            ".github/CONTRIBUTING.md: locale guidance must state \"{expected}\""
+        ));
+    }
+    errors
+}
+
 /// Store Compliance Gate: package identity/capability/extension inventory,
 /// updater and elevated-helper isolation, literal external-process spawns,
 /// privacy-policy coverage, and license artifacts. Passing this gate says
@@ -783,6 +891,7 @@ pub(crate) fn run_with_sources(
     let (lifecycle_gates, pending_approval_gates) =
         check_feature_parity(&root, sources, &mut errors);
     check_store_compliance(&root, sources, &mut errors);
+    check_contributing_facts(&root, &mut errors);
     crate::notice::check(&root, &mut errors);
     if errors.is_empty() {
         Ok(format!(
@@ -870,6 +979,23 @@ mod tests {
                 .iter()
                 .any(|error| error.contains("new `store` cfg divergence"))
         );
+    }
+
+    #[test]
+    fn contributor_guide_fact_check_catches_drift() {
+        let good = "`debug = 0`\n`codegen-units = 1`\n16 codegen units\nall 25 locale catalogs";
+        assert!(contributing_fact_errors(good, Some(0), Some(1), Some(16), 25).is_empty());
+        let errors = contributing_fact_errors(
+            "`debug = \"line-tables-only\"`\n16 codegen units in that profile\nall 15 locale catalogs",
+            Some(0),
+            Some(1),
+            Some(16),
+            25,
+        );
+        assert!(errors.iter().any(|e| e.contains("line-tables-only")));
+        assert!(errors.iter().any(|e| e.contains("locale catalogs")));
+        assert!(errors.iter().any(|e| e.contains("codegen-units description")));
+        assert_eq!(errors.len(), 5);
     }
 
     #[test]

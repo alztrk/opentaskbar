@@ -19,15 +19,13 @@ Thank you for your interest in contributing to OpenTaskbar!
 cargo build --workspace
 ```
 
-For local release testing, build the app with more codegen units and without thin LTO:
+For local release testing, build the app with the faster `release-fast` profile (no LTO, 16 codegen units):
 
 ```pwsh
 cargo build --profile release-fast -p opentaskbar-app
 ```
 
-The executable is written to `artifacts/cargo/release-fast/OpenTaskBar.exe`. Release packaging uses the size-optimized `release` profile.
-
-The release profile keeps thin LTO and size optimization. `opentaskbar-app` uses 16 codegen units in that profile to compile its large crate in parallel; other workspace packages keep the profile's default codegen setting.
+The executable is written to `artifacts/cargo/release-fast/OpenTaskBar.exe`. Release packaging uses the size-optimized `release` profile (`opt-level = "z"`, thin LTO, `codegen-units = 1`); `release-fast` inherits `release` but disables LTO and uses 16 codegen units.
 
 Cargo writes compiler output to `artifacts/cargo` (`.cargo/config.toml`). List that directory by profile, then delete only stale profiles. `clean` prints a plan unless `--yes` is present, and it does not run as part of the build. `debug` and `release` stay until you name them. See [docs/development/cargo-target.md](../docs/development/cargo-target.md).
 
@@ -43,17 +41,17 @@ The root `Cargo.toml` keeps the `dev` profile (and `test`, which inherits from i
 
 | Profile | Workspace crates | Dependencies | Use it for |
 | --- | --- | --- | --- |
-| `dev` / `test` (default) | `debug = "line-tables-only"` | `debug = false` | `cargo build`, `cargo run`, `cargo test` |
+| `dev` / `test` (default) | `debug = 0` | `debug = false` | `cargo build`, `cargo run`, `cargo test` |
 | `debugging` | `debug = true` (full) | `debug = true` (full) | Stepping, breakpoints and inspecting variables in a debugger |
 
-Optimization level, debug assertions and overflow checks are unchanged. Line tables keep file and line numbers in panic backtraces (`RUST_BACKTRACE=1`) and in debugger call stacks, but local variables and types are not available. Generic dependency code instantiated by a workspace crate (for example `serde_json::from_str::<T>`) keeps its file and line numbers too; frames inside non-generic dependency code show only the function name. When you need more, build the full-debug profile:
+Optimization level, debug assertions and overflow checks are unchanged. The default dev/test builds omit debug info entirely, so panic backtraces show function names but no file/line tables or local variables. When you need source locations or locals, build the full-debug profile:
 
 ```pwsh
 cargo build --profile debugging          # artifacts/cargo/debugging/OpenTaskBar.exe + .pdb
 cargo test --workspace --profile debugging
 ```
 
-The `debugging` profile uses its own output directory, so switching between it and `dev` does not invalidate either build. CI already sets `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`, so it is not affected by these defaults.
+The `debugging` profile uses its own output directory, so switching between it and `dev` does not invalidate either build. CI sets `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` as well, matching the manifest defaults.
 
 To produce a portable EXE and verify it:
 ```pwsh
@@ -102,7 +100,7 @@ Ensure all checks pass before submitting a pull request. Live Windows shell beha
    - Use idiomatic Rust with workspace lint settings; keep platform P/Invoke code isolated in the app crate.
    - Write clear, meaningful comments in English explaining *why*, not just *what*.
    - Never commit credentials, personal data, or build artifacts.
-4. **Localization:** Keep all 15 locale catalogs in sync; `cargo xtask gate locale` and `crates/opentaskbar-core/tests/i18n_parity.rs` enforce key parity.
+4. **Localization:** Keep all 25 locale catalogs in sync; `cargo xtask gate locale` and `crates/opentaskbar-core/tests/i18n_parity.rs` enforce key parity.
 
 ## Submitting a Pull Request
 
