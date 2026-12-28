@@ -249,7 +249,6 @@ impl DynamicIslandWindow {
             hovered_widget_sub: None,
             pressed_chip: None,
             hovered_action: None,
-            maximize_keyboard_focus: false,
             pressed_action: None,
             clock_selected_day: None,
             clock_calendar: None,
@@ -1604,7 +1603,7 @@ impl DynamicIslandWindow {
         let attached = self.attached_shape();
         let _ = write!(
             key,
-            "{:.1}|{:.1}|{dpi}|{}|{:.3}|{:?}|{fill_rgb:?}|{}|{:?}|{:.1}|{header:?}|{}|{}|{:?}|{:?}|{border_rgb:?}|{border_width:.2}|{glass_host_active}|{system_colors:?}|{:?}|{}|{}",
+            "{:.1}|{:.1}|{dpi}|{}|{:.3}|{:?}|{fill_rgb:?}|{}|{:?}|{:.1}|{header:?}|{}|{}|{:?}|{:?}|{border_rgb:?}|{border_width:.2}|{glass_host_active}|{system_colors:?}|{:?}",
             self.capsule_width(),
             self.height_dips(),
             self.is_dark,
@@ -1622,8 +1621,6 @@ impl DynamicIslandWindow {
             self.hovered_btn,
             self.pressed_btn,
             self.render_scratch.dividers,
-            self.maximized,
-            self.maximize_keyboard_focus,
         );
         if key == self.chrome_key {
             self.render_scratch.chrome_key = key;
@@ -1644,12 +1641,7 @@ impl DynamicIslandWindow {
             layout: header,
             current_page: self.current_page,
             expanded: self.island.expanded,
-            maximized: self.maximized,
-            hovered_btn: if self.maximize_keyboard_focus {
-                Some(IslandButton::Maximize)
-            } else {
-                self.hovered_btn
-            },
+            hovered_btn: self.hovered_btn,
             pressed_btn: self.pressed_btn,
             controls_visible,
             border_rgb,

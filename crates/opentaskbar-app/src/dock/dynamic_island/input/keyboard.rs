@@ -22,18 +22,6 @@ pub(crate) fn clock_day_key(day: u32, days: u32, key: u16, rtl: bool) -> Option<
     Some(next.clamp(1, days))
 }
 
-/// The header control follows the detail controls in keyboard traversal.
-fn cycle_expanded_focus(
-    detail: Option<usize>,
-    maximize: bool,
-    count: usize,
-    backwards: bool,
-) -> (Option<usize>, bool) {
-    let current = if maximize { Some(count) } else { detail };
-    let next = island_key_cycle_index(current, count + 1, backwards);
-    (next.filter(|&index| index < count), next == Some(count))
-}
-
 impl DynamicIslandWindow {
     pub(crate) fn move_widget_order(&mut self, wid: &str, offset: i32) {
         let moved = policy::move_widget(&self.page_ids, wid, offset);
@@ -56,18 +44,11 @@ impl DynamicIslandWindow {
     /// the no-activate island.
     pub(crate) fn handle_key(&mut self, vk: u16) {
         let page = self.current_page;
-        let view_mode = self.view_mode();
+        let expanded = self.island.expanded;
         let pinned = self.pinned;
         let overlay_button = self.hovered_action;
-        let maximize_focus = self.maximize_keyboard_focus;
         let input_focused = self.clock_note_input_focused;
         self.handle_key_inner(vk);
-        if self.maximize_keyboard_focus && !maximize_focus {
-            self.accessible.announce_focus(
-                self.hwnd as HWND,
-                AccessibleTarget::Header(IslandButton::Maximize),
-            );
-        }
         if self.current_page != page
             && let Ok(page) = u8::try_from(self.current_page)
         {
@@ -76,17 +57,11 @@ impl DynamicIslandWindow {
                 AccessibleTarget::Header(IslandButton::Dot(page)),
             );
         }
-        if self.view_mode() != view_mode {
-            let button = if (view_mode == IslandViewMode::Maximized
-                || self.view_mode() == IslandViewMode::Maximized)
-                && self.header_layout().maximize.is_some()
-            {
-                IslandButton::Maximize
-            } else {
-                IslandButton::Expand
-            };
-            self.accessible
-                .announce_focus(self.hwnd as HWND, AccessibleTarget::Header(button));
+        if self.island.expanded != expanded {
+            self.accessible.announce_focus(
+                self.hwnd as HWND,
+                AccessibleTarget::Header(IslandButton::Expand),
+            );
         }
         if self.pinned != pinned {
             self.accessible.announce_focus(
@@ -274,15 +249,7 @@ impl DynamicIslandWindow {
                             .clock_calendar
                             .map_or(0, |(_, _, grid)| grid.days_in_month as usize)
                         + self.clock_drawer_control_count();
-                    if self.island.expanded && self.header_layout().maximize.is_some() {
-                        (self.hovered_action, self.maximize_keyboard_focus) = cycle_expanded_focus(
-                            self.hovered_action,
-                            self.maximize_keyboard_focus,
-                            detail_btn_count,
-                            shift,
-                        );
-                        self.render_all();
-                    } else if self.island.expanded && detail_btn_count > 0 {
+                    if self.island.expanded && detail_btn_count > 0 {
                         self.hovered_action =
                             island_key_cycle_index(self.hovered_action, detail_btn_count, shift);
                         self.render_all();
@@ -300,10 +267,6 @@ impl DynamicIslandWindow {
                         self.move_page(if shift { -1 } else { 1 });
                     }
                 } else if vk == VK_RETURN || vk == VK_SPACE {
-                    if self.maximize_keyboard_focus && self.header_layout().maximize.is_some() {
-                        self.activate_island_button(IslandButton::Maximize);
-                        return;
-                    }
                     if let Some(target) = self.focused_clock_drawer() {
                         match target {
                             ClockDrawerTarget::Close => self.close_clock_notes_drawer(),
@@ -972,22 +935,3 @@ pub unsafe extern "system" fn island_wnd_proc(
 // Island visibility uses `opentaskbar_core::settings::DynamicIslandVisibilityMode`
 // directly; the old local `IslandVisibility` enum duplicated it and was only
 // used by a private copy of `should_show`.
-
-#[cfg(test)]
-mod focus_tests {
-    use super::cycle_expanded_focus;
-
-    #[test]
-    fn maximize_is_reachable_in_both_tab_directions() {
-        assert_eq!(cycle_expanded_focus(None, false, 0, false), (None, true));
-        assert_eq!(cycle_expanded_focus(None, true, 0, true), (None, true));
-        assert_eq!(cycle_expanded_focus(Some(2), false, 3, false), (None, true));
-        assert_eq!(cycle_expanded_focus(None, true, 3, false), (Some(0), false));
-        assert_eq!(cycle_expanded_focus(Some(0), false, 3, true), (None, true));
-        assert_eq!(cycle_expanded_focus(None, true, 3, true), (Some(2), false));
-        assert_eq!(
-            cycle_expanded_focus(Some(9), false, 3, false),
-            (Some(0), false)
-        );
-    }
-}

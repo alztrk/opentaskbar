@@ -76,7 +76,6 @@ fn island_chrome_uses_opaque_system_colours_and_inverts_hovered_controls() {
             layout: &header,
             current_page: 1,
             expanded: false,
-            maximized: false,
             hovered_btn: None,
             pressed_btn: None,
             controls_visible: true,
@@ -135,25 +134,6 @@ fn island_chrome_uses_opaque_system_colours_and_inverts_hovered_controls() {
             }
         }
         assert!(dot_changed > 0, "page indicator hover must be visible");
-
-        render.expanded = true;
-        render.hovered_btn = None;
-        let expanded = pixels(&render);
-        render.maximized = true;
-        let maximized = pixels(&render);
-        let (l, t, r, b) = header.maximize.expect("maximize button");
-        let mut changed = 0;
-        for (x, y, pixel) in maximized.enumerate_pixels() {
-            if pixel != expanded.get_pixel(x, y) {
-                let (x, y) = (x as f32 / dpi, y as f32 / dpi);
-                assert!(x >= l - 1.0 && x <= r + 1.0 && y >= t - 1.0 && y <= b + 1.0);
-                changed += 1;
-            }
-        }
-        assert!(
-            changed > 0,
-            "maximize and restore must have distinct glyphs"
-        );
     }
 }
 
@@ -1723,7 +1703,6 @@ fn attached_island_chrome_renders_concave_shoulders_and_borderless_junction_on_a
                 layout: &header,
                 current_page: 0,
                 expanded: false,
-                maximized: false,
                 hovered_btn: None,
                 pressed_btn: None,
                 controls_visible: false,
@@ -1819,7 +1798,6 @@ fn attached_vs_floating_render_loop_measures_bounded_handles_gdi_and_time() {
             layout: &header,
             current_page: 1,
             expanded: false,
-            maximized: false,
             hovered_btn: None,
             pressed_btn: None,
             controls_visible: true,
@@ -1959,7 +1937,6 @@ fn attached_open_close_morph_300_cycles_keep_handles_and_gdi_bounded() {
             layout,
             current_page: (step % 3) as usize,
             expanded,
-            maximized: false,
             hovered_btn: None,
             pressed_btn: None,
             controls_visible: true,

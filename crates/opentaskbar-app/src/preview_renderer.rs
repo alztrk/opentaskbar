@@ -365,7 +365,6 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
             layout: &header,
             current_page: 1,
             expanded: height > 60.0,
-            maximized: false,
             hovered_btn: None,
             pressed_btn: None,
             controls_visible: true,
