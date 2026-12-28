@@ -29,23 +29,12 @@ pub fn opencode_quota_color(pal: &Palette, used: f32, threshold: u8) -> Rgb {
     }
 }
 
-/// Percentage text and tone of one usage window. The original `Bars` card reports the
-/// quota that is left, in the level colors shared with the other provider cards; the
-/// opt-in appearances report the quota that is used against the warning threshold.
-fn opencode_readout(
-    appearance: OpenCodeAppearance,
-    used: f32,
-    threshold: u8,
-    pal: &Palette,
-) -> (String, Rgb) {
-    let (ratio, color) = match appearance.resolved() {
-        OpenCodeAppearance::Bars | OpenCodeAppearance::Unknown => {
-            let left = opentaskbar_design::remaining_quota_ratio(used);
-            (left, opentaskbar_design::level_color(pal, left))
-        }
-        _ => (used, opencode_quota_color(pal, used, threshold)),
-    };
-    (format_percent((ratio * 100.0).round() as u32), color)
+/// Percentage text and tone of one usage window, consistently reporting quota used.
+fn opencode_readout(used: f32, threshold: u8, pal: &Palette) -> (String, Rgb) {
+    (
+        format_percent((used.clamp(0.0, 1.0) * 100.0).round() as u32),
+        opencode_quota_color(pal, used, threshold),
+    )
 }
 
 /// Resolves the sanitized OpenCode warning threshold, defaulting to `75`.
@@ -211,7 +200,7 @@ pub fn build_opencode_chip_spec_at(
         .map(|lbl| {
             if let Some(w) = snap.windows.iter().find(|w| w.label == lbl) {
                 let used = w.used.clamp(0.0, 1.0);
-                let (text, col) = opencode_readout(appearance, used, threshold, pal);
+                let (text, col) = opencode_readout(used, threshold, pal);
                 (
                     crate::ai_period_label(lbl),
                     text,
@@ -246,7 +235,7 @@ pub fn build_opencode_chip_spec_at(
 #[must_use]
 pub fn sample_opencode_columns(
     focus: OpenCodeFocusPeriod,
-    appearance: OpenCodeAppearance,
+    _appearance: OpenCodeAppearance,
     threshold: u8,
     pal: &Palette,
 ) -> Vec<OpenCodeColumn> {
@@ -264,7 +253,7 @@ pub fn sample_opencode_columns(
                 .copied()
                 .find(|(id, _, _)| *id == lbl)
                 .unwrap_or(SAMPLES[0]);
-            let (text, color) = opencode_readout(appearance, used, threshold, pal);
+            let (text, color) = opencode_readout(used, threshold, pal);
             (
                 crate::ai_period_label(lbl),
                 text,
@@ -332,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn bars_report_the_remaining_quota_and_other_looks_the_used_quota() {
+    fn every_appearance_reports_the_used_quota() {
         for dark in [false, true] {
             let pal = opentaskbar_design::active_palette(dark);
             for appearance in OpenCodeAppearance::ALL {
@@ -351,12 +340,8 @@ mod tests {
                     DEFAULT_OPENCODE_WARNING_THRESHOLD,
                     &pal,
                 );
-                let expected = if appearance == OpenCodeAppearance::Bars {
-                    [(18, pal.danger), (46, pal.warning), (69, pal.success)]
-                } else {
-                    [(82, pal.warning), (54, pal.success), (31, pal.widget_blue)]
-                }
-                .map(|(percent, color)| (format_percent(percent), color));
+                let expected = [(82, pal.warning), (54, pal.success), (31, pal.widget_blue)]
+                    .map(|(percent, color)| (format_percent(percent), color));
                 for (source, columns) in [("live", &columns), ("sample", &samples)] {
                     let shown: Vec<_> = columns.iter().map(|c| (c.1.clone(), c.3)).collect();
                     assert_eq!(shown, expected, "{source} {appearance:?} dark={dark}");

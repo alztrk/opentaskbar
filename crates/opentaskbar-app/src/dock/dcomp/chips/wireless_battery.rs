@@ -1,11 +1,9 @@
-//! Direct2D renderer for all 6 Wireless & Bluetooth Batteries dock chip
+//! Direct2D renderer for all 3 Wireless & Bluetooth Batteries dock chip
 //! appearances, size-tier fallbacks (32/40/48/58 px), and bounded charging motion.
 //!
 //! Colour contract:
 //! - Emerald green is reserved exclusively for `Charging`.
 //! - Devices in `Normal` state use the active theme `pal.accent`.
-//! - In `FilledCapsule`, any charging sheen is painted *before* the icon and
-//!   percentage text so the label stays legible at all times.
 //! - `Classic` renders identically to the pre-redesign implementation.
 #![allow(clippy::undocumented_unsafe_blocks)]
 

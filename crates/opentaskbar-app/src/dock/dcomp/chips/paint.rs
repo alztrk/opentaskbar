@@ -811,6 +811,17 @@ fn island_clock_date_label(date: &str, weekday: &str) -> String {
     }
 }
 
+fn clock_date_with_timezone(date: &str, tz_label: &str) -> String {
+    let tz_label = tz_label.trim();
+    if tz_label.is_empty() {
+        date.to_owned()
+    } else if date.is_empty() {
+        tz_label.to_owned()
+    } else {
+        format!("{date} · {tz_label}")
+    }
+}
+
 fn stable_clock_time(time: &str) -> String {
     time.chars()
         .map(|c| if c.is_ascii_digit() { '0' } else { c })
@@ -1140,15 +1151,24 @@ impl DcompEngine {
         }
         let WidgetChipSpec::Clock {
             layout,
+            appearance,
             time,
             date,
             weekday,
+            tz_label,
             font,
             ..
         } = spec
         else {
             return None;
         };
+        let display_date =
+            if appearance.resolved() == opentaskbar_core::settings::ClockAppearance::Original {
+                clock_date_with_timezone(date, tz_label)
+            } else {
+                date.clone()
+            };
+        let date = display_date.as_str();
         let family = font.as_deref();
         let measure = |text: &str, size: f32, bold: bool| {
             self.measure_cached_chip_text_for_family(text, size, bold, family, 38.0)
@@ -3272,6 +3292,7 @@ impl DcompEngine {
                     time,
                     date,
                     weekday,
+                    tz_label,
                     hour,
                     minute,
                     second,
@@ -3279,12 +3300,19 @@ impl DcompEngine {
                     month_short,
                     weekday_full,
                     year,
-                    tz_label,
                     numeric_date,
                     font,
                     ..
                 } => {
                     use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
+                    let display_date = if chrome != ChipChrome::Bare
+                        && appearance.resolved() == ClockAppearance::Original
+                    {
+                        clock_date_with_timezone(date, tz_label)
+                    } else {
+                        date.clone()
+                    };
+                    let date = display_date.as_str();
                     if chrome != ChipChrome::Bare
                         && appearance.resolved() != ClockAppearance::Original
                     {
@@ -9035,6 +9063,59 @@ fn high_contrast_timezone_clock_keeps_system_inks_and_hover_feedback() {
             );
         }
     }
+}
+
+#[test]
+fn original_dock_clock_keeps_its_timezone_label() {
+    use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
+
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let spec = |appearance, tz_label: &str| WidgetChipSpec::Clock {
+        layout: ClockDateLayout::Beside,
+        appearance,
+        sky_time: crate::dock::dynamic_island::SkyTime::default(),
+        time: "14:32".into(),
+        date: "24 Dec".into(),
+        weekday: "Thu".into(),
+        hour: 14,
+        minute: 32,
+        second: None,
+        day: 24,
+        month_short: "Dec".into(),
+        weekday_full: "Thursday".into(),
+        year: 2026,
+        tz_label: tz_label.into(),
+        numeric_date: false,
+        font: None,
+    };
+    let render = |appearance, tz_label| {
+        engine
+            .paint_widget_chip_surface(
+                &spec(appearance, tz_label),
+                190.0,
+                38.0,
+                2.0,
+                true,
+                WidgetInteraction::Idle,
+                None,
+                1.0,
+                ChipChrome::FrostedPill,
+                &ChipPaintData::Live,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            )
+            .expect("render dock clock")
+    };
+
+    assert_ne!(
+        render(ClockAppearance::Original, "UTC+3"),
+        render(ClockAppearance::Original, "")
+    );
+    assert_eq!(
+        render(ClockAppearance::CalendarLeaf, "UTC+3"),
+        render(ClockAppearance::CalendarLeaf, "")
+    );
 }
 
 #[test]

@@ -2002,6 +2002,33 @@ impl WidgetChipSpec {
             Self::AiOpenCode {
                 appearance,
                 columns,
+                show_reset: true,
+                compact,
+                ..
+            } if appearance.resolved() == opentaskbar_core::settings::OpenCodeAppearance::Rings => {
+                let limit = if *compact { 1 } else { 3 };
+                let visible = columns.iter().take(limit);
+                let mut max_slot = 26.0_f32 + 4.0 + 14.0;
+                let mut count = 0_usize;
+                for (label, _, _, _, reset) in visible {
+                    count += 1;
+                    let text_width =
+                        measure(label, 10.0, true, false)?.max(measure(reset, 9.0, false, false)?);
+                    max_slot = max_slot.max(26.0 + 4.0 + text_width + 2.0);
+                }
+                let minimum = if *compact { 128.0 } else { 282.0 };
+                Some(
+                    (39.0
+                        + 8.0
+                        + 6.0 * count.saturating_sub(1) as f32
+                        + count.max(1) as f32 * max_slot)
+                        .ceil()
+                        .max(minimum),
+                )
+            }
+            Self::AiOpenCode {
+                appearance,
+                columns,
                 compact: false,
                 ..
             } if appearance.resolved() == opentaskbar_core::settings::OpenCodeAppearance::Bars => {
@@ -3479,6 +3506,49 @@ mod count_chip_layout_tests {
             assert_ne!(key(None), key(Some(0.0)), "{appearance:?}");
             assert_eq!(key(Some(0.0)), key(Some(0.5)), "{appearance:?}");
         }
+    }
+
+    #[test]
+    fn opencode_rings_grow_to_fit_localized_reset_text() {
+        use opentaskbar_core::settings::OpenCodeAppearance;
+
+        let width = |reset: &str, compact: bool| {
+            let spec = WidgetChipSpec::AiOpenCode {
+                columns: vec![
+                    (
+                        "5h".into(),
+                        "82%".into(),
+                        Some(0.82),
+                        (0, 0, 0),
+                        reset.into(),
+                    ),
+                    (
+                        "7d".into(),
+                        "54%".into(),
+                        Some(0.54),
+                        (0, 0, 0),
+                        reset.into(),
+                    ),
+                    (
+                        "30d".into(),
+                        "31%".into(),
+                        Some(0.31),
+                        (0, 0, 0),
+                        reset.into(),
+                    ),
+                ],
+                appearance: OpenCodeAppearance::Rings,
+                warning_threshold: 75,
+                show_reset: true,
+                compact,
+            };
+            spec.count_chip_width_with(synthetic_measure)
+                .expect("measured ring width")
+        };
+        let short = "2h 14m";
+        let long = "26 hours 59 minutes";
+        assert!(width(long, false) > width(short, false));
+        assert!(width(long, true) > width(short, true));
     }
 
     #[test]

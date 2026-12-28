@@ -222,7 +222,7 @@ impl DcompEngine {
                                 bar_r - bar_l,
                                 3.0,
                                 1.5,
-                                design::remaining_quota_ratio(*used),
+                                used.clamp(0.0, 1.0),
                                 1.0,
                                 tr_brush,
                                 tone.rgb(*bar_col),
@@ -856,18 +856,24 @@ mod tests {
     }
 
     #[test]
-    fn opencode_bars_fill_the_remaining_quota_without_separators() {
+    fn opencode_bars_fill_used_quota_without_separators() {
         let engine = DcompEngine::for_previews().expect("headless preview");
         let pal = design::active_palette(true);
         let col = |label: &str, used: f32, color: Rgb| -> OpenCodeChipColumn {
-            (label.into(), "18%".into(), Some(used), color, "1h".into())
+            (
+                label.into(),
+                format!("{}%", (used * 100.0).round() as u32),
+                Some(used),
+                color,
+                "1h".into(),
+            )
         };
         let (width, height, scale) = (216.0_f32, 40.0_f32, 2.0_f32);
         let spec = WidgetChipSpec::AiOpenCode {
             columns: vec![
-                col("5h", 0.82, pal.danger),
-                col("7d", 0.54, pal.warning),
-                col("30d", 0.31, pal.success),
+                col("5h", 0.82, pal.warning),
+                col("7d", 0.54, pal.success),
+                col("30d", 0.31, pal.widget_blue),
             ],
             appearance: OpenCodeAppearance::Bars,
             warning_threshold: 75,
@@ -898,9 +904,13 @@ mod tests {
         };
         let col_w = ai_opencode_column_width(width);
         let bar_y = height * 0.5 - 14.0 + 13.5 + 1.5;
-        for (index, (left, color)) in [(0.18, pal.danger), (0.46, pal.warning), (0.69, pal.success)]
-            .into_iter()
-            .enumerate()
+        for (index, (used, color)) in [
+            (0.82, pal.warning),
+            (0.54, pal.success),
+            (0.31, pal.widget_blue),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let start = 39.0 + index as f32 * (col_w + 7.0);
             let filled = (0..(col_w * scale) as u32)
@@ -912,7 +922,7 @@ mod tests {
                 })
                 .count() as f32
                 / (col_w * scale);
-            assert!((filled - left).abs() < 0.06, "bar {index} fills {filled}");
+            assert!((filled - used).abs() < 0.06, "bar {index} fills {filled}");
             if index > 0 {
                 for y in [bar_y - 9.0, bar_y - 4.0, bar_y, bar_y + 5.0] {
                     let (gap, card) = (at(start - 3.25, y), at(start - 1.25, y));

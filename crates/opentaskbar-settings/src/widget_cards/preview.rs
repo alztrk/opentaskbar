@@ -2486,6 +2486,29 @@ mod tests {
     }
 
     #[test]
+    fn preview_studio_exports_the_power_mode_gauge_label_default() {
+        use opentaskbar_core::settings::PowerModeAppearance;
+
+        let samples: Vec<_> = appearance_samples(&DockSettings::default(), true)
+            .into_iter()
+            .filter(|sample| sample.widget == "powermode")
+            .collect();
+        assert_eq!(samples.len(), PowerModeAppearance::ALL.len());
+        let [sample] = samples.as_slice() else {
+            panic!("Power Mode exports its one retained appearance");
+        };
+        assert_eq!(sample.look, "WidgetPowerMode");
+        assert!(matches!(
+            &sample.card.spec,
+            WidgetChipSpec::PowerMode { .. }
+        ));
+        assert!(matches!(
+            &sample.live.spec,
+            WidgetChipSpec::PowerMode { .. }
+        ));
+    }
+
+    #[test]
     fn preview_spec_dev_github_activity_shows_sample_heatmap() {
         let settings = DockSettings::default();
         let runtime = preview_runtime(&settings);
@@ -2672,7 +2695,7 @@ mod tests {
     #[test]
     fn netspeed_preview_keeps_the_icon_for_every_appearance() {
         // Regression: the appearance preview used to hide the icon on every
-        // look except Stacked/SingleFocus while the dock chip draws it for
+        // look except Stacked/DirectionBars while the dock chip draws it for
         // all appearances, so the preview misrepresents the result.
         use opentaskbar_core::settings::NetSpeedAppearance;
         let settings = DockSettings::default();
@@ -2766,14 +2789,9 @@ mod tests {
                     panic!("expected AiOpenCode preview spec");
                 };
                 let pal = opentaskbar_design::active_palette(dark);
-                let (percent, color) = if choice == OpenCodeAppearance::Bars {
-                    (18, pal.danger)
-                } else {
-                    (82, pal.warning)
-                };
                 assert_eq!(columns[0].2, Some(0.82));
-                assert_eq!(columns[0].1, widgets::format_percent(percent), "{choice:?}");
-                assert_eq!(columns[0].3, color, "{choice:?}");
+                assert_eq!(columns[0].1, widgets::format_percent(82), "{choice:?}");
+                assert_eq!(columns[0].3, pal.warning, "{choice:?}");
             }
         }
 
