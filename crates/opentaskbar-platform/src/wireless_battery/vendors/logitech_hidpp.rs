@@ -488,6 +488,34 @@ fn cancel_and_drain(handle: &OwnedHandle, op: Box<OverlappedReadOp>) {
     }
 }
 
+/// Remaining reply-wait window under one absolute transaction deadline. The
+/// write and the reply wait share this deadline instead of restarting it after
+/// a slow write.
+#[derive(Clone, Copy)]
+struct TransactDeadline {
+    deadline: Instant,
+}
+
+impl TransactDeadline {
+    fn from_timeout(timeout_ms: u32) -> Self {
+        Self {
+            deadline: Instant::now() + Duration::from_millis(u64::from(timeout_ms)),
+        }
+    }
+
+    /// Milliseconds left before `deadline`, or zero once it has elapsed.
+    fn remaining_ms(self, now: Instant) -> u32 {
+        self.deadline
+            .saturating_duration_since(now)
+            .as_millis()
+            .min(u128::from(u32::MAX)) as u32
+    }
+
+    fn expired(self, now: Instant) -> bool {
+        now >= self.deadline
+    }
+}
+
 trait HidppIo {
     fn has_long(&self) -> bool;
     fn has_short(&self) -> bool;
@@ -544,7 +572,14 @@ impl HidppIo for DualHidppChannel {
         cancel: &AtomicBool,
         validator: &dyn Fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
-        if cancel.load(Ordering::Relaxed) || !self.write_for_request(request, timeout_ms) {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        // One absolute deadline covers the write and the reply wait, so a slow
+        // write cannot be followed by a fresh full read timeout past the
+        // caller's shared budget.
+        let deadline = TransactDeadline::from_timeout(timeout_ms);
+        if !self.write_for_request(request, timeout_ms) {
             return None;
         }
         let mut slots = Vec::with_capacity(2);
@@ -564,10 +599,9 @@ impl HidppIo for DualHidppChannel {
                 rearms: 0,
             });
         }
-        let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
         let mut matched: Option<Vec<u8>> = None;
 
-        'outer: while !cancel.load(Ordering::Relaxed) && Instant::now() < deadline {
+        'outer: while !cancel.load(Ordering::Relaxed) && !deadline.expired(Instant::now()) {
             for slot in &mut slots {
                 while slot.op.is_none() && slot.rearms < 16 {
                     slot.rearms += 1;
@@ -599,10 +633,7 @@ impl HidppIo for DualHidppChannel {
             if events.is_empty() {
                 break;
             }
-            let remaining = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis()
-                .min(25) as u32;
+            let remaining = deadline.remaining_ms(Instant::now()).min(25);
             if remaining == 0 {
                 break;
             }
@@ -1350,6 +1381,23 @@ mod tests {
             }
             None
         }
+    }
+
+    #[test]
+    fn delayed_write_leaves_only_the_remaining_read_budget() {
+        let start = Instant::now();
+        let deadline = TransactDeadline {
+            deadline: start + Duration::from_millis(180),
+        };
+        // A slow write consuming 150 ms leaves 30 ms for the reply wait, not 180.
+        let after_write = start + Duration::from_millis(150);
+        assert_eq!(deadline.remaining_ms(after_write), 30);
+        assert!(!deadline.expired(after_write));
+        // Once the write consumes the whole budget, no read wait remains.
+        let after_slow_write = start + Duration::from_millis(180);
+        assert_eq!(deadline.remaining_ms(after_slow_write), 0);
+        assert!(deadline.expired(after_slow_write));
+        assert!(deadline.expired(after_slow_write + Duration::from_millis(10)));
     }
 
     #[test]

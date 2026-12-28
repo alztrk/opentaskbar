@@ -42,6 +42,52 @@ fn version_tuples_compare_component_wise() {
 }
 
 #[test]
+fn run_entry_repair_reports_write_failure() {
+    let stale = r#""C:\Old\OpenTaskbar.exe""#;
+    let current = r"C:\Apps\OpenTaskbar.exe";
+    let failed = repair_run_registration(Some(stale), None, current, |_| false);
+    assert!(!failed, "failed Run write must not be reported as repaired");
+
+    let mut written = None;
+    let repaired = repair_run_registration(Some(stale), None, current, |value| {
+        written = Some(value.to_owned());
+        true
+    });
+    assert!(repaired);
+    assert_eq!(written.as_deref(), Some(r#""C:\Apps\OpenTaskbar.exe""#));
+}
+
+#[test]
+fn run_entry_repair_skips_write_when_current() {
+    let current = r"C:\Apps\OpenTaskbar.exe";
+    let command = r#""C:\Apps\OpenTaskbar.exe""#;
+    let mut called = false;
+    // Already current: no repair write is attempted, so the outcome is success.
+    assert!(repair_run_registration(Some(command), None, current, |_| {
+        called = true;
+        false
+    }));
+    assert!(!called);
+    // No existing Run value: nothing to repair.
+    assert!(repair_run_registration(None, None, current, |_| {
+        called = true;
+        false
+    }));
+    assert!(!called);
+    // Explicitly disabled startup: preserve the user's choice without writing.
+    assert!(repair_run_registration(
+        Some(command),
+        Some(&[3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        current,
+        |_| {
+            called = true;
+            false
+        }
+    ));
+    assert!(!called);
+}
+
+#[test]
 fn sync_all_is_safe_to_call_repeatedly() {
     // The real registry path must be idempotent and never panic, even when
     // the current executable is the test runner (not a startup target).

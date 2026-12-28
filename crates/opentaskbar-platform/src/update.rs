@@ -930,8 +930,9 @@ fn has_numeric_pid_suffix(lower: &str, marker: &str) -> bool {
 }
 
 /// True for a zero-byte leftover beside the running executable: a previous
-/// release asset file (`OpenTaskbar-<tag>-win-<arch>.exe`), one of the
-/// native updater's sibling artifacts (`<exe>.new.<pid>`, `<exe>.bak.<pid>`,
+/// release asset file (`OpenTaskbar-x64.exe`, `OpenTaskbar-x86.exe`, or
+/// `OpenTaskbar-<valid-tag>-win-<x64|x86>.exe`), one of the native updater's
+/// sibling artifacts (`<exe>.new.<pid>`, `<exe>.bak.<pid>`,
 /// `<exe>.update-lock`), or the updater's writability probe file
 /// (`.opentaskbar-update-<nonce>.tmp`). The updater-sibling patterns match
 /// any `opentaskbar*` stem, not just the current exe name: a still-running
@@ -945,10 +946,7 @@ pub fn is_stray_empty_release_artifact(file_name: &str, len: u64, current_exe_na
     }
     let lower = file_name.to_ascii_lowercase();
     let current_lower = current_exe_name.to_ascii_lowercase();
-    let release_asset = lower.starts_with("opentaskbar-")
-        && std::path::Path::new(&lower)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    let release_asset = is_release_asset_name(&lower);
     let updater_sibling = lower.starts_with("opentaskbar")
         && (lower.ends_with(".update-lock")
             || has_numeric_pid_suffix(&lower, ".new.")
@@ -963,6 +961,26 @@ pub fn is_stray_empty_release_artifact(file_name: &str, len: u64, current_exe_na
         || has_numeric_pid_suffix(&lower, &format!("{current_lower}.new."))
         || has_numeric_pid_suffix(&lower, &format!("{current_lower}.bak."))
         || lower == format!("{current_lower}.update-lock")
+}
+
+/// Matches only the release asset names the updater actually downloads or
+/// packages: the fixed `OpenTaskbar-<arch>.exe` and the legacy
+/// `OpenTaskbar-<valid tag>-win-<arch>.exe` shape. Any other
+/// `OpenTaskbar-*.exe` file belongs to the user and is never removed.
+fn is_release_asset_name(lower_name: &str) -> bool {
+    let Some(stem) = lower_name.strip_suffix(".exe") else {
+        return false;
+    };
+    if matches!(stem, "opentaskbar-x64" | "opentaskbar-x86") {
+        return true;
+    }
+    let Some(rest) = stem.strip_prefix("opentaskbar-") else {
+        return false;
+    };
+    let Some((tag, arch)) = rest.rsplit_once("-win-") else {
+        return false;
+    };
+    matches!(arch, "x64" | "x86") && valid_tag(tag)
 }
 
 /// A directory entry that points somewhere else (symlink, Windows junction or
@@ -1169,6 +1187,37 @@ mod stray_artifact_tests {
             0,
             "OpenTaskbar.exe"
         ));
+    }
+
+    #[test]
+    fn matches_fixed_release_asset_names() {
+        for name in [
+            "OpenTaskbar-x64.exe",
+            "OpenTaskbar-x86.exe",
+            "opentaskbar-X64.EXE",
+        ] {
+            assert!(
+                is_stray_empty_release_artifact(name, 0, "OpenTaskbar.exe"),
+                "{name} should be a release asset"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unrelated_prefixed_executables() {
+        for name in [
+            "OpenTaskbar-notes.exe",
+            "OpenTaskbar-v0.3.5-a85bc7fb-win-arm64.exe",
+            "OpenTaskbar-notatag-win-x64.exe",
+            "OpenTaskbar-v0.3.5-a85bc7fb-x64.exe",
+            "OpenTaskbar-.exe",
+            "OpenTaskbar-x64.exe.bak",
+        ] {
+            assert!(
+                !is_stray_empty_release_artifact(name, 0, "OpenTaskbar.exe"),
+                "{name} must not be treated as a release asset"
+            );
+        }
     }
 }
 

@@ -146,9 +146,14 @@ thread_local! {
 }
 
 /// Marks the current thread as doing background polling (or not) until dropped.
+///
+/// The guard belongs to the thread that created it. Its `PhantomData` makes it
+/// `!Send`/`!Sync`, so it cannot be moved to another thread and restore its
+/// saved value into that thread's independent marking.
 #[must_use = "the scope ends when the guard is dropped"]
 pub struct BackgroundScope {
     previous: bool,
+    _thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 impl Drop for BackgroundScope {
@@ -160,6 +165,7 @@ impl Drop for BackgroundScope {
 pub fn background_scope(background: bool) -> BackgroundScope {
     BackgroundScope {
         previous: BACKGROUND.replace(background),
+        _thread_bound: std::marker::PhantomData,
     }
 }
 
@@ -295,6 +301,24 @@ mod tests {
     fn reachability_orders_the_levels() {
         assert_eq!([1, 2, 4, 3].map(rank), [Some(0), Some(1), Some(2), Some(3)]);
         assert_eq!([0, 5].map(rank), [None, None]);
+    }
+
+    #[test]
+    fn background_scope_guard_is_not_send() {
+        struct Probe<T>(std::marker::PhantomData<T>);
+        trait SendFallback {
+            const IS_SEND: bool = false;
+        }
+        impl<T> SendFallback for Probe<T> {}
+        impl<T: Send> Probe<T> {
+            const IS_SEND: bool = true;
+        }
+
+        assert!(Probe::<u32>::IS_SEND);
+        assert!(
+            !Probe::<super::BackgroundScope>::IS_SEND,
+            "BackgroundScope must stay bound to its creating thread"
+        );
     }
 
     #[test]

@@ -252,8 +252,10 @@ fn receive_authorization_code(
     while Instant::now() < deadline {
         match listener.accept() {
             Ok((mut stream, address)) if address.ip().is_loopback() => {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let request = read_request_target(&mut stream);
+                let request = read_callback_request(&mut || Instant::now(), deadline, |chunk, timeout| {
+                    let _ = stream.set_read_timeout(Some(timeout));
+                    stream.read(chunk)
+                });
                 match request.and_then(|target| parse_callback_target(&target, expected_state)) {
                     Ok(CallbackResult::Code(code)) => {
                         respond_to_browser(&mut stream, true);
@@ -279,13 +281,36 @@ fn receive_authorization_code(
     Err(GoogleAuthError::CallbackTimeout)
 }
 
-fn read_request_target(stream: &mut TcpStream) -> Result<String, GoogleAuthError> {
+/// Reads one loopback callback request under the shared authorization deadline.
+///
+/// Each read is bounded by both the remaining absolute budget and the short
+/// socket timeout, so a slow trickling client cannot keep the auth worker alive
+/// past the advertised `CALLBACK_TIMEOUT`.
+fn read_callback_request(
+    now: &mut dyn FnMut() -> Instant,
+    deadline: Instant,
+    mut read: impl FnMut(&mut [u8], Duration) -> Result<usize, std::io::Error>,
+) -> Result<String, GoogleAuthError> {
+    const READ_TIMEOUT: Duration = Duration::from_secs(5);
     let mut request = Vec::with_capacity(1024);
     let mut chunk = [0_u8; 512];
     while request.len() < MAX_CALLBACK_BYTES {
-        let count = stream
-            .read(&mut chunk)
-            .map_err(|_| GoogleAuthError::CallbackInvalid)?;
+        let remaining = deadline.saturating_duration_since(now());
+        if remaining.is_zero() {
+            return Err(GoogleAuthError::CallbackTimeout);
+        }
+        let read_timeout = remaining.min(READ_TIMEOUT).max(Duration::from_millis(1));
+        let count = read(&mut chunk, read_timeout).map_err(|error| {
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) && deadline.saturating_duration_since(now()).is_zero()
+            {
+                GoogleAuthError::CallbackTimeout
+            } else {
+                GoogleAuthError::CallbackInvalid
+            }
+        })?;
         if count == 0 {
             break;
         }
@@ -437,6 +462,72 @@ mod tests {
         assert!(url.contains("access_type=offline"));
         assert!(!url.contains("gmail.readonly"));
         assert!(!url.contains("mail.google.com"));
+    }
+
+    #[test]
+    fn slow_callback_client_stops_at_the_absolute_deadline() {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(10);
+        let clock = std::cell::Cell::new(start);
+        let mut reads = 0;
+        let result = read_callback_request(
+            &mut || clock.get(),
+            deadline,
+            |_chunk, timeout| {
+                reads += 1;
+                assert!(timeout <= Duration::from_secs(5));
+                // Each slow read consumes time and delivers only one byte.
+                clock.set(clock.get() + timeout.min(Duration::from_secs(1)));
+                if clock.get() >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "deadline",
+                    ));
+                }
+                Ok(1)
+            },
+        );
+        assert_eq!(result, Err(GoogleAuthError::CallbackTimeout));
+        assert!(reads <= 11, "unexpected read count {reads}");
+    }
+
+    #[test]
+    fn callback_deadline_expires_before_reading_completes() {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(3);
+        let clock = std::cell::Cell::new(start);
+        let result = read_callback_request(
+            &mut || clock.get(),
+            deadline,
+            |_chunk, timeout| {
+                assert!(timeout <= Duration::from_secs(3));
+                clock.set(clock.get() + Duration::from_secs(4));
+                Ok(1)
+            },
+        );
+        assert_eq!(result, Err(GoogleAuthError::CallbackTimeout));
+    }
+
+    #[test]
+    fn callback_within_deadline_still_parses() {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(10);
+        let clock = std::cell::Cell::new(start);
+        let request = b"GET /?code=abc&state=x HTTP/1.1\r\n\r\n";
+        let mut offset = 0;
+        let result = read_callback_request(
+            &mut || clock.get(),
+            deadline,
+            |chunk, _timeout| {
+                let remaining = &request[offset..];
+                let count = remaining.len().min(chunk.len());
+                chunk[..count].copy_from_slice(&remaining[..count]);
+                offset += count;
+                clock.set(clock.get() + Duration::from_millis(1));
+                Ok(count)
+            },
+        );
+        assert_eq!(result.as_deref(), Ok("/?code=abc&state=x"));
     }
 
     #[test]

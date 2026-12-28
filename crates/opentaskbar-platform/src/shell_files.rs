@@ -9,7 +9,6 @@
 #![allow(clippy::redundant_closure_for_method_calls)]
 #![cfg(windows)]
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Storage::FileSystem::GetFullPathNameW;
@@ -97,23 +96,44 @@ fn root_of(path: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn is_drive_root(path: &str) -> bool {
-    let trimmed = path.trim_end_matches(['\\', '/']);
-    root_of(trimmed).is_some_and(|root| trimmed.eq_ignore_ascii_case(&root))
+/// Ordinal Windows path comparison: folds case the way NTFS does (including
+/// non-ASCII code points such as `ü`/`Ü`) without applying locale rules.
+fn eq_ignore_case(left: &str, right: &str) -> bool {
+    if left.is_ascii() && right.is_ascii() {
+        return left.eq_ignore_ascii_case(right);
+    }
+    let left: Vec<u16> = left.encode_utf16().collect();
+    let right: Vec<u16> = right.encode_utf16().collect();
+    if left.len() != right.len() {
+        return false;
+    }
+    let Ok(len) = i32::try_from(left.len()) else {
+        return left == right;
+    };
+    // SAFETY: both slices are valid UTF-16 buffers read for the call duration.
+    unsafe {
+        windows_sys::Win32::Globalization::CompareStringOrdinal(
+            left.as_ptr(),
+            len,
+            right.as_ptr(),
+            len,
+            1,
+        ) == windows_sys::Win32::Globalization::CSTR_EQUAL
+    }
 }
 
-fn eq_ignore_ascii_case(left: &str, right: &str) -> bool {
-    left.eq_ignore_ascii_case(right)
+fn is_drive_root(path: &str) -> bool {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    root_of(trimmed).is_some_and(|root| eq_ignore_case(trimmed, &root))
 }
 
 /// `child`, `parent` ile aynı sürücü/dizin ağacındaysa ve onun altındaysa doğru.
 fn is_under(parent: &str, child: &str) -> bool {
-    child.len() > parent.len()
-        && child
-            .as_bytes()
-            .get(parent.len())
-            .is_some_and(|b| *b == b'\\' || *b == b'/')
-        && child[..parent.len()].eq_ignore_ascii_case(parent)
+    let separator = child
+        .as_bytes()
+        .get(parent.len())
+        .is_some_and(|b| *b == b'\\' || *b == b'/');
+    separator && child.len() > parent.len() && eq_ignore_case(&child[..parent.len()], parent)
 }
 
 fn parent_of(path: &str) -> Option<String> {
@@ -136,25 +156,25 @@ fn filter_transfer_paths(paths: &[String], desktop: &str, copy: bool) -> Vec<Str
     let Some(normalized_desktop) = normalize_path(desktop) else {
         return Vec::new();
     };
-    let mut seen = HashSet::new();
-    let mut result = Vec::new();
+    let mut result: Vec<String> = Vec::new();
     for candidate in paths {
         let Some(full) = normalize_path(candidate) else {
             continue;
         };
-        if !seen.insert(full.to_lowercase()) || is_drive_root(&full) {
+        if result.iter().any(|existing| eq_ignore_case(existing, &full))
+            || is_drive_root(&full)
+        {
             continue;
         }
         if std::fs::metadata(&full).is_err() {
             continue;
         }
-        if eq_ignore_ascii_case(&full, &normalized_desktop) || is_under(&full, &normalized_desktop)
-        {
+        if eq_ignore_case(&full, &normalized_desktop) || is_under(&full, &normalized_desktop) {
             continue;
         }
         if !copy
             && parent_of(&full)
-                .is_some_and(|parent| eq_ignore_ascii_case(&parent, &normalized_desktop))
+                .is_some_and(|parent| eq_ignore_case(&parent, &normalized_desktop))
         {
             continue;
         }

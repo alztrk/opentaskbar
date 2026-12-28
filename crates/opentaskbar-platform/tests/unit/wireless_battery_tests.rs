@@ -936,6 +936,16 @@ fn steelseries_other_protocols_and_missing_pids() {
     assert!(ss_parse(SsProtocol::Arctis9, &[0xAA, 0x01, 0, 0x80]).is_none());
 }
 
+fn low_prefix_collision(raw: u32) -> [u8; 6] {
+    let mut prefix = [0u8; 6];
+    prefix[0] = 0x01;
+    prefix[1] = 0x01;
+    prefix[2] = 0x02;
+    prefix[3] = 0x00;
+    prefix[4] = raw as u8;
+    prefix
+}
+
 #[test]
 fn corsair_legacy_ffc5_critical_and_bragi_headset_report02_and_late_replies() {
     // Legacy Void (0A55): request is C9 64 padded to collection output_len (no 64B requirement).
@@ -1081,6 +1091,30 @@ fn corsair_legacy_ffc5_critical_and_bragi_headset_report02_and_late_replies() {
     assert_eq!(step, 2);
     let (chg_raw, _) = parse_bragi_headset_value(&read_buf[..len], 0x09, false).unwrap();
     assert_eq!(bragi_charging_state(chg_raw as u16), Some(false));
+
+    // Low-level payload collisions with valid charging states: 0.1% (raw 1) and
+    // charging (state 1), and 0.3% (raw 3) and full (state 3) share the prefix.
+    for (raw, expected_charging) in [(1u32, true), (3, true), (2, false)] {
+        let mut collision = vec![0u8; 64];
+        collision[..6].copy_from_slice(&[0x01, 0x01, 0x02, 0x00, raw as u8, 0x00]);
+        assert!(
+            !is_bragi_headset_charge_reply(&collision, 0x09, &low_prefix_collision(raw)),
+            "raw {raw} collides with the level reply prefix"
+        );
+        // A single colliding reply is ambiguous, not a discharging answer.
+        assert_eq!(resolve_bragi_charging(raw, raw, false), None);
+        // A corroborating second status transaction resolves the ambiguity.
+        assert_eq!(
+            resolve_bragi_charging(raw, raw, true),
+            Some(expected_charging),
+            "raw {raw} corroborated"
+        );
+        // A non-colliding value resolves without extra evidence.
+        assert_eq!(
+            resolve_bragi_charging(raw, raw.wrapping_add(100), false),
+            Some(expected_charging)
+        );
+    }
 
     // Interface filtering: HS80 Max (0A97) requires iface 4; HS80 Max v2 (2A1A) requires iface 3.
     let mut hs80_max = HidDevice {

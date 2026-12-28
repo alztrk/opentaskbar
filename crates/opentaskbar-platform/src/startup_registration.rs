@@ -628,9 +628,30 @@ fn remove_stale_unpackaged_run_entry() {
     logon_task::delete();
 }
 
-fn sync_unpackaged_run_entry(normalized: &str) {
+/// Applies the Run-entry repair decision; returns `false` only when a
+/// replacement was needed and the caller's write failed.
+fn repair_run_registration(
+    command: Option<&str>,
+    approved: Option<&[u8]>,
+    normalized: &str,
+    write: impl FnOnce(&str) -> bool,
+) -> bool {
+    if !should_update_run_registration(command, approved, normalized) {
+        return true;
+    }
+    let updated = write(&run_command(normalized, command.is_some_and(prompt_requested)));
+    if updated {
+        log::info("Updated startup Run registration to the current executable.");
+    } else {
+        log::warn("Failed to write repaired startup Run registration.");
+    }
+    updated
+}
+
+/// Returns `false` only when a replacement was needed and could not be written.
+fn sync_unpackaged_run_entry(normalized: &str) -> bool {
     let Some(read_key) = open_key(RUN_KEY, false) else {
-        return;
+        return true;
     };
     let command = read_string(read_key, VALUE_NAME);
     // SAFETY: key handle closed before returning.
@@ -641,19 +662,15 @@ fn sync_unpackaged_run_entry(normalized: &str) {
         unsafe { RegCloseKey(key) };
         data
     });
-    if !should_update_run_registration(command.as_deref(), approved.as_deref(), normalized) {
-        return;
-    }
-    if let Some(key) = open_key(RUN_KEY, true) {
-        write_string(
-            key,
-            VALUE_NAME,
-            &run_command(normalized, command.as_deref().is_some_and(prompt_requested)),
-        );
+    repair_run_registration(command.as_deref(), approved.as_deref(), normalized, |value| {
+        let Some(key) = open_key(RUN_KEY, true) else {
+            return false;
+        };
+        let written = write_string(key, VALUE_NAME, value);
         // SAFETY: key handle closed before returning.
         unsafe { RegCloseKey(key) };
-        log::info("Updated startup Run registration to the current executable.");
-    }
+        written
+    })
 }
 
 /// Ensures the `StartupApproved\Run` byte 0 is in the enabled state when our Run
@@ -724,7 +741,7 @@ pub fn sync_all() -> Option<&'static str> {
             if normalized.len() + 2 > MAX_COMMAND_LENGTH {
                 return Some("StartupPathError");
             }
-            sync_unpackaged_run_entry(&normalized);
+            let run_entry_repaired = sync_unpackaged_run_entry(&normalized);
             if !elevated() {
                 ensure_startup_approved_byte0();
             }
@@ -735,6 +752,9 @@ pub fn sync_all() -> Option<&'static str> {
                 sync_startup_folder_shortcuts(&folder, &normalized);
             }
             sync_logon_task();
+            if !run_entry_repaired {
+                return Some("StartupWriteError");
+            }
             result
         }
     }

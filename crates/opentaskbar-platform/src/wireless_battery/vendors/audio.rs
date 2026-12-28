@@ -1805,6 +1805,26 @@ pub fn is_bragi_headset_charge_reply(
     &r[..6] != previous_level_prefix
 }
 
+/// Resolves a Bragi `0x10` charge value, preserving the ambiguity when the
+/// reply's low 16 bits equal the preceding `0x0F` level value and no
+/// corroborating read was obtained.
+///
+/// A 0.1% level (`raw == 1`) and charging state `1`, or 0.3% (`raw == 3`) and
+/// full state `3`, share the first six reply bytes. When `corroborated` is
+/// true (a second status read reproduced the colliding value), the charge state
+/// is valid; otherwise the reply could be a late duplicate and is unknown.
+pub fn resolve_bragi_charging(
+    status_raw: u32,
+    level_raw: u32,
+    corroborated: bool,
+) -> Option<bool> {
+    let charging = u16::try_from(status_raw).ok().and_then(bragi_charging_state)?;
+    if (status_raw & 0xFFFF) == (level_raw & 0xFFFF) && !corroborated {
+        return None;
+    }
+    Some(charging)
+}
+
 /// Strips a leading report-id byte: double-header `00 01 <slot> 02`, single-header
 /// `00`/`01`/`02` before a routed Bragi frame (`<route|channel> 02 <status>`), or `00`
 /// before a legacy `C9 64` / `64 ...` block.

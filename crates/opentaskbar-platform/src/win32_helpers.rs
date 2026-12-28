@@ -178,7 +178,22 @@ pub fn set_dwm_u32(hwnd: windows_sys::Win32::Foundation::HWND, attr: i32, value:
     }
 }
 
-/// Reads an `HKCU` `REG_DWORD` registry value, returning `None` when missing or not 4 bytes.
+/// Validates a queried registry value as `REG_DWORD`: the API must succeed, the
+/// stored type must be `REG_DWORD`, and the payload must be exactly four bytes.
+pub(crate) fn accept_reg_dword(
+    status: u32,
+    value_type: u32,
+    len: u32,
+    value: u32,
+) -> Option<u32> {
+    (status == 0
+        && value_type == windows_sys::Win32::System::Registry::REG_DWORD
+        && len == size_of::<u32>() as u32)
+        .then_some(value)
+}
+
+/// Reads an `HKCU` `REG_DWORD` registry value, returning `None` when missing,
+/// unreadable, or stored with any type other than `REG_DWORD`.
 pub fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
     use windows_sys::Win32::System::Registry::{
         HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
@@ -191,17 +206,18 @@ pub fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
             return None;
         }
         let mut value: u32 = 0;
+        let mut value_type: u32 = 0;
         let mut len = size_of::<u32>() as u32;
         let status = RegQueryValueExW(
             key,
             name.as_ptr(),
             std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            &mut value_type,
             (&mut value as *mut u32).cast(),
             &mut len,
         );
         RegCloseKey(key);
-        (status == 0 && len == size_of::<u32>() as u32).then_some(value)
+        accept_reg_dword(status, value_type, len, value)
     }
 }
 

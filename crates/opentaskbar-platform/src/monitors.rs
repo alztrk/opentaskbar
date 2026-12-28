@@ -1075,6 +1075,55 @@ pub fn is_capture_app_overlay(
         && rect_covers_monitor(rect, monitor)
 }
 
+const INITIAL_PROCESS_IMAGE_PATH_CAPACITY: usize = 260;
+const MAX_PROCESS_IMAGE_PATH_CAPACITY: usize = 32_768;
+
+/// Runs a single process-image-path query, returning the UTF-16 unit count on
+/// success or the Win32 error code on failure.
+fn query_process_image_path_once(
+    handle: *mut std::ffi::c_void,
+    buf: &mut [u16],
+) -> Result<usize, u32> {
+    let mut len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+    // SAFETY: `buf` is a valid writable buffer of `buf.len()` UTF-16 units.
+    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) } != 0;
+    if ok {
+        return Ok(len as usize);
+    }
+    // SAFETY: read-only last-error query for the failed API call above.
+    Err(std::io::Error::last_os_error()
+        .raw_os_error()
+        .unwrap_or(0) as u32)
+}
+
+/// Retries a process-image-path query with a growing bounded buffer when
+/// Windows reports `ERROR_INSUFFICIENT_BUFFER` for long executable paths.
+fn retry_process_image_path(
+    initial_capacity: usize,
+    mut query: impl FnMut(&mut [u16]) -> Result<usize, u32>,
+) -> Option<String> {
+    let mut capacity = initial_capacity.clamp(
+        INITIAL_PROCESS_IMAGE_PATH_CAPACITY,
+        MAX_PROCESS_IMAGE_PATH_CAPACITY,
+    );
+    loop {
+        let mut buf = vec![0u16; capacity];
+        match query(&mut buf) {
+            Ok(len) if len > 0 && len <= capacity => {
+                return Some(String::from_utf16_lossy(&buf[..len]));
+            }
+            Ok(_) => return None,
+            Err(error)
+                if error == windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER
+                    && capacity < MAX_PROCESS_IMAGE_PATH_CAPACITY =>
+            {
+                capacity = (capacity * 2).min(MAX_PROCESS_IMAGE_PATH_CAPACITY);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Full image path of `pid`, if the process can be queried.
 fn process_image_path(pid: u32) -> Option<String> {
     if pid == 0 {
@@ -1087,11 +1136,11 @@ fn process_image_path(pid: u32) -> Option<String> {
         if handle.is_null() {
             return None;
         }
-        let mut buf = [0u16; 260];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) != 0;
+        let path = retry_process_image_path(INITIAL_PROCESS_IMAGE_PATH_CAPACITY, |buf| {
+            query_process_image_path_once(handle.cast(), buf)
+        });
         CloseHandle(handle);
-        (ok && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+        path
     }
 }
 
@@ -1830,6 +1879,53 @@ pub fn island_widget_matches(a: &str, b: &str) -> bool {
 /// `DynamicIslandShowFocusWidgets` is on.
 pub fn is_focus_mode_widget(widget_id: &str) -> bool {
     island_widget_matches(widget_id, "clock") || island_widget_matches(widget_id, "focus")
+}
+
+#[cfg(test)]
+mod process_image_path_tests {
+    use super::*;
+
+    #[test]
+    fn retries_when_initial_buffer_is_too_small() {
+        let long_path = format!(r"C:\{}\capture.exe", "nested-directory\\".repeat(40));
+        let mut capacities = Vec::new();
+        let resolved =
+            retry_process_image_path(INITIAL_PROCESS_IMAGE_PATH_CAPACITY, |buf| {
+                capacities.push(buf.len());
+                if buf.len() <= long_path.len() {
+                    Err(windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER)
+                } else {
+                    let units: Vec<u16> = long_path.encode_utf16().collect();
+                    buf[..units.len()].copy_from_slice(&units);
+                    Ok(units.len())
+                }
+            });
+        assert_eq!(resolved.as_deref(), Some(long_path.as_str()));
+        assert!(capacities.len() >= 2, "expected a retry, saw {capacities:?}");
+        assert!(capacities[0] == 260 && capacities[1] == 520, "{capacities:?}");
+    }
+
+    #[test]
+    fn stops_at_the_documented_maximum_buffer() {
+        let mut calls = 0;
+        let resolved = retry_process_image_path(260, |_| {
+            calls += 1;
+            Err(windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER)
+        });
+        assert!(resolved.is_none());
+        assert_eq!(calls, 8, "260 doubled to 32768 is eight attempts");
+    }
+
+    #[test]
+    fn other_query_errors_do_not_retry() {
+        let mut calls = 0;
+        let resolved = retry_process_image_path(260, |_| {
+            calls += 1;
+            Err(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED)
+        });
+        assert!(resolved.is_none());
+        assert_eq!(calls, 1);
+    }
 }
 
 #[cfg(test)]

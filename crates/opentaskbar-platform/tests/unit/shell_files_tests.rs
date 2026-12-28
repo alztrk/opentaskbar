@@ -84,3 +84,46 @@ fn under_checks_are_case_insensitive() {
     assert!(!is_under("C:\\Users\\Me", "C:\\Users\\Me2"));
     assert!(!is_under("C:\\Users\\Me", "C:\\Users\\Me"));
 }
+
+#[test]
+fn non_ascii_case_variants_are_protected() {
+    let root = std::env::temp_dir().join(format!(
+        "ot-shell-files-{}-Übung-{}",
+        std::process::id(),
+        TEST_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    let desktop = root.join("Übung-Desktop");
+    let child = desktop.join("notiz.txt");
+    let outside = root.join("Other");
+    std::fs::create_dir_all(&desktop).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(&child, b"x").unwrap();
+    let outside_s = outside.join("file.txt").to_string_lossy().into_owned();
+    std::fs::write(&outside_s, b"x").unwrap();
+
+    let desktop_variant = desktop.to_string_lossy().replace('Ü', "ü");
+    let ancestor_variant = root.to_string_lossy().replace('Ü', "ü");
+    let child_s = child.to_string_lossy().into_owned();
+
+    let moved = filter_transfer_paths(
+        &[
+            desktop_variant.replace('\\', "/"),
+            desktop.to_string_lossy().into_owned(),
+            ancestor_variant.replace('\\', "/"),
+            child_s.clone(),
+            outside_s.clone(),
+        ],
+        &desktop.to_string_lossy(),
+        false,
+    );
+    assert_eq!(moved, vec![normalize_path(&outside_s).unwrap()]);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn non_ascii_case_spellings_deduplicate() {
+    assert!(eq_ignore_case(r"C:\Users\Ägypten\file.txt", r"c:\users\ägypten\FILE.TXT"));
+    assert!(is_under(r"C:\Users\Ägypten", r"c:\users\ägypten\Desktop"));
+    assert!(!is_under(r"C:\Users\Ägypten", r"c:\users\ägypten2\Desktop"));
+    assert!(is_drive_root(r"c:\"));
+}

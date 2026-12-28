@@ -489,15 +489,28 @@ pub fn probe_corsair(
                         let status_req =
                             build_bragi_headset_request(route, BRAGI_PROPERTY_STATUS, out_len);
                         let mut status_resp = vec![0u8; in_len];
-                        let charging = !budget.expired(cancel)
-                            && status_timeout >= 40
-                            && session
+                        let saw_collision = std::cell::Cell::new(false);
+                        let first_status = if !budget.expired(cancel) && status_timeout >= 40 {
+                            session
                                 .transact_bounded(
                                     &status_req,
                                     &mut status_resp,
                                     status_timeout,
                                     6,
-                                    |pkt| is_bragi_headset_charge_reply(pkt, route, &level_prefix),
+                                    |pkt| {
+                                        let accepted = is_bragi_headset_charge_reply(
+                                            pkt,
+                                            route,
+                                            &level_prefix,
+                                        );
+                                        if !accepted && is_bragi_headset_reply(pkt, route) {
+                                            let r = corsair_bragi_headset_payload(pkt);
+                                            if r.len() >= 6 && r[..6] == level_prefix {
+                                                saw_collision.set(true);
+                                            }
+                                        }
+                                        accepted
+                                    },
                                     cancel,
                                 )
                                 .and_then(|len| {
@@ -507,9 +520,45 @@ pub fn probe_corsair(
                                         value_32bit,
                                     )
                                 })
-                                .and_then(|(raw, _)| u16::try_from(raw).ok())
-                                .and_then(bragi_charging_state)
-                                .unwrap_or(false);
+                                .map(|(raw, _)| raw)
+                        } else {
+                            None
+                        };
+                        // A status reply can be byte-identical to a low (0.1%/0.3%)
+                        // level reply. A second status transaction corroborates the
+                        // colliding value instead of discarding a real charging state.
+                        let status_raw = first_status.or_else(|| {
+                            if !saw_collision.get() || budget.expired(cancel) {
+                                return None;
+                            }
+                            let retry_timeout = budget.remaining_ms().min(200);
+                            if retry_timeout < 40 {
+                                return None;
+                            }
+                            let mut retry_resp = vec![0u8; in_len];
+                            session
+                                .transact_bounded(
+                                    &status_req,
+                                    &mut retry_resp,
+                                    retry_timeout,
+                                    4,
+                                    |pkt| is_bragi_headset_reply(pkt, route),
+                                    cancel,
+                                )
+                                .and_then(|len| {
+                                    parse_bragi_headset_value(
+                                        &retry_resp[..len],
+                                        route,
+                                        value_32bit,
+                                    )
+                                })
+                                .map(|(raw, _)| raw)
+                        });
+                        let charging = status_raw
+                            .and_then(|raw| {
+                                resolve_bragi_charging(raw, raw_level, saw_collision.get())
+                            })
+                            .unwrap_or(false);
                         seen_ids.insert(hid_id);
                         // On a wireless receiver, raw 0 without charging means the headset is off.
                         if !wired && raw_level == 0 && !charging {

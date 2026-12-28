@@ -263,7 +263,9 @@ pub fn classify_jabra_gnp_reply(
         return JabraGnpPacket::Ignore;
     }
     let frame_len = usize::from(raw[4] & 0x3F);
-    if frame_len < 6 || frame_len + 1 > raw.len() {
+    // The payload starts at index 7; a frame without one (frame_len == 6)
+    // would form the invalid inclusive range 7..=6.
+    if frame_len < 7 || frame_len + 1 > raw.len() {
         return JabraGnpPacket::Ignore;
     }
     JabraGnpPacket::Data(&raw[7..=frame_len])
@@ -716,6 +718,15 @@ mod tests {
         assert_eq!(
             parse_jabra_name_payload(p4).as_deref(),
             Some("Jabra Evolve3 75")
+        );
+
+        // Zero-payload data reply (frame_len == 6) must not panic on an invalid
+        // inclusive slice; it is ignored instead.
+        let mut empty = [0u8; 64];
+        empty[..7].copy_from_slice(&[0x05, 0x00, 0x04, 0x24, 0xC6, 0x12, 0x02]);
+        assert_eq!(
+            classify_jabra_gnp_reply(&empty, 0x04, 0x24, JABRA_CMD_BATTERY, JABRA_SUB_BATTERY),
+            JabraGnpPacket::Ignore
         );
     }
 }
