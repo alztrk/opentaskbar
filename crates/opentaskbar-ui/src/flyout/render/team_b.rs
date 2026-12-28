@@ -51,7 +51,13 @@ pub(crate) fn paint_team_b_surface(
     scene: Option<(SurfaceAtmosphere, AmbientPalette)>,
 ) {
     if let Some((_, base)) = system_colors {
-        let bg = d2d_rgba(base, 1.0);
+        let fill = opentaskbar_design::theme::resolve_surface_fill(
+            opentaskbar_core::settings::SurfaceBackground::Solid,
+            pal.surface,
+            1.0,
+            Some(base),
+        );
+        let bg = d2d_rgba(fill.color, fill.alpha as f32);
         if use_spatial_glass {
             d2d.clear(d2d_rgba((0, 0, 0), 0.0));
             d2d.fill_rrect(0.0, 0.0, wf, hf, radius, bg);
@@ -61,7 +67,13 @@ pub(crate) fn paint_team_b_surface(
         return;
     }
     if true_black {
-        let bg = d2d_rgba((0, 0, 0), 1.0);
+        let fill = opentaskbar_design::theme::resolve_surface_fill(
+            opentaskbar_core::settings::SurfaceBackground::TrueBlack,
+            pal.surface,
+            1.0,
+            None,
+        );
+        let bg = d2d_rgba(fill.color, fill.alpha as f32);
         if use_spatial_glass {
             d2d.clear(d2d_rgba((0, 0, 0), 0.0));
             d2d.fill_rrect(0.0, 0.0, wf, hf, radius, bg);
@@ -73,11 +85,24 @@ pub(crate) fn paint_team_b_surface(
 
     let stops = team_b_surface_stops(spec, scene, pal);
     let alpha = team_b_surface_alpha(border.glass_mode, border.glass_tint_alpha);
+    let background = if border.glass_mode {
+        opentaskbar_core::settings::SurfaceBackground::Glass
+    } else {
+        opentaskbar_core::settings::SurfaceBackground::Solid
+    };
     let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
         .iter()
-        .map(|&(position, rgb)| D2D1_GRADIENT_STOP {
-            position,
-            color: d2d_rgba(rgb, alpha),
+        .map(|&(position, rgb)| {
+            let fill = opentaskbar_design::theme::resolve_surface_fill(
+                background,
+                rgb,
+                f64::from(alpha),
+                None,
+            );
+            D2D1_GRADIENT_STOP {
+                position,
+                color: d2d_rgba(fill.color, fill.alpha as f32),
+            }
         })
         .collect();
 
@@ -91,7 +116,13 @@ pub(crate) fn paint_team_b_surface(
     if use_spatial_glass {
         d2d.clear(d2d_rgba((0, 0, 0), 0.0));
     } else {
-        d2d.clear(d2d_rgba(stops[2].1, alpha));
+        let fill = opentaskbar_design::theme::resolve_surface_fill(
+            background,
+            stops[2].1,
+            f64::from(alpha),
+            None,
+        );
+        d2d.clear(d2d_rgba(fill.color, fill.alpha as f32));
     }
 
     unsafe {

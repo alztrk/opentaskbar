@@ -111,12 +111,15 @@ impl FlyoutState<'_> {
         let themed = opentaskbar_design::theme::has_active_theme_customization();
         let border_w = (border.width_dips * dpi).clamp(1.0, 2.0);
         let system_colors = crate::win32::forced_window_colors();
-        let surface_c = if let Some((_, base)) = system_colors {
-            d2d_rgba(base, 1.0)
-        } else if true_black {
-            d2d_rgba((0, 0, 0), 1.0)
+        let (surface_background, surface_source, surface_opacity) = if true_black {
+            (
+                opentaskbar_core::settings::SurfaceBackground::TrueBlack,
+                pal.surface,
+                1.0,
+            )
         } else if surface_atmosphere && border.glass_mode {
-            d2d_rgba(
+            (
+                opentaskbar_core::settings::SurfaceBackground::Glass,
                 if themed {
                     pal.surface
                 } else {
@@ -125,12 +128,31 @@ impl FlyoutState<'_> {
                 SurfaceAtmosphere::GLASS_BASE_ALPHA,
             )
         } else if use_spatial_glass {
-            d2d_rgba(pal.surface, if is_dark { 0.24 } else { 0.12 })
+            (
+                opentaskbar_core::settings::SurfaceBackground::Glass,
+                pal.surface,
+                if is_dark { 0.24 } else { 0.12 },
+            )
         } else if border.glass_mode {
-            d2d_rgba(pal.surface, border.glass_tint_alpha.clamp(0.18, 0.48))
+            (
+                opentaskbar_core::settings::SurfaceBackground::Glass,
+                pal.surface,
+                border.glass_tint_alpha.clamp(0.18, 0.48),
+            )
         } else {
-            d2d_rgba(pal.surface, 1.0)
+            (
+                opentaskbar_core::settings::SurfaceBackground::Solid,
+                pal.surface,
+                1.0,
+            )
         };
+        let surface_fill = opentaskbar_design::theme::resolve_surface_fill(
+            surface_background,
+            surface_source,
+            f64::from(surface_opacity),
+            system_colors.map(|(_, background)| background),
+        );
+        let surface_c = d2d_rgba(surface_fill.color, surface_fill.alpha as f32);
         let card_bg = if let Some((_, base)) = system_colors {
             d2d_rgba(base, 1.0)
         } else if border.glass_mode {

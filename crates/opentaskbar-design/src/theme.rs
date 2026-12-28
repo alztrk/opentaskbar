@@ -50,7 +50,7 @@ use super::tokens::{
 };
 use super::widget_pack::parse_brush;
 use super::windows_palette;
-use super::{Palette, palette};
+use super::{Palette, Rgb, palette};
 
 /// The four themed surfaces of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -133,6 +133,50 @@ pub struct SurfaceStyle {
     pub border_thickness: f64,
     /// `#RRGGBB` / `#AARRGGBB` user override; `None` keeps the themed stroke.
     pub border_color: Option<Rgba>,
+}
+
+/// Resolved base fill shared by native surface renderers.
+///
+/// `alpha` is the final blend opacity; renderers remain responsible for their
+/// own material, shape, border, and backdrop treatment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceFill {
+    pub color: Rgb,
+    pub alpha: f64,
+}
+
+/// Resolves the background-mode portion of a surface material.
+///
+/// Forced system background colors take precedence over configured modes.
+/// `None` suppresses the fill, `TrueBlack` uses black, and the remaining modes
+/// use `source`; visible non-forced fills honor the clamped opacity.
+pub fn resolve_surface_fill(
+    background: SurfaceBackground,
+    source: Rgb,
+    opacity: f64,
+    forced_background: Option<Rgb>,
+) -> SurfaceFill {
+    if let Some(color) = forced_background {
+        return SurfaceFill { color, alpha: 1.0 };
+    }
+
+    let alpha = clamp_opacity(opacity);
+    match background {
+        SurfaceBackground::None => SurfaceFill {
+            color: source,
+            alpha: 0.0,
+        },
+        SurfaceBackground::TrueBlack => SurfaceFill {
+            color: (0, 0, 0),
+            alpha,
+        },
+        SurfaceBackground::Solid | SurfaceBackground::Glass | SurfaceBackground::Unknown => {
+            SurfaceFill {
+                color: source,
+                alpha,
+            }
+        }
+    }
 }
 
 impl SurfaceStyle {
@@ -711,15 +755,19 @@ fn apply_fill(source: TokenValue, style: SurfaceStyle) -> TokenValue {
     // honours it (Solid/TrueBlack simply skip the glass host, they do not
     // force an opaque fill). At opacity 1.0 this is exactly the old opaque
     // behaviour.
+    let fill = resolve_surface_fill(style.background, (0, 0, 0), style.opacity, None);
     match style.background {
         SurfaceBackground::None => transparent(),
         // Black only: no accent tint, no themed source colour.
-        SurfaceBackground::TrueBlack => {
-            TokenValue::Solid(Rgba::new(0, 0, 0, scaled_alpha(style.opacity)))
-        }
-        SurfaceBackground::Solid => source.with_alpha(scaled_alpha(style.opacity)),
+        SurfaceBackground::TrueBlack => TokenValue::Solid(Rgba::new(
+            fill.color.0,
+            fill.color.1,
+            fill.color.2,
+            scaled_alpha(fill.alpha),
+        )),
+        SurfaceBackground::Solid => source.with_alpha(scaled_alpha(fill.alpha)),
         SurfaceBackground::Glass | SurfaceBackground::Unknown => {
-            source.with_alpha(scaled_alpha(style.opacity))
+            source.with_alpha(scaled_alpha(fill.alpha))
         }
     }
 }

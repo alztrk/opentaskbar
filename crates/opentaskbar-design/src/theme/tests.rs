@@ -165,6 +165,65 @@ fn glass_solid_none_alpha_behaviour() {
 }
 
 #[test]
+fn shared_surface_fill_resolves_modes_opacity_and_forced_colors() {
+    let source = (12, 34, 56);
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::None, source, 0.8, None),
+        SurfaceFill {
+            color: source,
+            alpha: 0.0
+        }
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::Glass, source, 0.35, None),
+        SurfaceFill {
+            color: source,
+            alpha: 0.35
+        }
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::Solid, source, 0.25, None),
+        SurfaceFill {
+            color: source,
+            alpha: 0.25
+        }
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::TrueBlack, source, 0.6, None),
+        SurfaceFill {
+            color: (0, 0, 0),
+            alpha: 0.6
+        }
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::None, source, 0.0, Some((240, 230, 220))),
+        SurfaceFill {
+            color: (240, 230, 220),
+            alpha: 1.0
+        }
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::TrueBlack, source, 0.2, Some((1, 2, 3))),
+        SurfaceFill {
+            color: (1, 2, 3),
+            alpha: 1.0
+        }
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::Solid, source, f64::NAN, None).alpha,
+        0.0
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::Solid, source, 2.0, None).alpha,
+        1.0
+    );
+    assert_eq!(
+        resolve_surface_fill(SurfaceBackground::Solid, source, f64::NEG_INFINITY, None).alpha,
+        0.0
+    );
+}
+
+#[test]
 fn true_black_is_opaque_black_without_stroke_sheen_or_shadow() {
     let state = ThemeState::default();
     let style = SurfaceStyle::new(SurfaceBackground::TrueBlack, 1.0, 3.0, None);

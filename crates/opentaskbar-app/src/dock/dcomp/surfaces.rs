@@ -1446,33 +1446,26 @@ impl DcompEngine {
                 border_px(r.border_width_dips, dpi) / dpi
             };
             let radius = r.radius_dips.clamp(0.0, (h * 0.5).min(w * 0.5));
-            let fill_rgb = if let Some((_, background)) = r.system_colors {
-                background
-            } else if r.background == SurfaceBackground::TrueBlack {
-                (0_u8, 0_u8, 0_u8)
-            } else {
-                r.fill_rgb
-            };
-            let fill_alpha = if r.system_colors.is_some() {
-                1.0
-            } else {
-                match r.background {
-                    SurfaceBackground::None => 0.0,
-                    // General opacity: Solid/TrueBlack capsules honour the island
-                    // opacity instead of forcing an opaque fill.
-                    SurfaceBackground::Solid | SurfaceBackground::TrueBlack => {
-                        r.opacity.clamp(0.1, 1.0)
-                    }
+            // Glass-hosted capsules leave their pixels transparent for the
+            // compositor; the common resolver owns mode, opacity, and forced
+            // system-colour semantics for every Island background.
+            let fill_opacity = if r.glass_host_active
+                && matches!(
+                    r.background,
                     SurfaceBackground::Glass | SurfaceBackground::Unknown
-                        if r.glass_host_active =>
-                    {
-                        0.0
-                    }
-                    SurfaceBackground::Glass | SurfaceBackground::Unknown => {
-                        r.opacity.clamp(0.1, 1.0)
-                    }
-                }
+                ) {
+                0.0
+            } else {
+                f64::from(r.opacity.clamp(0.1, 1.0))
             };
+            let fill = design::theme::resolve_surface_fill(
+                r.background,
+                r.fill_rgb,
+                fill_opacity,
+                r.system_colors.map(|(_, background)| background),
+            );
+            let fill_rgb = fill.color;
+            let fill_alpha = fill.alpha as f32;
             let inset = stroke * 0.5;
             if let Some(shape) = r.attached {
                 let fill_geo = design::attached_island::build_attached_geometry(
