@@ -1813,12 +1813,10 @@ pub fn is_bragi_headset_charge_reply(
 /// full state `3`, share the first six reply bytes. When `corroborated` is
 /// true (a second status read reproduced the colliding value), the charge state
 /// is valid; otherwise the reply could be a late duplicate and is unknown.
-pub fn resolve_bragi_charging(
-    status_raw: u32,
-    level_raw: u32,
-    corroborated: bool,
-) -> Option<bool> {
-    let charging = u16::try_from(status_raw).ok().and_then(bragi_charging_state)?;
+pub fn resolve_bragi_charging(status_raw: u32, level_raw: u32, corroborated: bool) -> Option<bool> {
+    let charging = u16::try_from(status_raw)
+        .ok()
+        .and_then(bragi_charging_state)?;
     if (status_raw & 0xFFFF) == (level_raw & 0xFFFF) && !corroborated {
         return None;
     }

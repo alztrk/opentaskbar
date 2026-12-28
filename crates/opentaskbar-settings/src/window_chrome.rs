@@ -1259,12 +1259,8 @@ mod deep_link_delivery_tests {
     #[test]
     fn slot_path_keeps_the_live_window_and_logs_a_rejected_deep_link() {
         let link = DeepLink::for_widget("clock").expect("known widget");
-        let delivered = deliver_to_existing_window(
-            Some(&link),
-            || Some(fake_hwnd()),
-            |_| {},
-            |_, _| false,
-        );
+        let delivered =
+            deliver_to_existing_window(Some(&link), || Some(fake_hwnd()), |_| {}, |_, _| false);
         assert_eq!(delivered, ExistingWindowDelivery::ForwardFailed);
         assert_ne!(delivered, ExistingWindowDelivery::NotFound);
     }

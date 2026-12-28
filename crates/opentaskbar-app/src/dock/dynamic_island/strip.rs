@@ -304,7 +304,11 @@ pub fn island_transfer_insertion_index_for_rects(
         .iter()
         .find(|(_, rect)| {
             let mid = (rect.0 + rect.2) * 0.5;
-            if rtl { pointer_x > mid } else { pointer_x < mid }
+            if rtl {
+                pointer_x > mid
+            } else {
+                pointer_x < mid
+            }
         })
         .map(|(index, _)| *index)
         .or_else(|| rects.last().map(|(index, _)| index + 1))

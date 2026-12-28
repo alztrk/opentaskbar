@@ -202,13 +202,7 @@ pub(super) fn accessible_trigger(
         DropdownSemantics::Selection
     };
     accessible_trigger_with_semantics(
-        trigger_id,
-        open,
-        semantics,
-        enabled,
-        label,
-        on_toggle,
-        button,
+        trigger_id, open, semantics, enabled, label, on_toggle, button,
     )
 }
 
@@ -232,9 +226,7 @@ pub(super) fn accessible_trigger_with_semantics(
         let click = on_toggle.clone();
         let mut element = button()
             .disabled(!enabled)
-            .accessibility(
-                trigger_accessibility(open, semantics.is_action_menu()).hidden(true),
-            );
+            .accessibility(trigger_accessibility(open, semantics.is_action_menu()).hidden(true));
         if enabled {
             element = element
                 .focus_handle(focus.clone())

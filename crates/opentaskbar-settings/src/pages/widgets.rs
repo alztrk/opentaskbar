@@ -65,10 +65,7 @@ pub(crate) fn widget_grid_columns(available_width: f32, font_scale: f32) -> usiz
 
 /// Empty-state message for the widget gallery: an empty Active category with no
 /// search query means every widget is disabled, not that a search failed.
-pub(crate) fn widget_empty_state_key(
-    query: &str,
-    category: &str,
-) -> opentaskbar_core::i18n::Key {
+pub(crate) fn widget_empty_state_key(query: &str, category: &str) -> opentaskbar_core::i18n::Key {
     if query.trim().is_empty() && category == "Active" {
         opentaskbar_core::i18n::Key::WidgetGalleryNoActive
     } else {
@@ -583,10 +580,7 @@ impl SettingsView {
         }
         if out.is_empty() {
             out.push(
-                Typography::new(loc::t(widget_empty_state_key(
-                    query,
-                    self.widget_category,
-                )))
+                Typography::new(loc::t(widget_empty_state_key(query, self.widget_category)))
                     .color(SemanticColor::MutedForeground)
                     .style(
                         Style::new()
@@ -801,8 +795,14 @@ mod tests {
     fn active_empty_state_differs_from_no_search_results() {
         use opentaskbar_core::i18n::Key;
 
-        assert_eq!(widget_empty_state_key("", "Active"), Key::WidgetGalleryNoActive);
-        assert_eq!(widget_empty_state_key("   ", "Active"), Key::WidgetGalleryNoActive);
+        assert_eq!(
+            widget_empty_state_key("", "Active"),
+            Key::WidgetGalleryNoActive
+        );
+        assert_eq!(
+            widget_empty_state_key("   ", "Active"),
+            Key::WidgetGalleryNoActive
+        );
         // A real query in Active still reports a search miss.
         assert_eq!(
             widget_empty_state_key("weather", "Active"),

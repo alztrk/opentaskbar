@@ -122,7 +122,10 @@ fn non_ascii_case_variants_are_protected() {
 
 #[test]
 fn non_ascii_case_spellings_deduplicate() {
-    assert!(eq_ignore_case(r"C:\Users\Ägypten\file.txt", r"c:\users\ägypten\FILE.TXT"));
+    assert!(eq_ignore_case(
+        r"C:\Users\Ägypten\file.txt",
+        r"c:\users\ägypten\FILE.TXT"
+    ));
     assert!(is_under(r"C:\Users\Ägypten", r"c:\users\ägypten\Desktop"));
     assert!(!is_under(r"C:\Users\Ägypten", r"c:\users\ägypten2\Desktop"));
     assert!(is_drive_root(r"c:\"));

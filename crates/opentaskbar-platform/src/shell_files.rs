@@ -161,7 +161,9 @@ fn filter_transfer_paths(paths: &[String], desktop: &str, copy: bool) -> Vec<Str
         let Some(full) = normalize_path(candidate) else {
             continue;
         };
-        if result.iter().any(|existing| eq_ignore_case(existing, &full))
+        if result
+            .iter()
+            .any(|existing| eq_ignore_case(existing, &full))
             || is_drive_root(&full)
         {
             continue;
@@ -173,8 +175,7 @@ fn filter_transfer_paths(paths: &[String], desktop: &str, copy: bool) -> Vec<Str
             continue;
         }
         if !copy
-            && parent_of(&full)
-                .is_some_and(|parent| eq_ignore_case(&parent, &normalized_desktop))
+            && parent_of(&full).is_some_and(|parent| eq_ignore_case(&parent, &normalized_desktop))
         {
             continue;
         }

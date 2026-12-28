@@ -583,7 +583,9 @@ impl IconPreviews {
                 // The worker never started, so these claims can never complete:
                 // release them and drop the orphaned queue so the next sync retries.
                 if let Ok(mut state) = self.shared.state.lock() {
-                    state.queue.retain(|item| !matches!(item, WorkItem::Bake(_)));
+                    state
+                        .queue
+                        .retain(|item| !matches!(item, WorkItem::Bake(_)));
                 }
                 self.cache.release_in_flight(&queued);
             }

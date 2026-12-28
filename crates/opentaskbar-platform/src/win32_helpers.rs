@@ -180,12 +180,7 @@ pub fn set_dwm_u32(hwnd: windows_sys::Win32::Foundation::HWND, attr: i32, value:
 
 /// Validates a queried registry value as `REG_DWORD`: the API must succeed, the
 /// stored type must be `REG_DWORD`, and the payload must be exactly four bytes.
-pub(crate) fn accept_reg_dword(
-    status: u32,
-    value_type: u32,
-    len: u32,
-    value: u32,
-) -> Option<u32> {
+pub(crate) fn accept_reg_dword(status: u32, value_type: u32, len: u32, value: u32) -> Option<u32> {
     (status == 0
         && value_type == windows_sys::Win32::System::Registry::REG_DWORD
         && len == size_of::<u32>() as u32)

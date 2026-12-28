@@ -63,10 +63,15 @@ fn run_entry_repair_skips_write_when_current() {
     let command = r#""C:\Apps\OpenTaskbar.exe""#;
     let mut called = false;
     // Already current: no repair write is attempted, so the outcome is success.
-    assert!(repair_run_registration(Some(command), None, current, |_| {
-        called = true;
-        false
-    }));
+    assert!(repair_run_registration(
+        Some(command),
+        None,
+        current,
+        |_| {
+            called = true;
+            false
+        }
+    ));
     assert!(!called);
     // No existing Run value: nothing to repair.
     assert!(repair_run_registration(None, None, current, |_| {

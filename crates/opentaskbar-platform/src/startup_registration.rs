@@ -639,7 +639,10 @@ fn repair_run_registration(
     if !should_update_run_registration(command, approved, normalized) {
         return true;
     }
-    let updated = write(&run_command(normalized, command.is_some_and(prompt_requested)));
+    let updated = write(&run_command(
+        normalized,
+        command.is_some_and(prompt_requested),
+    ));
     if updated {
         log::info("Updated startup Run registration to the current executable.");
     } else {
@@ -662,15 +665,20 @@ fn sync_unpackaged_run_entry(normalized: &str) -> bool {
         unsafe { RegCloseKey(key) };
         data
     });
-    repair_run_registration(command.as_deref(), approved.as_deref(), normalized, |value| {
-        let Some(key) = open_key(RUN_KEY, true) else {
-            return false;
-        };
-        let written = write_string(key, VALUE_NAME, value);
-        // SAFETY: key handle closed before returning.
-        unsafe { RegCloseKey(key) };
-        written
-    })
+    repair_run_registration(
+        command.as_deref(),
+        approved.as_deref(),
+        normalized,
+        |value| {
+            let Some(key) = open_key(RUN_KEY, true) else {
+                return false;
+            };
+            let written = write_string(key, VALUE_NAME, value);
+            // SAFETY: key handle closed before returning.
+            unsafe { RegCloseKey(key) };
+            written
+        },
+    )
 }
 
 /// Ensures the `StartupApproved\Run` byte 0 is in the enabled state when our Run

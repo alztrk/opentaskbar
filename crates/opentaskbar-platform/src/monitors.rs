@@ -1091,9 +1091,7 @@ fn query_process_image_path_once(
         return Ok(len as usize);
     }
     // SAFETY: read-only last-error query for the failed API call above.
-    Err(std::io::Error::last_os_error()
-        .raw_os_error()
-        .unwrap_or(0) as u32)
+    Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32)
 }
 
 /// Retries a process-image-path query with a growing bounded buffer when
@@ -1889,20 +1887,25 @@ mod process_image_path_tests {
     fn retries_when_initial_buffer_is_too_small() {
         let long_path = format!(r"C:\{}\capture.exe", "nested-directory\\".repeat(40));
         let mut capacities = Vec::new();
-        let resolved =
-            retry_process_image_path(INITIAL_PROCESS_IMAGE_PATH_CAPACITY, |buf| {
-                capacities.push(buf.len());
-                if buf.len() <= long_path.len() {
-                    Err(windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER)
-                } else {
-                    let units: Vec<u16> = long_path.encode_utf16().collect();
-                    buf[..units.len()].copy_from_slice(&units);
-                    Ok(units.len())
-                }
-            });
+        let resolved = retry_process_image_path(INITIAL_PROCESS_IMAGE_PATH_CAPACITY, |buf| {
+            capacities.push(buf.len());
+            if buf.len() <= long_path.len() {
+                Err(windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER)
+            } else {
+                let units: Vec<u16> = long_path.encode_utf16().collect();
+                buf[..units.len()].copy_from_slice(&units);
+                Ok(units.len())
+            }
+        });
         assert_eq!(resolved.as_deref(), Some(long_path.as_str()));
-        assert!(capacities.len() >= 2, "expected a retry, saw {capacities:?}");
-        assert!(capacities[0] == 260 && capacities[1] == 520, "{capacities:?}");
+        assert!(
+            capacities.len() >= 2,
+            "expected a retry, saw {capacities:?}"
+        );
+        assert!(
+            capacities[0] == 260 && capacities[1] == 520,
+            "{capacities:?}"
+        );
     }
 
     #[test]

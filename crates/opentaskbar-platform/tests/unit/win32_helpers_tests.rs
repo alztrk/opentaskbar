@@ -23,10 +23,7 @@ fn hkcu_dword_requires_reg_dword_type_and_four_bytes() {
     assert_eq!(accept_reg_dword(2, REG_DWORD, 4, 1), None);
     // Reading a value that does not exist returns None.
     assert_eq!(
-        read_hkcu_dword(
-            "Software\\OpenTaskbar\\ReviewProbeMissing",
-            "MissingValue"
-        ),
+        read_hkcu_dword("Software\\OpenTaskbar\\ReviewProbeMissing", "MissingValue"),
         None
     );
 }

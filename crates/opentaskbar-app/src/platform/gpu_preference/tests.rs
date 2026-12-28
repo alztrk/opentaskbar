@@ -141,9 +141,7 @@ impl PeImage {
                 .find(|section| {
                     function_rva >= section.virtual_address
                         && function_rva
-                            < section
-                                .virtual_address
-                                .saturating_add(section.virtual_size)
+                            < section.virtual_address.saturating_add(section.virtual_size)
                 })
                 .is_some_and(|section| (section.characteristics & 0x2000_0000) != 0);
             let value = self.u32_at(function_rva)?;
@@ -178,7 +176,10 @@ fn built_app_pe_exports_gpu_preference_data_words() {
         return;
     };
     let image = PeImage::load(&path).expect("OpenTaskBar.exe should be a valid PE");
-    for symbol in ["NvOptimusEnablement", "AmdPowerXpressRequestHighPerformance"] {
+    for symbol in [
+        "NvOptimusEnablement",
+        "AmdPowerXpressRequestHighPerformance",
+    ] {
         let (value, executable) = image
             .export(symbol)
             .unwrap_or_else(|| panic!("{symbol} must be exported by {}", path.display()));

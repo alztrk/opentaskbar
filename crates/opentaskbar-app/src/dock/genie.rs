@@ -2839,35 +2839,15 @@ impl DockState {
                         log_awaiting_activation_cancel(self.hwnd, visual, finish_pending);
                     }
                     Stage::CapturingRestore { .. } => {}
-                    Stage::AwaitingClose {
-                        image,
-                        overlay,
-                        ..
-                    }
-                    | Stage::Closing {
-                        image,
-                        overlay,
-                        ..
-                    } => {
+                    Stage::AwaitingClose { image, overlay, .. }
+                    | Stage::Closing { image, overlay, .. } => {
                         self.genie_overlay = recycle_overlay(image.gpu, overlay);
                     }
-                    Stage::Restoring {
-                        image,
-                        overlay,
-                        ..
-                    }
-                    | Stage::Minimizing {
-                        image,
-                        overlay,
-                        ..
-                    } => {
+                    Stage::Restoring { image, overlay, .. }
+                    | Stage::Minimizing { image, overlay, .. } => {
                         self.genie_overlay = recycle_overlay(image.gpu, overlay);
                     }
-                    Stage::CompletingRestore {
-                        gpu,
-                        overlay,
-                        ..
-                    } => {
+                    Stage::CompletingRestore { gpu, overlay, .. } => {
                         self.genie_overlay = recycle_overlay(gpu, overlay);
                         if transition.window.live() && !transition.window.minimized() {
                             self.record_restored_foreground(transition.window.hwnd);
@@ -2891,33 +2871,13 @@ impl DockState {
                 }
             } else {
                 match transition.stage {
-                    Stage::AwaitingClose {
-                        image,
-                        overlay,
-                        ..
-                    }
-                    | Stage::Closing {
-                        image,
-                        overlay,
-                        ..
-                    }
-                    | Stage::Minimizing {
-                        image,
-                        overlay,
-                        ..
-                    }
-                    | Stage::Restoring {
-                        image,
-                        overlay,
-                        ..
-                    } => {
+                    Stage::AwaitingClose { image, overlay, .. }
+                    | Stage::Closing { image, overlay, .. }
+                    | Stage::Minimizing { image, overlay, .. }
+                    | Stage::Restoring { image, overlay, .. } => {
                         self.genie_overlay = recycle_overlay(image.gpu, overlay);
                     }
-                    Stage::CompletingRestore {
-                        gpu,
-                        overlay,
-                        ..
-                    } => {
+                    Stage::CompletingRestore { gpu, overlay, .. } => {
                         self.genie_overlay = recycle_overlay(gpu, overlay);
                     }
                     Stage::AwaitingActivation { visual, .. } => {

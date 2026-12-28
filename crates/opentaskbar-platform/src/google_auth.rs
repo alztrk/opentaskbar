@@ -252,10 +252,11 @@ fn receive_authorization_code(
     while Instant::now() < deadline {
         match listener.accept() {
             Ok((mut stream, address)) if address.ip().is_loopback() => {
-                let request = read_callback_request(&mut || Instant::now(), deadline, |chunk, timeout| {
-                    let _ = stream.set_read_timeout(Some(timeout));
-                    stream.read(chunk)
-                });
+                let request =
+                    read_callback_request(&mut || Instant::now(), deadline, |chunk, timeout| {
+                        let _ = stream.set_read_timeout(Some(timeout));
+                        stream.read(chunk)
+                    });
                 match request.and_then(|target| parse_callback_target(&target, expected_state)) {
                     Ok(CallbackResult::Code(code)) => {
                         respond_to_browser(&mut stream, true);
@@ -470,23 +471,19 @@ mod tests {
         let deadline = start + Duration::from_secs(10);
         let clock = std::cell::Cell::new(start);
         let mut reads = 0;
-        let result = read_callback_request(
-            &mut || clock.get(),
-            deadline,
-            |_chunk, timeout| {
-                reads += 1;
-                assert!(timeout <= Duration::from_secs(5));
-                // Each slow read consumes time and delivers only one byte.
-                clock.set(clock.get() + timeout.min(Duration::from_secs(1)));
-                if clock.get() >= deadline {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "deadline",
-                    ));
-                }
-                Ok(1)
-            },
-        );
+        let result = read_callback_request(&mut || clock.get(), deadline, |_chunk, timeout| {
+            reads += 1;
+            assert!(timeout <= Duration::from_secs(5));
+            // Each slow read consumes time and delivers only one byte.
+            clock.set(clock.get() + timeout.min(Duration::from_secs(1)));
+            if clock.get() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "deadline",
+                ));
+            }
+            Ok(1)
+        });
         assert_eq!(result, Err(GoogleAuthError::CallbackTimeout));
         assert!(reads <= 11, "unexpected read count {reads}");
     }
@@ -496,15 +493,11 @@ mod tests {
         let start = Instant::now();
         let deadline = start + Duration::from_secs(3);
         let clock = std::cell::Cell::new(start);
-        let result = read_callback_request(
-            &mut || clock.get(),
-            deadline,
-            |_chunk, timeout| {
-                assert!(timeout <= Duration::from_secs(3));
-                clock.set(clock.get() + Duration::from_secs(4));
-                Ok(1)
-            },
-        );
+        let result = read_callback_request(&mut || clock.get(), deadline, |_chunk, timeout| {
+            assert!(timeout <= Duration::from_secs(3));
+            clock.set(clock.get() + Duration::from_secs(4));
+            Ok(1)
+        });
         assert_eq!(result, Err(GoogleAuthError::CallbackTimeout));
     }
 
@@ -515,18 +508,14 @@ mod tests {
         let clock = std::cell::Cell::new(start);
         let request = b"GET /?code=abc&state=x HTTP/1.1\r\n\r\n";
         let mut offset = 0;
-        let result = read_callback_request(
-            &mut || clock.get(),
-            deadline,
-            |chunk, _timeout| {
-                let remaining = &request[offset..];
-                let count = remaining.len().min(chunk.len());
-                chunk[..count].copy_from_slice(&remaining[..count]);
-                offset += count;
-                clock.set(clock.get() + Duration::from_millis(1));
-                Ok(count)
-            },
-        );
+        let result = read_callback_request(&mut || clock.get(), deadline, |chunk, _timeout| {
+            let remaining = &request[offset..];
+            let count = remaining.len().min(chunk.len());
+            chunk[..count].copy_from_slice(&remaining[..count]);
+            offset += count;
+            clock.set(clock.get() + Duration::from_millis(1));
+            Ok(count)
+        });
         assert_eq!(result.as_deref(), Ok("/?code=abc&state=x"));
     }
 
