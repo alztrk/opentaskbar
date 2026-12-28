@@ -172,6 +172,22 @@ fn wheel_turn(remainder: i32, delta: i16) -> (i32, i32) {
     (total / WHEEL_NOTCH, total % WHEEL_NOTCH)
 }
 
+/// Applies `turns` complete wheel notches in one step (negative turns backwards).
+fn rotated_chip_turns<'a>(
+    ids: &[&'a str],
+    group: &WidgetGroup,
+    mut shown: Option<&'a str>,
+    turns: i32,
+) -> Option<&'a str> {
+    let backwards = turns < 0;
+    let mut next = None;
+    for _ in 0..turns.unsigned_abs() {
+        next = rotated_chip(ids, group, shown, backwards);
+        shown = next;
+    }
+    next
+}
+
 /// A PC without a battery counts as full and plugged in, so its battery rules are decided.
 fn rule_battery() -> RuleBattery {
     let battery = widgets::telemetry::sample_battery();
@@ -500,6 +516,11 @@ impl DockState {
 
     /// Selects the next or previous live member of a group. Nothing is painted here.
     fn advance_group(&mut self, index: usize, backwards: bool) -> bool {
+        self.advance_group_turns(index, if backwards { -1 } else { 1 })
+    }
+
+    /// Selects the live member `turns` notches away (negative turns backwards).
+    fn advance_group_turns(&mut self, index: usize, turns: i32) -> bool {
         let mut chips = self.expanded_dock_widgets();
         self.drop_hidden(&mut chips);
         let ids: Vec<&str> = chips.iter().map(|chip| chip.id.as_ref()).collect();
@@ -511,7 +532,7 @@ impl DockState {
         let Some(group) = self.settings.personalization.groups.get(index) else {
             return false;
         };
-        let next = rotated_chip(&ids, group, shown, backwards).map(str::to_owned);
+        let next = rotated_chip_turns(&ids, group, shown, turns).map(str::to_owned);
         let next_at = next_turn(Instant::now(), group);
         let count = self.settings.personalization.groups.len();
         self.personal.fit_groups(count);
@@ -541,7 +562,7 @@ impl DockState {
         };
         let (turns, remainder) = wheel_turn(self.personal.wheel_remainder, delta);
         self.personal.wheel_remainder = remainder;
-        if turns != 0 && self.advance_group(group, turns > 0) {
+        if turns != 0 && self.advance_group_turns(group, turns) {
             self.show_turned_chips();
             self.sync_rotation_timer();
         }
@@ -960,6 +981,36 @@ mod tests {
         assert_eq!(wheel_turn(remainder, 70), (1, 0));
         assert_eq!(wheel_turn(100, -40), (0, -40));
         assert_eq!(wheel_turn(0, -300), (-2, -60));
+    }
+
+    #[test]
+    fn multi_notch_wheel_deltas_advance_by_every_turn_across_group_sizes() {
+        for size in 2..=5usize {
+            let ids: Vec<String> = (0..size).map(|i| format!("w{i}")).collect();
+            let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let group = WidgetGroup {
+                members: ids.clone(),
+                interval_seconds: 0,
+            };
+            // One notch forward from w0 reaches w1, two reach w2 (mod size).
+            let (turns, remainder) = wheel_turn(0, 300);
+            assert_eq!((turns, remainder), (2, 60));
+            let expected_forward = refs[(2 % size) as usize];
+            assert_eq!(
+                rotated_chip_turns(&refs, &group, Some("w0"), turns),
+                Some(expected_forward)
+            );
+            let expected_back = refs[(size - 2 % size) % size];
+            assert_eq!(
+                rotated_chip_turns(&refs, &group, Some("w0"), -turns),
+                Some(expected_back)
+            );
+            assert_eq!(
+                rotated_chip_turns(&refs, &group, Some("w0"), 2 * size as i32),
+                Some("w0"),
+                "a full cycle returns to the original member"
+            );
+        }
     }
 
     #[test]
