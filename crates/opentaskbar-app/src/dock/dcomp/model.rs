@@ -1216,17 +1216,18 @@ unsafe fn draw_bar_with_policy(
 ) -> Result<()> {
     unsafe {
         dc.FillRoundedRectangle(&rrect(l, t, l + w, t + h, rad), track);
-        let fw = (w * ratio.clamp(0.0, 1.0)).min(w);
-        if fw >= min_fill {
+        if let Some((fl, fr)) = opentaskbar_design::progress::horizontal_fill_span(
+            l,
+            l + w,
+            ratio,
+            min_fill,
+            0.0,
+            policy.should_mirror(),
+        ) {
             let fb = dc.CreateSolidColorBrush(
                 &color_rgba(fill_rgb.0, fill_rgb.1, fill_rgb.2, fill_alpha),
                 None,
             )?;
-            let (fl, fr) = if policy.should_mirror() {
-                (l + w - fw, l + w)
-            } else {
-                (l, l + fw)
-            };
             dc.FillRoundedRectangle(&rrect(fl, t, fr, t + h, rad), &fb);
         }
     }

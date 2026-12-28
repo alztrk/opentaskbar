@@ -374,14 +374,9 @@ impl<'a> Ink<'a> {
                 self.theme_ink(),
                 if self.is_dark { 0.14 } else { 0.10 },
             )?;
-            let fill_w = (r.2 - r.0) * ratio.clamp(0.0, 1.0);
-            if fill_w >= 1.0 {
-                let clamped = fill_w.max(radius * 2.0).min(r.2 - r.0);
-                let (fl, fr) = if rtl {
-                    (r.2 - clamped, r.2)
-                } else {
-                    (r.0, r.0 + clamped)
-                };
+            if let Some((fl, fr)) =
+                design::progress::horizontal_fill_span(r.0, r.2, ratio, 1.0, radius * 2.0, rtl)
+            {
                 self.fill((fl, r.1, fr, r.3), radius, color, 0.95)?;
             }
         }

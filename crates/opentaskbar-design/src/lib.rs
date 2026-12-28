@@ -41,6 +41,7 @@ pub mod d2d;
 pub mod fonts;
 pub mod glass_guard;
 pub mod icons;
+pub mod progress;
 pub mod radius;
 pub mod shell_style;
 pub mod spatial_glass;
