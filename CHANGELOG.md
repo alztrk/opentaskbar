@@ -48,15 +48,52 @@ gated against it by `cargo xtask gate version`.
 - A network joined while a wired connection is active is shown as connected.
 - An attempt ends after about a minute and stops at once when you pick another network or disconnect. A failed attempt leaves your saved networks as they were.
 
-### App icon looks
-
-- Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.
-- Each icon is processed once in the background and kept in memory only. Nothing runs per frame, app files and shortcuts stay untouched, and high contrast always shows the original icons.
-
 ### More interface fonts
 
 - The interface font list in Settings > Themes also offers 132 open source families from Google Fonts. A family is downloaded when you pick it, applies to Settings, the Dock, flyouts and menus without a restart, and works offline afterwards.
 - If a download fails, the current font stays in use and you can retry. Inter remains the default, and existing settings files keep their font.
+
+### Windows taskbar recovery
+
+- At sign-in, wait until Explorer has finished launching the other startup apps (10 seconds without a new one, 60 seconds at most) before replacing the taskbar. This also covers the launch from the Run key, which did not wait at all.
+
+### Dock interaction
+
+- Removing a widget from its right-click menu no longer blanks the other widgets until the next refresh. Chips that stay keep their painted surface.
+- Background Apps lists apps that were already running when the dock started (on Windows 10, non-GUID icons and GUID icons previously observed in the same Explorer session; unseen GUID icons appear after their next update because Windows 10 does not expose a GUID-to-app registry mapping). A click there opens the app's own window or menu, also for apps that place it next to their icon.
+- Removing an extra weather, prayer time, repository, GitHub account or city chip from its right-click menu drops only that chip.
+- Removing the chip of an email account, from the menu or in edit mode, keeps the account connected. Turning the Email widget off and on brings the chip back; only Settings disconnects accounts.
+- Background Apps shows icons at the size apps provide them, so they are no longer blurry, with seven icons per row.
+- Background Apps is a single icon grid without buttons below it. Hold `Ctrl` while right-clicking an icon to pin, close or end an app that has its own menu; the button's tooltip says so.
+- **Sleep** in the power menu now works on PCs that only support Modern Standby (S0), where Windows rejects the classic suspend request. A failed attempt logs the Windows error.
+- The line between pull request and issue counts is quieter. High contrast keeps it unchanged.
+- Black or white single-color icons in Background Apps are drawn in the text color when they would disappear into the panel.
+- Labels use plain punctuation instead of em dashes, and missing values share one short dash.
+- With **Reveal dock on Win key** enabled, the first `Win` shortcut (such as `Win+E`) after unlocking Windows, dismissing a UAC prompt, or switching away from an elevated window now works on the first press.
+
+### Background Apps
+
+- Background Apps lists the notification icons of apps that were started from the dock.
+
+## 0.3.8-stable
+
+### Icon loading, tray recovery and wireless mice
+
+- Cached icons carry a checksum, so a damaged or partly written cache entry is loaded again instead of being shown.
+- Slow, damaged or panicking icon loads no longer block the other icons; icon loaders share a bounded queue and always answer each request.
+- Settings icon previews keep loading after damaged artwork.
+- Tray icons are kept when the display scale changes.
+- Five more wireless mice report battery level using documented protocols, and a sleeping mouse returning an empty block is no longer shown as 0%.
+
+### Store watchdog and packaging
+
+- The Store watchdog accepts WindowsApps conditional allow ACEs during trusted-ancestry verification.
+- CI validates the WinGet token scope and push access and the pull request title kind.
+
+### App icon looks
+
+- Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.
+- Each icon is processed once in the background and kept in memory only. Nothing runs per frame, app files and shortcuts stay untouched, and high contrast always shows the original icons.
 
 ### Widget personalization
 
@@ -88,7 +125,6 @@ gated against it by `cargo xtask gate version`.
 
 - Sequence the live-tray spy and taskbar reconciliation behind Explorer's taskbar content, and never broadcast `TaskbarCreated` without a real relay target.
 - Wait for the taskbar content on the logon launch instead of only a responsive `Shell_TrayWnd`.
-- At sign-in, wait until Explorer has finished launching the other startup apps (10 seconds without a new one, 60 seconds at most) before replacing the taskbar. This also covers the launch from the Run key, which did not wait at all.
 - Record monotonic startup marks for the logon wait, tray spy start, replacement start and process start.
 - Verify native taskbar content before replacement and after restoration, including the Windows 11 XAML Start button.
 - Re-assert the recorded taskbar state after the final restore reveal and invalidate the taskbar and its children, so a verified restore cannot leave a stale, unrendered bar.
@@ -99,21 +135,10 @@ gated against it by `cargo xtask gate version`.
 
 ### Dock interaction
 
-- Removing a widget from its right-click menu no longer blanks the other widgets until the next refresh. Chips that stay keep their painted surface.
-- Background Apps lists apps that were already running when the dock started (on Windows 10, non-GUID icons and GUID icons previously observed in the same Explorer session; unseen GUID icons appear after their next update because Windows 10 does not expose a GUID-to-app registry mapping). A click there opens the app's own window or menu, also for apps that place it next to their icon.
-- Removing an extra weather, prayer time, repository, GitHub account or city chip from its right-click menu drops only that chip.
-- Removing the chip of an email account, from the menu or in edit mode, keeps the account connected. Turning the Email widget off and on brings the chip back; only Settings disconnects accounts.
-- Background Apps shows icons at the size apps provide them, so they are no longer blurry, with seven icons per row.
-- Background Apps is a single icon grid without buttons below it. Hold `Ctrl` while right-clicking an icon to pin, close or end an app that has its own menu; the button's tooltip says so.
-- **Sleep** in the power menu now works on PCs that only support Modern Standby (S0), where Windows rejects the classic suspend request. A failed attempt logs the Windows error.
-- The line between pull request and issue counts is quieter. High contrast keeps it unchanged.
-- Black or white single-color icons in Background Apps are drawn in the text color when they would disappear into the panel.
-- Labels use plain punctuation instead of em dashes, and missing values share one short dash.
 - Hover over a running app while dragging to activate its window. For apps with multiple windows, hover over a thumbnail to activate the selected window.
 - Dragging a widget from a Dock onto the Dynamic Island now works while the island rests hidden: it reveals on approach, stays open until the drop, and the drag activates on either axis.
 - Keep a loaded icon while a better source is still resolving, publish each icon as soon as it is ready and stop reloading failed icons on every poll.
 - Pick sharper window and file icons before falling back to a scaled one.
-- With **Reveal dock on Win key** enabled, the first `Win` shortcut (such as `Win+E`) after unlocking Windows, dismissing a UAC prompt, or switching away from an elevated window now works on the first press.
 
 ### Multi-monitor behavior
 
@@ -125,9 +150,73 @@ gated against it by `cargo xtask gate version`.
 - Improve AppBar monitor geometry and use a bounded, process-scoped placement fallback for newly launched windows when the Shell ignores the monitor hint.
 - Align the secondary Dock's bottom reservation with the painted pill and report per-monitor maximized frames and DPI separately from Dock scaling.
 
-### Background Apps
+### Performance
 
-- Background Apps lists the notification icons of apps that were started from the dock.
+- Fewer idle wakeups and less polled work by coalescing polls, parking workers and reusing handles across the dock, shell, widgets and platform layers: no idle CPU regression measured against master (p50 unchanged) and fewer worker threads.
+- Screen Time, widget flyouts and the Dynamic Island reuse cached layout, text and icon work instead of redoing it per frame.
+- The dock starts faster in warm runs (ready 0.44-0.66 s vs 0.62-0.89 s in the balanced measurement).
+
+## 0.3.7-stable
+
+### App icon looks
+
+- Choose how app icons are drawn on the dock: Original (default), Monochrome, Frosted glass, Liquid Glass, Neon, Round, Squircle or Minimal line. Any app can have its own look, from Settings or from its right-click menu, and can go back to the shared one.
+- Each icon is processed once in the background and kept in memory only. Nothing runs per frame, app files and shortcuts stay untouched, and high contrast always shows the original icons.
+
+### Widget personalization
+
+- Choose which parts a widget chip shows (icon, label, value, graph) and in which order.
+- Let several widgets take turns in one place on the Dock, by time, mouse wheel or Page Up / Page Down.
+- Expand a chip with its details on hover or keyboard focus. On a full or vertical Dock the details appear in its tooltip instead.
+- The screenshot chip expands through a small arrow beside it and offers the last capture's name, copy and folder, so its capture buttons never move under the pointer.
+- Put the quick settings buttons in any order. Clicks, tooltips, looks and the keyboard follow it: Down enters the buttons, Left and Right walk them, Enter presses one and Up leaves.
+- Power mode, keep awake and Bluetooth battery chips keep their animations when their parts are rearranged.
+- Show a widget only while a condition holds, such as the battery below 30%, activity or a time of day.
+- Give a widget its own glass color and opacity.
+- Try ready-made gaming, work, minimal, streamer and developer profiles with a preview and undo that keeps your later edits. Accounts are never touched.
+- All of these are off by default, and existing settings files keep their look.
+
+### Show Desktop
+
+- `Win + D` can now minimize and restore only one monitor at a time: keep the native Windows Show Desktop (default), target the monitor under the cursor, or target the active window's monitor. Each monitor keeps its own restore session, already-minimized windows are never touched, and the native behavior stays the default.
+
+### Clear glass
+
+- Themes > Dock offers three colourless looks for a glass Dock: Thin Clear, Lens Edge and Light Frost. Original stays the default, and existing settings keep their look.
+- With one of these looks selected, glass menus, their submenus and the glass Settings window use a readable frosted body. High contrast keeps the system colours, and the live backdrop is dropped when transparency effects are off or energy saver is on.
+
+### Wireless battery devices
+
+- Read the battery of more wireless mice, keyboards and headsets. Receivers that push their state are only listened to, and a device is queried only when its exact ID and collection have a documented protocol.
+
+### Windows taskbar recovery
+
+- Sequence the live-tray spy and taskbar reconciliation behind Explorer's taskbar content, and never broadcast `TaskbarCreated` without a real relay target.
+- Wait for the taskbar content on the logon launch instead of only a responsive `Shell_TrayWnd`.
+- Record monotonic startup marks for the logon wait, tray spy start, replacement start and process start.
+- Verify native taskbar content before replacement and after restoration, including the Windows 11 XAML Start button.
+- Re-assert the recorded taskbar state after the final restore reveal and invalidate the taskbar and its children, so a verified restore cannot leave a stale, unrendered bar.
+- Retain recovery state through failed shell operations and recheck it after final process exit.
+- Recover a dock whose UI remains unresponsive, and preserve newer dock sessions during recovery.
+- Place the Dock beside a native taskbar that stays visible instead of drawing over it, and move it back once the replacement is active.
+- Restoring the taskbar from Settings asks a running Dock to close first, so the taskbar is not hidden again at once.
+
+### Dock interaction
+
+- Hover over a running app while dragging to activate its window. For apps with multiple windows, hover over a thumbnail to activate the selected window.
+- Dragging a widget from a Dock onto the Dynamic Island now works while the island rests hidden: it reveals on approach, stays open until the drop, and the drag activates on either axis.
+- Keep a loaded icon while a better source is still resolving, publish each icon as soon as it is ready and stop reloading failed icons on every poll.
+- Pick sharper window and file icons before falling back to a scaled one.
+
+### Multi-monitor behavior
+
+- Keep the custom Alt+Tab selection available when foreground focus is declined, forward the final Alt release through its input owner, and verify the selected target before starting Genie.
+- Preview incoming widgets in the destination Dock and save the selected position in its combined item order.
+- Keep running-window indicators and previews on their owning monitor when the Dock is mirrored.
+- Support moving windows between Docks and dragging widgets between Docks and Dynamic Islands, while preserving independent widget placements.
+- Preserve per-monitor fullscreen suppression while using the custom Alt+Tab switcher, and keep the switcher open when a window closes.
+- Improve AppBar monitor geometry and use a bounded, process-scoped placement fallback for newly launched windows when the Shell ignores the monitor hint.
+- Align the secondary Dock's bottom reservation with the painted pill and report per-monitor maximized frames and DPI separately from Dock scaling.
 
 ### Performance
 
