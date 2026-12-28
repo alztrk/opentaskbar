@@ -576,7 +576,6 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "NetSpeedShowIcon" => "SettingDescNetSpeedShowIcon",
         "NetSpeedShowDecimals" => "SettingDescNetSpeedShowDecimals",
         "NetSpeedCompactMode" => "SettingDescNetSpeedCompactMode",
-        "NetSpeedPerAppUsage" => "SettingDescNetSpeedPerAppUsage",
         "NetSpeedTestServer" => "SettingDescNetSpeedTestServer",
         "ShowMedia" => "SettingDescShowMedia",
         "MediaWaveformEnabled" => "SettingDescMediaWaveform",

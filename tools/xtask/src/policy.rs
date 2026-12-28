@@ -311,7 +311,6 @@ const PARITY_RUNTIME_DETECTION_FILES: &[&str] = &[
     "crates/opentaskbar-platform/src/app_identity.rs",
     "crates/opentaskbar-platform/src/notification_listener.rs",
     "crates/opentaskbar-platform/src/startup_registration.rs",
-    "crates/opentaskbar-platform/src/net_monitor/setup.rs",
 ];
 
 /// Files allowed to carry compile-time channel variants *other* than
@@ -396,7 +395,6 @@ const PARITY_BASELINE_RUNTIME: &[(&str, usize)] = &[
         1,
     ),
     ("crates/opentaskbar-platform/src/startup_registration.rs", 0),
-    ("crates/opentaskbar-platform/src/net_monitor/setup.rs", 0),
 ];
 
 fn baseline_count(baseline: &[(&str, usize)], relative: &str) -> usize {
@@ -635,7 +633,6 @@ fn check_store_compliance(root: &Path, sources: &[(PathBuf, String)], errors: &m
                 "lrclib",
                 "twitch",
                 "clipboard history",
-                "per-process network monitor",
                 "custom widget",
             ] {
                 if !privacy.contains(marker) {
@@ -663,12 +660,9 @@ fn check_store_compliance(root: &Path, sources: &[(PathBuf, String)], errors: &m
                  policy.rs together with its certification-notes entry"
             ));
         }
-        if text.contains("HighestAvailable")
-            && relative != "crates/opentaskbar-platform/src/net_monitor/setup.rs"
-        {
+        if text.contains("HighestAvailable") {
             errors.push(format!(
-                "{relative}: elevated-task surface outside the inventoried \
-                 NetMonitor setup (HighestAvailable)"
+                "{relative}: unexpected elevated-task surface (HighestAvailable)"
             ));
         }
         // Literal external-program spawns: inventoried programs only.
@@ -749,7 +743,6 @@ const PENDING_APPROVAL_FILES: &[&str] = &[
     "crates/opentaskbar-platform/src/taskbar_overlay.rs (TaskbandHWND tap)",
     "crates/opentaskbar-platform/src/core_audio.rs (PolicyConfigClient default-audio switch)",
     "crates/opentaskbar-widgets-ui/src/custom_widgets.rs (sidecar execution, Policy 10.2.2 interpretation)",
-    "crates/opentaskbar-platform/src/net_monitor/setup.rs (elevated helper architecture)",
 ];
 
 pub fn run_readiness() -> Result<String, Vec<String>> {

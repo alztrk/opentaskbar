@@ -135,7 +135,6 @@ pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::V
             | "prayercompactmode"
             | "prayercountdownhours"
             | "netspeedcompactmode"
-            | "netspeedperappusage"
             | "quicknotesshowtitle"
             | "twitchchannels"
             | "kickchannels"

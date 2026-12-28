@@ -1088,7 +1088,6 @@ impl WidgetRuntime {
         if released & REL_NETSPEED != 0 {
             self.net_down_history = VecDeque::new();
             self.net_up_history = VecDeque::new();
-            self.net_monitor.release();
         }
         if released & REL_STORAGE != 0 {
             set_chip_storage_ratios(HashMap::new());
@@ -1950,10 +1949,6 @@ impl WidgetRuntime {
             self.sample_net_speed_with_interval(Duration::from_secs(
                 settings.net_speed_poll_interval_seconds(),
             ));
-            self.net_monitor.sync(
-                now,
-                setting_bool(settings, NET_SPEED_PER_APP_SETTING, false),
-            );
         }
         if due.contains(PollSource::Sensors) {
             self.poll_insights(

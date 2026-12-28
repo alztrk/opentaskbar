@@ -314,41 +314,6 @@ pub(crate) fn delete_task(name: &str) -> windows::core::Result<()> {
     }
 }
 
-/// `IRegisteredTask::Run` vtable slot (IUnknown 3 + IDispatch 4, then `Name`,
-/// `Path`, `State`, `get_Enabled`, `put_Enabled`).
-const REGISTERED_TASK_RUN_SLOT: usize = 12;
-
-type RunFn = unsafe extern "system" fn(
-    *mut core::ffi::c_void,
-    EmptyVariant,
-    *mut *mut core::ffi::c_void,
-) -> HRESULT;
-
-/// Starts task `name` on demand with no parameters. The caller holds a COM
-/// apartment.
-pub(crate) fn run_task(name: &str) -> windows::core::Result<()> {
-    let folder = root_folder()?;
-    // SAFETY: the folder is live; `GetTask` returns an owned interface.
-    let task = unsafe { folder.GetTask(&BSTR::from(name))? };
-    let mut running: *mut core::ffi::c_void = std::ptr::null_mut();
-    // SAFETY: `task` is a live `IRegisteredTask` whose slot 12 is `Run`, which
-    // takes one by-value VARIANT; a returned `IRunningTask` is adopted and released.
-    unsafe {
-        let run: RunFn = std::mem::transmute(vtable_slot(task.as_raw(), REGISTERED_TASK_RUN_SLOT));
-        let result = run(task.as_raw(), EMPTY, &raw mut running);
-        if !running.is_null() {
-            drop(windows::core::IUnknown::from_raw(running));
-        }
-        result.ok()
-    }
-}
-
-/// Whether task `name` exists in the root folder. The caller holds a COM apartment.
-pub(crate) fn task_exists(name: &str) -> bool {
-    // SAFETY: the folder is live; the returned task is released on drop.
-    root_folder().is_ok_and(|folder| unsafe { folder.GetTask(&BSTR::from(name)).is_ok() })
-}
-
 /// Polls `is_ready` up to `attempts` times, calling `pause` between attempts.
 fn wait_until(mut is_ready: impl FnMut() -> bool, attempts: u32, mut pause: impl FnMut()) -> bool {
     for attempt in 0..attempts {

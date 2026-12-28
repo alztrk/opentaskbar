@@ -212,7 +212,6 @@ pub mod island_quotes;
 pub mod island_system;
 mod live_card;
 mod model;
-mod net_monitor_client;
 pub mod personalize;
 mod poll_deadlines;
 pub mod resource_styles;
@@ -231,7 +230,6 @@ pub use self::github_activity::*;
 pub use self::island::*;
 pub use self::live_card::*;
 pub use self::model::*;
-pub use self::net_monitor_client::*;
 pub use self::runtime::*;
 pub use self::stock_market::*;
 

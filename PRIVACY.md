@@ -46,7 +46,6 @@ Each feature sends only what it needs for that feature, directly to the service 
 To hide the Windows taskbar and show the dock, OpenTaskbar runs as a full-trust desktop app. It reads window and app details, media playback, and system stats locally to show widgets and shortcuts. It does not keep a history of your typing or clicks.
 
 - Screen previews, the minimize effect, and the optional Screenshot widget capture images locally only. Genie snapshots stay in memory for up to five minutes and are never written to disk. Captures are not uploaded or logged.
-- The per-process network monitor is optional and installs an elevated helper only after you approve a Windows prompt. Its traffic counters stay on this device.
 - Camera/microphone indicators and notification mirroring read Windows' local state and stay on this device.
 
 ## Deleting your data

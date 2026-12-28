@@ -385,23 +385,6 @@ impl SettingsView {
                 ),
                 SettingRowLayout::Inline,
             ),
-            self.setting_row(
-                Some("NetSpeedPerAppUsage"),
-                t,
-                Some("\u{E7FC}"),
-                loc::t("NetSpeedPerAppUsage"),
-                None,
-                self.bool_switch(
-                    "sw-netspeed-per-app",
-                    t,
-                    BoolSwitchBinding::Extra {
-                        key: "NetSpeedPerAppUsage".into(),
-                        default: false,
-                    },
-                    cx,
-                ),
-                SettingRowLayout::Inline,
-            ),
         ]
     }
 }

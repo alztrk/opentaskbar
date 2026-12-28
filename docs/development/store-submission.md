@@ -180,9 +180,6 @@ feature set minus the items below:
 - Startup uses the manifest `windows.startupTask` extension
   (`OpenTaskbarStartup`, shipped disabled); no Run-key writing. The
   `opentaskbar://` protocol is served by the manifest extension.
-- Elevated helper (optional per-process network monitor) is unchanged as
-  a *separate, user-approved* UAC flow; it is off by default and only
-  installs after the user approves a Windows prompt.
 
 ## 6. Notes for certification (tester script)
 

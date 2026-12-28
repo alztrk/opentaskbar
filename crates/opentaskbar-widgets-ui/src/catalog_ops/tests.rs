@@ -101,7 +101,6 @@ fn optional_widget_settings_match_the_serialized_lookup() {
         "PrayerCompactMode",
         "PrayerCountdownHours",
         "NetSpeedCompactMode",
-        "NetSpeedPerAppUsage",
         "QuickNotesShowTitle",
         TWITCH_CHANNELS_SETTING,
         KICK_CHANNELS_SETTING,

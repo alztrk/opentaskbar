@@ -892,9 +892,6 @@ fn opentaskbar_helper_processes_are_not_background_apps() {
     assert!(super::is_own_process(
         r"C:\Program Files\OpenTaskbar\OpenTaskbarUpdater.exe"
     ));
-    assert!(super::is_own_process(
-        r"C:\Program Files\OpenTaskbar NetMonitor\OpenTaskbar-NetMonitor.exe"
-    ));
     assert!(!super::is_own_process(
         r"C:\Program Files\Other\OpenTaskbarHelper.exe"
     ));

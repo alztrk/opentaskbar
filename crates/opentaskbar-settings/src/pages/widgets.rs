@@ -202,7 +202,7 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             s.net_speed_poll_seconds = defaults.net_speed_poll_seconds;
             s.net_speed_show_icon = defaults.net_speed_show_icon;
             s.net_speed_show_decimals = defaults.net_speed_show_decimals;
-            &["NetSpeedCompactMode", "NetSpeedPerAppUsage"]
+            &["NetSpeedCompactMode"]
         }
         "audio" => &[
             widgets::AUDIO_WHEEL_VOLUME_SETTING,
@@ -862,7 +862,7 @@ mod tests {
             .insert("NetSpeedCompactMode".into(), serde_json::Value::Bool(true));
         settings
             .extra
-            .insert("NetSpeedPerAppUsage".into(), serde_json::Value::Bool(true));
+            .insert("NetSpeedCompactMode".into(), serde_json::Value::Bool(true));
         reset_widget_settings(&mut settings, WidgetEditor::Widget("netspeed".to_owned()));
         assert_eq!(settings, expected);
     }

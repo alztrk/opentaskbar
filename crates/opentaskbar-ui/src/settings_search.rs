@@ -1181,13 +1181,6 @@ pub fn catalog(
             "net speed network internet compact mode mini graph",
         ),
         (
-            "netspeed",
-            "NetSpeedPerAppUsage",
-            "WidgetNetSpeed",
-            "",
-            "net speed network internet apps usage per app process bandwidth",
-        ),
-        (
             "media",
             "MediaWaveformEnabled",
             "WidgetMedia",

@@ -684,7 +684,6 @@ fn is_own_process_name(exe_path: &str) -> bool {
             | "opentaskbar-watchdog.exe"
             | "opentaskbarupdater.exe"
             | "opentaskbarupdater-old.exe"
-            | "opentaskbar-netmonitor.exe"
     )
 }
 

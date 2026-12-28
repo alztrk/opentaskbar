@@ -4,9 +4,6 @@
 //! - `--extract-icons`: short-lived icon extractor worker (zero log/mutex/UI).
 //! - `--settings`: on-demand GPUI Settings window (frees 100% RAM/VRAM on close).
 //! - `--restore`: restores Explorer's taskbar from the recovery journal and exits.
-//! - `--net-monitor`: elevated per-process network traffic helper (see
-//!   `opentaskbar_platform::net_monitor`); `--net-monitor-setup install|uninstall`
-//!   installs or removes it.
 //! - `--uninstall-cleanup`: closes a running dock, restores the taskbar and removes
 //!   the per-user startup entries (invoked by the MSI on uninstall).
 //! - default: acquires single-instance lock, loads settings, and runs the native dock.
@@ -601,24 +598,6 @@ fn notify_restore_still_running() {
     }
 }
 
-/// Runs the elevated network monitor helper or its setup when `args` ask for
-/// either; returns the process exit code, or `None` for every other mode.
-#[cfg(windows)]
-fn run_net_monitor_mode(args: &[String]) -> Option<i32> {
-    use opentaskbar_platform::net_monitor::{helper, setup};
-    let mode = args
-        .iter()
-        .position(|a| a == helper::HELPER_ARG || a == setup::SETUP_ARG)?;
-    opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
-    if args[mode] == helper::HELPER_ARG {
-        return Some(helper::run());
-    }
-    let action = args
-        .get(mode + 1)
-        .and_then(|arg| setup::SetupAction::from_arg(arg));
-    Some(action.map_or(2, setup::run_elevated))
-}
-
 /// Collects and writes a diagnostic package for `--export-diagnostics`.
 /// Returns a process exit code; this is a one-shot mode with no dock or
 /// background state.
@@ -707,11 +686,6 @@ pub fn run() {
     #[cfg(windows)]
     if let Some(request) = launch.export_diagnostics.as_ref() {
         let code = export_diagnostics(&launch, request);
-        std::process::exit(code);
-    }
-
-    #[cfg(windows)]
-    if let Some(code) = run_net_monitor_mode(&args) {
         std::process::exit(code);
     }
 
@@ -840,9 +814,6 @@ pub fn run() {
                 notify_restore_still_running();
             }
             return;
-        }
-        if let Some(code) = run_net_monitor_mode(&args) {
-            std::process::exit(code);
         }
         if args
             .iter()

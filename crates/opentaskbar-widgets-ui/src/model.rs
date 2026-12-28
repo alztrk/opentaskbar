@@ -792,8 +792,6 @@ pub struct WidgetRuntime {
     pub shutdown_timer: super::shutdown_timer::ShutdownTimer,
     /// Sticky Notes, read once the widget is enabled.
     pub sticky_notes: super::sticky_notes::NoteService,
-    /// Per-application traffic from the optional elevated network monitor.
-    pub net_monitor: NetMonitorClient,
     /// Shared hover intent coordinator (calls the pub API from its mouse handlers).
     pub hover: WidgetHoverCoordinator,
     pub night_light_on: bool,
@@ -1716,7 +1714,6 @@ impl WidgetRuntime {
             } else {
                 super::sticky_notes::NoteService::default()
             },
-            net_monitor: NetMonitorClient::default(),
             hover: WidgetHoverCoordinator::new(),
             // Read lazily by `tick()` only when `quicksettings` is enabled so startup
             // never hits the registry for an unused widget.

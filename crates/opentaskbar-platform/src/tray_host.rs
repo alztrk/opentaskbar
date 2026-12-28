@@ -576,7 +576,7 @@ pub fn pin_key(guid: Option<&str>, path: Option<&str>, uid: Option<u32>) -> Stri
 pub fn is_helper_executable(path: &str) -> bool {
     let file = path.rsplit(['\\', '/']).next().unwrap_or_default();
     let file = file.split_once(',').map_or(file, |(name, _)| name.trim());
-    const HELPERS: [&str; 27] = [
+    const HELPERS: [&str; 26] = [
         "explorer.exe",
         "opentaskbar.exe",
         "opentaskbar-x64.exe",
@@ -587,7 +587,6 @@ pub fn is_helper_executable(path: &str) -> bool {
         "opentaskbar-watchdog.exe",
         "opentaskbarupdater.exe",
         "opentaskbarupdater-old.exe",
-        "opentaskbar-netmonitor.exe",
         "applicationframehost.exe",
         "runtimebroker.exe",
         "dllhost.exe",
