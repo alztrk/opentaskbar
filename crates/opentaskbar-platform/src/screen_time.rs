@@ -194,6 +194,74 @@ pub fn idle_millis() -> Option<u64> {
     Some(u64::from(now.wrapping_sub(info.dwTime)))
 }
 
+/// Windows-compatible case folding for path grouping keys.
+///
+/// Uses the invariant locale lowercase mapping so non-ASCII case variants
+/// (for example `C:\Dossiers\Éditeur\App.exe` and `...\éditeur\app.exe`)
+/// collapse to the same key, matching Windows' case-insensitive filesystem
+/// semantics rather than ASCII-only folding.
+fn windows_lowercase(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    use windows_sys::Win32::Globalization::{LCMAP_LOWERCASE, LCMapStringEx, LOCALE_NAME_INVARIANT};
+    let source: Vec<u16> = text.encode_utf16().collect();
+    let Ok(source_len) = i32::try_from(source.len()) else {
+        return text.to_lowercase();
+    };
+    if source_len == 0 {
+        return String::new();
+    }
+    // SAFETY: `source` holds `source_len` initialized UTF-16 code units; a null
+    // destination with `cchdest == 0` only queries the required output length.
+    let required = unsafe {
+        LCMapStringEx(
+            LOCALE_NAME_INVARIANT,
+            LCMAP_LOWERCASE,
+            source.as_ptr(),
+            source_len,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    let Ok(required_len) = usize::try_from(required) else {
+        return text.to_lowercase();
+    };
+    if required_len == 0 {
+        return text.to_lowercase();
+    }
+    let Ok(required_len_i32) = i32::try_from(required_len) else {
+        return text.to_lowercase();
+    };
+    let mut mapped = vec![0u16; required_len];
+    // SAFETY: both source and destination buffers are initialized/owned for
+    // their declared lengths, and `LCMapStringEx` writes at most `required_len`
+    // UTF-16 code units into `mapped`.
+    let written = unsafe {
+        LCMapStringEx(
+            LOCALE_NAME_INVARIANT,
+            LCMAP_LOWERCASE,
+            source.as_ptr(),
+            source_len,
+            mapped.as_mut_ptr(),
+            required_len_i32,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    let Ok(written_len) = usize::try_from(written) else {
+        return text.to_lowercase();
+    };
+    if written_len == 0 {
+        return text.to_lowercase();
+    }
+    String::from_utf16_lossy(&mapped[..written_len])
+}
+
 /// Normalizes an executable path into a stable case-insensitive grouping key.
 #[must_use]
 pub fn normalize_exe_key(exe_path: &str) -> String {
@@ -202,7 +270,7 @@ pub fn normalize_exe_key(exe_path: &str) -> String {
         .strip_prefix(r"\\?\")
         .or_else(|| trimmed.strip_prefix(r"\??\"))
         .unwrap_or(trimmed);
-    stripped.replace('/', "\\").to_ascii_lowercase()
+    windows_lowercase(&stripped.replace('/', "\\"))
 }
 
 /// Returns `true` when `exe_path` points to a transient OS shell or lock host
@@ -347,6 +415,14 @@ mod tests {
             normalize_exe_key(r"\\?\C:\Apps\Editor.EXE"),
             r"c:\apps\editor.exe"
         );
+    }
+
+    #[test]
+    fn normalize_exe_key_groups_non_ascii_case_variants() {
+        let upper = normalize_exe_key(r"C:\Program Files\Éditeur\Диспетчер\App.EXE");
+        let lower = normalize_exe_key(r"c:\program files\éditeur\диспетчер\app.exe");
+        assert_eq!(upper, lower);
+        assert_eq!(upper, r"c:\program files\éditeur\диспетчер\app.exe");
     }
 
     #[test]

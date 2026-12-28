@@ -359,7 +359,26 @@ pub fn load_from(path: &Path) -> io::Result<ScreenTimeStore> {
     let mut store: ScreenTimeStore = serde_json::from_str(&raw)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     store.v = STORE_VERSION;
+    canonicalize_persisted_keys(&mut store);
     Ok(store)
+}
+
+/// Merges legacy stored keys that differ only by non-ASCII casing so old
+/// installations stop splitting one executable's usage across duplicate rows.
+fn canonicalize_persisted_keys(store: &mut ScreenTimeStore) {
+    use opentaskbar_platform::screen_time::normalize_exe_key;
+    let mut apps = BTreeMap::new();
+    for (key, meta) in std::mem::take(&mut store.apps) {
+        apps.entry(normalize_exe_key(&key)).or_insert(meta);
+    }
+    store.apps = apps;
+    for day_apps in store.days.values_mut() {
+        let entries = std::mem::take(day_apps);
+        for (key, secs) in entries {
+            let entry = day_apps.entry(normalize_exe_key(&key)).or_insert(0);
+            *entry = entry.saturating_add(secs);
+        }
+    }
 }
 
 /// Atomically persists `store` as compact JSON via a sibling `.tmp` file.
@@ -535,6 +554,7 @@ impl ScreenTimeTracker {
     /// Creates an in-memory tracker with no disk path (used by isolated Preview Studio).
     #[must_use]
     pub fn in_memory(mut store: ScreenTimeStore, today: CivilDate) -> Self {
+        canonicalize_persisted_keys(&mut store);
         let _ = store.prune_to_window(today);
         let mut tracker = Self {
             storage_path: PathBuf::new(),
@@ -964,8 +984,8 @@ impl ScreenTimeTracker {
         let Some(app) = &self.active_app else {
             return;
         };
-        let key = &app.exe_key;
-        if !self.store.apps.contains_key(key) {
+        let key = opentaskbar_platform::screen_time::normalize_exe_key(&app.exe_key);
+        if !self.store.apps.contains_key(&key) {
             self.store.apps.insert(
                 key.clone(),
                 StoredAppMeta {
@@ -979,11 +999,11 @@ impl ScreenTimeTracker {
             if seconds == 0 {
                 return;
             }
-            self.store.add_seconds(date, key, seconds);
+            self.store.add_seconds(date, &key, seconds);
             if tentative {
                 if let Some((last_date, last_key, amount)) = self.pending_idle.last_mut()
                     && *last_date == date
-                    && last_key == key
+                    && last_key == &key
                 {
                     *amount += seconds;
                 } else {
@@ -1072,3 +1092,72 @@ impl Drop for ScreenTimeTracker {
 #[cfg(test)]
 #[path = "../tests/unit/screen_time_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod key_normalization_tests {
+    use super::*;
+
+    #[test]
+    fn persisted_case_variant_keys_merge_on_load() {
+        let day = CivilDate::new(2026, 12, 4);
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "otb-screen-time-key-normalization-{}-{}.json",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_file(&path);
+        let mut store = ScreenTimeStore::default();
+        for (key, secs) in [
+            (r"c:\apps\Éditeur\app.exe", 40u64),
+            (r"c:\apps\éditeur\app.exe", 25u64),
+        ] {
+            store.apps.insert(
+                key.to_owned(),
+                StoredAppMeta {
+                    p: key.to_owned(),
+                    n: "Éditeur".to_owned(),
+                    i: None,
+                },
+            );
+            store.add_seconds(day, key, secs);
+        }
+        save_to(&path, &store).unwrap();
+
+        let loaded = load_from(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        let top = loaded.top_apps_for_day(day, 5);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].exe_key, r"c:\apps\éditeur\app.exe");
+        assert_eq!(top[0].seconds, 65);
+    }
+
+    #[test]
+    fn tracker_groups_non_ascii_case_variants_into_one_app_row() {
+        let day = CivilDate::new(2026, 12, 3);
+        let start = Instant::now();
+        let mut tracker = ScreenTimeTracker::in_memory(ScreenTimeStore::default(), day);
+        let upper = ForegroundApp {
+            exe_key: r"c:\apps\Éditeur\app.exe".to_owned(),
+            exe_path: r"C:\Apps\Éditeur\App.exe".to_owned(),
+            display_name: "Éditeur".to_owned(),
+            icon_spec: None,
+        };
+        let lower = ForegroundApp {
+            exe_key: r"c:\apps\éditeur\APP.EXE".to_owned(),
+            exe_path: r"c:\apps\éditeur\app.exe".to_owned(),
+            display_name: "Éditeur".to_owned(),
+            icon_spec: None,
+        };
+        tracker.on_foreground_change(Some(upper), start, day, 0, 0);
+        tracker.observe_activity(start + Duration::from_secs(30), day, 30, 0);
+        tracker.on_foreground_change(Some(lower), start + Duration::from_secs(30), day, 30, 0);
+        tracker.observe_activity(start + Duration::from_secs(50), day, 50, 0);
+
+        let top = tracker.store().top_apps_for_day(day, 5);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].seconds, 50);
+        assert_eq!(top[0].exe_key, r"c:\apps\éditeur\app.exe");
+    }
+}
