@@ -123,6 +123,36 @@ fn tray_wake_target_resolves_plain_shortcuts_only() {
 }
 
 #[test]
+fn tray_wake_target_excludes_browsers_and_shell_hosts() {
+    assert!(can_attempt_tray_wake(r"C:\Apps\WinAuth.exe"));
+    assert!(can_attempt_tray_wake(r"C:\Pins\WinAuth.lnk"));
+    assert!(!can_attempt_tray_wake(r"C:\Apps\notes.txt"));
+    assert!(!can_attempt_tray_wake(
+        r"shell:AppsFolder\Microsoft.Windows.Explorer"
+    ));
+
+    for path in [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Mozilla Firefox\firefox.exe",
+        r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"C:\Windows\System32\cmd.exe",
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        r"C:\Users\Me\AppData\Local\Microsoft\WindowsApps\wt.exe",
+        r"C:\Windows\explorer.exe",
+    ] {
+        assert!(!can_attempt_tray_wake(path), "expected excluded: {path}");
+        assert_eq!(tray_wake_target_exe(path), None, "expected None: {path}");
+        assert_eq!(
+            tray_wake_target_from_meta(Some(path), false, None),
+            None,
+            "expected meta None: {path}"
+        );
+    }
+}
+
+#[test]
 fn icon_candidates_prefer_appsfolder_and_exclude_frame_host() {
     assert_eq!(
         icon_candidates_for_app(
