@@ -60,6 +60,23 @@ struct Answer {
 static REQUESTS: IdleExitQueue<Request> = IdleExitQueue::new();
 static ANSWERS: Mutex<Vec<Answer>> = Mutex::new(Vec::new());
 
+fn publish_answer(hwnd: usize, key: String, level: Option<AppVolume>, asked: Instant) {
+    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    // A dock that closed meanwhile never collects its answers.
+    answers.retain(|answer| answer.asked.elapsed() < ANSWER_TTL);
+    answers.push(Answer {
+        hwnd,
+        key,
+        level,
+        asked,
+    });
+    drop(answers);
+    // SAFETY: posting a wake-up message carries no pointers.
+    unsafe {
+        PostMessageW(hwnd as HWND, WM_APP_APP_VOLUME, 0, 0);
+    }
+}
+
 fn worker_main() {
     while let Some(request) = REQUESTS.next_or_retire() {
         // A panic must not strand the queue, which would keep waiting for this worker.
@@ -68,20 +85,25 @@ fn worker_main() {
         }))
         .ok()
         .flatten();
-        let hwnd = request.hwnd;
-        let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
-        // A dock that closed meanwhile never collects its answers.
-        answers.retain(|answer| answer.asked.elapsed() < ANSWER_TTL);
-        answers.push(Answer {
-            hwnd,
-            key: request.key,
-            level,
-            asked: request.asked,
-        });
-        drop(answers);
-        // SAFETY: posting a wake-up message carries no pointers.
-        unsafe {
-            PostMessageW(hwnd as HWND, WM_APP_APP_VOLUME, 0, 0);
+        publish_answer(request.hwnd, request.key, level, request.asked);
+    }
+}
+
+/// Queues `request` and starts the worker when needed. A failed worker start
+/// answers every dropped pending request as unavailable so the UI reflects the
+/// failure, and leaves the queue ready for the next request to retry spawning.
+fn submit_request(
+    request: Request,
+    spawn_worker: impl FnOnce() -> std::io::Result<std::thread::JoinHandle<()>>,
+) {
+    if !REQUESTS.push_or_merge(request, Request::absorb) {
+        return;
+    }
+    if let Err(error) = spawn_worker() {
+        let dropped = REQUESTS.abort_start();
+        opentaskbar_core::log::warn(format!("App volume worker could not start: {error}"));
+        for request in dropped {
+            publish_answer(request.hwnd, request.key, None, request.asked);
         }
     }
 }
@@ -235,16 +257,11 @@ impl DockState {
             change,
             asked: Instant::now(),
         };
-        if !REQUESTS.push_or_merge(request, Request::absorb) {
-            return;
-        }
-        let started = std::thread::Builder::new()
-            .name("dock-app-volume".into())
-            .spawn(worker_main);
-        if let Err(error) = started {
-            drop(REQUESTS.abort_start());
-            opentaskbar_core::log::warn(format!("App volume worker could not start: {error}"));
-        }
+        submit_request(request, || {
+            std::thread::Builder::new()
+                .name("dock-app-volume".into())
+                .spawn(worker_main)
+        });
     }
 
     /// `WM_APP_APP_VOLUME`: shows the newest answer unless it came too late.
@@ -391,6 +408,60 @@ mod tests {
             .map(|other| (other.hwnd, other.same_app))
             .collect();
         assert_eq!(others, [(8, true), (9, false)]);
+    }
+
+    #[test]
+    fn worker_start_failure_answers_unavailable_and_leaves_queue_retryable() {
+        let hwnd = 0x51A7;
+        let key = "test-volume-worker-start-failure";
+        ANSWERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        submit_request(
+            Request {
+                hwnd,
+                key: key.to_owned(),
+                windows: vec![(7, 8)],
+                others: Vec::new(),
+                change: AppVolumeChange::Step(5),
+                asked: Instant::now(),
+            },
+            || Err(std::io::Error::other("injected start failure")),
+        );
+        let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let answer = answers
+            .iter()
+            .find(|answer| answer.hwnd == hwnd && answer.key == key)
+            .expect("failed start must publish an unavailable answer");
+        assert!(answer.level.is_none());
+        answers.clear();
+        drop(answers);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        submit_request(
+            Request {
+                hwnd,
+                key: key.to_owned(),
+                windows: vec![(7, 8)],
+                others: Vec::new(),
+                change: AppVolumeChange::Step(5),
+                asked: Instant::now(),
+            },
+            || {
+                std::thread::Builder::new()
+                    .name("test-app-volume-retry".into())
+                    .spawn(move || {
+                        let request = REQUESTS.next_or_retire();
+                        let _ = tx.send(request.map(|request| request.key));
+                    })
+            },
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Some(key.to_owned()),
+            "the next request must retry starting the worker"
+        );
     }
 
     #[test]
