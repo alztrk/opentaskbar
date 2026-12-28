@@ -8,8 +8,8 @@
 //! Color rules:
 //! - Emerald green is strictly reserved for `Charging`.
 //! - `Normal` devices use the active theme accent (`pal.accent`).
-//! - `Low` and `Critical` are always distinguishable without colour (`△` + dashed
-//!   warning border vs solid red circle `!` + solid 3 DIP red left bar).
+//! - `Low` and `Critical` are always distinguishable without colour (`△` + tinted
+//!   warning fill vs solid red circle `!` + solid 3 DIP red left bar).
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -852,7 +852,7 @@ fn paint_device_card(
         );
     }
 
-    // Subtle semantic card border without noisy dashed outlines or heavy left accent bars.
+    // Subtle semantic card border without heavy left accent bars.
     let card_border = match dev.state {
         WirelessChipState::Critical => {
             d2d_rgba(pal.danger, (if is_dark { 0.48 } else { 0.54 }) * alpha)
@@ -2814,15 +2814,6 @@ fn draw_state_tag(
                 b,
                 rad,
                 d2d_rgba(pal.warning, (if is_dark { 0.14 } else { 0.12 }) * alpha),
-            );
-            d2d.stroke_dashed_rrect(
-                left,
-                top,
-                r,
-                b,
-                rad,
-                d2d_rgba(pal.warning, (if is_dark { 0.52 } else { 0.56 }) * alpha),
-                1.0,
             );
         }
         WirelessChipState::Charging => {

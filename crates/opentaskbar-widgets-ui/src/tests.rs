@@ -5785,6 +5785,33 @@ fn git_status_flyout_renders_callout_for_commit_and_empty_banner_when_unconfigur
 }
 
 #[test]
+fn wireless_low_state_badge_uses_tint_without_an_outline() {
+    let spec = wireless_battery_flyout::sample_wireless_flyout_grid(4);
+    let (width, height, bgra) =
+        opentaskbar_ui::flyout::render_flyout_spec_offscreen(&spec, true, 1.0)
+            .expect("wireless battery fixture renders offscreen");
+
+    // The fourth-card grid fixture places the Low tag on the lower-left card.
+    // These edge rows are clear of glyphs; bright warning-colored pixels there
+    // would indicate the removed dashed outline rather than the warning fill.
+    let badge_edges = [194usize, 209];
+    assert!(width > 166 && height > badge_edges[1] as u32);
+    let has_warning_outline_pixel = badge_edges.into_iter().any(|y| {
+        (108usize..164).any(|x| {
+            let offset = (y * width as usize + x) * 4;
+            let blue = bgra[offset];
+            let green = bgra[offset + 1];
+            let red = bgra[offset + 2];
+            red > 150 && green > 100 && blue < 100
+        })
+    });
+    assert!(
+        !has_warning_outline_pixel,
+        "Low badge edges must use their warning tint without an outline"
+    );
+}
+
+#[test]
 fn dump_lead_d_flyout_pngs_when_requested() {
     let Some(out_dir) = std::env::var_os("OPENTASKBAR_DUMP_FLYOUT_PNGS") else {
         return;
@@ -6283,6 +6310,12 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     }
     let analytics_spec = rt.build_analytics_spec("dev_datafast", &settings, true);
     save_spec("10-analytics", &analytics_spec, true);
+
+    loc::set_language("en-US");
+    let wireless_batteries = wireless_battery_flyout::sample_wireless_flyout_grid(4);
+    save_spec("11-wireless-batteries", &wireless_batteries, true);
+    save_spec("11-wireless-batteries", &wireless_batteries, false);
+
     loc::set_language("en-US");
 }
 
