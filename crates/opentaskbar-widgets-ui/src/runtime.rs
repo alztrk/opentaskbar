@@ -1424,7 +1424,7 @@ impl WidgetRuntime {
             || show_gpu_temp
             || settings
                 .insight_enabled(opentaskbar_core::settings::WidgetInsight::StatsTemperature);
-        (self.cpu_pct, self.ram_pct) = self.stats.sample();
+        (self.cpu_pct, self.ram_pct, self.ram_capacity_gib) = self.stats.sample_with_memory_info();
         telemetry::update_system_uptime_string(&mut self.stats_uptime);
         self.sample_top_processes_async(now);
         if sample_gpu

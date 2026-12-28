@@ -656,9 +656,34 @@ impl WidgetRuntime {
             });
         }
         if settings.stats_meters & 2 != 0 {
+            let (label, value) = self
+                .ram_capacity_gib
+                .filter(|(used, total)| {
+                    used.is_finite() && *used >= 0.0 && total.is_finite() && *total > 0.0
+                })
+                .map(|(used, total)| {
+                    (
+                        format!(
+                            "{} · {}",
+                            loc::t(loc::Key::StatsRamShort),
+                            format_percent(self.ram_pct)
+                        ),
+                        format!(
+                            "{} / {} GB",
+                            telemetry::culture_number(f64::from(used.min(total)), 0),
+                            telemetry::culture_number(f64::from(total), 0)
+                        ),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    (
+                        loc::t(loc::Key::StatsRamShort).to_owned(),
+                        format_percent(self.ram_pct),
+                    )
+                });
             metrics.push(StatsMetric {
-                label: loc::t(loc::Key::StatsRamShort).to_owned(),
-                value: format_percent(self.ram_pct),
+                label,
+                value,
                 temperature: None,
                 history: self.stats.ram_history.with_samples(history),
             });
@@ -1637,7 +1662,29 @@ mod tests {
                 loc::t(loc::Key::StatsRamShort),
             ]
         );
+        assert_eq!(metrics[1].value, format_percent(0));
         assert!(metrics.iter().all(|metric| metric.temperature.is_none()));
+
+        runtime.ram_pct = 50;
+        runtime.ram_capacity_gib = Some((8.0, 16.0));
+        let metrics = runtime.stats_metrics(&settings);
+        assert_eq!(
+            metrics[1].label,
+            format!(
+                "{} · {}",
+                loc::t(loc::Key::StatsRamShort),
+                format_percent(50)
+            )
+        );
+        assert!(metrics[1].value.contains('8'));
+        assert!(metrics[1].value.contains("16"));
+        for invalid_memory in [Some((f32::NAN, 16.0)), Some((-1.0, 16.0)), Some((1.0, 0.0))] {
+            runtime.ram_capacity_gib = invalid_memory;
+            let metrics = runtime.stats_metrics(&settings);
+            assert_eq!(metrics[1].label, loc::t(loc::Key::StatsRamShort));
+            assert_eq!(metrics[1].value, format_percent(runtime.ram_pct));
+        }
+        runtime.ram_capacity_gib = None;
 
         runtime.gpu_samples = 2;
         let metrics = runtime.stats_metrics(&settings);

@@ -284,6 +284,7 @@ pub fn seed_preview_studio_runtime(runtime: &mut WidgetRuntime, settings: &DockS
     // System stats (synthetic histories + top processes; zero host process probes)
     runtime.cpu_pct = 24;
     runtime.ram_pct = 50;
+    runtime.ram_capacity_gib = Some((8.0, 16.0));
     runtime.gpu_pct = 37;
     runtime.gpu_temp_c = Some(68);
     runtime.gpu_samples = 2;

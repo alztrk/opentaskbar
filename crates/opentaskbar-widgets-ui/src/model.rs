@@ -519,6 +519,8 @@ pub struct WidgetRuntime {
     pub net: telemetry::NetSpeedSampler,
     pub cpu_pct: u32,
     pub ram_pct: u32,
+    /// OS-reported used and total RAM in GiB; absent when the query is unavailable.
+    pub ram_capacity_gib: Option<(f32, f32)>,
     pub stats_uptime: String,
     pub stats_top: Arc<Mutex<Vec<TopProcessRow>>>,
     /// Last top-process sweep request, shared by every dock runtime so two docks
@@ -1505,6 +1507,7 @@ impl WidgetRuntime {
             net: telemetry::NetSpeedSampler::default(),
             cpu_pct: 0,
             ram_pct: 0,
+            ram_capacity_gib: None,
             stats_uptime: String::new(),
             stats_top: shared.map_or_else(
                 || Arc::new(Mutex::new(Vec::new())),

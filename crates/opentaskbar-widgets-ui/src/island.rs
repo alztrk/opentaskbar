@@ -2252,13 +2252,20 @@ impl WidgetRuntime {
                 }
             }
             "stats" => {
-                const PREVIEW_TOTAL_RAM_GIB: f64 = 16.0;
-                let (_, used_gib, total_gib) = if self.is_preview() {
-                    let used = (PREVIEW_TOTAL_RAM_GIB * (f64::from(self.ram_pct) / 100.0)) as f32;
-                    (self.ram_pct, used, PREVIEW_TOTAL_RAM_GIB as f32)
-                } else {
-                    telemetry::sample_ram_info()
-                };
+                let memory = self.ram_capacity_gib.filter(|(used, total)| {
+                    used.is_finite() && *used >= 0.0 && total.is_finite() && *total > 0.0
+                });
+                let memory_value = memory.map_or_else(
+                    || format_percent(self.ram_pct),
+                    |(used, total)| {
+                        format!(
+                            "{} ({} / {} GB)",
+                            format_percent(self.ram_pct),
+                            telemetry::culture_number(f64::from(used.min(total)), 1),
+                            telemetry::culture_number(f64::from(total), 0)
+                        )
+                    },
+                );
                 let mut rows = vec![
                     row(
                         loc::t(loc::Key::Cpu),
@@ -2267,12 +2274,7 @@ impl WidgetRuntime {
                     ),
                     row(
                         loc::t(loc::Key::Memory),
-                        format!(
-                            "{} ({}/{} GB)",
-                            format_percent(self.ram_pct),
-                            telemetry::culture_number(f64::from(used_gib), 1),
-                            telemetry::culture_number(f64::from(total_gib), 0)
-                        ),
+                        memory_value,
                         Some(self.ram_pct as f32 / 100.0),
                     ),
                 ];
@@ -3748,7 +3750,8 @@ impl WidgetRuntime {
                 true
             }
             ("stats", "refresh") => {
-                (self.cpu_pct, self.ram_pct) = self.stats.sample();
+                (self.cpu_pct, self.ram_pct, self.ram_capacity_gib) =
+                    self.stats.sample_with_memory_info();
                 telemetry::update_system_uptime_string(&mut self.stats_uptime);
                 self.invalidate_top_processes();
                 true

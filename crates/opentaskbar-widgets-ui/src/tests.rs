@@ -1410,6 +1410,35 @@ fn stats_temperature_unit_applies_to_island_card_and_tooltip() {
 }
 
 #[test]
+fn stats_details_show_only_valid_os_reported_ram_capacity() {
+    let mut runtime = WidgetRuntime {
+        ram_pct: 50,
+        ram_capacity_gib: Some((8.0, 16.0)),
+        ..WidgetRuntime::default()
+    };
+    let settings = DockSettings::default();
+    let memory_value = |runtime: &mut WidgetRuntime| {
+        runtime
+            .island_detail_spec("stats", &settings)
+            .rows
+            .into_iter()
+            .find(|row| row.label == loc::t(loc::Key::Memory))
+            .expect("memory row")
+            .value
+    };
+
+    let available = memory_value(&mut runtime);
+    assert!(available.contains("50"), "{available}");
+    assert!(available.contains('8'), "{available}");
+    assert!(available.contains("16 GB"), "{available}");
+
+    runtime.ram_capacity_gib = None;
+    assert_eq!(memory_value(&mut runtime), format_percent(50));
+    runtime.ram_capacity_gib = Some((f32::NAN, 16.0));
+    assert_eq!(memory_value(&mut runtime), format_percent(50));
+}
+
+#[test]
 fn clock_weekday_redundancy_and_percent_helpers() {
     assert!(clock_weekday_is_redundant("Fri, Nov 27", "Fri"));
     assert!(clock_weekday_is_redundant("Cum, 27 Kas", "cum"));

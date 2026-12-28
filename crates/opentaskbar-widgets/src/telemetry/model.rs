@@ -342,9 +342,17 @@ struct StatsSampleCore {
     prev_idle: u64,
     prev_kernel: u64,
     prev_user: u64,
-    last: Option<(Instant, u32, u32)>,
+    last: Option<StatsReading>,
     /// Last GPU history point, so a second dock does not record the same reading twice.
     last_gpu: Option<(Instant, f32)>,
+}
+
+#[derive(Clone, Copy)]
+struct StatsReading {
+    at: Instant,
+    cpu_pct: u32,
+    ram_pct: u32,
+    memory_gib: Option<(f32, f32)>,
 }
 
 /// Raw CPU counters of one read, taken before the shared lock is acquired.
@@ -418,7 +426,7 @@ impl Clone for SystemStatsSampler {
 
 impl SystemStatsSampler {
     /// The last published reading, under one short lock.
-    fn last_reading(&self) -> Option<(Instant, u32, u32)> {
+    fn last_reading(&self) -> Option<StatsReading> {
         self.core
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -426,32 +434,47 @@ impl SystemStatsSampler {
     }
 
     pub fn sample(&mut self) -> (u32, u32) {
+        let (cpu, ram, _) = self.sample_with_memory_info();
+        (cpu, ram)
+    }
+
+    /// Samples CPU/RAM usage and retains the OS-reported used/total RAM pair.
+    /// Capacity is absent if the platform query fails or reports an invalid total.
+    pub fn sample_with_memory_info(&mut self) -> (u32, u32, Option<(f32, f32)>) {
         let now = Instant::now();
         // A clone that ticked within the interval reuses the reading.
-        if let Some((at, cpu, ram)) = self.last_reading()
-            && now.duration_since(at) < STATS_SAMPLE_MIN_INTERVAL
+        if let Some(reading) = self.last_reading()
+            && now.duration_since(reading.at) < STATS_SAMPLE_MIN_INTERVAL
         {
-            return (cpu, ram);
+            return (reading.cpu_pct, reading.ram_pct, reading.memory_gib);
         }
         // Read the Win32 counters before taking the lock the clones share.
         let cpu_times = read_cpu_times();
-        let ram = sample_ram_info().0;
+        let (ram, used_gib, total_gib) = sample_ram_info();
+        let memory =
+            (used_gib.is_finite() && used_gib >= 0.0 && total_gib.is_finite() && total_gib > 0.0)
+                .then_some((used_gib.min(total_gib), total_gib));
         let mut core = self
             .core
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another dock may have sampled while the counters were read.
-        if let Some((at, cpu, ram)) = core.last
-            && now.duration_since(at) < STATS_SAMPLE_MIN_INTERVAL
+        if let Some(reading) = core.last
+            && now.duration_since(reading.at) < STATS_SAMPLE_MIN_INTERVAL
         {
-            return (cpu, ram);
+            return (reading.cpu_pct, reading.ram_pct, reading.memory_gib);
         }
         let cpu = cpu_times.map_or(0, |times| core.cpu_percent(times));
-        core.last = Some((now, cpu, ram));
+        core.last = Some(StatsReading {
+            at: now,
+            cpu_pct: cpu,
+            ram_pct: ram,
+            memory_gib: memory,
+        });
         drop(core);
         self.cpu_history.push(cpu as f32 / 100.0);
         self.ram_history.push(ram as f32 / 100.0);
-        (cpu, ram)
+        (cpu, ram, memory)
     }
 
     /// Records one GPU utilisation history point unless a dock already recorded
