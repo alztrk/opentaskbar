@@ -602,6 +602,7 @@ fn normalize_legacy_value(raw: &str) -> Option<Value> {
     sanitize_ai_provider_flags(&mut root);
     migrate_ai_usage(&mut root);
     migrate_stats_meters(&mut root);
+    migrate_legacy_widget_chip_looks(&mut root);
 
     // Retired SurfaceOpacity fed all four surfaces exactly once.
     if !root.contains_key("DockBackground")
@@ -722,6 +723,41 @@ fn normalize_legacy_value(raw: &str) -> Option<Value> {
     migrate_pinned_tray_icons(&mut root);
 
     Some(serde_json::Value::Object(root))
+}
+
+/// Replaces removed appearance spellings with the closest retained look for the
+/// widgets whose old badge/capsule treatment no longer represents their data.
+/// The widget key is necessary because `Badge` and `Capsule` deserialize as
+/// `Original` for the other chip-look families.
+fn migrate_legacy_widget_chip_looks(root: &mut Map<String, Value>) {
+    let Some(Value::Object(looks)) = root.get_mut("WidgetChipLooks") else {
+        return;
+    };
+
+    for (stored_id, value) in looks {
+        let Some(legacy) = value.as_str() else {
+            continue;
+        };
+        let widget_id = stored_id
+            .split_once('@')
+            .or_else(|| stored_id.split_once(':'))
+            .map_or(stored_id.as_str(), |(base, _)| base);
+        let Some(widget_id) = canonical_builtin_widget_id(widget_id) else {
+            continue;
+        };
+        let badge = legacy.eq_ignore_ascii_case("badge");
+        let capsule = legacy.eq_ignore_ascii_case("capsule");
+        let target = match widget_id {
+            // The retained `Labels` enum variant is titled “Compact” in Settings.
+            "ClipboardHistory" if badge => Some("Labels"),
+            "FileDrop" | "GitStatus" if badge => Some("Stacked"),
+            "DevResend" | "DevLinear" if badge || capsule => Some("Stacked"),
+            _ => None,
+        };
+        if let Some(target) = target {
+            *value = Value::String(target.to_owned());
+        }
+    }
 }
 
 pub fn replace_ai_usage_in(list: &mut Vec<String>, replacement: &[String]) {

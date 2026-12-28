@@ -680,16 +680,20 @@ pub enum WirelessBatteryAppearance {
     #[serde(alias = "ring")]
     Ring,
     /// Circular battery ring with percent below (inline at 40 px, ring-only at 32 px).
-    #[serde(alias = "ring-pct", alias = "ring_percent", alias = "ringpercent")]
-    RingPercent,
-    /// Device icon paired with a compact vertical battery column.
     #[serde(
-        alias = "columns",
+        alias = "ring-pct",
+        alias = "ring_percent",
+        alias = "ringpercent",
         alias = "SingleFocus",
         alias = "focus",
         alias = "single-focus",
         alias = "single_focus",
-        alias = "singlefocus",
+        alias = "singlefocus"
+    )]
+    RingPercent,
+    /// Device icon paired with a compact vertical battery column.
+    #[serde(
+        alias = "columns",
         alias = "FilledCapsule",
         alias = "pill",
         alias = "filled-capsule",
@@ -733,7 +737,8 @@ impl WirelessBatteryAppearance {
         match raw.trim().to_ascii_lowercase().as_str() {
             "classic" | "default" => Some(Self::Classic),
             "ring" => Some(Self::Ring),
-            "ring-pct" | "ring_percent" | "ringpercent" => Some(Self::RingPercent),
+            "ring-pct" | "ring_percent" | "ringpercent" | "focus" | "single-focus"
+            | "single_focus" | "singlefocus" => Some(Self::RingPercent),
             "columns" | "compact-columns" | "compact_columns" | "compactcolumns" => {
                 Some(Self::CompactColumns)
             }

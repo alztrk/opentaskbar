@@ -4609,8 +4609,8 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
     ] {
         assert_eq!(wp12.chip_look(id), ChipLook::Original, "{id}");
     }
-    // Progress-bearing Capsule looks remain intact.
-    assert_eq!(wp12.chip_look("dev_resend"), ChipLook::Original);
+    // Retired delivery capsules retain their stacked status layout.
+    assert_eq!(wp12.chip_look("dev_resend"), ChipLook::Stacked);
     assert_eq!(wp12.chip_look("todo"), ChipLook::Original);
     let wp12_resaved = serde_json::to_vec(&wp12).expect("resave wp12");
     let wp12_reloaded = parse_settings_json(&wp12_resaved).expect("reload wp12");
@@ -4653,6 +4653,85 @@ fn multibyte_prayer_city_within_character_limit_loads_from_settings_json() {
 
     let settings = parse_settings_json(&raw).expect("load multibyte prayer city");
     assert_eq!(settings.prayer_city, "界".repeat(27));
+}
+
+#[test]
+fn widget_specific_retired_looks_migrate_to_preserved_appearances() {
+    use crate::settings::parse_settings_json;
+    use crate::settings::{ChipLook, SystemStatsAppearance, WirelessBatteryAppearance};
+
+    let raw = br#"{
+        "WirelessBatteryAppearance": "SingleFocus",
+        "StatsAppearance": "DominantCapsule",
+        "WidgetChipLooks": {
+            "ClipboardHistory": "Badge",
+            "FileDrop": "Badge",
+            "GitStatus": "Badge",
+            "DevResend": "Capsule",
+            "DevLinear": "Badge",
+            "Battery": "Badge"
+        }
+    }"#;
+    let settings = parse_settings_json(raw).expect("parse retired appearance values");
+
+    assert_eq!(
+        settings.wireless_battery_appearance,
+        WirelessBatteryAppearance::RingPercent
+    );
+    assert_eq!(
+        settings.stats_appearance,
+        SystemStatsAppearance::StackedBars
+    );
+    assert_eq!(settings.chip_look("clipboardhistory"), ChipLook::Labels);
+    assert_eq!(settings.chip_look("filedrop"), ChipLook::Stacked);
+    assert_eq!(settings.chip_look("gitstatus"), ChipLook::Stacked);
+    assert_eq!(settings.chip_look("dev_resend"), ChipLook::Stacked);
+    assert_eq!(settings.chip_look("dev_linear"), ChipLook::Stacked);
+    assert_eq!(settings.chip_look("battery"), ChipLook::Original);
+
+    let serialized = serde_json::to_value(&settings).expect("serialize migrated settings");
+    let looks = serialized["WidgetChipLooks"]
+        .as_object()
+        .expect("chip looks");
+    assert_eq!(looks["ClipboardHistory"], "Labels");
+    assert_eq!(looks["FileDrop"], "Stacked");
+    assert_eq!(looks["GitStatus"], "Stacked");
+    assert_eq!(looks["DevResend"], "Stacked");
+    assert_eq!(looks["DevLinear"], "Stacked");
+
+    let roundtrip = parse_settings_json(&serde_json::to_vec(&settings).expect("serialize"))
+        .expect("reload migrated settings");
+    assert_eq!(roundtrip, settings, "migration must be idempotent");
+}
+
+#[test]
+fn valid_widget_appearance_preferences_are_not_rewritten() {
+    use crate::settings::parse_settings_json;
+    use crate::settings::{ChipLook, SystemStatsAppearance, WirelessBatteryAppearance};
+
+    let raw = br#"{
+        "WirelessBatteryAppearance": "CompactColumns",
+        "StatsAppearance": "Columns",
+        "WidgetChipLooks": {
+            "ClipboardHistory": "Stacked",
+            "FileDrop": "Minimal",
+            "GitStatus": "Commit",
+            "DevResend": "Minimal",
+            "DevLinear": "Stripe"
+        }
+    }"#;
+    let settings = parse_settings_json(raw).expect("parse current preferences");
+
+    assert_eq!(
+        settings.wireless_battery_appearance,
+        WirelessBatteryAppearance::CompactColumns
+    );
+    assert_eq!(settings.stats_appearance, SystemStatsAppearance::Columns);
+    assert_eq!(settings.chip_look("clipboardhistory"), ChipLook::Stacked);
+    assert_eq!(settings.chip_look("filedrop"), ChipLook::Minimal);
+    assert_eq!(settings.chip_look("gitstatus"), ChipLook::Commit);
+    assert_eq!(settings.chip_look("dev_resend"), ChipLook::Minimal);
+    assert_eq!(settings.chip_look("dev_linear"), ChipLook::Stripe);
 }
 
 #[test]

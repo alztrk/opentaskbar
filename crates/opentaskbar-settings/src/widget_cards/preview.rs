@@ -455,6 +455,7 @@ enum PreviewKey {
     /// Dock chip ID, so each location of a widget keeps its own miniature.
     ChipLook(String, opentaskbar_core::settings::ChipLook),
     ClockAppearance(opentaskbar_core::settings::ClockAppearance),
+    PowerModeAppearance(opentaskbar_core::settings::PowerModeAppearance),
     WirelessBatteryAppearance(opentaskbar_core::settings::WirelessBatteryAppearance),
 }
 
@@ -569,6 +570,11 @@ impl WidgetPreviews {
                 s.clock_appearance = *choice;
                 ("clock", &*settings_override.insert(s))
             }
+            PreviewKey::PowerModeAppearance(choice) => {
+                let mut s = preset("powermode");
+                s.power_mode_appearance = *choice;
+                ("powermode", &*settings_override.insert(s))
+            }
             PreviewKey::WirelessBatteryAppearance(_) => (
                 "bluetoothbattery",
                 &*settings_override.insert(preset("bluetoothbattery")),
@@ -628,6 +634,7 @@ impl WidgetPreviews {
             PreviewKey::Widget(_, _)
             | PreviewKey::NetSpeedAppearance(_)
             | PreviewKey::OpenCodeAppearance(_)
+            | PreviewKey::PowerModeAppearance(_)
             | PreviewKey::AiAppearance(_, _)
             | PreviewKey::ChipLook(_, _)
             | PreviewKey::ClockAppearance(_) => profile.cell / self.fit,
@@ -726,7 +733,9 @@ impl WidgetPreviews {
             | PreviewKey::NetSpeedAppearance(_)
             | PreviewKey::WirelessBatteryAppearance(_) => APPEARANCE_CHIP_FIT,
             PreviewKey::OpenCodeAppearance(_) => OPENCODE_CHIP_FIT,
-            PreviewKey::AiAppearance(_, _) | PreviewKey::ChipLook(_, _) => APPEARANCE_CHIP_FIT,
+            PreviewKey::AiAppearance(_, _)
+            | PreviewKey::ChipLook(_, _)
+            | PreviewKey::PowerModeAppearance(_) => APPEARANCE_CHIP_FIT,
             PreviewKey::ClockAppearance(_) => (34.0 / height.max(1.0)).min(self.fit).min(0.84),
         }
     }
@@ -1163,8 +1172,8 @@ pub fn appearance_samples_with_battery(
 ) -> Vec<AppearanceSample> {
     use opentaskbar_core::settings::{
         AiWidgetFamily, AiWidgetStyle, ChipLookFamily, ClockAppearance, MediaChipStyle,
-        NetSpeedAppearance, OpenCodeAppearance, StorageAppearance, SystemStatsAppearance,
-        WeatherAppearance, WirelessBatteryAppearance,
+        NetSpeedAppearance, OpenCodeAppearance, PowerModeAppearance, StorageAppearance,
+        SystemStatsAppearance, WeatherAppearance, WirelessBatteryAppearance,
     };
     let cards = WidgetPreviews::new(settings, dark, 0, 1.0, Arc::default());
     let runtime = preview_runtime(settings);
