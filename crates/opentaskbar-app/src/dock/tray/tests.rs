@@ -1169,7 +1169,9 @@ fn dedupe_drops_registry_row_sharing_live_display_name() {
     let out = dedupe_background_rows(vec![live, registry, other]);
     assert_eq!(out.len(), 2);
     assert_eq!(
-        out.iter().filter(|app| app.name == "NVIDIA Container").count(),
+        out.iter()
+            .filter(|app| app.name == "NVIDIA Container")
+            .count(),
         1
     );
     assert!(out.iter().any(|app| app.tray_hwnd == 10));
@@ -1262,24 +1264,144 @@ fn dedupe_drops_registry_row_with_swapped_name_and_tooltip() {
 }
 
 #[test]
-fn dedupe_drops_windows_microphone_privacy_indicator() {
-    // The Windows microphone-in-use indicator is attributed to the app
-    // using the mic, so it must not appear as a second MAONO icon; the
-    // native overflow grid never contains it.
-    let out = dedupe_background_rows(vec![
-        live_row(
-            "Maono",
-            Some("Maono Link"),
-            r"C:\Apps\Maono\MaonoLink.exe",
-            10,
-        ),
-        live_row(
-            "Maono",
-            Some("次によりマイクが使用中: MaonoAIServices"),
-            r"C:\Apps\Maono\MaonoAIServices.exe",
-            20,
-        ),
-    ]);
-    assert_eq!(out.len(), 1);
-    assert_eq!(out[0].tray_hwnd, 10);
+fn dedupe_winner_keeps_its_own_tooltip_when_lower_score_row_is_discarded() {
+    // Regression: a discarded empty-tooltip duplicate (B) must not overwrite
+    // the kept winner's tooltip (A) and cause a distinct third row (C) to be
+    // collapsed against A.
+    let winner = BackgroundApp {
+        name: "Maono".into(),
+        tooltip: Some("Maono Link".into()),
+        exe_path: r"C:\Apps\Maono\MaonoLink.exe".into(),
+        pid: 10,
+        hwnd: 1,
+        tray_hwnd: 10,
+        tray_uid: Some(1),
+        tray_guid: Some("guid-a".into()),
+        callback_message: 0x8000,
+        tray_version: Some(4),
+        key: Some("k-a".into()),
+        ..Default::default()
+    };
+    let empty_duplicate = live_row("Maono", None, r"C:\Apps\Maono\Other.exe", 20);
+    let distinct = BackgroundApp {
+        name: "Maono".into(),
+        tooltip: Some("Maono AI noise reduction".into()),
+        exe_path: r"C:\Apps\Maono\MaonoAIServices.exe".into(),
+        pid: 30,
+        tray_hwnd: 30,
+        tray_uid: Some(3),
+        callback_message: 0x8000,
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![empty_duplicate, winner, distinct]);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().any(|app| app.tray_hwnd == 10));
+    assert!(out.iter().any(|app| app.tray_hwnd == 30));
+}
+
+#[test]
+fn dedupe_higher_score_winner_leaves_no_stale_index_entries() {
+    // A low-score row sharing a GUID with a higher-score row must not poison
+    // the name/tooltip index and suppress an unrelated row that matches the
+    // discarded row's labels.
+    let low = BackgroundApp {
+        name: "Old Name".into(),
+        tooltip: Some("Old Tip".into()),
+        exe_path: r"C:\Apps\Host.exe".into(),
+        pid: 1,
+        tray_hwnd: 10,
+        tray_uid: Some(1),
+        tray_guid: Some("  1234-ABCD ".into()),
+        callback_message: 0x8000,
+        ..Default::default()
+    };
+    let high = BackgroundApp {
+        name: "New Name".into(),
+        tooltip: Some("New Tip".into()),
+        exe_path: r"C:\Apps\Host.exe".into(),
+        pid: 2,
+        hwnd: 200,
+        tray_hwnd: 20,
+        tray_uid: Some(2),
+        tray_guid: Some("1234-abcd".into()),
+        callback_message: 0x8000,
+        tray_version: Some(4),
+        key: Some("k-high".into()),
+        ..Default::default()
+    };
+    let unrelated = live_row("Old Name", Some("Old Tip"), r"C:\Apps\Other.exe", 30);
+    let out = dedupe_background_rows(vec![low, unrelated, high]);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().any(|app| app.tray_hwnd == 20));
+    assert!(out.iter().any(|app| app.tray_hwnd == 30));
+}
+
+#[test]
+fn dedupe_preserves_registry_row_with_distinct_tooltip_on_same_or_different_exe() {
+    let live = live_row("Sync", Some("Sync - work"), r"C:\Apps\Sync\sync.exe", 10);
+    let same_exe_registry = BackgroundApp {
+        name: "Sync".into(),
+        tooltip: Some("Sync - personal".into()),
+        exe_path: r"C:\Apps\Sync\sync.exe".into(),
+        pid: 10,
+        tray_uid: Some(2),
+        ..Default::default()
+    };
+    let other_exe_registry = BackgroundApp {
+        name: "Sync".into(),
+        tooltip: Some("Sync - archive".into()),
+        exe_path: r"C:\Apps\Sync\sync-archive.exe".into(),
+        pid: 20,
+        tray_uid: Some(3),
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, same_exe_registry, other_exe_registry]);
+    assert_eq!(out.len(), 3);
+}
+
+#[test]
+fn dedupe_preserves_registry_row_on_non_swapped_cross_binary_label_collision() {
+    let live = live_row("Helper", Some("Main UI"), r"C:\Apps\Main\main.exe", 10);
+    let registry = BackgroundApp {
+        name: "Control".into(),
+        tooltip: Some("Helper".into()),
+        exe_path: r"C:\Apps\Control\control.exe".into(),
+        pid: 20,
+        tray_uid: Some(2),
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, registry]);
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn is_spawned_helper_host_matches_only_script_and_console_hosts() {
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Program Files\PowerShell\7\pwsh.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\conhost.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\cmd.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\wscript.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\cscript.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\mshta.exe"
+    ));
+    assert!(super::is_spawned_helper_host(
+        r"C:\Windows\System32\rundll32.exe"
+    ));
+    assert!(!super::is_spawned_helper_host(
+        r"C:\Program Files\App\app.exe"
+    ));
+    assert!(!super::is_spawned_helper_host(r"C:\Windows\explorer.exe"));
 }

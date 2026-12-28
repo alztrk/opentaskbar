@@ -730,9 +730,6 @@ fn is_own_process(exe_path: &str) -> bool {
         || current_exe_lower().is_some_and(|current| exe_lower(exe_path) == current)
 }
 
-/// Returns `true` when a background-app candidate belongs to OpenTaskbar:
-/// the current process, any of its descendant processes, the current executable
-/// path, or a known OpenTaskbar binary name.
 #[must_use]
 fn is_spawned_helper_host(exe_path: &str) -> bool {
     matches!(
@@ -748,6 +745,10 @@ fn is_spawned_helper_host(exe_path: &str) -> bool {
     )
 }
 
+/// Returns `true` when a background-app candidate belongs to OpenTaskbar:
+/// the current process, any of its spawned helper hosts, the current executable
+/// path, or a known OpenTaskbar binary name.
+#[must_use]
 fn is_own_process_entry(
     pid: u32,
     exe_path: &str,
@@ -994,15 +995,11 @@ fn confirm_registry_tray_owners(apps: &mut Vec<BackgroundApp>, processes: &mut R
     }
     let session = process_session_id(std::process::id());
     apps.retain_mut(|app| {
-        if app.tray_guid.is_some() {
+        if let Some(guid) = app.tray_guid.as_deref() {
             if app.pid == 0 {
                 app.pid = processes.resolve_live_pid(&app.exe_path).0;
             }
-            // A collapsed overflow / hidden taskbar makes the Shell report
-            // no rectangle for a real icon, so `notification_icon_exists`
-            // cannot confirm it; a running exact executable is enough to
-            // keep the row (clicks re-verify before acting).
-            return app.pid != 0;
+            return app.pid != 0 && tray_host::notification_icon_exists(0, None, Some(guid));
         }
         let Some(uid) = app.tray_uid else {
             return false;
@@ -1012,7 +1009,7 @@ fn confirm_registry_tray_owners(apps: &mut Vec<BackgroundApp>, processes: &mut R
         };
         let wanted = exe_lower(&app.exe_path);
         let mut candidates = Vec::new();
-        for &pid in &pids {
+        for pid in pids {
             if session.is_some() && process_session_id(pid) != session {
                 continue;
             }
@@ -1030,24 +1027,6 @@ fn confirm_registry_tray_owners(apps: &mut Vec<BackgroundApp>, processes: &mut R
         let Some((pid, hwnd, live_uid)) = registered_tray_owner(&candidates, uid, |hwnd, uid| {
             tray_host::notification_icon_exists(hwnd, Some(uid), None)
         }) else {
-            // Same collapsed-overflow case as the GUID branch: keep the row
-            // when exactly the registered executable is running, without a
-            // tray HWND. Activation then goes through the Explorer forward
-            // instead of a direct callback post.
-            let running: Vec<u32> = pids
-                .iter()
-                .copied()
-                .filter(|&pid| session.is_none() || process_session_id(pid) == session)
-                .filter(|&pid| processes.full_path_lower(pid) == Some(wanted.as_str()))
-                .collect();
-            if let Some(&pid) = running.first() {
-                if app.pid != pid {
-                    app.hwnd = 0;
-                }
-                app.pid = pid;
-                app.tray_hwnd = 0;
-                return true;
-            }
             return false;
         };
         app.tray_uid = Some(live_uid);
@@ -1442,103 +1421,59 @@ fn enumerate_background_apps_with_artwork(with_artwork: bool) -> Vec<BackgroundA
     let self_exe = current_exe_lower();
     let apps: Vec<BackgroundApp> =
         enumerate_background_apps_unfiltered(&mut processes, with_artwork)
-        .into_iter()
-        .filter(|app| !is_own_background_app(app, self_pid, self_exe, &processes.parent_by_pid))
-        .collect();
+            .into_iter()
+            .filter(|app| !is_own_background_app(app, self_pid, self_exe, &processes.parent_by_pid))
+            .collect();
     dedupe_background_rows(apps)
 }
 
-/// Windows privacy indicators (microphone/camera/location in use) live in
-/// the taskbar corner, never in the overflow grid, and their tooltip names
-/// the app using the device. The row is attributed to that app, so without
-/// this filter it surfaces as a second copy of the app's icon (for example
-/// MAONO) whose click opens the Windows privacy settings instead.
-fn is_windows_privacy_indicator(name: &str, tooltip: &str) -> bool {
-    let text = format!("{} {}", name.to_lowercase(), tooltip.to_lowercase());
-    const MARKERS: &[&str] = &[
-        "マイクが使用中",
-        "カメラが使用中",
-        "位置情報が使用中",
-        "microphone is in use",
-        "microphone in use",
-        "using your microphone",
-        "camera is in use",
-        "camera in use",
-        "using your camera",
-        "location is in use",
-        "using your location",
-    ];
-    MARKERS.iter().any(|marker| text.contains(marker))
-}
-
-/// Final duplicate removal. Registry history can hold several entries for one
-/// executable (different uid/guid from past registrations), and keeping every
-/// registry row as a supplement made the same app appear multiple times.
-/// Live rows (observed callback) win over registry-only rows of the same
-/// executable; distinct live icons of one executable are kept, while
-/// registry-only rows collapse to the best one per executable+process.
+/// Final duplicate removal across live and registry rows.
+///
+/// Candidates are ordered by descending score first (with live rows strictly
+/// ahead of registry-only rows) so the first accepted row in each duplicate
+/// group is always the winner and discarded rows never mutate index maps or
+/// overwrite a winner's tooltip.
 fn dedupe_background_rows(apps: Vec<BackgroundApp>) -> Vec<BackgroundApp> {
-    // Privacy indicators are not background apps; drop them before they
-    // can suppress the real app's registry supplement via the live sets.
-    let apps: Vec<BackgroundApp> = apps
-        .into_iter()
-        .filter(|app| {
-            !is_windows_privacy_indicator(
-                &app.name,
-                app.tooltip.as_deref().unwrap_or_default(),
-            )
-        })
-        .collect();
     let is_live = |app: &BackgroundApp| app.tray_hwnd != 0 && app.callback_message != 0;
-    let live_exes: std::collections::HashSet<String> = apps
-        .iter()
-        .filter(|app| is_live(app))
-        .map(|app| exe_lower(&app.exe_path))
-        .collect();
-    // A registry row is only a supplement for an icon the live observer
-    // missed. When a live row already carries the same display name, the
-    // registry row is the same app registered from another binary (NVIDIA
-    // Container vs the NVIDIA app) and must not appear as a second icon,
-    // even though its exe and stored tooltip differ from the live row's.
-    let live_names: std::collections::HashSet<String> = apps
-        .iter()
-        .filter(|app| is_live(app))
-        .map(|app| app.name.trim().to_lowercase())
-        .filter(|name| !name.is_empty())
-        .collect();
-    // Name and tooltip come from different sources per row (PE name vs
-    // stored registry name vs live tooltip), so the same app can surface
-    // with the two labels swapped between its live and registry rows.
-    let live_tooltips: std::collections::HashSet<String> = apps
-        .iter()
-        .filter(|app| is_live(app))
-        .filter_map(|app| app.tooltip.as_deref())
-        .map(|tooltip| tooltip.trim().to_lowercase())
-        .filter(|tooltip| !tooltip.is_empty())
-        .collect();
+    let has_tooltip = |app: &BackgroundApp| {
+        app.tooltip
+            .as_deref()
+            .is_some_and(|tooltip| !tooltip.trim().is_empty())
+    };
     let score = |app: &BackgroundApp| {
         (
+            u8::from(is_live(app)),
             u8::from(app.tray_hwnd != 0),
+            u8::from(app.callback_message != 0),
             u8::from(app.hwnd != 0),
             u8::from(app.tray_guid.is_some()),
+            u8::from(has_tooltip(app)),
+            u8::from(app.tray_version.is_some()),
             u8::from(app.key.is_some()),
         )
     };
-    let mut out: Vec<BackgroundApp> = Vec::with_capacity(apps.len());
+
+    let mut ranked: Vec<_> = apps
+        .into_iter()
+        .enumerate()
+        .map(|(order, app)| (score(&app), order, app))
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out: Vec<BackgroundApp> = Vec::with_capacity(ranked.len());
     let mut live_seen: std::collections::HashSet<(String, usize, Option<u32>, Option<String>)> =
         std::collections::HashSet::new();
-    // Duplicate indexes, kept separately for live and registry rows.
-    // `exe_label` keys by (exe, label kind, label) with kind 0 = name and
-    // 1 = tooltip; `name_rows` lists kept (tooltip, index) pairs per name
-    // so same-name rows from different binaries can be compared.
-    let mut live_guid_index: HashMap<String, usize> = HashMap::new();
-    let mut live_exe_label_index: HashMap<(String, u8, String), usize> = HashMap::new();
-    let mut live_name_rows: HashMap<String, Vec<(String, usize)>> = HashMap::new();
-    let mut registry_guid_index: HashMap<String, usize> = HashMap::new();
-    let mut registry_exe_label_index: HashMap<(String, u8, String), usize> = HashMap::new();
-    let mut registry_name_rows: HashMap<String, Vec<(String, usize)>> = HashMap::new();
-    let mut registry_index: HashMap<(String, u32), usize> = HashMap::new();
-    for app in apps {
+    let mut guid_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut exe_tooltip_seen: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut name_rows: HashMap<String, Vec<String>> = HashMap::new();
+    let mut label_pairs_seen: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut empty_registry_seen: std::collections::HashSet<(String, u32)> =
+        std::collections::HashSet::new();
+
+    for (_, _, app) in ranked {
+        let live = is_live(&app);
         let exe = exe_lower(&app.exe_path);
         let name = app.name.trim().to_lowercase();
         let tooltip = app
@@ -1551,166 +1486,57 @@ fn dedupe_background_rows(apps: Vec<BackgroundApp>) -> Vec<BackgroundApp> {
             .as_deref()
             .map(|g| g.trim().to_ascii_lowercase())
             .filter(|g| !g.is_empty());
-        if is_windows_privacy_indicator(&name, &tooltip) {
-            continue;
-        }
-        if is_live(&app) {
-            let identity = (
-                exe.clone(),
-                app.tray_hwnd,
-                app.tray_uid,
-                app.tray_guid.as_ref().map(|g| g.to_ascii_lowercase()),
-            );
+
+        if live {
+            let identity = (exe.clone(), app.tray_hwnd, app.tray_uid, guid.clone());
             if !live_seen.insert(identity) {
                 continue;
             }
-            // Some apps (NVIDIA) register two live icons for one app: same
-            // exe with the name/tooltip sources swapped, or two binaries
-            // (container vs app) sharing a display name while one tooltip
-            // is empty or differs. Collapse those; rows that a user can
-            // tell apart (same name, two different non-empty tooltips from
-            // different binaries) stay.
-            let duplicate = guid
-                .as_ref()
-                .and_then(|g| live_guid_index.get(g).copied())
-                .or_else(|| {
-                    (!name.is_empty())
-                        .then(|| live_exe_label_index.get(&(exe.clone(), 0, name.clone())).copied())
-                        .flatten()
-                })
-                .or_else(|| {
-                    (!tooltip.is_empty())
-                        .then(|| {
-                            live_exe_label_index
-                                .get(&(exe.clone(), 1, tooltip.clone()))
-                                .copied()
-                        })
-                        .flatten()
-                })
-                .or_else(|| {
-                    live_name_rows.get(&name).and_then(|rows| {
-                        rows.iter()
-                            .find(|(kept_tooltip, _)| {
-                                kept_tooltip.is_empty()
-                                    || tooltip.is_empty()
-                                    || *kept_tooltip == tooltip
-                            })
-                            .map(|(_, idx)| *idx)
+        }
+
+        let is_duplicate = guid.as_deref().is_some_and(|g| guid_seen.contains(g))
+            || (!tooltip.is_empty() && exe_tooltip_seen.contains(&(exe.clone(), tooltip.clone())))
+            || (!name.is_empty()
+                && name_rows.get(&name).is_some_and(|kept_tooltips| {
+                    kept_tooltips.iter().any(|kept_tooltip| {
+                        kept_tooltip.is_empty() || tooltip.is_empty() || *kept_tooltip == tooltip
                     })
-                });
-            let idx = match duplicate {
-                Some(idx) => {
-                    if score(&app) > score(&out[idx]) {
-                        out[idx] = app;
-                    }
-                    idx
-                }
-                None => {
-                    out.push(app);
-                    out.len() - 1
-                }
-            };
-            if let Some(g) = &guid {
-                live_guid_index.insert(g.clone(), idx);
-            }
-            if !name.is_empty() {
-                live_exe_label_index.insert((exe.clone(), 0, name.clone()), idx);
-                let rows = live_name_rows.entry(name.clone()).or_default();
-                if let Some(row) = rows.iter_mut().find(|(_, row_idx)| *row_idx == idx) {
-                    row.0 = tooltip.clone();
-                } else {
-                    rows.push((tooltip.clone(), idx));
-                }
-            }
-            if !tooltip.is_empty() {
-                live_exe_label_index.insert((exe, 1, tooltip), idx);
-            }
+                }))
+            || (!name.is_empty()
+                && !tooltip.is_empty()
+                && label_pairs_seen.contains(&(tooltip.clone(), name.clone())))
+            || (!live
+                && name.is_empty()
+                && tooltip.is_empty()
+                && empty_registry_seen.contains(&(exe.clone(), app.pid)));
+
+        if is_duplicate {
             continue;
         }
-        if live_exes.contains(&exe) {
-            continue;
-        }
-        // Registry supplement of an app that already has a live row, with
-        // the name/tooltip labels possibly swapped between the two rows.
-        if (!name.is_empty() && (live_names.contains(&name) || live_tooltips.contains(&name)))
-            || (!tooltip.is_empty() && live_names.contains(&tooltip))
-            || (name.is_empty() && !tooltip.is_empty() && live_tooltips.contains(&tooltip))
-        {
-            continue;
-        }
-        // Registry-only duplicates follow the same rules as live rows.
-        let duplicate = guid
-            .as_ref()
-            .and_then(|g| registry_guid_index.get(g).copied())
-            .or_else(|| {
-                (!name.is_empty())
-                    .then(|| {
-                        registry_exe_label_index
-                            .get(&(exe.clone(), 0, name.clone()))
-                            .copied()
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (!tooltip.is_empty())
-                    .then(|| {
-                        registry_exe_label_index
-                            .get(&(exe.clone(), 1, tooltip.clone()))
-                            .copied()
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                registry_name_rows.get(&name).and_then(|rows| {
-                    rows.iter()
-                        .find(|(kept_tooltip, _)| {
-                            kept_tooltip.is_empty()
-                                || tooltip.is_empty()
-                                || *kept_tooltip == tooltip
-                        })
-                        .map(|(_, idx)| *idx)
-                })
-            })
-            .or_else(|| {
-                (name.is_empty() && tooltip.is_empty())
-                    .then(|| registry_index.get(&(exe.clone(), app.pid)).copied())
-                    .flatten()
-            });
-        let idx = match duplicate {
-            Some(idx) => {
-                if score(&app) > score(&out[idx]) {
-                    out[idx] = app;
-                }
-                idx
-            }
-            None => {
-                out.push(app);
-                out.len() - 1
-            }
-        };
-        if let Some(g) = &guid {
-            registry_guid_index.insert(g.clone(), idx);
-        }
-        if !name.is_empty() {
-            registry_exe_label_index.insert((exe.clone(), 0, name.clone()), idx);
-            let rows = registry_name_rows.entry(name.clone()).or_default();
-            if let Some(row) = rows.iter_mut().find(|(_, row_idx)| *row_idx == idx) {
-                row.0 = tooltip.clone();
-            } else {
-                rows.push((tooltip.clone(), idx));
-            }
+
+        if let Some(g) = guid {
+            guid_seen.insert(g);
         }
         if !tooltip.is_empty() {
-            registry_exe_label_index.insert((exe.clone(), 1, tooltip.clone()), idx);
+            exe_tooltip_seen.insert((exe.clone(), tooltip.clone()));
         }
-        if name.is_empty() && tooltip.is_empty() {
-            registry_index.insert((exe, out[idx].pid), idx);
+        if !name.is_empty() {
+            name_rows
+                .entry(name.clone())
+                .or_default()
+                .push(tooltip.clone());
         }
+        if !name.is_empty() && !tooltip.is_empty() {
+            label_pairs_seen.insert((name, tooltip));
+        } else if !live && name.is_empty() && tooltip.is_empty() {
+            empty_registry_seen.insert((exe, app.pid));
+        }
+        out.push(app);
     }
+
     out.sort_by_key(|app| app.name.to_lowercase());
     out
 }
-
 
 fn enumerate_background_apps_unfiltered(
     processes: &mut RunningProcessMap,
@@ -1726,17 +1552,24 @@ fn enumerate_background_apps_unfiltered(
         .collect();
 
     let live = live_tray::snapshot();
-    // Keep every registry row as a supplement: an icon the spy observed can
-    // still be dropped from the live list (hidden, incomplete callback, pid
-    // mismatch), and filtering its registry row out as well made running
-    // apps vanish from Background Apps. Duplicates against live rows are
-    // removed by `merge_live_and_registry_apps`.
+    let observed = live_tray::observed_pin_keys();
     let registry_icons = || {
-        if with_artwork {
+        let icons = if with_artwork {
             tray_host::enumerate_tray_icons_with_artwork()
         } else {
             tray_host::enumerate_tray_icons()
-        }
+        };
+        icons
+            .into_iter()
+            .filter(|icon| {
+                !observed.contains(&icon.key)
+                    && !observed.contains(&tray_host::pin_key(
+                        None,
+                        Some(&icon.executable_path),
+                        icon.uid,
+                    ))
+            })
+            .collect()
     };
     let live_apps = if live.is_empty() {
         Vec::new()
@@ -1955,16 +1788,9 @@ fn request_window_foreground(
     set_foreground: impl FnOnce() -> bool,
 ) -> bool {
     if needs_show {
-        // ShowWindowAsync only acknowledges that restoration was requested,
-        // but a window that was asked to show counts as activated even when
-        // Windows refuses the foreground change: treating that as failure
-        // fell through to tray posts, Explorer forwarding and exe relaunch
-        // for a window that was already on screen.
-        let shown = show();
-        let _ = set_foreground();
-        return shown;
-    }
-    if already_foreground {
+        // ShowWindowAsync only acknowledges that restoration was requested.
+        show();
+    } else if already_foreground {
         return true;
     }
     set_foreground()
@@ -2000,12 +1826,9 @@ fn activate_or_relaunch(
     double_click: Option<bool>,
     source_flyout: Option<flyout::LiveUpdateHandle>,
 ) {
-    // Double-click posts immediately. Single click goes through the worker
-    // so a posted-but-ignored notification (apps that only react to
-    // WM_LBUTTONDBLCLK, e.g. LINE) can fall back to a double-click post.
-    if double_click == Some(true)
+    if let Some(double_click) = double_click
         && let Some(icon) = gesture_icon(app, &live_tray::snapshot())
-        && post_primary_at_cursor(&icon, true)
+        && post_primary_at_cursor(&icon, double_click)
     {
         return;
     }
@@ -2017,21 +1840,6 @@ fn activate_or_relaunch(
     dispatch_tray_activation(generation, None, move |generation, point| {
         activate_background_app(owner, app, generation, point, double_click, source_flyout);
     });
-}
-
-/// Last-resort activation: execute the exe instead of showing an error.
-/// Single-instance tray apps (LINE and similar) forward this to the running
-/// instance and open; multi-instance apps may open a new window, which is
-/// still preferable to a dead-end error dialog. Only used after window,
-/// tray-callback and Explorer-forward routes have all failed.
-fn launch_fallback(owner: usize, app: &BackgroundApp, generation: usize) {
-    if activation_is_current(generation)
-        && app.exe_path.trim().to_ascii_lowercase().ends_with(".exe")
-    {
-        launch_app_from_owner(owner, app.exe_path.clone());
-    } else if activation_is_current(generation) {
-        show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
-    }
 }
 
 fn activate_background_app(
@@ -2072,8 +1880,8 @@ fn activate_background_app(
         return;
     }
     if !verified_pid && !exact {
-        if double_click.is_none() {
-            launch_fallback(owner, &app, generation);
+        if double_click.is_none() && activation_is_current(generation) {
+            show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
         }
         return;
     }
@@ -2132,7 +1940,11 @@ fn activate_background_app(
         // Give the app a moment to actually show; if it re-hides itself
         // (some apps intercept the show), fall through to the tray route.
         std::thread::sleep(std::time::Duration::from_millis(120));
-        if !activation_is_current(generation) {
+        if !activation_is_current(generation)
+            || source_flyout
+                .as_ref()
+                .is_some_and(flyout::LiveUpdateHandle::is_closed)
+        {
             return;
         }
         if unsafe { IsWindowVisible(window as HWND) } != 0 {
@@ -2162,11 +1974,9 @@ fn activate_background_app(
             matching_live_tray_icon(&by_path, &icons).cloned()
         })
         .filter(|icon| {
-            // Overflow (hidden) icons post to the same callback; excluding
-            // them forced the slow Explorer-forward route for apps whose
-            // icon lives in the overflow.
-            icon.exe_path.eq_ignore_ascii_case(&app.exe_path)
-                && (icon.pid == 0 || pids.contains(&icon.pid))
+            !icon.hidden
+                && icon.exe_path.eq_ignore_ascii_case(&app.exe_path)
+                && pids.contains(&icon.pid)
         });
     let use_double_click = double_click.unwrap_or(false);
     let multiple_icons = icons
@@ -2175,35 +1985,12 @@ fn activate_background_app(
         .take(2)
         .count()
         > 1;
-    if let Some(icon) = &icon
-        && activation_is_current(generation)
-        && live_tray::post_tray_primary_activation(icon, point, use_double_click)
-            == TrayContextMenuResult::Posted
-    {
-        if use_double_click {
-            return;
-        }
-        // A successful post does not mean the app reacted: some tray apps
-        // ignore WM_LBUTTONDOWN/UP and NIN_SELECT and only open on
-        // WM_LBUTTONDBLCLK. Give the app a moment to show a window, then
-        // escalate to a double-click post before giving up to the Explorer
-        // forward / launch fallback below.
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        if !activation_is_current(generation) {
-            return;
-        }
-        let window_shown = pids.iter().any(|&pid| {
-            tracker::find_app_window(pid)
-                .is_some_and(|window| unsafe { IsWindowVisible(window as HWND) } != 0)
-        });
-        if window_shown {
-            return;
-        }
-        if live_tray::post_tray_primary_activation(icon, point, true)
-            == TrayContextMenuResult::Posted
-        {
-            return;
-        }
+    if icon.is_some_and(|icon| {
+        activation_is_current(generation)
+            && live_tray::post_tray_primary_activation(&icon, point, use_double_click)
+                == TrayContextMenuResult::Posted
+    }) {
+        return;
     }
     if !multiple_icons && activation_is_current(generation) {
         let forward = || {
@@ -2251,7 +2038,7 @@ fn activate_background_app(
             return;
         }
         if gesture_is_current() {
-            launch_fallback(owner, &app, generation);
+            show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
         }
         return;
     }
@@ -2260,11 +2047,11 @@ fn activate_background_app(
     {
         return;
     }
-    // A verified running app may refuse or take time to restore, and some
-    // apps (registry-only rows with no observed callback) cannot be woken
-    // by any tray route. Executing the exe is the last resort: single-
-    // instance apps forward it to the running instance and open.
-    launch_fallback(owner, &app, generation);
+    // A verified running app may refuse or take time to restore. Starting a
+    // second instance is not a valid recovery from that failure.
+    if activation_is_current(generation) {
+        show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
+    }
 }
 
 /// Normalizes an executable path for exact case-insensitive matching without
@@ -2699,14 +2486,16 @@ fn post_live_tray_context_menu(app: &BackgroundApp, click_point: POINT) -> TrayC
 
 /// Icon rebuilt from the row's own stored registration (`tray_hwnd`,
 /// `tray_uid`, `callback_message`). Used when the live snapshot cannot be
-/// matched to the row (registration predates the spy, owner pid differs
-/// from the resolved process, ...): the right-click path already posts to
-/// these stored fields, and the primary click must not be stricter.
-/// `pid` stays 0 so validation checks the HWND owner's image path instead
-/// of demanding one specific pid. An unobserved protocol version defaults
-/// to NOTIFYICON_VERSION_4, the version current Windows tray apps use.
+/// matched to the row (registration predates the spy, or the icon was hydrated
+/// into the row before the gesture). `pid` stays pinned to `app.pid` so
+/// `live_tray::is_live_window_valid` verifies the HWND still belongs to the
+/// same process instead of matching a recycled handle. `version` is kept
+/// verbatim (`Option<u32>`) so legacy v0/v3 apps never receive v4 payloads and
+/// unobserved versions stay `None`. `live_tray::snapshot()` omits `NIS_HIDDEN`
+/// entries, so `hidden` cannot be verified from that snapshot alone; `false`
+/// here represents only the stored registration and not overflow membership.
 fn stored_tray_icon(app: &BackgroundApp) -> Option<LiveTrayIcon> {
-    if app.tray_hwnd == 0 || app.callback_message == 0 {
+    if app.pid == 0 || app.tray_hwnd == 0 || app.callback_message == 0 {
         return None;
     }
     Some(LiveTrayIcon {
@@ -2714,11 +2503,11 @@ fn stored_tray_icon(app: &BackgroundApp) -> Option<LiveTrayIcon> {
         uid: app.tray_uid.unwrap_or(0),
         guid: app.tray_guid.clone(),
         callback_message: app.callback_message,
-        version: Some(app.tray_version.unwrap_or(4)),
+        version: app.tray_version,
         tooltip: app.tooltip.clone().unwrap_or_default(),
         image: None,
         hidden: false,
-        pid: 0,
+        pid: app.pid,
         exe_path: app.exe_path.clone(),
     })
 }
@@ -4224,9 +4013,8 @@ mod tray_fix_tests {
     }
 
     #[test]
-    fn accepted_restore_completes_activation_even_if_foreground_is_refused() {
-        assert!(super::request_window_foreground(
-
+    fn accepted_restore_does_not_complete_failed_foreground_activation() {
+        assert!(!super::request_window_foreground(
             true,
             false,
             || true,
@@ -4256,6 +4044,43 @@ mod tray_fix_tests {
             || panic!("visible window"),
             || false
         ));
+    }
+
+    #[test]
+    fn stored_tray_icon_preserves_version_and_requires_pid_and_hwnd() {
+        let base = BackgroundApp {
+            exe_path: r"C:\Apps\Tray.exe".into(),
+            pid: 4242,
+            tray_hwnd: 0x1234,
+            tray_uid: Some(7),
+            tray_guid: Some("tray-guid".into()),
+            callback_message: 0x8001,
+            tooltip: Some("Tray".into()),
+            ..Default::default()
+        };
+        for version in [None, Some(0), Some(3), Some(4)] {
+            let mut app = base.clone();
+            app.tray_version = version;
+            let icon = super::stored_tray_icon(&app).expect("valid stored tray row");
+            assert_eq!(icon.version, version);
+            assert_eq!(icon.pid, 4242);
+            assert_eq!(icon.hwnd, 0x1234);
+            assert_eq!(icon.uid, 7);
+            assert_eq!(icon.callback_message, 0x8001);
+            assert!(!icon.hidden);
+        }
+
+        let mut missing_pid = base.clone();
+        missing_pid.pid = 0;
+        assert!(super::stored_tray_icon(&missing_pid).is_none());
+
+        let mut missing_hwnd = base.clone();
+        missing_hwnd.tray_hwnd = 0;
+        assert!(super::stored_tray_icon(&missing_hwnd).is_none());
+
+        let mut missing_callback = base;
+        missing_callback.callback_message = 0;
+        assert!(super::stored_tray_icon(&missing_callback).is_none());
     }
 
     #[test]
