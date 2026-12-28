@@ -928,16 +928,23 @@ fn registered_overflow_point(
     Some(point)
 }
 
+struct IconTarget<'a> {
+    keys: &'a MatchKeys,
+    pid: u32,
+    registration: &'a RegisteredTrayIcon,
+}
+
 fn find_and_forward(
     tray: &ExplorerTray,
-    keys: &MatchKeys,
-    target_pid: u32,
-    registration: &RegisteredTrayIcon,
+    target: IconTarget<'_>,
     dispatch_state: &AtomicU8,
     action: TrayAction,
     source: POINT,
     is_current: &impl Fn() -> bool,
 ) -> ExplorerTrayForward {
+    let keys = target.keys;
+    let target_pid = target.pid;
+    let registration = target.registration;
     let try_registered_click = |click_source: POINT, double_click: bool, already_claimed: bool| {
         if !pointer_still_at(click_source) {
             return None;
@@ -1191,9 +1198,11 @@ fn forward_explorer_tray(
         .spawn(move || {
             let outcome = find_and_forward(
                 &tray,
-                &keys,
-                target_pid,
-                &registration,
+                IconTarget {
+                    keys: &keys,
+                    pid: target_pid,
+                    registration: &registration,
+                },
                 &worker_dispatch_state,
                 action,
                 source,
