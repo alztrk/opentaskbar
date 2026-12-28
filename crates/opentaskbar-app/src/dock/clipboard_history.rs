@@ -313,7 +313,7 @@ fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
             read_u32(dib, 40)?,
             read_u32(dib, 44)?,
             read_u32(dib, 48)?,
-            read_u32(dib, 52).unwrap_or(0),
+            dib_alpha_mask(dib, header_size, compression)?,
         ))
     } else {
         None
@@ -371,6 +371,19 @@ fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
         )
         .ok()?;
     Some(png)
+}
+
+/// Reads the alpha bitfield mask only when the DIB header or compression
+/// format actually carries one. A 40-byte `BI_BITFIELDS` header has only the
+/// three RGB masks; offset 52 is the first pixel there, not an alpha mask.
+fn dib_alpha_mask(dib: &[u8], header_size: usize, compression: u32) -> Option<u32> {
+    if header_size >= 56 {
+        return read_u32(dib, 52);
+    }
+    if header_size == 40 && compression == 6 {
+        return read_u32(dib, 52);
+    }
+    Some(0)
 }
 
 fn dib_pixel_offset(
@@ -494,6 +507,34 @@ mod tests {
             .map(|image| image.to_rgba8())
             .expect("DIBV5 should convert back to PNG");
         assert_eq!(restored, source);
+    }
+
+    #[test]
+    fn clipboard_40_byte_bitfields_dib_does_not_treat_pixels_as_alpha_mask() {
+        // 40-byte BITMAPINFOHEADER + 3 RGB masks (12 bytes) -> pixels at 52.
+        // Two distinct pixels whose first pixel bytes would form a bogus mask.
+        let mut dib = vec![0; 52];
+        write_u32(&mut dib, 0, 40).expect("header size fits");
+        write_i32(&mut dib, 4, 2).expect("width fits");
+        write_i32(&mut dib, 8, 1).expect("height fits");
+        write_u16(&mut dib, 12, 1).expect("one plane");
+        write_u16(&mut dib, 14, 32).expect("32-bit pixels");
+        write_u32(&mut dib, 16, 3).expect("BI_BITFIELDS");
+        write_u32(&mut dib, 20, 8).expect("pixel bytes fit");
+        write_u32(&mut dib, 40, 0x00ff_0000).expect("red mask");
+        write_u32(&mut dib, 44, 0x0000_ff00).expect("green mask");
+        write_u32(&mut dib, 48, 0x0000_00ff).expect("blue mask");
+        // Pixel values contain zero bytes; reading bytes at 52 as an alpha mask
+        // would zero alpha or produce wrong channel indices.
+        dib.extend_from_slice(&[0x10, 0x20, 0x30, 0x00]);
+        dib.extend_from_slice(&[0x40, 0x50, 0x60, 0x00]);
+
+        let png = dib_to_png(&dib).expect("valid 32-bit BI_BITFIELDS DIB should decode");
+        let decoded = image::load_from_memory(&png)
+            .expect("DIB output should be a PNG")
+            .to_rgba8();
+        assert_eq!(decoded.get_pixel(0, 0).0, [0x30, 0x20, 0x10, 255]);
+        assert_eq!(decoded.get_pixel(1, 0).0, [0x60, 0x50, 0x40, 255]);
     }
 
     #[test]

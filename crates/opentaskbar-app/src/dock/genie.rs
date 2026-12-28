@@ -25,10 +25,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::{
     Foundation::RECT as RawRect,
-    Graphics::Dwm::{
-        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED,
-        DwmGetWindowAttribute, DwmSetWindowAttribute,
-    },
+    Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
     UI::WindowsAndMessaging::{
         GA_ROOTOWNER, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowDisplayAffinity,
         GetWindowPlacement, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -54,7 +51,7 @@ const MINIMIZE_SETTLE: Duration = Duration::from_millis(180);
 /// here; the overlay only animates once the window is really gone).
 const CLOSE_SETTLE_LIMIT: Duration = Duration::from_millis(700);
 /// Safety upper bound for the post-restore VSync handoff so a window that
-/// refuses to un-minimize can never strand the overlay or DWM suppression.
+/// refuses to un-minimize can never strand the overlay.
 const RESTORE_HANDOFF_LIMIT: Duration = Duration::from_millis(120);
 /// Minimum wall-clock hold after `!IsIconic` so high-refresh displays (144–360 Hz)
 /// still give Chromium/VS Code/UWP time to composite underneath the overlay.
@@ -573,7 +570,7 @@ impl PendingRestore {
     }
 
     /// Cached and newly captured images must follow the same order. If any
-    /// step fails, the caller restores natively with suppression already gone.
+    /// step fails, the caller restores natively.
     fn begin(
         mut self,
         window: Window,
@@ -583,11 +580,6 @@ impl PendingRestore {
         pool: &mut Option<PooledOverlay>,
     ) -> windows::core::Result<Option<Stage>> {
         if !self.current(window) {
-            return Ok(None);
-        }
-        let suppression = TransitionSuppression::disable(window);
-        if !suppression.safe() {
-            genie_abort_log("restore", "suppression-unsafe", window);
             return Ok(None);
         }
         let overlay = acquire_overlay(pool, &image.gpu, geometry.surface())?;
@@ -611,7 +603,6 @@ impl PendingRestore {
             request: self,
             image,
             overlay,
-            _suppression: suppression,
             geometry,
             start: Instant::now(),
         }))
@@ -1025,68 +1016,6 @@ struct WindowPlacementSnapshot {
     maximized: bool,
 }
 
-/// Suppresses Windows' native DWM minimize/restore transition animation on a
-/// target HWND while Genie drives the visual transition.
-///
-/// `DWMWA_TRANSITIONS_FORCEDISABLED` is write-only in DWM (`DwmGetWindowAttribute`
-/// returns `E_INVALIDARG`), so we set `1` via `DwmSetWindowAttribute` and restore
-/// `0` on drop when the target window is still live.
-struct TransitionSuppression {
-    window: Window,
-    /// Whether OpenTaskbar disabled native transitions on `window` and must restore `0`.
-    restore: bool,
-    /// Whether native transitions were successfully suppressed for this animation.
-    safe: bool,
-}
-
-impl TransitionSuppression {
-    fn disable(window: Window) -> Self {
-        let disabled: i32 = 1;
-        // SAFETY: `DWMWA_TRANSITIONS_FORCEDISABLED` takes a 4-byte `BOOL`.
-        let hr = unsafe {
-            DwmSetWindowAttribute(
-                window.hwnd().0,
-                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
-                (&raw const disabled).cast(),
-                std::mem::size_of::<i32>() as u32,
-            )
-        };
-        let ok = hr >= 0;
-        Self {
-            window,
-            restore: ok,
-            safe: ok,
-        }
-    }
-
-    fn safe(&self) -> bool {
-        self.safe
-    }
-}
-
-impl Drop for TransitionSuppression {
-    fn drop(&mut self) {
-        if !self.restore {
-            return;
-        }
-        // Revalidate the HWND/PID pair before writing: the window may have been
-        // destroyed or its handle reused while the animation owned the guard.
-        if !self.window.live() {
-            return;
-        }
-        let enabled: i32 = 0;
-        // SAFETY: `DWMWA_TRANSITIONS_FORCEDISABLED` takes a 4-byte `BOOL`.
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                self.window.hwnd().0,
-                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
-                (&raw const enabled).cast(),
-                std::mem::size_of::<i32>() as u32,
-            );
-        }
-    }
-}
-
 fn monitor_rects_for_hwnd(hwnd: HWND) -> Option<(RECT, RECT)> {
     // SAFETY: read-only monitor queries; output struct is initialized.
     let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -1377,7 +1306,6 @@ enum Stage {
     AwaitingClose {
         image: Image,
         overlay: Overlay,
-        _suppression: TransitionSuppression,
         geometry: Geometry,
         dock_anchor: usize,
         started: Instant,
@@ -1387,17 +1315,12 @@ enum Stage {
     Closing {
         image: Image,
         overlay: Overlay,
-        _suppression: TransitionSuppression,
         geometry: Geometry,
         start: Instant,
     },
     Minimizing {
         image: Image,
         overlay: Overlay,
-        /// Keeps native DWM minimize animation disabled while Genie animates.
-        /// Declared after `overlay` so the overlay tears down before DWM
-        /// transitions are re-enabled.
-        _suppression: TransitionSuppression,
         geometry: Geometry,
         settle_start: Instant,
         /// Set once `minimized_confirmed` is true and 1 DWM settle frame has
@@ -1414,26 +1337,18 @@ enum Stage {
         request: PendingRestore,
         image: Image,
         overlay: Overlay,
-        /// Keeps native DWM transitions disabled for the whole restore so the
-        /// final un-minimize cannot play a second animation. Declared after
-        /// `overlay` so the overlay tears down first.
-        _suppression: TransitionSuppression,
         geometry: Geometry,
         start: Instant,
     },
-    /// Holds the unwarped final (`progress = 0.0`) overlay frame and DWM
-    /// transition suppression across the VSync composition frame where the real
-    /// window un-minimizes, preventing Windows' native restore animation and
-    /// ensuring a 1:1 geometric handoff.
+    /// Holds the unwarped final (`progress = 0.0`) overlay frame across the
+    /// VSync composition frame where the real window un-minimizes, ensuring a
+    /// 1:1 geometric handoff.
     CompletingRestore {
         generation: usize,
         foreground: usize,
         ignored_foreground: usize,
-        /// Declared before `_suppression` so the overlay hides/tears down while
-        /// DWM transitions remain suppressed, then `_suppression` restores DWM.
         gpu: Arc<Gpu>,
         overlay: Overlay,
-        _suppression: TransitionSuppression,
         started: Instant,
         unminimized_at: Option<Instant>,
         post_unminimize_frames: u8,
@@ -1856,7 +1771,7 @@ enum RestoreFrame {
 
 /// The real HWND must stay iconic until the exact, unwarped frame is accepted.
 /// A failed presentation falls back outside the renderer, after dropping the
-/// overlay and its DWM guard. A denied or stale request must never be retried.
+/// overlay. A denied or stale request must never be retried.
 fn render_restore_frame(
     elapsed: Duration,
     draw: impl FnOnce(f32, bool) -> windows::core::Result<bool>,
@@ -1895,8 +1810,8 @@ enum RestoreHandoff {
 }
 
 /// Pure handoff policy after verified activation at the end of a Genie
-/// restore: hold the unwarped `progress = 0.0` overlay and DWM transition
-/// suppression until the window is non-iconic AND at least
+/// restore: hold the unwarped `progress = 0.0` overlay until the window is
+/// non-iconic AND at least
 /// `RESTORE_HANDOFF_VSYNC_FRAMES` VSync tick AND `RESTORE_HANDOFF_MIN_HOLD`
 /// have elapsed (bounded by `RESTORE_HANDOFF_LIMIT`) so high-refresh displays
 /// (144–360 Hz) never tear down the overlay before the app composites.
@@ -2927,41 +2842,33 @@ impl DockState {
                     Stage::AwaitingClose {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     }
                     | Stage::Closing {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     } => {
                         self.genie_overlay = recycle_overlay(image.gpu, overlay);
-                        drop(_suppression);
                     }
                     Stage::Restoring {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     }
                     | Stage::Minimizing {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     } => {
                         self.genie_overlay = recycle_overlay(image.gpu, overlay);
-                        drop(_suppression);
                     }
                     Stage::CompletingRestore {
                         gpu,
                         overlay,
-                        _suppression,
                         ..
                     } => {
                         self.genie_overlay = recycle_overlay(gpu, overlay);
-                        drop(_suppression);
                         if transition.window.live() && !transition.window.minimized() {
                             self.record_restored_foreground(transition.window.hwnd);
                         }
@@ -2987,38 +2894,31 @@ impl DockState {
                     Stage::AwaitingClose {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     }
                     | Stage::Closing {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     }
                     | Stage::Minimizing {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     }
                     | Stage::Restoring {
                         image,
                         overlay,
-                        _suppression,
                         ..
                     } => {
                         self.genie_overlay = recycle_overlay(image.gpu, overlay);
-                        drop(_suppression);
                     }
                     Stage::CompletingRestore {
                         gpu,
                         overlay,
-                        _suppression,
                         ..
                     } => {
                         self.genie_overlay = recycle_overlay(gpu, overlay);
-                        drop(_suppression);
                     }
                     Stage::AwaitingActivation { visual, .. } => {
                         log_awaiting_activation_cancel(self.hwnd, visual, finish_pending);
@@ -4220,25 +4120,6 @@ fn step(
                     if let Some(placement) = window.placement() {
                         image.placement = placement;
                     }
-                    // Suppress Windows' native DWM transition BEFORE creating or
-                    // showing the overlay so an unsafe target (e.g. UIPI) never
-                    // flashes a 1-frame overlay.
-                    let suppression = TransitionSuppression::disable(window);
-                    if !suppression.safe() {
-                        genie_abort_log("capturing", "suppression-unsafe", window);
-                        capture_fallback(
-                            window,
-                            close_after,
-                            dock_hwnd,
-                            last_foreground,
-                            require_foreground,
-                        );
-                        return Ok(StepOutcome::CacheOnly {
-                            image,
-                            expires: now + SNAPSHOT_LIFETIME,
-                            recycled: None,
-                        });
-                    }
                     let first_frame = acquire_overlay(overlay_pool, &image.gpu, geometry.surface())
                         .and_then(|overlay| {
                             overlay
@@ -4257,7 +4138,6 @@ fn step(
                         Ok(Some(overlay)) => overlay,
                         Ok(None) => {
                             genie_abort_log("capturing", "first-frame-not-presented", window);
-                            drop(suppression);
                             capture_fallback(
                                 window,
                                 close_after,
@@ -4272,7 +4152,6 @@ fn step(
                             });
                         }
                         Err(error) => {
-                            drop(suppression);
                             capture_fallback(
                                 window,
                                 close_after,
@@ -4292,7 +4171,6 @@ fn step(
                         return Ok(StepOutcome::Continue(Stage::AwaitingClose {
                             image,
                             overlay,
-                            _suppression: suppression,
                             geometry,
                             dock_anchor,
                             started: close_start,
@@ -4307,7 +4185,6 @@ fn step(
                     Ok(StepOutcome::Continue(Stage::Minimizing {
                         image,
                         overlay,
-                        _suppression: suppression,
                         geometry,
                         settle_start: Instant::now(),
                         travel_start: None,
@@ -4397,7 +4274,6 @@ fn step(
         Stage::Minimizing {
             image,
             overlay,
-            _suppression,
             geometry,
             settle_start,
             mut travel_start,
@@ -4413,12 +4289,10 @@ fn step(
                 MinimizeSettle::Continue { confirmed } => confirmed,
                 MinimizeSettle::RestoredExternally => {
                     let recycled = recycle_overlay(image.gpu, overlay);
-                    drop(_suppression);
                     return Ok(StepOutcome::Abort { recycled });
                 }
                 MinimizeSettle::Refused => {
                     let recycled = recycle_overlay(image.gpu, overlay);
-                    drop(_suppression);
                     return Ok(StepOutcome::RefusedMinimize { recycled });
                 }
             };
@@ -4430,7 +4304,6 @@ fn step(
                 let elapsed = now.duration_since(t0);
                 if elapsed >= TRAVEL {
                     let recycled = recycle_overlay(Arc::clone(&image.gpu), overlay);
-                    drop(_suppression);
                     return Ok(StepOutcome::MinimizeComplete {
                         image,
                         expires: now + SNAPSHOT_LIFETIME,
@@ -4465,7 +4338,6 @@ fn step(
             Ok(StepOutcome::Continue(Stage::Minimizing {
                 image,
                 overlay,
-                _suppression,
                 geometry,
                 settle_start,
                 travel_start,
@@ -4480,7 +4352,6 @@ fn step(
         Stage::AwaitingClose {
             image,
             overlay,
-            _suppression,
             geometry,
             dock_anchor,
             started,
@@ -4493,7 +4364,6 @@ fn step(
                     Ok(StepOutcome::Continue(Stage::Closing {
                         image,
                         overlay,
-                        _suppression,
                         geometry,
                         start: now,
                     }))
@@ -4501,7 +4371,6 @@ fn step(
                 CloseSettle::Refused => {
                     genie_abort_log("closing", "close-refused", window);
                     let recycled = recycle_overlay(Arc::clone(&image.gpu), overlay);
-                    drop(_suppression);
                     Ok(StepOutcome::CacheOnly {
                         image,
                         expires: now + SNAPSHOT_LIFETIME,
@@ -4511,7 +4380,6 @@ fn step(
                 CloseSettle::Wait => Ok(StepOutcome::Continue(Stage::AwaitingClose {
                     image,
                     overlay,
-                    _suppression,
                     geometry,
                     dock_anchor,
                     started,
@@ -4522,14 +4390,12 @@ fn step(
         Stage::Closing {
             image,
             overlay,
-            _suppression,
             geometry,
             start,
         } => {
             let elapsed = now.duration_since(start);
             if elapsed >= TRAVEL {
                 let recycled = recycle_overlay(image.gpu, overlay);
-                drop(_suppression);
                 return Ok(StepOutcome::CloseComplete { recycled });
             }
             let progress = ease_in_out(elapsed.as_secs_f32() / TRAVEL.as_secs_f32());
@@ -4546,7 +4412,6 @@ fn step(
             Ok(StepOutcome::Continue(Stage::Closing {
                 image,
                 overlay,
-                _suppression,
                 geometry,
                 start,
             }))
@@ -4555,7 +4420,6 @@ fn step(
             request,
             image,
             overlay,
-            _suppression,
             geometry,
             start,
         } => {
@@ -4585,7 +4449,6 @@ fn step(
                     request,
                     image,
                     overlay,
-                    _suppression,
                     geometry,
                     start,
                 })),
@@ -4600,7 +4463,6 @@ fn step(
                         ignored_foreground: request.ignored_foreground,
                         gpu: image.gpu,
                         overlay,
-                        _suppression,
                         started: Instant::now(),
                         unminimized_at: (!window.minimized()).then(Instant::now),
                         post_unminimize_frames: 0,
@@ -4608,18 +4470,15 @@ fn step(
                 }
                 Ok(RestoreFrame::Cancelled) => {
                     let recycled = recycle_overlay(image.gpu, overlay);
-                    drop(_suppression);
                     Ok(StepOutcome::Abort { recycled })
                 }
                 Ok(RestoreFrame::NotPresented) => {
                     genie_abort_log("restore", "final-frame-not-presented", window);
                     drop(overlay);
-                    drop(_suppression);
                     Ok(StepOutcome::RestoreAbandoned)
                 }
                 Err(error) => {
                     drop(overlay);
-                    drop(_suppression);
                     Err(error)
                 }
             }
@@ -4630,7 +4489,6 @@ fn step(
             ignored_foreground,
             gpu,
             overlay,
-            _suppression,
             started,
             unminimized_at,
             post_unminimize_frames,
@@ -4658,7 +4516,6 @@ fn step(
             match handoff {
                 RestoreHandoff::Complete => {
                     let recycled = recycle_overlay(gpu, overlay);
-                    drop(_suppression);
                     Ok(StepOutcome::RestoreComplete { recycled })
                 }
                 RestoreHandoff::Continue {
@@ -4670,7 +4527,6 @@ fn step(
                     ignored_foreground,
                     gpu,
                     overlay,
-                    _suppression,
                     started,
                     unminimized_at: if unminimized_seen {
                         Some(unminimized_at.unwrap_or_else(Instant::now))
@@ -4682,12 +4538,10 @@ fn step(
                 RestoreHandoff::TimedOut => {
                     // A timeout cannot renew the user's foreground permission.
                     drop(overlay);
-                    drop(_suppression);
                     Ok(StepOutcome::RestoreAbandoned)
                 }
                 RestoreHandoff::Cancelled => {
                     *overlay_pool = recycle_overlay(gpu, overlay);
-                    drop(_suppression);
                     Ok(StepOutcome::RestoreInterrupted)
                 }
             }

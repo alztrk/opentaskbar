@@ -210,6 +210,7 @@ pub fn group_content_width(widths: &[f32], group: &[usize], gap: f32) -> f32 {
 
 /// Writes the resting chip rects (island DIPs, no slide offset) of one page into
 /// `rects`, clearing it first so its capacity is reused across pages and renders.
+/// Entries stay in logical widget order; in RTL each span is mirrored physically.
 pub fn page_chip_rects_into(
     groups: &[Vec<usize>],
     chip_widths: &[f32],
@@ -217,6 +218,31 @@ pub fn page_chip_rects_into(
     page: usize,
     header: &IslandHeaderLayout,
     gap: f32,
+    rects: &mut Vec<(usize, DipRect)>,
+) {
+    page_chip_rects_into_direction(
+        groups,
+        chip_widths,
+        page_ids,
+        page,
+        header,
+        gap,
+        opentaskbar_ui::direction::direction(),
+        rects,
+    );
+}
+
+/// Direction-parameterized [`page_chip_rects_into`] so paint, hit-testing and
+/// drag insertion can share and verify one geometry source.
+#[allow(clippy::too_many_arguments)]
+pub fn page_chip_rects_into_direction(
+    groups: &[Vec<usize>],
+    chip_widths: &[f32],
+    page_ids: &[String],
+    page: usize,
+    header: &IslandHeaderLayout,
+    gap: f32,
+    dir: opentaskbar_ui::direction::Direction,
     rects: &mut Vec<(usize, DipRect)>,
 ) {
     rects.clear();
@@ -251,9 +277,38 @@ pub fn page_chip_rects_into(
             .copied()
             .map_or(96.0, sanitize_width)
             .min(vp_w);
-        rects.push((idx, (x, top, x + w, top + header.chip_h)));
+        let (l, r) = opentaskbar_ui::direction::mirror_span(
+            dir,
+            header.content_left,
+            header.content_right,
+            x,
+            x + w,
+        );
+        rects.push((idx, (l, top, r, top + header.chip_h)));
         x += w + gap;
     }
+}
+
+/// Maps the pointer's island-local DIP X onto the widget insertion index for
+/// the current page. Rect entries are in logical widget order; in RTL a chip is
+/// physically mirrored, so a pointer on the right half of the first chip
+/// inserts before logical widget 0.
+pub fn island_transfer_insertion_index_for_rects(
+    rects: &[(usize, DipRect)],
+    pointer_x: f32,
+    fallback: usize,
+    dir: opentaskbar_ui::direction::Direction,
+) -> usize {
+    let rtl = dir.is_rtl();
+    rects
+        .iter()
+        .find(|(_, rect)| {
+            let mid = (rect.0 + rect.2) * 0.5;
+            if rtl { pointer_x > mid } else { pointer_x < mid }
+        })
+        .map(|(index, _)| *index)
+        .or_else(|| rects.last().map(|(index, _)| index + 1))
+        .unwrap_or(fallback)
 }
 
 /// Base width of each detail control cluster. The trailing cluster also
@@ -629,6 +684,181 @@ mod page_sync_tests {
                     )
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn page_chip_rects_mirror_in_rtl_and_keep_widget_identity() {
+        use opentaskbar_ui::direction::Direction;
+
+        let groups = vec![vec![0, 1]];
+        let widths = [100.0, 60.0];
+        let ids = ["first".to_owned(), "second".to_owned()];
+        let header = island_header_layout_for_direction(
+            (540.0, 50.0, 50.0),
+            1,
+            0,
+            false,
+            false,
+            Direction::Ltr,
+        );
+        let rtl_header = island_header_layout_for_direction(
+            (540.0, 50.0, 50.0),
+            1,
+            0,
+            false,
+            false,
+            Direction::Rtl,
+        );
+        // The symmetric content box is identical in both directions; chips
+        // mirror inside it.
+        assert!((rtl_header.content_left - header.content_left).abs() < 0.01);
+        assert!((rtl_header.content_right - header.content_right).abs() < 0.01);
+
+        let mut ltr = Vec::new();
+        let mut rtl = Vec::new();
+        page_chip_rects_into_direction(
+            &groups,
+            &widths,
+            &ids,
+            0,
+            &header,
+            10.0,
+            Direction::Ltr,
+            &mut ltr,
+        );
+        page_chip_rects_into_direction(
+            &groups,
+            &widths,
+            &ids,
+            0,
+            &rtl_header,
+            10.0,
+            Direction::Rtl,
+            &mut rtl,
+        );
+        // Logical widget order is preserved in both directions.
+        assert_eq!(
+            ltr.iter().map(|(idx, _)| *idx).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(
+            rtl.iter().map(|(idx, _)| *idx).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        // Chip 0 (logical first) moves to the right edge; chip 1 to the left.
+        let rtl_first = rtl[0].1;
+        assert!(rtl_first.0 > rtl[1].1.0, "RTL lays chip 0 right of chip 1");
+        assert!(rtl_first.2 > rtl[1].1.2);
+        let mirror = |rect: DipRect, h: &IslandHeaderLayout| -> DipRect {
+            let (l, r) = opentaskbar_ui::direction::mirror_span(
+                Direction::Rtl,
+                h.content_left,
+                h.content_right,
+                rect.0,
+                rect.2,
+            );
+            (l, rect.1, r, rect.3)
+        };
+        assert_eq!(mirror(ltr[0].1, &rtl_header), rtl[0].1);
+        assert_eq!(mirror(ltr[1].1, &rtl_header), rtl[1].1);
+    }
+
+    #[test]
+    fn rtl_drag_insertion_agrees_with_mirrored_chip_rects() {
+        use opentaskbar_ui::direction::Direction;
+
+        let groups = vec![vec![0, 1]];
+        let widths = [100.0, 60.0];
+        let ids = ["first".to_owned(), "second".to_owned()];
+        let header = island_header_layout_for_direction(
+            (540.0, 50.0, 50.0),
+            1,
+            0,
+            false,
+            false,
+            Direction::Rtl,
+        );
+        let mut rects = Vec::new();
+        page_chip_rects_into_direction(
+            &groups,
+            &widths,
+            &ids,
+            0,
+            &header,
+            10.0,
+            Direction::Rtl,
+            &mut rects,
+        );
+        let chip0 = rects[0].1;
+        let chip1 = rects[1].1;
+        assert_eq!(
+            island_transfer_insertion_index_for_rects(&rects, chip0.2, 2, Direction::Rtl),
+            0
+        );
+        // Pointer just inside chip0's left half lies between widget 0 and 1.
+        assert_eq!(
+            island_transfer_insertion_index_for_rects(
+                &rects,
+                chip0.0 + (chip0.2 - chip0.0) * 0.25,
+                2,
+                Direction::Rtl
+            ),
+            1
+        );
+        assert_eq!(
+            island_transfer_insertion_index_for_rects(
+                &rects,
+                (chip0.0 + chip1.2) * 0.5,
+                2,
+                Direction::Rtl
+            ),
+            1
+        );
+        assert_eq!(
+            island_transfer_insertion_index_for_rects(&rects, chip1.0 - 1.0, 2, Direction::Rtl),
+            2
+        );
+
+        // LTR keeps the same identity mapping against LTR rects.
+        let ltr_header = island_header_layout_for_direction(
+            (540.0, 50.0, 50.0),
+            1,
+            0,
+            false,
+            false,
+            Direction::Ltr,
+        );
+        let mut ltr_rects = Vec::new();
+        page_chip_rects_into_direction(
+            &groups,
+            &widths,
+            &ids,
+            0,
+            &ltr_header,
+            10.0,
+            Direction::Ltr,
+            &mut ltr_rects,
+        );
+        let ltr_chip0 = ltr_rects[0].1;
+        let ltr_chip1 = ltr_rects[1].1;
+        assert_eq!(
+            island_transfer_insertion_index_for_rects(
+                &ltr_rects,
+                ltr_chip0.0 - 1.0,
+                2,
+                Direction::Ltr
+            ),
+            0
+        );
+        assert_eq!(
+            island_transfer_insertion_index_for_rects(
+                &ltr_rects,
+                ltr_chip1.2 + 1.0,
+                2,
+                Direction::Ltr
+            ),
+            2
         );
     }
 

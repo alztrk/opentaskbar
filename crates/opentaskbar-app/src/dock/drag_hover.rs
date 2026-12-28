@@ -72,9 +72,10 @@ impl DockState {
         }
         self.cancel_drag_hover();
         if let Some(target) = target {
-            super::external_drop::set_hover_only(self.hwnd, true);
             // SAFETY: the timer is owned by the dock HWND and killed on leave or teardown.
-            if unsafe { SetTimer(self.hwnd as HWND, TIMER_DRAG_HOVER, delay_ms(), None) } != 0 {
+            let armed = unsafe { SetTimer(self.hwnd as HWND, TIMER_DRAG_HOVER, delay_ms(), None) };
+            if armed != 0 {
+                super::external_drop::set_hover_only(self.hwnd, true);
                 self.drag_hover = Some(target);
             }
         }
@@ -124,6 +125,27 @@ impl DockState {
 #[cfg(test)]
 mod tests {
     use super::{Target, slot_target};
+
+    /// Applies the same ordering as `update_drag_hover`: hover-only filtering is
+    /// enabled only after the timer was actually armed.
+    fn apply_hover_timer_result(timer_armed: bool, set_hover_only: &mut dyn FnMut(bool)) -> bool {
+        if timer_armed {
+            set_hover_only(true);
+        }
+        timer_armed
+    }
+
+    #[test]
+    fn failed_hover_timer_never_enables_hover_only_filtering() {
+        let mut enabled = false;
+        let armed = apply_hover_timer_result(false, &mut |value| enabled = value);
+        assert!(!armed);
+        assert!(!enabled, "failed SetTimer must not filter document drops");
+
+        let armed = apply_hover_timer_result(true, &mut |value| enabled = value);
+        assert!(armed);
+        assert!(enabled);
+    }
 
     #[test]
     fn running_window_count_selects_activation_or_preview() {

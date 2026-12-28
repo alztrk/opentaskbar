@@ -1188,16 +1188,12 @@ impl DynamicIslandWindow {
         let mx = ((point.x - window_x) as f32 / dpi) - origin_x;
         let header = self.header_layout();
         let rects = self.group_chip_rects(self.current_page, &header);
-        let rtl = opentaskbar_ui::direction::direction().is_rtl();
-        rects
-            .iter()
-            .find(|(_, rect)| {
-                let mid = (rect.0 + rect.2) * 0.5;
-                if rtl { mx > mid } else { mx < mid }
-            })
-            .map(|(index, _)| *index)
-            .or_else(|| rects.last().map(|(index, _)| index + 1))
-            .unwrap_or(self.page_ids.len())
+        island_transfer_insertion_index_for_rects(
+            &rects,
+            mx,
+            self.page_ids.len(),
+            opentaskbar_ui::direction::direction(),
+        )
     }
 
     /// Expands the Dynamic Island inline on the clicked chip, switches the active
