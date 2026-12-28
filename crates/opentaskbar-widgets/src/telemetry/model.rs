@@ -1511,6 +1511,32 @@ pub fn active_keyboard_code_with_previous(previous: &str) -> String {
     resolve_keyboard_code(&code, symbol, previous)
 }
 
+/// Whether `code` is one of the Japanese IME conversion-mode glyphs shown on
+/// the keyboard chip (`あ`, `ア`, `ｱ`, `Ａ`, `A`).
+pub fn is_japanese_ime_symbol(code: &str) -> bool {
+    matches!(
+        code,
+        "\u{3042}" | "\u{30a2}" | "\u{ff71}" | "\u{ff21}" | "A"
+    )
+}
+
+/// Whether `code` represents a Japanese layout (ISO `"JA"` or one of its
+/// IME conversion-mode glyphs).
+pub fn is_japanese_keyboard_code(code: &str) -> bool {
+    code == "JA" || is_japanese_ime_symbol(code)
+}
+
+/// Resolves the ISO language code used for layout metadata lookups (display
+/// name, tooltips, active row matching) when the chip badge shows a Japanese
+/// IME conversion-mode symbol.
+pub fn keyboard_layout_lookup_code(code: &str) -> &str {
+    if is_japanese_ime_symbol(code) {
+        "JA"
+    } else {
+        code
+    }
+}
+
 pub(crate) fn resolve_keyboard_code(
     code: &str,
     ime_symbol: Option<&str>,
@@ -1522,17 +1548,63 @@ pub(crate) fn resolve_keyboard_code(
     if let Some(symbol) = ime_symbol {
         return symbol.to_owned();
     }
-    if matches!(
-        previous,
-        "\u{3042}" | "\u{30a2}" | "\u{ff71}" | "\u{ff21}" | "A"
-    ) {
+    if is_japanese_ime_symbol(previous) {
         return previous.to_owned();
     }
     "JA".to_owned()
 }
 
-/// Conversion-mode symbol of the foreground window's Japanese IME, or
-/// `None` when it cannot be read (no IME window, hung app, UIPI).
+type ImmGetDefaultImeWndFn = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
+
+/// Resolves and caches `ImmGetDefaultIMEWnd` from System32 `imm32.dll`.
+/// The module intentionally stays loaded for the process lifetime once resolved.
+fn imm_get_default_ime_wnd() -> Option<ImmGetDefaultImeWndFn> {
+    static FUNC: OnceLock<Option<ImmGetDefaultImeWndFn>> = OnceLock::new();
+    *FUNC.get_or_init(|| {
+        const DLL: [u16; 10] = [
+            b'i' as u16,
+            b'm' as u16,
+            b'm' as u16,
+            b'3' as u16,
+            b'2' as u16,
+            b'.' as u16,
+            b'd' as u16,
+            b'l' as u16,
+            b'l' as u16,
+            0,
+        ];
+        // SAFETY: `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` loads only
+        // the OS-provided `imm32.dll`; a null handle means it is unavailable.
+        let module = unsafe {
+            LoadLibraryExW(
+                DLL.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        if module.is_null() {
+            return None;
+        }
+        // SAFETY: `module` was returned by `LoadLibraryExW` above and the symbol
+        // name is NUL-terminated.
+        let proc = unsafe { GetProcAddress(module, c"ImmGetDefaultIMEWnd".as_ptr().cast()) };
+        let Some(proc) = proc else {
+            // SAFETY: balances `LoadLibraryExW` above; no pointer into `module` escaped.
+            unsafe {
+                let _ = FreeLibrary(module);
+            }
+            return None;
+        };
+        // SAFETY: `ImmGetDefaultIMEWnd` has signature `HWND (HWND)` using the
+        // system calling convention, and `module` stays loaded for the process.
+        Some(unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, ImmGetDefaultImeWndFn>(proc)
+        })
+    })
+}
+
+/// Conversion-mode symbol of the focused (or foreground) window's Japanese IME,
+/// or `None` when it cannot be read (no IME window, hung app, UIPI).
 fn japanese_ime_symbol() -> Option<&'static str> {
     const WM_IME_CONTROL: u32 = 0x0283;
     const IMC_GETOPENSTATUS: usize = 0x0005;
@@ -1540,6 +1612,12 @@ fn japanese_ime_symbol() -> Option<&'static str> {
     const IME_CMODE_NATIVE: isize = 0x0001;
     const IME_CMODE_KATAKANA: isize = 0x0002;
     const IME_CMODE_FULLSHAPE: isize = 0x0008;
+    const IME_QUERY_TIMEOUT_MS: u32 = 20;
+
+    let get_ime_wnd = imm_get_default_ime_wnd()?;
+    // SAFETY: `GetForegroundWindow`, `GetWindowThreadProcessId`, `GetGUIThreadInfo`,
+    // `ImmGetDefaultIMEWnd`, and `SendMessageTimeoutW` operate on OS window handles;
+    // `gui.cbSize` is initialized before calling `GetGUIThreadInfo`.
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_null() {
@@ -1547,9 +1625,9 @@ fn japanese_ime_symbol() -> Option<&'static str> {
         }
         // The conversion mode (katakana/fullshape) lives on the focused
         // window's input context; querying the top-level window's default
-        // IME window returns a stale mode until the window is reactivated,
-        // while the open status (A vs native) still updates. Ask the
-        // focused window first and fall back to the foreground window.
+        // IME window can return a stale mode until reactivation. Pick one
+        // IME window (focused if it has one, else foreground) so a hung app
+        // is never queried across multiple windows on the UI thread.
         let thread = GetWindowThreadProcessId(fg, std::ptr::null_mut());
         let mut gui = GUITHREADINFO {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
@@ -1560,48 +1638,34 @@ fn japanese_ime_symbol() -> Option<&'static str> {
         } else {
             std::ptr::null_mut()
         };
-        let targets = [focus, fg];
-        // ImmGetDefaultIMEWnd lives in imm32.dll; resolve it dynamically so
-        // no extra windows-sys feature is needed.
-        let dll: Vec<u16> = "imm32.dll\0".encode_utf16().collect();
-        let module = LoadLibraryW(dll.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let proc = GetProcAddress(module, c"ImmGetDefaultIMEWnd".as_ptr().cast());
-        let Some(proc) = proc else {
-            FreeLibrary(module);
-            return None;
+        let ime_wnd = if !focus.is_null() {
+            let wnd = get_ime_wnd(focus.cast());
+            if wnd.is_null() {
+                get_ime_wnd(fg.cast())
+            } else {
+                wnd
+            }
+        } else {
+            get_ime_wnd(fg.cast())
         };
-        let imm_get_default_ime_wnd: unsafe extern "system" fn(*mut core::ffi::c_void) -> *mut core::ffi::c_void =
-            core::mem::transmute(proc);
-        let ime_wnds: Vec<_> = targets
-            .into_iter()
-            .filter(|hwnd| !hwnd.is_null())
-            .map(|hwnd| imm_get_default_ime_wnd(hwnd.cast()))
-            .filter(|hwnd| !hwnd.is_null())
-            .collect();
-        FreeLibrary(module);
-        if ime_wnds.is_empty() {
+        if ime_wnd.is_null() {
             return None;
         }
         let query = |command: usize| -> Option<isize> {
-            // Focus window first; the foreground window is the fallback
-            // when the focused window has no IME window of its own.
-            ime_wnds.iter().find_map(|ime_wnd| {
-                let mut result: usize = 0;
-                let sent = SendMessageTimeoutW(
-                    ime_wnd.cast(),
-                    WM_IME_CONTROL,
-                    command,
-                    0,
-                    SMTO_ABORTIFHUNG,
-                    100,
-                    &mut result,
-                );
-                (sent != 0).then_some(result as isize)
-            })
+            let mut result: usize = 0;
+            let sent = SendMessageTimeoutW(
+                ime_wnd.cast(),
+                WM_IME_CONTROL,
+                command,
+                0,
+                SMTO_ABORTIFHUNG,
+                IME_QUERY_TIMEOUT_MS,
+                &mut result,
+            );
+            (sent != 0).then_some(result as isize)
         };
+        // Bail immediately if the first query fails or times out instead of
+        // sending a second blocking message to a busy window.
         let open = query(IMC_GETOPENSTATUS)?;
         if open == 0 {
             return Some("A");

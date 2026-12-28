@@ -34,9 +34,9 @@ pub(crate) enum PollSource {
     /// crypto, markets, stocks, GitHub, email, AI, analytics, social, custom widgets,
     /// developer feeds).
     Feeds,
-    /// Keyboard layout / IME conversion mode. Polled fast (150 ms) so the
-    /// あ/A indicator tracks IME toggles near-instantly; the sample itself
-    /// is two cheap message queries.
+    /// Keyboard layout / IME conversion mode. Polled fast (150 ms) only while
+    /// the keyboard widget is enabled and a Japanese IME layout is active;
+    /// otherwise follows the normal 2 s poll cadence.
     Keyboard,
 }
 
@@ -70,6 +70,10 @@ impl PollDue {
 
     pub(crate) const fn any(self) -> bool {
         self.0 != 0
+    }
+
+    pub(crate) const fn only(source: PollSource) -> Self {
+        Self(source.bit())
     }
 
     /// Every source, for an explicit full poll.

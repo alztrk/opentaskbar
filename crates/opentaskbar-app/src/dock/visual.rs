@@ -124,9 +124,10 @@ impl DockState {
         let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
         // SAFETY: GetLocalTime fills the SYSTEMTIME on the stack.
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&raw mut now) };
+        let now_instant = Instant::now();
         let poll_deadline_ms = if deadlines_fresh && on_screen && self.polls_widget_telemetry() {
             self.widget_runtime
-                .next_poll_delay(Instant::now())
+                .next_poll_delay(now_instant)
                 .map(|delay| u32::try_from(delay.as_millis()).unwrap_or(u32::MAX))
         } else {
             None
@@ -137,14 +138,20 @@ impl DockState {
             u32::from(now.wMilliseconds),
             poll_deadline_ms,
         );
-        // When the keyboard/IME sample is the earliest poll deadline, arm
+        let runtime_settings = self
+            .overflow_runtime_settings
+            .as_ref()
+            .map_or(&self.settings, |(_, settings)| settings);
+        // When an active Japanese IME sample is the earliest poll deadline, arm
         // exactly: background tolerance would add up to 50 ms on top of the
         // 150 ms poll and read as indicator lag.
         let keyboard_exact = poll_deadline_ms.is_some()
-            && self.widget_runtime.next_poll_is_keyboard(Instant::now());
+            && self
+                .widget_runtime
+                .next_poll_is_keyboard(now_instant, runtime_settings);
         self.wakes.set_at_exact(
             super::wake_scheduler::WakeSource::Widgets,
-            Instant::now() + Duration::from_millis(u64::from(delay)),
+            now_instant + Duration::from_millis(u64::from(delay)),
             keyboard_exact,
         );
         self.arm_wake_timer();
@@ -1884,30 +1891,6 @@ impl DockState {
             self.mon_w_dips(),
             self.size_profile(),
         )
-    }
-
-    /// Keyboard/IME chip refresh that is safe during animation: samples
-    /// only the IME code and repaints only that chip, so the indicator
-    /// keeps tracking while the heavy widget refresh is deferred. Returns
-    /// whether a keyboard chip exists (the caller then keeps the fast
-    /// poll cadence armed).
-    pub(crate) fn refresh_keyboard_chip(&mut self) -> bool {
-        let Some(index) = self.widget_visuals.iter().position(|wv| wv.id == "keyboard") else {
-            return false;
-        };
-        if self.polls_widget_telemetry() {
-            let settings = self
-                .overflow_runtime_settings
-                .as_ref()
-                .map_or(&self.settings, |(_, settings)| settings)
-                .clone();
-            if self.widget_runtime.tick_keyboard_only(&settings)
-                && self.paint_dock_widget_chip(index)
-            {
-                self.draw_frame(None);
-            }
-        }
-        true
     }
 
     /// Index of the dock clock chip while it shows seconds (digital seconds or analog second hand).

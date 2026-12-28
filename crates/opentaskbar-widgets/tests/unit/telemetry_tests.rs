@@ -22,6 +22,23 @@ fn keyboard_code_does_not_keep_stale_language_or_mask_readable_symbol() {
 }
 
 #[test]
+fn japanese_ime_symbols_map_back_to_ja_for_lookups() {
+    for symbol in ["\u{3042}", "\u{30a2}", "\u{ff71}", "\u{ff21}", "A"] {
+        assert!(is_japanese_ime_symbol(symbol));
+        assert!(is_japanese_keyboard_code(symbol));
+        assert_eq!(keyboard_layout_lookup_code(symbol), "JA");
+    }
+    assert!(!is_japanese_ime_symbol("JA"));
+    assert!(is_japanese_keyboard_code("JA"));
+    assert_eq!(keyboard_layout_lookup_code("JA"), "JA");
+    for code in ["EN", "TR", "KO", ""] {
+        assert!(!is_japanese_ime_symbol(code));
+        assert!(!is_japanese_keyboard_code(code));
+        assert_eq!(keyboard_layout_lookup_code(code), code);
+    }
+}
+
+#[test]
 fn recycle_bin_ttl_throttles_repeated_queries() {
     // No query yet: the first refresh_widgets call must be allowed to spawn one.
     assert!(recycle_bin_query_due(0, 10_000));

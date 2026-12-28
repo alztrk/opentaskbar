@@ -231,10 +231,10 @@ const WINDOW_CLOSE_FAST_MS: u32 = 50;
 const WINDOW_CLOSE_IDLE_MS: u32 = 1000;
 /// Hold the close watcher at `WINDOW_CLOSE_FAST_MS` briefly after a window transition settles.
 const WINDOW_CLOSE_FAST_HOLD: Duration = Duration::from_millis(600);
-/// How long a living but hidden window keeps its slot. Windows itself
-/// drops a close-to-tray window from the taskbar at once; keep only a
-/// short anti-flicker window so the icon does not linger for seconds.
-const WINDOW_HIDDEN_GRACE: Duration = Duration::from_millis(250);
+/// How long a living but hidden window keeps its slot: one periodic
+/// reconciliation gap, so a flicker between two snapshots never reaches the
+/// dock.
+const WINDOW_HIDDEN_GRACE: Duration = layout::PERIODIC_WINDOW_SNAPSHOT_RECONCILE;
 /// How long a pruned group may return without replaying the launch motion.
 const RECENTLY_CLOSED_TTL: Duration = Duration::from_secs(2);
 const RECENTLY_CLOSED_CAPACITY: usize = 32;
@@ -267,7 +267,7 @@ const TIMER_APP_VOLUME_TIP: usize = 23;
 const TIMER_GLASS_LOOK: usize = 24;
 /// Cadence of the dock poll (shell state, slots, tray) driven by the coalesced
 /// scheduler.
-pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(400);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(800);
 /// Poll cadence while the dock is fully hidden. Nothing on the dock is on
 /// screen, and shell changes arrive as events, so the periodic poll may lag;
 /// revealing reschedules an immediate poll (`set_target_hidden`). Kept short
