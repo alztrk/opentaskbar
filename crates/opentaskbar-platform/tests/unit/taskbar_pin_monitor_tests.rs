@@ -27,6 +27,24 @@ fn subscribe_registers_production_listener() {
 }
 
 #[test]
+fn registered_listener_receives_pin_change() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    subscribe(move |change| {
+        let _ = tx.send(change);
+    });
+    notify(PinChange {
+        kind: PinChangeKind::Pinned,
+        app_user_model_id: "Example.App_0123456789abc!Client".to_owned(),
+    });
+    let change = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+    assert_eq!(change.kind, PinChangeKind::Pinned);
+    assert_eq!(
+        change.app_user_model_id,
+        "Example.App_0123456789abc!Client"
+    );
+}
+
+#[test]
 fn explorer_aumid_is_captured_with_word_boundaries() {
     let mut blob = Vec::new();
     for unit in " Microsoft.Windows.Explorer Shell".encode_utf16() {

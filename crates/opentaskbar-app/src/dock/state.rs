@@ -2904,7 +2904,8 @@ impl DockState {
             static BACKGROUND_WATCHERS_STARTED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !BACKGROUND_WATCHERS_STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
-                crate::platform::taskbar_pin_monitor::start_watch();
+                // `taskbar_pin_monitor` has no production subscriber yet;
+                // `subscribe()` arms the watcher automatically once one exists.
                 crate::platform::update::start_background_watcher();
             }
         }
