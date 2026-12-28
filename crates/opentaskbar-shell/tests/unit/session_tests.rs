@@ -4,7 +4,7 @@ use super::*;
 /// must not overlap with the shell-hook callback test.
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
     TEST_SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -514,8 +514,10 @@ fn stale_reconcile_pass_cannot_commit_after_teardown_and_new_session() {
 
     // The resumed stale pass refuses at the entry gate, before any state or
     // AppBar commit (and before the desired<=0 abort path).
+    let revision = runtime().config_revision;
     assert!(!reconcile_once_with_generation(
         stale,
+        revision,
         0x1234,
         false,
         64,
@@ -523,6 +525,7 @@ fn stale_reconcile_pass_cannot_commit_after_teardown_and_new_session() {
     ));
     assert!(!reconcile_once_with_generation(
         stale,
+        revision,
         0x1234,
         false,
         0,

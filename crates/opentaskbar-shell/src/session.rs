@@ -523,7 +523,15 @@ pub fn reconcile_once(
     reason: &str,
 ) -> bool {
     let token = replacement_generation();
-    reconcile_once_with_generation(token, dock_hwnd, auto_hide, desired_total_px, reason)
+    let config_revision = runtime().config_revision;
+    reconcile_once_with_generation(
+        token,
+        config_revision,
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        reason,
+    )
 }
 
 /// [`reconcile_once`] for a pass that already snapshotted its config: the
@@ -540,6 +548,7 @@ pub fn reconcile_once(
 /// cleared again best-effort below.
 fn reconcile_once_with_generation(
     token: u64,
+    config_revision: u64,
     dock_hwnd: usize,
     auto_hide: bool,
     desired_total_px: i32,
@@ -549,9 +558,13 @@ fn reconcile_once_with_generation(
         return false;
     };
     let start = std::time::Instant::now();
-    // After teardown a late TaskbarCreated / hook pass must not re-register
-    // the AppBar or hide the taskbar that shutdown just restored.
-    if !session_token_still_current(token) {
+    let fence = |token: u64, config_revision: u64| -> bool {
+        session_token_still_current(token) && config_revision_still_current(config_revision)
+    };
+    // After teardown or a newer live settings update, a late TaskbarCreated /
+    // hook pass must not re-register the AppBar or hide the taskbar that
+    // shutdown just restored with the old geometry.
+    if !fence(token, config_revision) {
         return false;
     }
     if desired_total_px < 0 {
@@ -590,14 +603,14 @@ fn reconcile_once_with_generation(
     let desired = reconcile_desired_state(previous, releases);
     // Gate before the state commit: a pass resumed after teardown/restore
     // must not re-apply `ABS_AUTOHIDE` to the taskbar shutdown just restored.
-    if !session_token_still_current(token) {
+    if !fence(token, config_revision) {
         return false;
     }
     let mut state_verified = appbar::set_and_verify_state(desired, &format!("{reason}/SetState"));
     if state_verified && !auto_hide && !releases {
         taskbar::ensure_hidden();
         if desired_total_px > 0 && taskbar::capture_native_bottom_height() > desired_total_px {
-            if !session_token_still_current(token) {
+            if !fence(token, config_revision) {
                 return false;
             }
             state_verified = appbar::set_and_verify_state(
@@ -614,7 +627,7 @@ fn reconcile_once_with_generation(
     }
     // Gate before the AppBar commit (register or clear): neither may land
     // once this session has been torn down.
-    if !session_token_still_current(token) {
+    if !fence(token, config_revision) {
         return false;
     }
     if may_register_appbar(auto_hide, state_verified, dock_hwnd, desired_total_px) {
@@ -623,7 +636,7 @@ fn reconcile_once_with_generation(
             retry_reconcile_later(reason, start, token);
             return false;
         }
-        if !session_token_still_current(token) {
+        if !fence(token, config_revision) {
             // The registration landed while teardown/restore completed around
             // it. Undo the stale reservation best-effort: after a clean-exit
             // restore no journal/watchdog recovery remains to remove it.
@@ -635,7 +648,7 @@ fn reconcile_once_with_generation(
         // (or a stale ABM_SETPOS that survived an Explorer restart).
         taskbar::clear_appbar_registration_for(dock_hwnd);
     }
-    if !session_token_still_current(token) {
+    if !fence(token, config_revision) {
         return false;
     }
     taskbar::ensure_hidden();
@@ -724,6 +737,12 @@ struct RuntimeState {
     /// re-validate before committing; a pass from a torn-down session stays
     /// stale even after a new session begins.
     generation: u64,
+    /// Monotonic revision of the replacement config. Live settings updates
+    /// (`update_replacement_config`) change `config` without bumping the
+    /// session generation, so reconcile passes also capture this revision and
+    /// a pass whose snapshot is outdated aborts before committing old
+    /// auto-hide geometry over the newer setting.
+    config_revision: u64,
     hide_attempts: u32,
     hide_clean: u32,
     hide_stable_settle: bool,
@@ -750,6 +769,7 @@ impl RuntimeState {
             },
             shutting_down: false,
             generation: 0,
+            config_revision: 0,
             hide_attempts: 0,
             hide_clean: 0,
             hide_stable_settle: false,
@@ -835,9 +855,27 @@ pub const fn session_token_is_current(token: u64, current: u64, active: bool) ->
     active && token != 0 && token == current
 }
 
+/// Pure currency check for a captured config revision: a pass whose config
+/// snapshot predates a live settings update must not commit its stale state
+/// or AppBar reservation.
+#[must_use]
+pub const fn config_revision_is_current(revision: u64, current: u64) -> bool {
+    revision == current
+}
+
 fn session_token_still_current(token: u64) -> bool {
     let state = runtime();
     session_token_is_current(token, state.generation, replacement_active())
+}
+
+fn config_revision_still_current(revision: u64) -> bool {
+    config_revision_is_current(revision, runtime().config_revision)
+}
+
+/// A reconcile pass is valid only while both its session token and its config
+/// revision are current.
+fn session_fence_still_current(token: u64, config_revision: u64) -> bool {
+    session_token_still_current(token) && config_revision_still_current(config_revision)
 }
 
 /// Prevent a new session from taking ownership while an old Win32 operation
@@ -961,6 +999,7 @@ fn stop_replacement_session(wait_for_workers: bool) {
         // awaited: the hook pump thread is not one of them, so its resumed
         // pass must observe the bump instead of committing after restore.
         state.generation = state.generation.wrapping_add(1);
+        state.config_revision = state.config_revision.wrapping_add(1);
         state.config = ReplacementConfig::default();
         state.hide_attempts = 0;
         state.hide_clean = 0;
@@ -1003,6 +1042,7 @@ pub fn configure_replacement(dock_hwnd: usize, auto_hide: bool, desired_total_px
     state.degraded_restart = false;
     state.degraded_spawn_failures = 0;
     state.generation = state.generation.wrapping_add(1);
+    state.config_revision = state.config_revision.wrapping_add(1);
     state.config = ReplacementConfig {
         dock_hwnd,
         auto_hide,
@@ -1055,6 +1095,7 @@ pub(crate) fn update_replacement_config(
         return false;
     }
     state.config = config;
+    state.config_revision = state.config_revision.wrapping_add(1);
     true
 }
 
@@ -1094,7 +1135,7 @@ fn reconcile_after_taskbar_created_for(token: u64) -> bool {
     // this token, so a teardown (or a new session) between or during the
     // passes stops the stale driver instead of letting pass two commit
     // the old session's geometry into the new one.
-    let config = {
+    let (config, config_revision) = {
         let mut state = runtime();
         if !session_token_is_current(token, state.generation, replacement_active()) {
             return false;
@@ -1105,7 +1146,7 @@ fn reconcile_after_taskbar_created_for(token: u64) -> bool {
         state.hide_attempts = hide;
         state.hide_clean = 0;
         state.hide_stable_settle = true;
-        state.config
+        (state.config, state.config_revision)
     };
     let Some(_operation) = begin_shell_operation(token) else {
         return false;
@@ -1122,12 +1163,13 @@ fn reconcile_after_taskbar_created_for(token: u64) -> bool {
     for _ in 0..RECONCILE_PASS_COUNT {
         succeeded = reconcile_once_with_generation(
             token,
+            config_revision,
             config.dock_hwnd,
             config.auto_hide,
             config.desired_total_px,
             "TaskbarCreated",
         ) || succeeded;
-        if !session_token_still_current(token) {
+        if !session_fence_still_current(token, config_revision) {
             return succeeded;
         }
     }
@@ -1250,7 +1292,7 @@ fn start_hide_retry_with_delay(require_stable_settle: bool, initial_override: Op
 }
 
 fn run_degraded_reconcile_step_for(token: u64) -> RetryDecision {
-    let (attempt, config) = {
+    let (attempt, config, config_revision) = {
         let mut state = runtime();
         if !session_token_is_current(token, state.generation, replacement_active()) {
             return RetryDecision {
@@ -1260,7 +1302,7 @@ fn run_degraded_reconcile_step_for(token: u64) -> RetryDecision {
             };
         }
         state.degraded_attempts += 1;
-        (state.degraded_attempts, state.config)
+        (state.degraded_attempts, state.config, state.config_revision)
     };
     let decision = evaluate_degraded_reconcile_retry(attempt);
     if !decision.should_retry {
@@ -1281,6 +1323,7 @@ fn run_degraded_reconcile_step_for(token: u64) -> RetryDecision {
     } else {
         reconcile_once_with_generation(
             token,
+            config_revision,
             config.dock_hwnd,
             config.auto_hide,
             config.desired_total_px,
@@ -1953,6 +1996,47 @@ fn join_shell_hook_thread(still_running: bool) {
     }
     if handle.join().is_err() {
         log::warn("Shell-event hook thread panicked before exit.");
+    }
+}
+
+#[cfg(test)]
+mod config_revision_tests {
+    use super::*;
+
+    #[test]
+    fn config_revision_gate_rejects_a_stale_snapshot_after_live_update() {
+        // The pure currency rule plus the process-wide revision bump prove a
+        // pass that snapshotted `auto_hide=false` cannot commit after a live
+        // settings update flips auto-hide, even though the session generation
+        // (and its token) is still current.
+        let _serial = super::tests::serial();
+        assert!(configure_replacement(0x1234, false, 64));
+        let token = replacement_generation();
+        let stale_revision = runtime().config_revision;
+        assert!(session_fence_still_current(token, stale_revision));
+
+        // Live settings update: changes config and bumps only the revision.
+        assert!(update_replacement_config(0x1234, true, 64));
+        assert_eq!(replacement_generation(), token);
+        assert!(!config_revision_is_current(
+            stale_revision,
+            runtime().config_revision
+        ));
+        assert!(
+            !session_fence_still_current(token, stale_revision),
+            "a stale reconcile pass must abort before committing old geometry"
+        );
+        let fresh_revision = runtime().config_revision;
+        assert!(session_fence_still_current(token, fresh_revision));
+        assert_eq!(
+            runtime().config,
+            ReplacementConfig {
+                dock_hwnd: 0x1234,
+                auto_hide: true,
+                desired_total_px: 64,
+            }
+        );
+        end_replacement_session();
     }
 }
 
