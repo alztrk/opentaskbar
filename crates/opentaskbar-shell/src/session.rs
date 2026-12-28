@@ -1249,14 +1249,6 @@ fn start_hide_retry_with_delay(require_stable_settle: bool, initial_override: Op
     }
 }
 
-/// One degraded reconcile attempt, bounded at 45 tries. When exhausted the
-/// worker stops (zero idle cost); the shell hooks stay armed, a new
-/// `TaskbarCreated` resets the budget, and an exhausted episode is re-armed
-/// from the existing poll timer once Explorer answers again.
-pub fn run_degraded_reconcile_step() -> RetryDecision {
-    run_degraded_reconcile_step_for(replacement_generation())
-}
-
 fn run_degraded_reconcile_step_for(token: u64) -> RetryDecision {
     let (attempt, config) = {
         let mut state = runtime();

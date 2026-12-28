@@ -1011,15 +1011,11 @@ pub fn on_dock_activated() {
     }
 }
 
-/// Snapshots the Start button press time so a click can attribute a cloak that
-/// happens just before or just after the press to the same gesture.
-pub fn note_press(now: Instant) {
-    note_press_with_owner(now, 0, (0, 0, 0, 0));
-}
-
-/// Same as `note_press`, but also records the dock and the *resting* Start
-/// button screen rect at press time. `on_opened` uses the owner to pick the
-/// clicked dock; the rect keeps the flyout on the painted button cell.
+/// Snapshots the Start button press time, dock, and *resting* Start button
+/// screen rect at press time so a click can attribute a cloak that happens just
+/// before or just after the press to the same gesture. `on_opened` uses the
+/// owner to pick the clicked dock; the rect keeps the flyout on the painted
+/// button cell.
 pub fn note_press_with_owner(now: Instant, dock_hwnd: usize, button_anchor: (i32, i32, i32, i32)) {
     if let Ok(mut state) = STATE.lock() {
         state.pressed_at = Some(now);

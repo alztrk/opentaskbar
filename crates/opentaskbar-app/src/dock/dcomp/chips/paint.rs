@@ -204,14 +204,11 @@ struct IslandQuotePill<'a> {
     ticker: &'a str,
     value: &'a str,
     delta: Option<&'a str>,
-    #[allow(dead_code)]
-    icon: Option<&'a WidgetIcon>,
 }
 
 fn quote_pill(spec: &WidgetChipSpec) -> Option<IslandQuotePill<'_>> {
     match spec {
         WidgetChipSpec::Crypto {
-            icon,
             symbol,
             price,
             change,
@@ -219,7 +216,6 @@ fn quote_pill(spec: &WidgetChipSpec) -> Option<IslandQuotePill<'_>> {
             ..
         }
         | WidgetChipSpec::StockMarket {
-            icon,
             symbol,
             price,
             change,
@@ -229,7 +225,6 @@ fn quote_pill(spec: &WidgetChipSpec) -> Option<IslandQuotePill<'_>> {
             ticker: symbol,
             value: price.as_deref().unwrap_or(status),
             delta: change.as_deref(),
-            icon: Some(icon),
         }),
         WidgetChipSpec::Currency {
             pair,
@@ -241,7 +236,6 @@ fn quote_pill(spec: &WidgetChipSpec) -> Option<IslandQuotePill<'_>> {
             ticker: pair,
             value: rate.as_deref().unwrap_or(status),
             delta: change.as_deref(),
-            icon: None,
         }),
         _ => None,
     }
@@ -7543,7 +7537,7 @@ mod vertical_icon_tests {
         assert_eq!(vertical_primary_font_size("crypto"), 9.0);
 
         let pill = quote_pill(&crypto).expect("crypto pill");
-        assert!(pill.icon.is_some());
+        assert_eq!(pill.ticker, "BTC");
         let stock = WidgetChipSpec::StockMarket {
             icon: WidgetIcon::Glyph(0),
             symbol: "AAPL".into(),

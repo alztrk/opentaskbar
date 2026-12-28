@@ -1641,25 +1641,6 @@ pub fn close_window(hwnd_val: usize) -> bool {
     unsafe { IsWindow(hwnd) != 0 && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 }
 }
 
-/// Cycles forward or backward through an app's open windows (e.g. mouse wheel on dock icon).
-pub fn cycle_windows(hwnds: &[usize], forward: bool) {
-    if hwnds.is_empty() {
-        return;
-    }
-    let fg = unsafe { GetForegroundWindow() as usize };
-    let next = match hwnds.iter().position(|&h| h == fg) {
-        Some(pos) => {
-            if forward {
-                hwnds[(pos + 1) % hwnds.len()]
-            } else {
-                hwnds[(pos + hwnds.len() - 1) % hwnds.len()]
-            }
-        }
-        None => hwnds[0],
-    };
-    activate_window(next);
-}
-
 /// The window a dock click treats as active. `GetForegroundWindow` is briefly
 /// NULL while activation moves between windows (seen right after restoring a
 /// minimized window); the last known foreground app is still the active one then.

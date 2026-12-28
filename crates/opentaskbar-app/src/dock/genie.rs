@@ -3170,8 +3170,7 @@ impl DockState {
         );
     }
 
-    /// Picks the next window for a multi-window group using the same cycle order
-    /// as `tracker::cycle_windows`, and uses Genie when that target is minimized.
+    /// Picks the next window for a multi-window group, and uses Genie when that target is minimized.
     pub(crate) fn cycle_dock_windows_with_genie(
         &mut self,
         index: usize,

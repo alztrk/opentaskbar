@@ -1606,11 +1606,7 @@ pub(crate) fn build_session_summaries(candidates: &[SessionCandidate]) -> Vec<Sm
 /// artist and play state that Windows already listed for that session, and drops the previous
 /// player's artwork and timeline, until the SMTC refresh fills in the rest. Returns `false`
 /// when the source is unknown or already shown.
-pub fn preview_media_source(cache: &Arc<Mutex<MediaSessionSnapshot>>, source_app_id: &str) -> bool {
-    let mut snapshot = cache.lock().unwrap_or_else(|e| e.into_inner());
-    preview_media_source_in(&mut snapshot, source_app_id)
-}
-
+#[cfg(test)]
 pub(crate) fn preview_media_source_in(
     snapshot: &mut MediaSessionSnapshot,
     source_app_id: &str,
@@ -1691,6 +1687,7 @@ pub(crate) fn source_cover_test_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[cfg(test)]
 pub(crate) fn cached_source_cover(key: &SourceCoverKey) -> Option<CachedCover> {
     SOURCE_COVERS
         .lock()

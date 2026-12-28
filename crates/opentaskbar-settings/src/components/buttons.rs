@@ -93,31 +93,6 @@ pub fn button_with_focus(
     )
 }
 
-/// Full-width dialog button whose focus ring follows the owning dialog's keyboard focus.
-pub fn dialog_button(
-    id: impl Into<gpui::ElementId>,
-    theme: &UiTheme,
-    label: impl Into<SharedString>,
-    variant: ButtonVariant,
-    focus_handle: gpui::FocusHandle,
-    focused: bool,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    button_with_metrics(
-        id,
-        theme,
-        label,
-        ButtonConfig {
-            variant,
-            enabled: true,
-            size: ButtonSize::Dialog,
-            focus_handle: Some(focus_handle),
-            focused,
-        },
-        on_click,
-    )
-}
-
 fn button_paint(hex: u32) -> StyleColor {
     crate::plainui_theme::rgba_u32_to_hsla(hex).into()
 }

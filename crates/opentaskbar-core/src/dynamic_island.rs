@@ -372,27 +372,6 @@ pub fn placement_includes_island(target: &str) -> bool {
 /// Placement prefix that keeps a widget on the taskbar of a single display (`dock:<device>`).
 pub const DOCK_DISPLAY_PLACEMENT_PREFIX: &str = "dock";
 
-/// Returns the display requested by a singleton taskbar-only placement.
-/// Multi-display scopes are reported through [`dock_target_is_restricted`] and
-/// [`dock_display_allows_widget`].
-pub fn dock_display_target<'a, S: BuildHasher>(
-    placements: &'a HashMap<String, String, S>,
-    widget_id: &str,
-) -> Option<&'a str> {
-    placements.iter().find_map(|(id, target)| {
-        if !same_widget_id(id, widget_id) {
-            return None;
-        }
-        match widget_placement_target_refs(Some(target)).dock {
-            WidgetPlacementTargetRef::Display(display) => Some(display),
-            WidgetPlacementTargetRef::Disabled
-            | WidgetPlacementTargetRef::All
-            | WidgetPlacementTargetRef::Displays(_)
-            | WidgetPlacementTargetRef::AllExcept(_) => None,
-        }
-    })
-}
-
 /// Returns whether a Dock target restricts the widget to a display subset.
 /// `All` and `Disabled` are intentionally unrestricted for the Dock surface.
 pub fn dock_target_is_restricted<S: BuildHasher>(

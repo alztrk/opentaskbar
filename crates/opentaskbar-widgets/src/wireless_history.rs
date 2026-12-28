@@ -439,13 +439,6 @@ impl WirelessBatteryHistoryStore {
         let key = opaque_history_key(raw_device_id);
         self.devices.get(&key).is_some_and(|entry| entry.coarse)
     }
-
-    /// Last-seen Unix timestamp for `raw_device_id`, if recorded.
-    #[must_use]
-    pub fn last_seen_unix(&self, raw_device_id: &str) -> Option<u64> {
-        let key = opaque_history_key(raw_device_id);
-        self.devices.get(&key).map(|entry| entry.last_seen)
-    }
 }
 
 /// Loads `WirelessBatteryHistoryStore` from `path`. Missing files start empty;

@@ -2211,15 +2211,6 @@ pub fn parse_pct_100(v: &serde_json::Value) -> Option<f32> {
     n.is_finite().then(|| ((n / 100.0) as f32).clamp(0.0, 1.0))
 }
 
-pub fn parse_pct_01(v: &serde_json::Value) -> Option<f32> {
-    let n = v.as_f64()?;
-    if !n.is_finite() {
-        return None;
-    }
-    let ratio = if n > 1.0 { n / 100.0 } else { n };
-    Some((ratio as f32).clamp(0.0, 1.0))
-}
-
 pub(super) fn claude_windows(root: &serde_json::Value) -> impl Iterator<Item = AiWindowData> {
     let parse = |window: &serde_json::Value, label: &str| {
         let used = full_pct_100(window, &["utilization", "used_percent", "used"])?;

@@ -408,17 +408,6 @@ pub fn weather_icon_color(kind: WeatherKind, is_dark: bool) -> Rgb {
     }
 }
 
-/// `platform::core_audio::list_devices(false)` adapter. Assumed shape is `(id, display_name)`;
-/// keeping the conversion in one place makes a signature change a one-line fix.
-pub fn audio_output_devices() -> Vec<(String, String)> {
-    opentaskbar_platform::core_audio::list_devices(false)
-}
-
-/// Capture endpoints for the Audio flyout's input device selector.
-pub fn audio_input_devices() -> Vec<(String, String)> {
-    opentaskbar_platform::core_audio::list_devices(true)
-}
-
 /// Maps a Quick Settings `IconBar` shortcut ID to its `ms-settings:` URI.
 pub fn shortcut_uri(id: u32) -> &'static str {
     match id {

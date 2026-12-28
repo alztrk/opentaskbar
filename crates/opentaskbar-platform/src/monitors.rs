@@ -941,19 +941,6 @@ fn fullscreen_pid_suppresses_dock(_monitor: usize, found_pid: u32) -> bool {
     fullscreen_suppresses_dock(found_pid, found_pid, false)
 }
 
-/// True when the top-most eligible application window on `monitor` is fullscreen.
-/// Always runs a fresh walk; UI-thread callers use
-/// [`is_any_fullscreen_on_monitor_cached`].
-pub fn is_any_fullscreen_on_monitor(monitor: &MonitorInfo) -> bool {
-    if monitor.handle == 0 {
-        return false;
-    }
-    fullscreen_pid_suppresses_dock(
-        monitor.handle,
-        fullscreen_pid_on_monitor(&scan_fullscreen_tops(), monitor.handle),
-    )
-}
-
 /// How long one single-pass fullscreen walk answers every dock and the Dynamic
 /// Island on the UI thread when no window-set change invalidates it. Window
 /// create/show/hide/reorder and desktop switches bump

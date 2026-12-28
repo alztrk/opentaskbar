@@ -1298,41 +1298,6 @@ pub fn copy_directory(source: &Path, destination: &Path) -> std::io::Result<()> 
     Ok(())
 }
 
-/// Full creation API used by the settings UI (name + author).
-pub fn create_theme_named(
-    name: &str,
-    author: Option<&str>,
-    based_on_id: Option<&str>,
-) -> Result<ThemePack, String> {
-    let themes_root = root();
-    fs::create_dir_all(&themes_root).map_err(|e| e.to_string())?;
-    let id = unique_id(&themes_root, Some(name));
-    let target = themes_root.join(&id);
-    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-
-    if let Some(based) = based_on_id.filter(|id| is_safe_id(id)) {
-        let source = themes_root.join(based);
-        if source.is_dir() {
-            copy_directory(&source, &target).map_err(|e| e.to_string())?;
-        }
-    }
-
-    let manifest = ThemePackManifest {
-        name: Some(name.trim().to_owned()),
-        author: author
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            .map(str::to_owned),
-        description: None,
-    };
-    if let Some(error) = validate_manifest(&manifest) {
-        return Err(error.to_owned());
-    }
-    let text = manifest.to_string_pretty()?;
-    fs::write(target.join(MANIFEST_FILE_NAME), text).map_err(|e| e.to_string())?;
-    ThemePack::load(&target)
-}
-
 /// C5 API name: resolves typed widget tokens for a theme from a widget pack manifest.
 pub fn resolve_widget_tokens(
     manifest: &WidgetPackManifest,
@@ -1548,22 +1513,11 @@ fn resolve_preview_swatch(layers: &[&TokenMap], keys: &[&str], visible: bool) ->
     }
 }
 
-/// Full preview detail for `pack` (gradients and transparency preserved).
-pub fn preview_detail(pack: &ThemePack, theme: AppTheme) -> ThemePreviewDetail {
-    ThemePreviewLayers::new(theme).detail(pack)
-}
-
 /// Resolves five representative preview swatches from `pack` for `theme`
 /// through the real layer chain (stock palette, Windows personalization,
 /// candidate pack) without mutating global state.
 pub fn preview_swatches(pack: &ThemePack, theme: AppTheme) -> ThemePreviewSwatches {
     ThemePreviewLayers::new(theme).swatches(pack)
-}
-
-/// Swatches for the "Windows appearance" card: stock palette plus Windows
-/// personalization, with no theme pack applied.
-pub fn preview_windows_swatches(theme: AppTheme) -> ThemePreviewSwatches {
-    ThemePreviewLayers::new(theme).windows_swatches()
 }
 
 /// Moves a freshly written temporary file onto `destination`, replacing it

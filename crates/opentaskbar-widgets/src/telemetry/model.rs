@@ -1125,12 +1125,6 @@ pub fn format_date_parts(year: i32, month: u32, day: u32, format: ClockDateForma
 /// re-running `loc::t_fmt` (3+ fresh `String`s) every second.
 static UPTIME_STRING_CACHE: Mutex<Option<(u64, String)>> = Mutex::new(None);
 
-pub fn system_uptime_string() -> String {
-    let mut out = String::new();
-    update_system_uptime_string(&mut out);
-    out
-}
-
 /// Updates `out` in place from the minute-granularity uptime cache, returning
 /// `true` only when `out` changed. Avoids a `String` allocation on 59 of 60
 /// one-second Stats polls.

@@ -105,17 +105,6 @@ impl SyncedLyrics {
             (0..end).map(|i| (i, &self.lines[i], false)).collect()
         }
     }
-
-    /// Sub-second window lookup accepting fractional playback seconds (`position_secs_f64`).
-    #[must_use]
-    pub fn window_around_secs(
-        &self,
-        position_secs: f64,
-        before: usize,
-        after: usize,
-    ) -> Vec<(usize, &LyricLine, bool)> {
-        self.window_around(secs_f64_to_ms(position_secs), before, after)
-    }
 }
 
 fn secs_f64_to_ms(position_secs: f64) -> u64 {

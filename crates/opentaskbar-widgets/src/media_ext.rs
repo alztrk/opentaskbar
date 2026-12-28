@@ -1211,13 +1211,6 @@ pub fn selected_media_source_id() -> Option<String> {
         .and_then(|guard| guard.clone())
 }
 
-/// Explicitly selects an SMTC `SourceAppUserModelId` (or `None` to follow Windows' default).
-pub fn select_media_source_id(source_id: Option<String>) {
-    if let Ok(mut guard) = selected_app_id_lock().lock() {
-        *guard = source_id.filter(|s| !s.trim().is_empty());
-    }
-}
-
 /// Returns `true` when `source_app_id` belongs to a dedicated music/media player rather than
 /// a general-purpose web browser (used as a tie-breaker in multi-session SMTC ranking).
 pub(crate) fn is_dedicated_media_player(source_app_id: &str) -> bool {

@@ -34,17 +34,6 @@ impl AttachedEdge {
     pub const fn is_vertical(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
-
-    /// Maps a persisted taskbar edge (`DockEdge`) name to an `AttachedEdge`.
-    #[must_use]
-    pub fn from_dock_edge_name(name: &str) -> Self {
-        match name {
-            "Bottom" => Self::Bottom,
-            "Left" => Self::Left,
-            "Right" => Self::Right,
-            _ => Self::Top,
-        }
-    }
 }
 
 /// Complete, clamped geometric description of an Attached Dynamic Island surface.

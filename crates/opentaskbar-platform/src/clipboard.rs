@@ -94,18 +94,6 @@ pub fn set_text(text: &str) -> bool {
     false
 }
 
-/// Spawns `text` onto the clipboard from a short-lived worker thread so the
-/// caller's thread never sleeps in the bounded open-retry loop. Returns
-/// immediately; failures are silent (best-effort copy actions).
-pub fn set_text_async(text: &str) {
-    let owned = text.to_owned();
-    let _ = std::thread::Builder::new()
-        .name("opentaskbar-clipboard".to_owned())
-        .spawn(move || {
-            let _ = set_text(&owned);
-        });
-}
-
 /// Clipboard body; the clipboard is already open on entry and is closed
 /// exactly once before returning, on every path.
 fn set_text_locked(wide: &[u16], byte_len: usize) -> bool {

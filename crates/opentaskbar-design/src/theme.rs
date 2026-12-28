@@ -1232,17 +1232,6 @@ impl ThemeReader<'_> {
             None => self.to.style(kind),
         }
     }
-
-    /// Surface-role fill over the full layer stack.
-    pub fn surface_material(&self, role: SurfaceRole) -> TokenValue {
-        let keys = role.surface_keys();
-        Self::blend(
-            self.from.resolve_alias_in(&self.from.layers(), keys),
-            self.to.resolve_alias_in(&self.to.layers(), keys),
-            self.t,
-        )
-        .unwrap_or_else(|| self.to.brush(keys[0]))
-    }
 }
 
 /// Runs `f` against one coherent theme projection under a single lock.
@@ -2064,11 +2053,6 @@ pub fn resolve_custom_token_alias_visible(keys: &[&str]) -> Option<TokenValue> {
             (_, to, None) => to,
         }
     })
-}
-
-/// Custom-layer fill for one surface role.
-pub fn resolve_custom_surface(role: SurfaceRole) -> Option<TokenValue> {
-    resolve_custom_token_alias(role.surface_keys())
 }
 
 /// Authoritatively synchronizes `ThemeManager`, the Windows accent palette

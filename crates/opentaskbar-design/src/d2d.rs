@@ -633,51 +633,6 @@ mod dc_renderer {
             }
         }
 
-        /// Draws single-line, ellipsized monospace text (`Consolas`) inside `rect`,
-        /// matching [`Self::draw_text`] geometry and trimming.
-        #[allow(clippy::too_many_arguments)]
-        pub fn draw_mono_text(
-            &mut self,
-            text: &str,
-            rect: D2D_RECT_F,
-            size_px: f32,
-            weight: DWRITE_FONT_WEIGHT,
-            align: TextAlign,
-            color: D2D1_COLOR_F,
-        ) {
-            if text.is_empty() || rect.right <= rect.left || rect.bottom <= rect.top {
-                return;
-            }
-            let Some(fmt) =
-                self.text_format_with_family(false, Some("Consolas"), size_px, weight, align)
-            else {
-                return;
-            };
-            let Some(brush) = self.brush(color) else {
-                return;
-            };
-            let mut scratch = [0; 96];
-            let wtxt = wide_text(text, &mut scratch);
-            unsafe {
-                if let Ok(layout) = self.dwrite.CreateTextLayout(
-                    &wtxt,
-                    &fmt,
-                    (rect.right - rect.left).max(1.0),
-                    (rect.bottom - rect.top).max(1.0),
-                ) {
-                    self.target.DrawTextLayout(
-                        Vector2 {
-                            X: rect.left,
-                            Y: rect.top,
-                        },
-                        &layout,
-                        &brush,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    );
-                }
-            }
-        }
-
         /// Draws multi-line wrapped text top-aligned inside `rect`, matching
         /// `note_height_px` and `paragraph_height_px` so wrapped notes never
         /// collapse into a single vertically centered ellipsized line.
@@ -1022,19 +977,6 @@ mod dc_renderer {
                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                     None,
                 );
-            }
-        }
-
-        /// Draws a straight-alpha BGRA32 buffer into `dst` (premultiplies for D2D).
-        pub fn draw_bgra_bitmap(
-            &self,
-            width: u32,
-            height: u32,
-            straight_bgra: &[u8],
-            dst: D2D_RECT_F,
-        ) {
-            if let Some(bitmap) = self.create_bgra_bitmap(width, height, straight_bgra) {
-                self.draw_bitmap(&bitmap, dst);
             }
         }
 

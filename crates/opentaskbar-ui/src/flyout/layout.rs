@@ -418,40 +418,9 @@ pub(crate) fn draw_filled_pill_slider(
 /// `hot_t` is the animated hover/drag intensity in `0.0..=1.0`; the thumb radius interpolates
 /// between the resting and hot sizes so the growth never snaps. The thumb centre comes from
 /// [`thumb_geometry`], the same function used for hit-testing.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_slider_track(
-    d2d: &DcD2d,
-    left: f32,
-    width: f32,
-    mid_y: f32,
-    ratio: f32,
-    hot_t: f32,
-    dpi: f32,
-    track_col: D2D1_COLOR_F,
-    fill_col: D2D1_COLOR_F,
-    ring_col: D2D1_COLOR_F,
-    thumb_core: D2D1_COLOR_F,
-    thumb_halo: D2D1_COLOR_F,
-) {
-    draw_slider_track_with_policy(
-        d2d,
-        left,
-        width,
-        mid_y,
-        ratio,
-        hot_t,
-        dpi,
-        track_col,
-        fill_col,
-        ring_col,
-        thumb_core,
-        thumb_halo,
-        crate::direction::SliderDirectionPolicy::LocaleInline,
-    );
-}
-
-/// Policy-aware variant of [`draw_slider_track`] so media seek timelines can
-/// stay `AlwaysLtr` while scalar controls follow `LocaleInline`.
+///
+/// Takes an explicit direction policy so media seek timelines can stay `AlwaysLtr`
+/// while scalar controls follow `LocaleInline`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_slider_track_with_policy(
     d2d: &DcD2d,

@@ -420,15 +420,6 @@ pub fn read_net_counters() -> Option<NetCountersReading> {
     }
 }
 
-/// Sums the counted interfaces' totals (kept for callers that only need aggregate bytes).
-pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
-    let reading = read_net_counters()?;
-    let (rx, tx) = reading.interfaces.iter().fold((0u64, 0u64), |(rx, tx), i| {
-        (rx.saturating_add(i.rx), tx.saturating_add(i.tx))
-    });
-    Some((rx, tx, reading.adapter))
-}
-
 pub fn format_speed(bps: u64) -> String {
     format_speed_with(bps, false, true)
 }

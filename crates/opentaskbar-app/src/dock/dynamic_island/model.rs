@@ -687,27 +687,6 @@ pub fn details_morph(
     }
 }
 
-/// `WidthForCurrentPage`: reference grows the island *height* to 246 DIP and picks an
-/// expanded width of at least 540 DIP (560 for media), never "collapsed + 246".
-#[allow(dead_code)]
-pub fn width_for_page(widget_id: &str, expanded: bool) -> f32 {
-    let page = page_width(widget_id);
-    if expanded {
-        page.expanded
-    } else {
-        page.collapsed
-    }
-}
-
-#[allow(dead_code)]
-pub fn page_width(widget_id: &str) -> PageWidth {
-    match widget_id.to_ascii_lowercase().as_str() {
-        "media" => MEDIA_PAGE,
-        "focus" | "stopwatch" | "countdown" => TIMED_PAGE,
-        _ => STANDARD_PAGE,
-    }
-}
-
 // Policy functions live only in `opentaskbar_core::dynamic_island` (`policy::*`).
 // The former local copies silently diverged from production (different arity,
 // different `move_widget` offset type) and were tested instead of the real code.

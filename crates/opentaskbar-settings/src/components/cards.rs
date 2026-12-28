@@ -132,36 +132,9 @@ fn search_highlight_marker(theme: &UiTheme) -> Div {
 /// `id` is the stable id shared with the Settings search catalog: with `Some(id)` the row
 /// carries the element id plus the scroll `anchor`. Both layouts show the search
 /// highlight with a tinted background and an accent marker at the start of the row.
-#[allow(clippy::too_many_arguments)]
-pub fn build_setting_row(
-    theme: &UiTheme,
-    id: Option<SharedString>,
-    anchor: Option<ScrollAnchor>,
-    highlighted: bool,
-    icon: Option<&'static str>,
-    title: impl Into<SharedString>,
-    description: Option<SharedString>,
-    control: impl IntoElement,
-    layout: SettingRowLayout,
-) -> AnyElement {
-    let icon_el =
-        icon.map(|glyph| icon_glyph(glyph, SETTING_ICON_GLYPH, theme.accent).into_any_element());
-    build_setting_row_with_icon(
-        theme,
-        id,
-        anchor,
-        highlighted,
-        icon_el,
-        None,
-        title,
-        description,
-        control,
-        layout,
-    )
-}
-
-/// Same as [`build_setting_row`], accepting a custom vector/element icon inside the
-/// accent slot plus an optional hover tooltip `(element_id, label)` for that slot.
+///
+/// Accepts a custom vector/element icon inside the accent slot plus an optional
+/// hover tooltip `(element_id, label)` for that slot.
 #[allow(clippy::too_many_arguments)]
 pub fn build_setting_row_with_icon(
     theme: &UiTheme,

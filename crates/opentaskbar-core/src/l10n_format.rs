@@ -555,11 +555,6 @@ pub fn format_duration_short(locale: &str, total_seconds: u64) -> String {
     }
 }
 
-/// Locale-aware battery readout (`85%` / `%85` / `85 %`).
-pub fn format_battery_percent(locale: &str, percent: u8) -> String {
-    format_percent(locale, f64::from(percent.min(100)), 0)
-}
-
 // ---------------------------------------------------------------------------
 // Native Windows NLS formatting (`Win32_Globalization`, explicit app locale)
 // ---------------------------------------------------------------------------
@@ -647,50 +642,6 @@ pub fn format_date_native(
             out_buf.as_mut_ptr(),
             out_buf.len() as i32,
             std::ptr::null(),
-        )
-    };
-    if written > 1 {
-        Some(String::from_utf16_lossy(&out_buf[..(written as usize - 1)]))
-    } else {
-        None
-    }
-}
-
-/// Formats a wall-clock time using Windows `GetTimeFormatEx` for the explicit
-/// app `locale`.
-#[cfg(windows)]
-pub fn format_time_native(
-    locale: &str,
-    hour: u16,
-    minute: u16,
-    second: u16,
-    include_seconds: bool,
-) -> Option<String> {
-    use windows_sys::Win32::Foundation::SYSTEMTIME;
-    use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
-    let mut name_buf = [0u16; 86];
-    let locale_ptr = locale_to_utf16_stack(locale, &mut name_buf)?;
-    let st = SYSTEMTIME {
-        wYear: 2026,
-        wMonth: 1,
-        wDayOfWeek: 0,
-        wDay: 1,
-        wHour: hour,
-        wMinute: minute,
-        wSecond: second,
-        wMilliseconds: 0,
-    };
-    let flags = if include_seconds { 0 } else { TIME_NOSECONDS };
-    let mut out_buf = [0u16; 128];
-    // SAFETY: all pointers are valid and bounded for the duration of the call.
-    let written = unsafe {
-        GetTimeFormatEx(
-            locale_ptr,
-            flags,
-            &raw const st,
-            std::ptr::null(),
-            out_buf.as_mut_ptr(),
-            out_buf.len() as i32,
         )
     };
     if written > 1 {

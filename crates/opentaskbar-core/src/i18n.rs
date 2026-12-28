@@ -95,10 +95,6 @@ impl LocaleId {
         LANGUAGES[self.0 as usize].0
     }
 
-    pub const fn native_name(self) -> &'static str {
-        LANGUAGES[self.0 as usize].1
-    }
-
     #[inline]
     pub const fn direction(self) -> Direction {
         if is_rtl_tag_bytes(self.tag().as_bytes()) {

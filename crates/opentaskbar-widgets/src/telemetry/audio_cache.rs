@@ -328,18 +328,12 @@ pub fn invalidate_audio_cache() {
     lock().invalidate();
 }
 
-/// Drops the cached snapshot (its widget was disabled).
-pub fn clear_audio_cache() {
-    lock().clear();
-}
-
 /// Optimistically patches the render volume/mute after a local write.
 pub(crate) fn note_audio_state(audio: (u32, bool)) {
     lock().note_state(audio, Instant::now());
 }
 
 /// Optimistically patches the mic state after a local write.
-#[allow(dead_code)]
 pub(crate) fn note_mic_state(mic: Option<(u32, bool)>) {
     lock().note_mic(mic, Instant::now());
 }

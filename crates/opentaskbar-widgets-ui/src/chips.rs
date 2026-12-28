@@ -1913,13 +1913,6 @@ impl WidgetRuntime {
         }
         devices
     }
-    /// Names of the devices the BluetoothBattery chip shows, in device order.
-    pub fn shown_bluetooth_device_names(&self, settings: &DockSettings) -> Vec<String> {
-        self.bluetooth_chip_devices(settings)
-            .into_iter()
-            .map(|d| d.name)
-            .collect()
-    }
 
     /// Hover sub-tile index into [`Self::bluetooth_chip_devices`] under `rel_x` DIPs.
     pub fn bluetooth_tile_at_for(

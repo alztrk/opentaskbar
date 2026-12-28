@@ -57,7 +57,6 @@ pub(crate) fn path_interface_number(path: &str) -> Option<u8> {
     u8::from_str_radix(hex, 16).ok()
 }
 
-#[allow(dead_code)]
 pub(crate) fn path_matches_interface(path: &str, expected_mi: u8) -> bool {
     match path_interface_number(path) {
         Some(mi) => mi == expected_mi,
@@ -65,14 +64,12 @@ pub(crate) fn path_matches_interface(path: &str, expected_mi: u8) -> bool {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn path_has_xinput_ig(path: &str) -> bool {
     path.to_ascii_lowercase().contains("&ig_")
 }
 
 /// Groups sibling HID collections belonging to the same physical USB device by normalizing
 /// the Windows HID device path (stripping interface `&mi_xx` / collection `&colxx` suffixes).
-#[allow(dead_code)]
 pub(crate) fn usb_device_group_key(device: &HidDevice) -> String {
     if !device.container.is_empty() {
         return format!(
@@ -96,7 +93,6 @@ pub(crate) fn sum8(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0u8, |acc, &b| acc.wrapping_add(b))
 }
 
-#[allow(dead_code)]
 pub(crate) fn crc16_modbus(bytes: &[u8]) -> u16 {
     let mut crc = 0xFFFFu16;
     for &b in bytes {
@@ -121,7 +117,6 @@ pub(crate) fn remaining_budget_ms(budget: &Budget, cap_ms: u32) -> u32 {
     rem.min(cap_ms)
 }
 
-#[allow(dead_code)]
 pub(crate) fn drain_session_input(session: &HidSession, buf_len: usize, max_frames: usize) {
     if buf_len == 0 {
         return;
@@ -134,7 +129,6 @@ pub(crate) fn drain_session_input(session: &HidSession, buf_len: usize, max_fram
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn reading_unknown_charging(
     id: String,
     name: String,
@@ -146,7 +140,6 @@ pub(crate) fn reading_unknown_charging(
     r
 }
 
-#[allow(dead_code)]
 pub(crate) fn user_idle_ms() -> Option<u32> {
     #[repr(C)]
     struct LastInputInfo {
@@ -176,12 +169,10 @@ pub(crate) fn user_idle_ms() -> Option<u32> {
     Some(now.wrapping_sub(info.dw_time))
 }
 
-#[allow(dead_code)]
 pub(crate) fn is_user_idle_for_wake_guard() -> bool {
     user_idle_ms().is_some_and(|ms| ms >= 30_000)
 }
 
-#[allow(dead_code)]
 pub(crate) fn sleep_capped(ms: u32, budget: &Budget, cancel: &AtomicBool) -> bool {
     let wait = remaining_budget_ms(budget, ms);
     if wait == 0 || cancel.load(std::sync::atomic::Ordering::Relaxed) {

@@ -135,9 +135,6 @@ fn default_order_is_derived_from_the_registry_catalog() {
 
 #[test]
 fn reference_246_expand_is_vertical_and_width_is_content_driven() {
-    assert_eq!(width_for_page("clock", false), 168.0);
-    assert_eq!(width_for_page("clock", true), 540.0);
-    assert_eq!(width_for_page("media", true), 560.0);
     assert_eq!(
         policy::island_height_dips(false),
         island_geo::COMPACT_HEIGHT_DIPS

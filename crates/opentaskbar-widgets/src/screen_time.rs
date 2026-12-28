@@ -590,11 +590,6 @@ impl ScreenTimeTracker {
     }
 
     #[must_use]
-    pub fn active_app_key(&self) -> Option<&str> {
-        self.active_app.as_ref().map(|app| app.exe_key.as_str())
-    }
-
-    #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
     }

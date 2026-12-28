@@ -765,16 +765,6 @@ pub fn stop_state_monitor() {
     }
 }
 
-/// Idempotent toggle for dock settings reload: keeps the monitor running only while
-/// the Quick Settings widget is enabled, so a disabled widget costs zero WinRT polls.
-pub fn set_monitor_enabled(enabled: bool) {
-    if enabled {
-        install_state_monitor();
-    } else {
-        stop_state_monitor();
-    }
-}
-
 /// Last successful refresh timestamp (telemetry/diagnostics).
 pub fn last_refresh() -> Option<std::time::Instant> {
     *LAST_REFRESH.lock().ok()?

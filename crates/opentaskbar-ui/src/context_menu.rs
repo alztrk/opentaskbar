@@ -992,7 +992,7 @@ fn dock_menu_identity_action(
     None
 }
 
-/// Outcome of [`show_app_jump_list_menu`].
+/// Outcome of [`show_app_jump_list_menu_at`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct JumpListMenuOutcome {
     /// The menu was shown (the app published at least one Jump List entry).
@@ -1008,31 +1008,13 @@ const JUMP_MENU_CLOSE: u32 = 0xFF00;
 const JUMP_MENU_PIN: u32 = 0xFF01;
 
 /// Shows the application's own Windows Jump List as a native Win32 menu at
-/// `click_point`, followed by the shell-style footer items Windows adds to the
-/// taskbar menu (Pin/Unpin, Close window), and invokes the selected command.
+/// `click_point` with explicit alignment so menus anchored to a bottom or right
+/// dock pill open cleanly away from the pill, followed by the shell-style footer
+/// items Windows adds to the taskbar menu (Pin/Unpin, Close window), and invokes
+/// the selected command.
 ///
 /// The menu is drawn by Win32 (no dock design). `outcome.shown` is `false` when
 /// the app publishes no displayable Jump List, so the caller can fall back.
-pub fn show_app_jump_list_menu(
-    owner_hwnd: usize,
-    app_window: Option<usize>,
-    app_launch_path: &str,
-    click_point: POINT,
-    pinned: bool,
-) -> JumpListMenuOutcome {
-    show_app_jump_list_menu_at(
-        owner_hwnd,
-        app_window,
-        app_launch_path,
-        click_point,
-        pinned,
-        false,
-        false,
-    )
-}
-
-/// Like [`show_app_jump_list_menu`], with explicit alignment so menus anchored
-/// to a bottom or right dock pill open cleanly away from the pill.
 #[allow(clippy::too_many_arguments)]
 pub fn show_app_jump_list_menu_at(
     owner_hwnd: usize,

@@ -94,14 +94,6 @@ fn gpu_engine_parts(instance: &str) -> Option<(&str, &str)> {
     Some((luid, engine))
 }
 
-/// Group key for one GPU engine node, e.g. `0x00000000_0x0000F3A1_phys_0|3D`.
-///
-/// PDH instance names look like
-/// `pid_1234_luid_0x00000000_0x0000F3A1_phys_0_eng_0_engtype_3D`.
-pub fn gpu_engine_key(instance: &str) -> Option<String> {
-    gpu_engine_parts(instance).map(|(luid, engine)| format!("{luid}|{engine}"))
-}
-
 /// Engine kind (e.g. `"3D"`, `"Video Decode"`) from a PDH instance name such as
 /// `pid_1234_luid_0x00000000_0x0000F3A1_phys_0_eng_0_engtype_3D`.
 pub fn gpu_engine_name(instance: &str) -> Option<&str> {
@@ -418,17 +410,6 @@ pub fn sample_gpu_per_process() -> Option<HashMap<u32, f32>> {
     let sample = query.read_per_process();
     drop(guard);
     sample
-}
-
-/// Engine kind of the busiest GPU engine from the latest background PDH sample
-/// (e.g. `"3D"`, `"Video Decode"`). Never invokes `PdhCollectQueryData` synchronously
-/// on the UI thread; reads the value cached by `sample_gpu_temp()`'s worker.
-pub fn sample_gpu_engine_name() -> Option<String> {
-    GPU_SAMPLE
-        .lock()
-        .ok()
-        .and_then(|g| g.2.clone())
-        .filter(|s| !s.is_empty())
 }
 
 // NVML is resolved on demand from System32: no link-time dependency, and a rogue DLL placed next to
@@ -954,17 +935,13 @@ fn gpu_sample_expired(at: Option<Instant>, now: Instant) -> bool {
     at.is_none_or(|at| now.saturating_duration_since(at) >= GPU_SAMPLE_TTL)
 }
 
-/// Non-blocking sample of GPU utilisation (%) and temperature (°C) using native PDH + WDDM/NVML/ADL.
+/// Non-blocking sample of GPU utilisation (%) and temperature (°C) using native
+/// PDH + WDDM/NVML/ADL, while also syncing the cached busiest GPU engine name
+/// into `engine_out` under the same lock and without allocating when the string
+/// is unchanged.
 ///
 /// Returns the most recent cached sample immediately so dock startup and UI ticks never stall on
 /// performance-counter or driver queries; refreshes happen on a background thread at most every 2 s.
-pub fn sample_gpu_temp() -> Option<(u32, Option<u32>)> {
-    sample_gpu_temp_inner(None)
-}
-
-/// Same non-blocking sample as [`sample_gpu_temp`], while also syncing the
-/// cached busiest GPU engine name into `engine_out` under the same lock and
-/// without allocating when the string is unchanged.
 pub fn sample_gpu_temp_and_engine(engine_out: &mut String) -> Option<(u32, Option<u32>)> {
     sample_gpu_temp_inner(Some(engine_out))
 }

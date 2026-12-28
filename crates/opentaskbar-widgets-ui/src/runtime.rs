@@ -1573,17 +1573,7 @@ impl WidgetRuntime {
         self.keyboard_fast_poll_active(settings) && self.poll_deadlines.next_is_keyboard(now)
     }
 
-    /// Keyboard-only sample for animation frames: refreshes the IME code
-    /// when its deadline passed and re-arms it, without running the heavy
-    /// provider graph, clearing cached drives, or consuming other sources'
-    /// deadlines. Returns whether the displayed code changed.
-    pub fn tick_keyboard_only(&mut self, settings: &DockSettings) -> bool {
-        let now = Instant::now();
-        self.tick_keyboard_only_at(settings, now, |snapshot, now| {
-            snapshot.refresh_shared_for(false, true, now);
-        })
-    }
-
+    #[cfg(test)]
     fn tick_keyboard_only_at(
         &mut self,
         settings: &DockSettings,
@@ -2958,14 +2948,6 @@ impl WidgetRuntime {
         telemetry::compute_prayer_moment(&cache, now_sec, guard.prior_isha_utc_min)
     }
 
-    pub fn prayer_period_for_widget(
-        &self,
-        id: &str,
-        settings: &DockSettings,
-    ) -> Option<telemetry::PrayerPeriod> {
-        self.prayer_moment_for(id, settings).map(|m| m.period)
-    }
-
     pub fn prayer_fetching_for(&self, id: &str, settings: &DockSettings) -> bool {
         if opentaskbar_core::settings::split_location_instance(id).is_none() {
             return self.prayer_fetching();
@@ -3069,12 +3051,6 @@ impl WidgetRuntime {
             .as_ref()
             .filter(|c| c.own_fingerprint() == key.fingerprint())?;
         telemetry::compute_prayer_moment(cache, now_sec, guard.prior_isha_utc_min)
-    }
-
-    /// Active prayer period for the island sky; `None` while unconfigured or the
-    /// pair cannot serve a next event (the island then keeps its neutral chrome).
-    pub fn prayer_period(&self, settings: &DockSettings) -> Option<telemetry::PrayerPeriod> {
-        self.prayer_moment(settings).map(|m| m.period)
     }
 
     /// Snapshot of the loaded two-day pair for timetable rendering (flyout, island).
@@ -3619,13 +3595,6 @@ impl WidgetRuntime {
             self.net_up_history.pop_front();
         }
         self.net_up_history.push_back(tx);
-    }
-
-    /// Off-thread wireless battery read used by the poll tick. Honours the persisted
-    /// ignored-device / alias / listen-only settings in the platform provider, so a refresh
-    /// never wakes a device that the user asked to listen to only.
-    pub fn refresh_bluetooth_devices(&self, settings: &DockSettings) {
-        self.spawn_wireless_refresh(settings, false);
     }
 
     /// Manual "Refresh": always performs a fresh poll. If a poll is already running, the

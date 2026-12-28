@@ -2995,30 +2995,6 @@ pub enum IslandInput {
     Right,
 }
 
-/// Island page specification: collapsed chip width and optional expanded width.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)]
-pub struct PageWidth {
-    pub collapsed: f32,
-    pub expanded: f32,
-}
-
-#[allow(dead_code)]
-pub const STANDARD_PAGE: PageWidth = PageWidth {
-    collapsed: 168.0,
-    expanded: island_geo::EXPANDED_PREFERRED_MIN_DIPS,
-};
-#[allow(dead_code)]
-pub const TIMED_PAGE: PageWidth = PageWidth {
-    collapsed: 196.0,
-    expanded: island_geo::EXPANDED_PREFERRED_MIN_DIPS,
-};
-#[allow(dead_code)]
-pub const MEDIA_PAGE: PageWidth = PageWidth {
-    collapsed: 314.0,
-    expanded: 560.0,
-};
-
 /// One draggable value bar of a System & Controls card: its caption row and track.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct IslandSliderLayout {

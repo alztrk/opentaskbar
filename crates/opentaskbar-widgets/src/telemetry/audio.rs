@@ -140,10 +140,6 @@ pub(crate) fn read_audio_state() -> (u32, bool) {
     (0, false)
 }
 
-pub fn get_mic_state() -> Option<(u32, bool)> {
-    read_mic_state()
-}
-
 pub(crate) fn read_mic_state() -> Option<(u32, bool)> {
     let _com = AudioComGuard::new();
     let ep = cached_capture_endpoint()?;
@@ -300,25 +296,6 @@ pub fn set_mic_volume(pct: u32) {
         }
     };
     super::audio_cache::note_mic_state(Some((clamped, muted)));
-}
-
-pub fn toggle_mic_mute() {
-    let _com = AudioComGuard::new();
-    let Some(ep) = cached_capture_endpoint() else {
-        return;
-    };
-    let (vol, next_muted) = unsafe {
-        let muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-        let _ = ep.SetMute(!muted, std::ptr::null());
-        let vol = (ep
-            .GetMasterVolumeLevelScalar()
-            .unwrap_or(0.0)
-            .clamp(0.0, 1.0)
-            * 100.0)
-            .round() as u32;
-        (vol, !muted)
-    };
-    super::audio_cache::note_mic_state(Some((vol, next_muted)));
 }
 
 /// Sets microphone mute to a specific state for coalesced worker writes.

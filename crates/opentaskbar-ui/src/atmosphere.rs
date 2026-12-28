@@ -15,9 +15,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use opentaskbar_design::Rgb;
 use opentaskbar_widgets::media_ambient::AmbientPalette;
 use opentaskbar_widgets::telemetry::WeatherKind as WeatherKindT;
-use opentaskbar_widgets::telemetry::{
-    AnalyticsSnapshot, analytics_snapshot_is_active, canonical_analytics_provider_id,
-};
+use opentaskbar_widgets::telemetry::canonical_analytics_provider_id;
 use opentaskbar_widgets::telemetry::{MarketTrend, PrayerPeriod};
 
 use WeatherKindT as WeatherKind;
@@ -90,11 +88,6 @@ impl AnalyticsAtmosphereKind {
             "dev_dub" => Some(Self::Dub { has_clicks: active }),
             _ => None,
         }
-    }
-
-    /// Header state for one provider backed by its cached snapshot.
-    pub fn for_snapshot(provider_id: &str, snap: &AnalyticsSnapshot) -> Option<Self> {
-        Self::for_provider(provider_id, analytics_snapshot_is_active(snap))
     }
 
     /// Whether the header paints its lit wash instead of the calm idle wash.
@@ -833,17 +826,6 @@ pub enum TimerMood {
     Idle,
     Running,
     Paused,
-}
-
-impl TimerMood {
-    #[must_use]
-    pub const fn from_stopwatch(running: bool, has_elapsed: bool) -> Self {
-        match (running, has_elapsed) {
-            (true, _) => Self::Running,
-            (false, true) => Self::Paused,
-            (false, false) => Self::Idle,
-        }
-    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
