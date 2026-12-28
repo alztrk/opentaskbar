@@ -2014,7 +2014,7 @@ fn with_preview_fixtures(
             ..
         } if *mood == opentaskbar_ui::atmosphere::CaffeineMood::Off => {
             *mood = opentaskbar_ui::atmosphere::CaffeineMood::ActiveTimed;
-            *label = "Awake";
+            *label = loc::t(loc::Key::AwakeChipLabel);
             *remaining = Some("1h 30m".to_owned());
         }
         WidgetChipSpec::Timed { running, text, .. } if id == "stopwatch" => {
@@ -2182,6 +2182,39 @@ mod tests {
         assert_eq!(source.global_widget_density, WidgetDensityMode::Compact);
         assert!(!source.brightness_show_percent());
         assert!(widgets::setting_bool(&source, "WeatherCompactMode", false));
+    }
+
+    #[test]
+    fn awake_preview_uses_the_localized_chip_label() {
+        const TEST_PROCESS: &str = "OPENTASKBAR_AWAKE_PREVIEW_LOCALE_TEST";
+        let name = "widget_cards::preview::tests::awake_preview_uses_the_localized_chip_label";
+        if std::env::var(TEST_PROCESS).as_deref() != Ok(name) {
+            let executable = std::env::current_exe().expect("test executable path");
+            let output = std::process::Command::new(executable)
+                .args(["--exact", name])
+                .env(TEST_PROCESS, name)
+                .output()
+                .expect("run isolated locale preview test");
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+                "isolated locale preview test failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        assert!(loc::set_language("zh-CN"));
+        let settings = DockSettings::default();
+        let runtime = preview_runtime(&settings);
+        let (spec, _) = preview_spec(&runtime, "awake", &settings, true);
+        let WidgetChipSpec::Awake { mood, label, .. } = spec else {
+            panic!("awake preview must return an Awake chip");
+        };
+        assert_eq!(mood, opentaskbar_ui::atmosphere::CaffeineMood::ActiveTimed);
+        assert_eq!(label, loc::t(loc::Key::AwakeChipLabel));
+        assert_eq!(label, loc::t(loc::Key::AwakeChipLabel.locale("zh-CN")));
+        assert_ne!(label, "Awake");
     }
 
     #[test]
