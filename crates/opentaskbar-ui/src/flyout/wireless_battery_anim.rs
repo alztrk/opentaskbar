@@ -631,6 +631,35 @@ mod tests {
                     hide_accessible_name: "Hide Wireless Keyboard".to_owned(),
                 },
             ],
+            summary_label: "Devices 2".to_owned(),
+            low_filter_label: "Low (0)".to_owned(),
+            low_filter: crate::flyout::model::WirelessBatteryFilterState::Disabled,
+            filtered_empty_label: "No low batteries".into(),
+            expanded_device_idx: None,
+            device_alert_overrides: vec![0, 0],
+            global_alert_threshold: 0,
+            alert_label: "Low battery alert".to_owned(),
+            threshold_labels: ["10%".to_owned(), "20%".to_owned(), "30%".to_owned()],
+            alert_accessible_names: vec![
+                "Wireless Mouse: Low battery alert".to_owned(),
+                "Wireless Keyboard: Low battery alert".to_owned(),
+            ],
+            threshold_accessible_names: vec![
+                [
+                    "Wireless Mouse: 10%".to_owned(),
+                    "Wireless Mouse: 20%".to_owned(),
+                    "Wireless Mouse: 30%".to_owned(),
+                ],
+                [
+                    "Wireless Keyboard: 10%".to_owned(),
+                    "Wireless Keyboard: 20%".to_owned(),
+                    "Wireless Keyboard: 30%".to_owned(),
+                ],
+            ],
+            history_accessible_names: vec![
+                "Wireless Mouse history".to_owned(),
+                "Wireless Keyboard history".to_owned(),
+            ],
             empty_title: "No wireless devices found".to_owned(),
             empty_action_label: "Refresh".to_owned(),
             empty_action_is_restore: false,
@@ -734,7 +763,7 @@ mod tests {
                 motion.sync_spec(&panel, true);
             }
             if frame < 120 {
-                std::hint::black_box(crate::flyout::layout::wireless_battery_grid_layout(
+                std::hint::black_box(crate::flyout::layout::wireless_battery_list_layout(
                     &panel, 100, 30, 652, 2.0,
                 ));
             } else {

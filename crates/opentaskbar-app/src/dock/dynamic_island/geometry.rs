@@ -3146,7 +3146,7 @@ pub(crate) fn island_system_detail_layout(
     total_h: f32,
     bottom_inset: f32,
 ) -> IslandDetailLayout {
-    use crate::widgets::island_system::{COUNTDOWN_PRESETS, ProcessList, SystemCard, SystemSlider};
+    use crate::widgets::island_system::{COUNTDOWN_PRESETS, SystemCard, SystemSlider};
     let width = if width_dips.is_finite() {
         width_dips.max(120.0)
     } else {
@@ -3166,8 +3166,6 @@ pub(crate) fn island_system_detail_layout(
     };
     y += 30.0;
     let mut buttons = Vec::new();
-    let half_gap = 4.0;
-    let mid = l + w * 0.5;
     // Maximized cards can use extra room for readable rows without stretching
     // controls indefinitely on tall monitors. Expanded geometry stays unchanged.
     let extra_height = (total_h - header_h - card.expanded_height()).max(0.0);
@@ -3189,34 +3187,13 @@ pub(crate) fn island_system_detail_layout(
             }
         }
         SystemCard::Stats(stats) => {
-            let tile_rows = stats.metrics.len().div_ceil(2).max(1);
-            let tile_extra = (extra_height / (tile_rows as f32 + 2.0)).min(16.0);
-            let tile_h = 104.0 + tile_extra;
-            if stats.metrics.len() == 1 {
-                system.tiles.push((l, y, r, y + tile_h));
+            if stats.metrics.is_empty() {
+                system.rows.push((l, y, r, y + 36.0));
             } else {
                 for (index, _) in stats.metrics.iter().enumerate() {
-                    let top = y + (index / 2) as f32 * (tile_h + 8.0);
-                    let (left, right) = if index % 2 == 0 {
-                        (l, mid - half_gap)
-                    } else {
-                        (mid + half_gap, r)
-                    };
-                    system.tiles.push((left, top, right, top + tile_h));
+                    let top = y + index as f32 * 50.0;
+                    system.tiles.push((l, top, r, top + 46.0));
                 }
-            }
-            y += stats.metrics.len().div_ceil(2).max(1) as f32 * (tile_h + 8.0) + 4.0;
-            system.row_header = Some((l, y, r, y + 18.0));
-            y += 24.0;
-            let rows = match &stats.processes {
-                ProcessList::Ready(rows) => rows.len().max(1),
-                ProcessList::Status(_) => 1,
-            };
-            let remaining = (extra_height - tile_extra * tile_rows as f32).max(0.0);
-            let row_extra = (remaining / rows as f32).min(6.0);
-            for i in 0..rows {
-                let t = y + i as f32 * (26.0 + row_extra);
-                system.rows.push((l, t, r, t + 22.0 + row_extra));
             }
         }
         SystemCard::Net(_) => {

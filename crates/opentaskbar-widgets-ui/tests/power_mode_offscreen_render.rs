@@ -162,7 +162,10 @@ fn power_mode_flyout_renders_battery_and_desktop_in_dark_and_light() -> Result<(
     let expanded = build_power_mode_flyout(&long, &session);
     let (_, small_h, _) = render_and_maybe_dump("flyout-collapsed-dark", &compact, true)?;
     let (_, full_h, _) = render_and_maybe_dump("flyout-expanded-light", &expanded, false)?;
-    assert!(full_h > small_h);
+    assert_eq!(
+        full_h, small_h,
+        "the V8 flyout keeps hidden power-plan controls out of its rendered height"
+    );
 
     // Dark and light surfaces must render distinctly different luminances.
     let avg_luma = |buf: &[u8]| -> f64 {

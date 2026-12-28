@@ -360,82 +360,86 @@ impl DcompEngine {
                     }
                 }
                 SystemCard::Stats(stats) => {
-                    for (metric, &tile) in stats.metrics.iter().zip(&sys.tiles) {
-                        ink.fill(tile, 12.0, ink.theme_ink(), soft)?;
+                    for (index, (metric, &tile)) in stats.metrics.iter().zip(&sys.tiles).enumerate()
+                    {
+                        let label_bottom = tile.1 + 17.0;
+                        let value_left = tile.0;
+                        let value_right = (tile.0 + 112.0).min(tile.2);
+                        let plot_left = (tile.0 + 122.0).min(tile.2 - 32.0);
+                        let temp_width = metric
+                            .temperature
+                            .as_ref()
+                            .map_or(0.0, |temp| ink.measure(temp, 11.0, true) + 8.0);
+                        let plot_right = (tile.2 - temp_width - 4.0).max(plot_left + 24.0);
                         ink.text(
                             &metric.label,
-                            12.0,
+                            11.5,
                             false,
                             1,
-                            (tile.0 + 12.0, tile.1 + 8.0, tile.2 - 12.0, tile.1 + 26.0),
+                            (tile.0, tile.1 + 1.0, value_right, label_bottom),
                             muted,
                             0.95,
                         )?;
-                        if let Some(temp) = &metric.temperature {
-                            let tw = ink.measure(temp, 11.0, true) + 16.0;
-                            let pill = (
-                                tile.2 - 10.0 - tw,
-                                tile.1 + 8.0,
-                                tile.2 - 10.0,
-                                tile.1 + 26.0,
-                            );
-                            ink.fill(pill, 9.0, pal.surface, 0.9)?;
-                            ink.outline(pill, 9.0, pal.border_rgb, 0.9)?;
-                            ink.text(temp, 11.0, true, 0, pill, muted, 0.98)?;
-                        }
                         ink.text(
                             &metric.value,
-                            24.0,
+                            18.0,
                             true,
                             1,
-                            (tile.0 + 12.0, tile.1 + 28.0, tile.2 - 12.0, tile.1 + 60.0),
+                            (value_left, label_bottom, value_right, tile.3 - 1.0),
                             fg,
                             0.98,
                         )?;
                         ink.sparkline(
-                            (tile.0 + 10.0, tile.1 + 64.0, tile.2 - 10.0, tile.3 - 10.0),
+                            (plot_left, tile.1 + 7.0, plot_right, tile.3 - 6.0),
                             &metric.history,
                             accent,
                             0.16,
                         )?;
-                    }
-                    if let Some(header) = sys.row_header {
-                        ink.text(&stats.app_label, 12.0, false, 1, header, muted, 0.92)?;
-                        ink.text(&stats.cpu_label, 12.0, false, 2, header, muted, 0.92)?;
-                    }
-                    match &stats.processes {
-                        ProcessList::Ready(rows) => {
-                            for (process, &row) in rows.iter().zip(&sys.rows) {
-                                let mr = |l: f32, r: f32| {
-                                    opentaskbar_ui::direction::mirror_span(dir, row.0, row.2, l, r)
-                                };
-                                let (il, ir) = mr(row.0, row.0 + 18.0);
-                                let icon_rect = (il, row.1 + 2.0, ir, row.1 + 20.0);
-                                let drew = match &process.icon {
-                                    Some(icon) => ink.icon(icon, icon_rect)?,
-                                    None => false,
-                                };
-                                if !drew {
-                                    ink.glyph("\u{ECAA}", icon_rect, 14.0, muted, 0.9)?;
-                                }
-                                ink.text(&process.value, 13.0, true, 2, row, fg, 0.98)?;
-                                let (nl, nr) = mr(row.0 + 26.0, row.2 - 56.0);
-                                ink.text(
-                                    &process.name,
-                                    13.0,
-                                    false,
-                                    1,
-                                    (nl, row.1, nr, row.3),
-                                    fg,
-                                    0.98,
-                                )?;
-                            }
+                        if let Some(temp) = &metric.temperature {
+                            ink.text(
+                                temp,
+                                11.0,
+                                true,
+                                1,
+                                (plot_right + 4.0, tile.1 + 1.0, tile.2, label_bottom),
+                                muted,
+                                0.98,
+                            )?;
                         }
-                        ProcessList::Status(message) => {
-                            if let Some(&row) = sys.rows.first() {
-                                ink.text(message, 12.0, false, 1, row, muted, 0.9)?;
-                            }
+                        if index + 1 < stats.metrics.len() {
+                            let separator = color_rgba(
+                                pal.sep_rgb.0,
+                                pal.sep_rgb.1,
+                                pal.sep_rgb.2,
+                                if is_dark { 0.55 } else { 0.7 },
+                            );
+                            dc.DrawLine(
+                                Vector2 {
+                                    X: tile.0,
+                                    Y: tile.3 + 2.0,
+                                },
+                                Vector2 {
+                                    X: tile.2,
+                                    Y: tile.3 + 2.0,
+                                },
+                                &dc.CreateSolidColorBrush(&raw const separator, None)?,
+                                1.0,
+                                None,
+                            );
                         }
+                    }
+                    if stats.metrics.is_empty()
+                        && let Some(&row) = sys.rows.first()
+                    {
+                        ink.text(
+                            loc::t(loc::Key::SystemDataUnavailable),
+                            12.0,
+                            false,
+                            1,
+                            row,
+                            muted,
+                            0.92,
+                        )?;
                     }
                 }
                 SystemCard::Net(net) => {

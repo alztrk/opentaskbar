@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use opentaskbar_ui::flyout::render_flyout_spec_bgra;
+use opentaskbar_ui::flyout::{FlyoutBlock, WirelessBatteryFilterState};
 use opentaskbar_widgets_ui::wireless_battery_flyout::*;
 
 type RenderResult = Result<(), Box<dyn std::error::Error>>;
@@ -42,6 +43,24 @@ fn wireless_flyout_states() -> RenderResult {
                 dark,
             )?;
         }
+        let mut expanded_list = sample_wireless_flyout_grid(4);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &mut expanded_list.blocks[0] else {
+            return Err("expanded wireless fixture has no battery panel".into());
+        };
+        panel.expanded_device_idx = Some(0);
+        render(&format!("expanded-list-{theme}"), expanded_list, dark)?;
+
+        let mut no_low_devices = sample_wireless_flyout_empty(false);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &mut no_low_devices.blocks[0] else {
+            return Err("low-filter fixture has no battery panel".into());
+        };
+        panel.low_filter = WirelessBatteryFilterState::LowOnlyNoMatches;
+        render(
+            &format!("low-filter-no-matches-{theme}"),
+            no_low_devices,
+            dark,
+        )?;
+
         for (name, spec) in [
             ("detail", sample_wireless_flyout_detail_hover()),
             ("insufficient", sample_wireless_flyout_detail_no_history()),

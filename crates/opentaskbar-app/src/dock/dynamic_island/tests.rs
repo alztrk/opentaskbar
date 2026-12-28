@@ -1046,13 +1046,17 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     );
     let sys = stats_layout.system.as_ref().unwrap();
     assert_eq!(sys.tiles.len(), 3);
-    assert!(sys.tiles[0].2 < sys.tiles[1].0);
-    assert_eq!(sys.rows.len(), 3);
-    assert!(sys.row_header.is_some());
+    assert_eq!(sys.rows.len(), 0);
+    assert!(sys.row_header.is_none());
     assert!(
-        sys.rows.last().unwrap().3 <= stats_layout.panel.3,
-        "last CPU process row {:?} must fit inside the expanded panel {:?}",
-        sys.rows.last(),
+        sys.tiles.windows(2).all(|rows| {
+            rows[0].0 == rows[1].0 && rows[0].2 == rows[1].2 && rows[0].3 < rows[1].1
+        })
+    );
+    assert!(
+        sys.tiles.last().unwrap().3 <= stats_layout.panel.3,
+        "last metric row {:?} must fit inside the expanded panel {:?}",
+        sys.tiles.last(),
         stats_layout.panel
     );
     let maximized = island_system_detail_layout(
@@ -1063,9 +1067,8 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
     let max_sys = maximized.system.as_ref().unwrap();
-    assert!(max_sys.tiles[0].3 > sys.tiles[0].3);
-    assert!(max_sys.rows[0].3 - max_sys.rows[0].1 > sys.rows[0].3 - sys.rows[0].1);
-    assert!(max_sys.rows[1].3 < maximized.panel.3);
+    assert_eq!(max_sys.tiles, sys.tiles);
+    assert!(max_sys.tiles.last().unwrap().3 < maximized.panel.3);
 
     let net_card = SystemCard::Net(NetCard {
         down_label: "Download".into(),

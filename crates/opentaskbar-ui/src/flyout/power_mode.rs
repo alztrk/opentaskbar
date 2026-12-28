@@ -85,12 +85,21 @@ pub struct PowerModeRow {
     pub a11y_name: String,
 }
 
+/// Controls which parts of the Power Mode panel are presented.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PowerModePanelPresentation {
+    #[default]
+    V8,
+    Advanced,
+}
+
 /// Complete declarative spec for the Power Mode flyout panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PowerModePanelSpec {
     pub title: String,
     /// `true` on laptops/tablets with a physical battery; `false` on desktops.
     pub has_battery: bool,
+    pub presentation: PowerModePanelPresentation,
     /// Whether the mode list currently shows battery (`true`) or plugged-in (`false`) preferences.
     pub viewing_battery: bool,
     /// Whether the device is currently running on battery power.
@@ -113,6 +122,10 @@ pub struct PowerModePanelSpec {
 }
 
 impl PowerModePanelSpec {
+    const fn has_advanced_controls(&self) -> bool {
+        matches!(self.presentation, PowerModePanelPresentation::Advanced)
+    }
+
     pub fn pin_action(&self, id: u32) -> Option<(u32, &str)> {
         let row = self
             .plans
@@ -142,7 +155,7 @@ impl PowerModePanelSpec {
     /// Resolves the localized accessible name for a hit target inside this panel.
     #[must_use]
     pub fn accessible_name_for(&self, id: u32) -> Option<&str> {
-        if self.has_battery {
+        if self.has_advanced_controls() && self.has_battery {
             if id == self.battery_tab_id {
                 return Some(self.battery_tab_label.as_str());
             }
@@ -153,7 +166,9 @@ impl PowerModePanelSpec {
         if let Some(row) = self.modes.iter().find(|r| r.id == id && r.enabled) {
             return Some(row.a11y_name.as_str());
         }
-        if let Some(row) = self.plans.iter().find(|r| r.id == id && r.enabled) {
+        if self.has_advanced_controls()
+            && let Some(row) = self.plans.iter().find(|r| r.id == id && r.enabled)
+        {
             return Some(row.a11y_name.as_str());
         }
         if id & POWER_PIN_BIT != 0 {
@@ -167,8 +182,15 @@ impl PowerModePanelSpec {
 
     /// Lists all interactive target IDs in visual navigation order.
     pub fn interactive_ids(&self) -> Vec<u32> {
-        let mut ids = Vec::with_capacity(self.modes.len() + self.plans.len() + 3);
-        if self.has_battery {
+        let mut ids = Vec::with_capacity(
+            self.modes.len()
+                + if self.has_advanced_controls() {
+                    self.plans.len() + 3
+                } else {
+                    1
+                },
+        );
+        if self.has_advanced_controls() && self.has_battery {
             ids.push(self.battery_tab_id);
             ids.push(self.plugged_tab_id);
         }
@@ -177,11 +199,13 @@ impl PowerModePanelSpec {
                 ids.push(row.id);
             }
         }
-        for row in &self.plans {
-            if row.enabled {
-                ids.push(row.id);
-                if row.pin.is_some() {
-                    ids.push(row.id | POWER_PIN_BIT);
+        if self.has_advanced_controls() {
+            for row in &self.plans {
+                if row.enabled {
+                    ids.push(row.id);
+                    if row.pin.is_some() {
+                        ids.push(row.id | POWER_PIN_BIT);
+                    }
                 }
             }
         }
@@ -301,7 +325,13 @@ impl PowerModeAnimState {
     /// Creates initial animation state for a freshly opened flyout.
     #[must_use]
     pub fn new(panel: &PowerModePanelSpec, animate: bool, now: Instant) -> Self {
-        let row_count = panel.modes.len() + panel.plans.len() + 1;
+        let row_count = panel.modes.len()
+            + if panel.has_advanced_controls() {
+                panel.plans.len()
+            } else {
+                0
+            }
+            + 1;
         let total_entrance_secs = if animate && row_count > 0 {
             (row_count.saturating_sub(1).min(8) as f32) * ENTRANCE_STAGGER_SECS
                 + ENTRANCE_DURATION_SECS
@@ -332,24 +362,34 @@ impl PowerModeAnimState {
                 .active_mode_index()
                 .map(|idx| Spring1D::settled(idx as f32)),
             plan_highlight: panel
-                .active_plan_index()
+                .has_advanced_controls()
+                .then(|| panel.active_plan_index())
+                .flatten()
                 .map(|idx| Spring1D::settled(idx as f32)),
             mode_active_t: panel
                 .modes
                 .iter()
                 .map(|r| if r.active { 1.0 } else { 0.0 })
                 .collect(),
-            positions: panel
-                .plans
-                .iter()
-                .enumerate()
-                .map(|(i, r)| (r.id, Spring1D::settled(i as f32)))
-                .collect(),
-            plan_active_t: panel
-                .plans
-                .iter()
-                .map(|r| if r.active { 1.0 } else { 0.0 })
-                .collect(),
+            positions: if panel.has_advanced_controls() {
+                panel
+                    .plans
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| (r.id, Spring1D::settled(i as f32)))
+                    .collect()
+            } else {
+                HashMap::new()
+            },
+            plan_active_t: if panel.has_advanced_controls() {
+                panel
+                    .plans
+                    .iter()
+                    .map(|r| if r.active { 1.0 } else { 0.0 })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             hover_t: HashMap::new(),
             press_t: HashMap::new(),
             hovered_id: None,
@@ -371,14 +411,22 @@ impl PowerModeAnimState {
         self.header_needle
             .set_target(panel.header_gauge_ratio, animate);
         let source_target = if panel.viewing_battery { 0.0 } else { 1.0 };
-        self.source_pill.set_target(source_target, animate);
+        if panel.has_advanced_controls() {
+            self.source_pill.set_target(source_target, animate);
+        }
 
         match (self.mode_highlight.as_mut(), panel.active_mode_index()) {
             (Some(spring), Some(idx)) => spring.set_target(idx as f32, animate),
             (None, Some(idx)) => self.mode_highlight = Some(Spring1D::settled(idx as f32)),
             (_, None) => self.mode_highlight = None,
         }
-        match (self.plan_highlight.as_mut(), panel.active_plan_index()) {
+        match (
+            self.plan_highlight.as_mut(),
+            panel
+                .has_advanced_controls()
+                .then(|| panel.active_plan_index())
+                .flatten(),
+        ) {
             (Some(spring), Some(idx)) => spring.set_target(idx as f32, animate),
             (None, Some(idx)) => self.plan_highlight = Some(Spring1D::settled(idx as f32)),
             (_, None) => self.plan_highlight = None,
@@ -393,7 +441,8 @@ impl PowerModeAnimState {
         }
         let old = std::mem::take(&mut self.positions);
         let blends = std::mem::take(&mut self.plan_active_t);
-        for (i, row) in panel.plans.iter().enumerate() {
+        let plans = panel.plans.iter().filter(|_| panel.has_advanced_controls());
+        for (i, row) in plans.enumerate() {
             let mut spring = old.get(&row.id).copied().unwrap_or_else(|| {
                 Spring1D::settled(if animate { i as f32 + 0.35 } else { i as f32 })
             });
@@ -481,7 +530,7 @@ impl PowerModeAnimState {
             changed = true;
         }
 
-        if !self.source_pill.is_settled(0.002, 0.015) {
+        if panel.has_advanced_controls() && !self.source_pill.is_settled(0.002, 0.015) {
             self.source_pill
                 .step(dt, HIGHLIGHT_STIFFNESS, HIGHLIGHT_DAMPING, 0.002, 0.015);
             changed = true;
@@ -514,7 +563,11 @@ impl PowerModeAnimState {
                 changed = true;
             }
         }
-        for (slot, row) in self.plan_active_t.iter_mut().zip(&panel.plans) {
+        for (slot, row) in self
+            .plan_active_t
+            .iter_mut()
+            .zip(panel.plans.iter().filter(|_| panel.has_advanced_controls()))
+        {
             let target = if row.active { 1.0 } else { 0.0 };
             let next = approach(*slot, target, cf_step);
             if (next - *slot).abs() > f32::EPSILON {
@@ -578,7 +631,7 @@ impl PowerModeAnimState {
         }
         if self.positions.values().any(|s| !s.is_settled(0.002, 0.015))
             || !self.header_needle.is_settled(0.0015, 0.015)
-            || !self.source_pill.is_settled(0.002, 0.015)
+            || (panel.has_advanced_controls() && !self.source_pill.is_settled(0.002, 0.015))
         {
             return true;
         }
@@ -840,9 +893,9 @@ pub struct PowerModePanelLayout {
     pub mode_row_stride: i32,
     pub row_height_px: i32,
     pub status_note_top: Option<i32>,
-    pub divider1_y: i32,
-    pub plan_label_top: i32,
-    pub plans_top: i32,
+    pub divider1_y: Option<i32>,
+    pub plan_label_top: Option<i32>,
+    pub plans_top: Option<i32>,
     pub divider2_y: i32,
     pub footer_top: i32,
     pub footer_bottom: i32,
@@ -864,7 +917,7 @@ pub fn compute_panel_layout(
     let header_h = s(HEADER_HEIGHT_DIPS);
     let header_bottom = header_top + header_h;
 
-    let switcher_rect = if panel.has_battery {
+    let switcher_rect = if panel.has_advanced_controls() && panel.has_battery {
         let sw_h = s(SWITCHER_HEIGHT_DIPS);
         let sw_w = s(158.0).min((content_w * 56 / 100).max(s(120.0)));
         let sw_l = pad + content_w - sw_w;
@@ -877,7 +930,10 @@ pub fn compute_panel_layout(
     y = header_bottom + s(HEADER_GAP_DIPS);
 
     // Battery tabs already identify the power source above the mode list.
-    let mode_label_top = switcher_rect.is_none().then(|| {
+    let mode_label_top = (switcher_rect.is_none()
+        && panel.has_advanced_controls()
+        && !panel.mode_section_label.is_empty())
+    .then(|| {
         let top = y;
         y += s(SECTION_LABEL_HEIGHT_DIPS) + s(SECTION_LABEL_GAP_DIPS);
         top
@@ -900,24 +956,34 @@ pub fn compute_panel_layout(
             + (panel.modes.len().saturating_sub(1) as i32) * row_gap_px;
     }
 
-    let div_gap = s(SECTION_DIVIDER_GAP_DIPS);
-    let divider1_y = y + div_gap / 2;
-    y += div_gap;
+    let (divider1_y, plan_label_top, plans_top, divider2_y) =
+        if panel.has_advanced_controls() && !panel.plans.is_empty() {
+            let div_gap = s(SECTION_DIVIDER_GAP_DIPS);
+            let divider1_y = y + div_gap / 2;
+            y += div_gap;
 
-    let plan_label_top = y;
-    y += s(SECTION_LABEL_HEIGHT_DIPS) + s(SECTION_LABEL_GAP_DIPS);
+            let plan_label_top = y;
+            y += s(SECTION_LABEL_HEIGHT_DIPS) + s(SECTION_LABEL_GAP_DIPS);
 
-    let plans_top = y;
-    if panel.plans.is_empty() {
-        y += row_height_px;
-    } else {
-        y += panel.plans.len() as i32 * row_height_px
-            + (panel.plans.len().saturating_sub(1) as i32) * row_gap_px;
-    }
+            let plans_top = y;
+            y += panel.plans.len() as i32 * row_height_px
+                + (panel.plans.len().saturating_sub(1) as i32) * s(ROW_GAP_DIPS);
 
-    let foot_gap = s(FOOTER_DIVIDER_GAP_DIPS);
-    let divider2_y = y + foot_gap / 2;
-    y += foot_gap;
+            let foot_gap = s(FOOTER_DIVIDER_GAP_DIPS);
+            let divider2_y = y + foot_gap / 2;
+            y += foot_gap;
+            (
+                Some(divider1_y),
+                Some(plan_label_top),
+                Some(plans_top),
+                divider2_y,
+            )
+        } else {
+            let foot_gap = s(FOOTER_DIVIDER_GAP_DIPS);
+            let divider2_y = y + foot_gap / 2;
+            y += foot_gap;
+            (None, None, None, divider2_y)
+        };
 
     let footer_top = y;
     let footer_bottom = footer_top + s(FOOTER_HEIGHT_DIPS);
@@ -983,25 +1049,27 @@ pub fn layout_power_mode_panel(
         ));
     }
 
-    for (i, row) in panel.plans.iter().enumerate() {
-        if !row.enabled {
-            continue;
-        }
-        let ry = layout.plans_top + i as i32 * layout.mode_row_stride;
-        let split = if row.pin.is_some() {
-            right - (34.0 * dpi).round() as i32
-        } else {
-            right
-        };
-        targets.push(HitTarget::click(
-            row.id,
-            rect_i32(pad, ry, split, ry + layout.row_height_px),
-        ));
-        if row.pin.is_some() {
+    if let Some(plans_top) = layout.plans_top {
+        for (i, row) in panel.plans.iter().enumerate() {
+            if !row.enabled {
+                continue;
+            }
+            let ry = plans_top + i as i32 * layout.mode_row_stride;
+            let split = if row.pin.is_some() {
+                right - (34.0 * dpi).round() as i32
+            } else {
+                right
+            };
             targets.push(HitTarget::click(
-                row.id | POWER_PIN_BIT,
-                rect_i32(split, ry, right, ry + layout.row_height_px),
+                row.id,
+                rect_i32(pad, ry, split, ry + layout.row_height_px),
             ));
+            if row.pin.is_some() {
+                targets.push(HitTarget::click(
+                    row.id | POWER_PIN_BIT,
+                    rect_i32(split, ry, right, ry + layout.row_height_px),
+                ));
+            }
         }
     }
 
@@ -1041,7 +1109,7 @@ pub fn power_mode_key_target(
         }),
         VK_HOME => Some(0),
         VK_END => Some(count - 1),
-        VK_LEFT | VK_RIGHT if panel.has_battery => {
+        VK_LEFT | VK_RIGHT if panel.has_advanced_controls() && panel.has_battery => {
             let cur_id = current.and_then(|idx| target_ids.get(idx).copied());
             let target_id = if cur_id == Some(panel.battery_tab_id) {
                 panel.plugged_tab_id
@@ -1117,7 +1185,7 @@ pub fn paint_power_mode_panel(
         false,
     );
 
-    // Compact source switcher pill (shown strictly when `has_battery` is true).
+    // Compact source switcher pill (shown only for the optional advanced view).
     if let Some((sl, st, sr, sb)) = layout.switcher_rect {
         let (sl_f, st_f, sr_f, sb_f) = (sl as f32, st as f32, sr as f32, sb as f32);
         let sw_r = (sb_f - st_f) * 0.5;
@@ -1290,48 +1358,32 @@ pub fn paint_power_mode_panel(
         focused_id,
     );
 
-    // --- 4. Section divider ---
-    d2d.draw_line(
-        left_f + sf(2.0),
-        layout.divider1_y as f32,
-        right_f - sf(2.0),
-        layout.divider1_y as f32,
-        sep_col,
-        sf(1.0).max(1.0),
-    );
-
-    // --- 5. "Power plan" section heading + rows ---
-    d2d.draw_text(
-        &panel.plan_section_label,
-        d2d_rect(
+    // --- 4. Optional advanced power-plan section ---
+    if let (Some(divider_y), Some(label_top), Some(plans_top)) =
+        (layout.divider1_y, layout.plan_label_top, layout.plans_top)
+    {
+        d2d.draw_line(
             left_f + sf(2.0),
-            layout.plan_label_top as f32,
-            right_f,
-            (layout.plan_label_top + (SECTION_LABEL_HEIGHT_DIPS * dpi).round() as i32) as f32,
-        ),
-        sf(11.5),
-        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        TextAlign::Left,
-        d2d_rgba(secondary_rgb, 0.92),
-        false,
-    );
-
-    if panel.plans.is_empty() {
+            divider_y as f32,
+            right_f - sf(2.0),
+            divider_y as f32,
+            sep_col,
+            sf(1.0).max(1.0),
+        );
         d2d.draw_text(
-            &panel.empty_plans_label,
+            &panel.plan_section_label,
             d2d_rect(
-                left_f + sf(10.0),
-                layout.plans_top as f32,
-                right_f - sf(10.0),
-                (layout.plans_top + layout.row_height_px) as f32,
+                left_f + sf(2.0),
+                label_top as f32,
+                right_f,
+                (label_top + (SECTION_LABEL_HEIGHT_DIPS * dpi).round() as i32) as f32,
             ),
-            sf(12.0),
-            DWRITE_FONT_WEIGHT_NORMAL,
+            sf(11.5),
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
             TextAlign::Left,
-            d2d_rgba(secondary_rgb, 0.85),
+            d2d_rgba(secondary_rgb, 0.92),
             false,
         );
-    } else {
         paint_row_section(
             d2d,
             &panel.plans,
@@ -1339,7 +1391,7 @@ pub fn paint_power_mode_panel(
             anim.plan_highlight,
             left_f,
             right_f,
-            layout.plans_top as f32,
+            plans_top as f32,
             layout.row_height_px as f32,
             layout.mode_row_stride as f32,
             panel.modes.len(),
@@ -1365,7 +1417,12 @@ pub fn paint_power_mode_panel(
         sf(1.0).max(1.0),
     );
 
-    let footer_order = panel.modes.len() + panel.plans.len();
+    let footer_order = panel.modes.len()
+        + if panel.has_advanced_controls() {
+            panel.plans.len()
+        } else {
+            0
+        };
     let (foot_alpha, foot_slide) = anim.entrance_for(footer_order);
     let foot_t = layout.footer_top as f32 + sf(foot_slide);
     let foot_b = layout.footer_bottom as f32 + sf(foot_slide);
@@ -1677,6 +1734,7 @@ mod tests {
         PowerModePanelSpec {
             title: "Power mode".into(),
             has_battery,
+            presentation: PowerModePanelPresentation::Advanced,
             viewing_battery: has_battery,
             live_on_battery: has_battery,
             battery_tab_id: 1,
@@ -1776,6 +1834,28 @@ mod tests {
         // 2 tabs + 3 modes + 2 plans + 1 footer = 8 targets.
         assert_eq!(laptop_targets.len(), 8);
         assert_eq!(laptop.accessible_name_for(1), Some("On battery"));
+    }
+
+    #[test]
+    fn v8_panel_hides_source_and_plan_navigation_but_keeps_mode_actions() {
+        let mut panel = sample_panel(true);
+        panel.presentation = PowerModePanelPresentation::V8;
+        let layout = compute_panel_layout(&panel, 16, 284, 16, 1.0);
+        assert!(layout.switcher_rect.is_none());
+        assert!(layout.mode_label_top.is_none());
+        assert!(layout.divider1_y.is_none());
+        assert!(layout.plan_label_top.is_none());
+        assert!(layout.plans_top.is_none());
+
+        let mut targets = Vec::new();
+        layout_power_mode_panel(&panel, 16, 284, 16, 1.0, &mut targets);
+        assert_eq!(targets.len(), 4);
+        assert_eq!(
+            targets.iter().map(|target| target.id).collect::<Vec<_>>(),
+            [10, 11, 12, panel.more_settings_id]
+        );
+        assert!(panel.accessible_name_for(panel.battery_tab_id).is_none());
+        assert!(panel.accessible_name_for(panel.plans[0].id).is_none());
     }
 
     #[test]

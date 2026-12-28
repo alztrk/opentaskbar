@@ -85,6 +85,7 @@ pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
             WIRELESS_BATTERY_DETAIL_HIDE_ID => Some(panel.hide_accessible_name.as_str()),
             WIRELESS_BATTERY_EMPTY_ACTION_ID => Some(panel.empty_action_label.as_str()),
             WIRELESS_BATTERY_EMPTY_BT_SETTINGS_ID => Some(panel.empty_bt_settings_label.as_str()),
+            WIRELESS_BATTERY_LOW_FILTER_ID => Some(panel.low_filter_label.as_str()),
             WIRELESS_BATTERY_UNDO_HIDE_ID => panel.toast.as_ref().map(|t| t.undo_label.as_str()),
             WIRELESS_BATTERY_CHART_ID => Some(panel.chart_labels.chart_accessible_name.as_str()),
             id if (WIRELESS_BATTERY_BUD_TAB_BASE..WIRELESS_BATTERY_BUD_TAB_BASE + 3)
@@ -111,6 +112,30 @@ pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
                     .devices
                     .get((id - WIRELESS_BATTERY_CARD_BASE) as usize)
                     .map(|dev| dev.accessible_name.as_str())
+            }
+            id if (WIRELESS_BATTERY_ALERT_BASE..WIRELESS_BATTERY_ALERT_BASE + 32).contains(&id) => {
+                panel
+                    .alert_accessible_names
+                    .get((id - WIRELESS_BATTERY_ALERT_BASE) as usize)
+                    .map(String::as_str)
+            }
+            id if (WIRELESS_BATTERY_THRESHOLD_BASE..WIRELESS_BATTERY_DEVICE_DETAIL_BASE)
+                .contains(&id) =>
+            {
+                let offset = (id - WIRELESS_BATTERY_THRESHOLD_BASE) as usize;
+                panel
+                    .threshold_accessible_names
+                    .get(offset / 3)
+                    .map(|names| names[offset % 3].as_str())
+            }
+            id if (WIRELESS_BATTERY_DEVICE_DETAIL_BASE
+                ..WIRELESS_BATTERY_DEVICE_DETAIL_BASE + 32)
+                .contains(&id) =>
+            {
+                panel
+                    .history_accessible_names
+                    .get((id - WIRELESS_BATTERY_DEVICE_DETAIL_BASE) as usize)
+                    .map(String::as_str)
             }
             _ => None,
         },

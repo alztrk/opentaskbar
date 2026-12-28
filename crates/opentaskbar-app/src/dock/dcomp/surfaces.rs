@@ -5282,17 +5282,33 @@ impl DcompEngine {
                 .as_ref()
                 .filter(|periods| !periods.is_empty())
             {
-                    draw_text(
-                        &r.spec.title,
-                        &fmt_title,
-                        local((
-                            layout.title.0,
-                            layout.title.1,
-                            layout.panel.2 - 14.0,
-                            layout.title.3,
-                        )),
-                        &s_brush,
-                    );
+                let logo_color =
+                    crate::widgets::ai_provider_color_for_theme(&r.spec.widget_id, r.is_dark);
+                let logo = local((
+                    layout.title.0,
+                    layout.title.1 + 1.0,
+                    layout.title.0 + 18.0,
+                    layout.title.3 - 1.0,
+                ));
+                design::brand_paths::draw_brand_logo(
+                    &self.d2d_factory,
+                    dc,
+                    &r.spec.widget_id,
+                    logo,
+                    logo_color,
+                    1.0,
+                )?;
+                draw_text(
+                    &r.spec.title,
+                    &fmt_title,
+                    local((
+                        layout.title.0 + 24.0,
+                        layout.title.1,
+                        layout.panel.2 - 14.0,
+                        layout.title.3,
+                    )),
+                    &s_brush,
+                );
                     let body_left = layout.title.0;
                     let body_right = layout.panel.2 - 14.0;
                     let body_top = layout.title.3 + 5.0;
@@ -5302,10 +5318,10 @@ impl DcompEngine {
                         .map_or(layout.panel.3 - 12.0, |button| button.1 - 8.0);
                     let body_width = (body_right - body_left).max(1.0);
                     let body_height = (body_bottom - body_top).max(1.0);
-                    let legend_width = (body_width * 0.44).clamp(80.0, 144.0).min(body_width);
+                    let legend_width = (body_width * 0.58).clamp(148.0, 224.0).min(body_width);
                     let outer_radius = ((body_width - legend_width - 14.0) * 0.5)
-                        .min(body_height * 0.44)
-                        .max(10.0);
+                        .min(body_height * 0.30)
+                        .clamp(10.0, 58.0);
                     let center = Vector2 {
                         X: body_left + outer_radius - pl,
                         Y: (body_top + body_bottom) * 0.5 - pt,
@@ -5320,7 +5336,7 @@ impl DcompEngine {
                             &ring_target,
                             center,
                             outer_radius * [1.0, 0.70, 0.40][index],
-                            (outer_radius * 0.16).clamp(1.5, 8.0),
+                            (outer_radius * 0.12).clamp(1.5, 6.0),
                             period.used,
                             crate::dock::dcomp::QuotaRingStyle {
                                 track: ink,

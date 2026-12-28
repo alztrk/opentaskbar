@@ -1,9 +1,9 @@
 //! Direct2D renderer for the Layout B Wireless & Bluetooth Batteries flyout panel.
 //!
-//! Renders the pinned header (plus transient refreshing sweep rail), balanced
-//! 2-column card grid (with single-device feature and odd-span layouts), inline
-//! detail view with 74 DIP hero ring, 3-part earbuds switcher, interactive 24 h
-//! history + forecast chart with hover readout, empty state, and undo toast.
+//! Renders the pinned header (plus transient refreshing sweep rail), expandable
+//! device list with inline alert controls, legacy history detail view, 3-part
+//! earbuds switcher, interactive 24 h history + forecast chart, empty state,
+//! and undo toast.
 //!
 //! Color rules:
 //! - Emerald green is strictly reserved for `Charging`.
@@ -29,13 +29,16 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::chip_spec::WirelessChipState;
 use crate::flyout::layout::{
-    wireless_battery_detail_rects, wireless_battery_grid_layout, wireless_battery_header_rects,
+    WirelessCardPresentation, wireless_battery_detail_rects, wireless_battery_header_rects,
+    wireless_battery_list_layout,
 };
 use crate::flyout::model::{
-    WIRELESS_BATTERY_BACK_ID, WIRELESS_BATTERY_BT_SETTINGS_ID, WIRELESS_BATTERY_BUD_TAB_BASE,
-    WIRELESS_BATTERY_CARD_BASE, WIRELESS_BATTERY_DETAIL_HIDE_ID, WIRELESS_BATTERY_EMPTY_ACTION_ID,
-    WIRELESS_BATTERY_EMPTY_BT_SETTINGS_ID, WIRELESS_BATTERY_HIDE_BASE, WIRELESS_BATTERY_REFRESH_ID,
-    WIRELESS_BATTERY_SETTINGS_ID, WIRELESS_BATTERY_UNDO_HIDE_ID, WirelessBatteryPanelSpec,
+    WIRELESS_BATTERY_ALERT_BASE, WIRELESS_BATTERY_BACK_ID, WIRELESS_BATTERY_BT_SETTINGS_ID,
+    WIRELESS_BATTERY_BUD_TAB_BASE, WIRELESS_BATTERY_CARD_BASE, WIRELESS_BATTERY_DETAIL_HIDE_ID,
+    WIRELESS_BATTERY_DEVICE_DETAIL_BASE, WIRELESS_BATTERY_EMPTY_ACTION_ID,
+    WIRELESS_BATTERY_EMPTY_BT_SETTINGS_ID, WIRELESS_BATTERY_HIDE_BASE,
+    WIRELESS_BATTERY_LOW_FILTER_ID, WIRELESS_BATTERY_REFRESH_ID, WIRELESS_BATTERY_SETTINGS_ID,
+    WIRELESS_BATTERY_THRESHOLD_BASE, WIRELESS_BATTERY_UNDO_HIDE_ID, WirelessBatteryPanelSpec,
     WirelessChartLabels, WirelessFlyoutDevice, WirelessFlyoutEarbudPart, WirelessFlyoutToast,
     WirelessFlyoutView,
 };
@@ -59,6 +62,7 @@ const PATH_WATCH: &str =
 const PATH_REFRESH: &str = "M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5";
 const PATH_SETTINGS: &str = "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";
 const PATH_EYE_OFF: &str = "M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.1 13.1 0 0 1-1.67 2.68 M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61 M2 2l20 20";
+const PATH_HISTORY: &str = "M3 12a9 9 0 1 0 2.64-6.36L3 8 M3 3v5h5 M12 7v5l3 2";
 const PATH_CHEVRON_LEFT: &str = "M15 18 9 12 15 6";
 const PATH_LOW_TRI: &str = "M12 4 21 19.5H3Z M12 10v4.2 M12 16.8h.01";
 const PATH_MOON: &str = "M20 14.5A8 8 0 0 1 9.5 4a7.5 7.5 0 1 0 10.5 10.5z";
@@ -251,8 +255,10 @@ pub(crate) fn paint_wireless_battery_header(
 
             let pill_text = if panel.refreshing {
                 panel.refreshing_label.as_str()
-            } else {
+            } else if matches!(panel.view, WirelessFlyoutView::Detail(_)) {
                 panel.header_pill.as_str()
+            } else {
+                ""
             };
             let pill_w = if pill_text.is_empty() {
                 0.0
@@ -616,10 +622,74 @@ fn paint_grid_view(
     pal: &opentaskbar_design::Palette,
 ) -> i32 {
     let sf = |v: f32| v * dpi;
-    let (cards, empty_btns, toast, total_h) =
-        wireless_battery_grid_layout(panel, body_top, pad, content_w, dpi);
+    let list = wireless_battery_list_layout(panel, body_top, pad, content_w, dpi);
+    if !panel.devices.is_empty() || panel.low_filter.is_low_only() {
+        d2d.draw_text(
+            &panel.summary_label,
+            d2d_rect(
+                list.summary.left as f32,
+                list.summary.top as f32,
+                list.low_filter.map_or(list.summary.right, |filter| {
+                    filter.left - (8.0 * dpi).round() as i32
+                }) as f32,
+                list.summary.bottom as f32,
+            ),
+            sf(11.5),
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            TextAlign::Left,
+            d2d_rgba(pal.text_secondary, body_alpha),
+            false,
+        );
+        if let Some(filter) = list.low_filter {
+            let filter_hot = hovered_id == Some(WIRELESS_BATTERY_LOW_FILTER_ID);
+            let active = panel.low_filter.is_low_only();
+            let bg_alpha = if filter_hot {
+                if is_dark { 0.16 } else { 0.11 }
+            } else if active {
+                if is_dark { 0.11 } else { 0.08 }
+            } else {
+                0.0
+            };
+            if bg_alpha > 0.0 {
+                d2d.fill_rrect(
+                    filter.left as f32,
+                    filter.top as f32,
+                    filter.right as f32,
+                    filter.bottom as f32,
+                    sf(6.0),
+                    d2d_rgba(pal.warning, bg_alpha * body_alpha),
+                );
+            }
+            d2d.draw_svg_stroke_24(
+                PATH_LOW_TRI,
+                d2d_rect(
+                    filter.left as f32 + sf(5.0),
+                    filter.top as f32 + sf(6.0),
+                    filter.left as f32 + sf(15.0),
+                    filter.top as f32 + sf(16.0),
+                ),
+                pal.warning,
+                body_alpha,
+                2.0,
+            );
+            d2d.draw_text(
+                &panel.low_filter_label,
+                d2d_rect(
+                    filter.left as f32 + sf(19.0),
+                    filter.top as f32,
+                    filter.right as f32 - sf(5.0),
+                    filter.bottom as f32,
+                ),
+                sf(11.0),
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                TextAlign::Right,
+                d2d_rgba(pal.warning, body_alpha),
+                false,
+            );
+        }
+    }
 
-    if let Some((primary_rc, bt_rc)) = empty_btns {
+    if let Some((primary_rc, bt_rc)) = list.empty_buttons {
         let cx = pad as f32 + content_w as f32 * 0.5;
         let top_f = body_top as f32 + view_slide_y;
         let well_sz = sf(36.0);
@@ -742,8 +812,23 @@ fn paint_grid_view(
             d2d_rgba(pal.text_secondary, body_alpha),
             false,
         );
+    } else if list.filtered_empty {
+        d2d.draw_text(
+            &panel.filtered_empty_label,
+            d2d_rect(
+                pad as f32 + sf(8.0),
+                list.summary.bottom as f32 + sf(7.0) + view_slide_y,
+                (pad + content_w) as f32 - sf(8.0),
+                (body_top + list.total_h) as f32 - sf(5.0) + view_slide_y,
+            ),
+            sf(12.0),
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            TextAlign::Center,
+            d2d_rgba(pal.text_secondary, body_alpha),
+            false,
+        );
     } else {
-        for (idx, (dev, layout)) in panel.devices.iter().zip(cards.iter()).enumerate() {
+        for (idx, (dev, layout)) in panel.devices.iter().zip(list.rows.iter()).enumerate() {
             let reveal = motion.map_or(1.0, |m| m.card_reveal[idx].value.clamp(0.0, 1.0));
             let card_slide = (1.0 - reveal) * sf(6.0) + view_slide_y;
             let state_op = match dev.state {
@@ -779,14 +864,21 @@ fn paint_grid_view(
             );
             let sheen = motion.and_then(WirelessBatteryMotion::charging_sheen_progress);
 
-            paint_device_card(
-                d2d, dev, layout, card_slide, alpha, hover_v, press_v, hide_vis, hide_hot,
-                fill_ratio, motion, sheen, dpi, is_dark, pal,
-            );
+            if layout.presentation == WirelessCardPresentation::ListRow {
+                paint_wireless_list_row(
+                    d2d, panel, dev, idx, layout, card_slide, alpha, hover_v, press_v, fill_ratio,
+                    sheen, hovered_id, focused_id, dpi, is_dark, pal,
+                );
+            } else {
+                paint_device_card(
+                    d2d, dev, layout, card_slide, alpha, hover_v, press_v, hide_vis, hide_hot,
+                    fill_ratio, motion, sheen, dpi, is_dark, pal,
+                );
+            }
         }
     }
 
-    if let (Some(toast_spec), Some((toast_rc, undo_rc))) = (&panel.toast, toast) {
+    if let (Some(toast_spec), Some((toast_rc, undo_rc))) = (&panel.toast, list.toast) {
         paint_undo_toast(
             d2d,
             toast_spec,
@@ -801,7 +893,321 @@ fn paint_grid_view(
         );
     }
 
-    total_h
+    list.total_h
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_wireless_list_row(
+    d2d: &mut DcD2d,
+    panel: &WirelessBatteryPanelSpec,
+    dev: &WirelessFlyoutDevice,
+    idx: usize,
+    layout: &crate::flyout::layout::WirelessCardLayout,
+    slide_y: f32,
+    alpha: f32,
+    hover_v: f32,
+    press_v: f32,
+    fill_ratio: f32,
+    sheen: Option<f32>,
+    hovered_id: Option<u32>,
+    focused_id: Option<u32>,
+    dpi: f32,
+    is_dark: bool,
+    pal: &opentaskbar_design::Palette,
+) {
+    let sf = |v: f32| v * dpi;
+    let inset = press_v * sf(0.8);
+    let left = layout.card.left as f32 + inset;
+    let top = layout.card.top as f32 + slide_y + inset;
+    let right = layout.card.right as f32 - inset;
+    let bottom = layout.card.bottom as f32 + slide_y - inset;
+    if hover_v > 0.01 {
+        d2d.fill_rrect(
+            left,
+            top,
+            right,
+            bottom,
+            sf(6.0),
+            d2d_rgba(pal.hover, (hover_v * 0.62 * alpha).clamp(0.0, 0.9)),
+        );
+    }
+
+    let icon_size = sf(22.0);
+    let icon_left = left + sf(2.0);
+    let icon_top = top + (bottom - top - icon_size) * 0.5;
+    let state_alpha = if matches!(
+        dev.state,
+        WirelessChipState::Disconnected | WirelessChipState::Sleeping
+    ) {
+        0.72
+    } else {
+        1.0
+    };
+    let icon_color = if dev.state == WirelessChipState::Charging {
+        charging_text_rgb(is_dark)
+    } else {
+        pal.text_secondary
+    };
+    d2d.draw_svg_stroke_24(
+        device_svg_path(dev.kind, dev.earbuds.is_some()),
+        d2d_rect(
+            icon_left,
+            icon_top,
+            icon_left + icon_size,
+            icon_top + icon_size,
+        ),
+        icon_color,
+        alpha * state_alpha,
+        1.8,
+    );
+
+    let gauge_w = sf(44.0);
+    let gauge_h = sf(21.0);
+    let gauge_left = right - gauge_w - sf(2.0);
+    let gauge_top = top + (bottom - top - gauge_h) * 0.5;
+    let percent_right = gauge_left - sf(8.0);
+    let percent_left = percent_right - sf(43.0);
+    let name_left = icon_left + icon_size + sf(9.0);
+    let name_right = (percent_left - sf(8.0)).max(name_left + sf(32.0));
+    if dev.state == WirelessChipState::Charging {
+        d2d.draw_text(
+            &dev.name,
+            d2d_rect(name_left, top + sf(8.0), name_right, top + sf(29.0)),
+            sf(12.5),
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            TextAlign::Left,
+            d2d_rgba(pal.text_primary, alpha * state_alpha),
+            false,
+        );
+        d2d.draw_text(
+            &dev.conn_short,
+            d2d_rect(name_left, top + sf(29.0), name_right, bottom - sf(6.0)),
+            sf(10.0),
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            TextAlign::Left,
+            d2d_rgba(charging_text_rgb(is_dark), alpha * state_alpha),
+            false,
+        );
+    } else {
+        d2d.draw_text(
+            &dev.name,
+            d2d_rect(name_left, top + sf(8.0), name_right, bottom - sf(8.0)),
+            sf(12.5),
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            TextAlign::Left,
+            d2d_rgba(pal.text_primary, alpha * state_alpha),
+            false,
+        );
+    }
+    d2d.draw_text(
+        &dev.percent_text,
+        d2d_rect(percent_left, top + sf(7.0), percent_right, bottom - sf(7.0)),
+        sf(17.0),
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextAlign::Right,
+        d2d_rgba(state_text_rgb(dev.state, is_dark, pal), alpha * state_alpha),
+        true,
+    );
+    draw_battery_liquid_silhouette(
+        d2d,
+        gauge_left,
+        gauge_top,
+        gauge_w,
+        gauge_h,
+        fill_ratio,
+        dev.state,
+        dev.coarse,
+        alpha,
+        sheen.filter(|_| dev.state == WirelessChipState::Charging),
+        dpi,
+        is_dark,
+        pal,
+    );
+    if !layout.expanded {
+        return;
+    }
+
+    let detail_top = bottom;
+    d2d.draw_line(
+        left + sf(2.0),
+        detail_top + sf(1.0),
+        right - sf(2.0),
+        detail_top + sf(1.0),
+        d2d_rgba(pal.border_rgb, (if is_dark { 0.82 } else { 1.0 }) * alpha),
+        sf(1.0).max(1.0),
+    );
+    let control_top = layout.alert_toggle.top as f32 + slide_y;
+    let override_value = panel
+        .device_alert_overrides
+        .get(idx)
+        .copied()
+        .unwrap_or_default();
+    let effective_threshold = if override_value > 0 {
+        override_value
+    } else if override_value == -1 {
+        0
+    } else {
+        i32::from(panel.global_alert_threshold)
+    };
+    let alert_enabled = effective_threshold > 0;
+    d2d.draw_text(
+        &panel.alert_label,
+        d2d_rect(
+            left + sf(2.0),
+            control_top,
+            layout.alert_toggle.left as f32 - sf(8.0),
+            control_top + sf(22.0),
+        ),
+        sf(11.0),
+        DWRITE_FONT_WEIGHT_MEDIUM,
+        TextAlign::Left,
+        d2d_rgba(pal.text_secondary, alpha),
+        false,
+    );
+
+    let alert_id = WIRELESS_BATTERY_ALERT_BASE + idx as u32;
+    let toggle_hot = hovered_id == Some(alert_id) || focused_id == Some(alert_id);
+    let toggle = layout.alert_toggle;
+    let toggle_left = toggle.left as f32;
+    let toggle_top = toggle.top as f32 + slide_y;
+    let toggle_right = toggle.right as f32;
+    let toggle_bottom = toggle.bottom as f32 + slide_y;
+    d2d.fill_rrect(
+        toggle_left,
+        toggle_top,
+        toggle_right,
+        toggle_bottom,
+        sf(11.0),
+        d2d_rgba(
+            if alert_enabled {
+                pal.accent
+            } else {
+                pal.border_rgb
+            },
+            if toggle_hot {
+                0.94 * alpha
+            } else {
+                0.78 * alpha
+            },
+        ),
+    );
+    let thumb_d = sf(16.0);
+    let thumb_left = if alert_enabled {
+        toggle_right - thumb_d - sf(3.0)
+    } else {
+        toggle_left + sf(3.0)
+    };
+    let thumb_top = toggle_top + (toggle_bottom - toggle_top - thumb_d) * 0.5;
+    d2d.fill_circle(
+        thumb_left + thumb_d * 0.5,
+        thumb_top + thumb_d * 0.5,
+        thumb_d * 0.5,
+        d2d_rgba(pal.surface, alpha),
+    );
+
+    for (option, rect) in layout.threshold_buttons.iter().enumerate() {
+        let button_id = WIRELESS_BATTERY_THRESHOLD_BASE + idx as u32 * 3 + option as u32;
+        let value = [10, 20, 30][option];
+        let selected = effective_threshold == value;
+        let hot = hovered_id == Some(button_id) || focused_id == Some(button_id);
+        let button_left = rect.left as f32;
+        let button_top = rect.top as f32 + slide_y;
+        let button_right = rect.right as f32;
+        let button_bottom = rect.bottom as f32 + slide_y;
+        d2d.fill_rrect_bordered(
+            button_left,
+            button_top,
+            button_right,
+            button_bottom,
+            sf(5.0),
+            d2d_rgba(
+                if selected {
+                    pal.accent
+                } else if hot {
+                    pal.hover
+                } else {
+                    pal.elevated
+                },
+                (if selected {
+                    if is_dark { 0.18 } else { 0.12 }
+                } else if hot {
+                    0.72
+                } else {
+                    0.42
+                }) * alpha,
+            ),
+            d2d_rgba(
+                if selected { pal.accent } else { pal.border_rgb },
+                (if selected { 0.48 } else { 0.72 }) * alpha,
+            ),
+            1.0,
+        );
+        d2d.draw_text(
+            &panel.threshold_labels[option],
+            d2d_rect(button_left, button_top, button_right, button_bottom),
+            sf(10.5),
+            if selected {
+                DWRITE_FONT_WEIGHT_SEMI_BOLD
+            } else {
+                DWRITE_FONT_WEIGHT_MEDIUM
+            },
+            TextAlign::Center,
+            d2d_rgba(
+                if selected {
+                    pal.accent
+                } else {
+                    pal.text_secondary
+                },
+                alpha,
+            ),
+            true,
+        );
+    }
+
+    let history_id = WIRELESS_BATTERY_DEVICE_DETAIL_BASE + idx as u32;
+    for (id, rect, path) in [
+        (history_id, layout.history_btn, PATH_HISTORY),
+        (
+            WIRELESS_BATTERY_HIDE_BASE + idx as u32,
+            layout.hide_btn,
+            PATH_EYE_OFF,
+        ),
+    ] {
+        let hot = hovered_id == Some(id) || focused_id == Some(id);
+        let button_left = rect.left as f32;
+        let button_top = rect.top as f32 + slide_y;
+        let button_right = rect.right as f32;
+        let button_bottom = rect.bottom as f32 + slide_y;
+        if hot {
+            d2d.fill_rrect(
+                button_left,
+                button_top,
+                button_right,
+                button_bottom,
+                sf(5.0),
+                d2d_rgba(pal.hover, alpha),
+            );
+        }
+        let icon_size = sf(13.0);
+        let cx = (button_left + button_right) * 0.5;
+        let cy = (button_top + button_bottom) * 0.5;
+        d2d.draw_svg_stroke_24(
+            path,
+            d2d_rect(
+                cx - icon_size * 0.5,
+                cy - icon_size * 0.5,
+                cx + icon_size * 0.5,
+                cy + icon_size * 0.5,
+            ),
+            if hot {
+                pal.text_primary
+            } else {
+                pal.text_secondary
+            },
+            alpha,
+            1.9,
+        );
+    }
 }
 
 #[inline]
@@ -890,19 +1296,20 @@ fn paint_device_card(
 
     if let Some(parts) = active_earbuds {
         // Earbuds card: 3-part top zone (38 DIP) + 31 DIP footer matching single-battery height.
-        let (buds_l, buds_r, buds_t, foot_l, foot_r, foot_t) = if layout.is_span {
-            let split = pad_l + (pad_r - pad_l) * 0.56;
-            (
-                pad_l,
-                split - sf(8.0),
-                ct + ((cb - ct) - sf(38.0)) * 0.5,
-                split,
-                pad_r,
-                ct + ((cb - ct) - sf(32.0)) * 0.5,
-            )
-        } else {
-            (pad_l, pad_r, pad_t, pad_l, pad_r, pad_b - sf(31.0))
-        };
+        let (buds_l, buds_r, buds_t, foot_l, foot_r, foot_t) =
+            if layout.presentation == WirelessCardPresentation::Span {
+                let split = pad_l + (pad_r - pad_l) * 0.56;
+                (
+                    pad_l,
+                    split - sf(8.0),
+                    ct + ((cb - ct) - sf(38.0)) * 0.5,
+                    split,
+                    pad_r,
+                    ct + ((cb - ct) - sf(32.0)) * 0.5,
+                )
+            } else {
+                (pad_l, pad_r, pad_t, pad_l, pad_r, pad_b - sf(31.0))
+            };
         let col_gap = sf(6.0);
         let n = parts.len().clamp(1, 3);
         let col_w = ((buds_r - buds_l - col_gap * (n as f32 - 1.0)) / n as f32).max(sf(24.0));
@@ -1009,7 +1416,7 @@ fn paint_device_card(
             d2d_rgba(pal.text_secondary, alpha),
             false,
         );
-    } else if layout.is_feature {
+    } else if layout.presentation == WirelessCardPresentation::Feature {
         // Single-device featured horizontal card using the v0.3.8 BatteryLiquid silhouette.
         let bat_w = sf(52.0);
         let bat_h = sf(26.0);
@@ -1112,7 +1519,7 @@ fn paint_device_card(
             d2d_rgba(pal.text_secondary, alpha),
             false,
         );
-    } else if layout.is_span {
+    } else if layout.presentation == WirelessCardPresentation::Span {
         // Odd trailing card spanning both columns using the v0.3.8 BatteryLiquid silhouette.
         let bat_w = sf(46.0);
         let bat_h = sf(22.0);

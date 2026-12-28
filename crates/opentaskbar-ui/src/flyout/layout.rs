@@ -56,13 +56,6 @@ impl HitTarget {
         }
     }
 
-    pub(crate) const fn overlay_click(id: u32, rect: RECT) -> Self {
-        Self {
-            overlay: true,
-            ..Self::click(id, rect)
-        }
-    }
-
     pub(crate) const fn h_scroll_click(id: u32, rect: RECT) -> Self {
         Self {
             space: TargetSpace::ImageStrip,
@@ -1895,32 +1888,64 @@ pub(crate) fn wireless_battery_detail_rects(
     }
 }
 
-/// Grid card rect and nested hide-button rect for device `idx` in `Grid` view.
+/// Device-row summary and expanded-control geometry in the wireless battery list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WirelessCardPresentation {
+    Feature,
+    Span,
+    ListRow,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct WirelessCardLayout {
     pub card: RECT,
     pub hide_btn: RECT,
-    pub is_feature: bool,
-    pub is_span: bool,
+    pub presentation: WirelessCardPresentation,
+    pub expanded: bool,
+    pub alert_toggle: RECT,
+    pub threshold_buttons: [RECT; 3],
+    pub history_btn: RECT,
+}
+
+pub(crate) struct WirelessListLayout {
+    pub rows: Vec<WirelessCardLayout>,
+    pub summary: RECT,
+    pub low_filter: Option<RECT>,
+    pub empty_buttons: Option<(RECT, RECT)>,
+    pub toast: Option<(RECT, RECT)>,
+    pub filtered_empty: bool,
+    pub total_h: i32,
 }
 
 #[must_use]
-#[allow(clippy::type_complexity)]
-pub(crate) fn wireless_battery_grid_layout(
+pub(crate) fn wireless_battery_list_layout(
     panel: &WirelessBatteryPanelSpec,
     body_top: i32,
     pad: i32,
     content_w: i32,
     dpi: f32,
-) -> (
-    Vec<WirelessCardLayout>,
-    Option<(RECT, RECT)>,
-    Option<(RECT, RECT)>,
-    i32,
-) {
+) -> WirelessListLayout {
     let s = |v: f32| (v * dpi).round() as i32;
     let right = pad + content_w;
     let count = panel.devices.len().min(32);
+    let summary_h = s(26.0);
+    let summary = rect_i32(pad, body_top, right, body_top + summary_h);
+    let low_filter = panel.low_filter.is_enabled().then(|| {
+        let width = s(90.0).min(content_w / 2);
+        rect_i32(right - width, body_top, right, body_top + summary_h)
+    });
+
+    if count == 0 && panel.low_filter.has_no_matches() {
+        return WirelessListLayout {
+            rows: Vec::new(),
+            summary,
+            low_filter,
+            empty_buttons: None,
+            toast: None,
+            filtered_empty: true,
+            total_h: summary_h + s(42.0),
+        };
+    }
 
     if count == 0 {
         let empty_h = s(142.0);
@@ -1961,88 +1986,81 @@ pub(crate) fn wireless_battery_grid_layout(
         };
         let mut y = body_top + empty_h.max(bt_rc.bottom - body_top + s(12.0));
         let toast = layout_wb_toast(panel, pad, right, &mut y, dpi);
-        return (Vec::new(), Some((primary_rc, bt_rc)), toast, y - body_top);
+        return WirelessListLayout {
+            rows: Vec::new(),
+            summary,
+            low_filter: None,
+            empty_buttons: Some((primary_rc, bt_rc)),
+            toast,
+            filtered_empty: false,
+            total_h: y - body_top,
+        };
     }
 
-    let gap = s(8.0);
-    let col_w = ((content_w - gap) / 2).max(s(80.0));
-    let single = count == 1;
-    let mut cards = Vec::with_capacity(count);
-    let mut y = body_top;
-
-    let make_hide = |card: RECT| {
-        let hw = s(20.0);
-        let hh = s(18.0);
-        rect_i32(
-            card.right - s(8.0) - hw,
-            card.bottom - s(7.0) - hh,
-            card.right - s(8.0),
-            card.bottom - s(7.0),
-        )
-    };
-
-    if single {
-        let is_buds = panel.devices[0].earbuds.is_some()
-            && !matches!(
-                panel.devices[0].state,
-                crate::chip_spec::WirelessChipState::Disconnected
-                    | crate::chip_spec::WirelessChipState::Sleeping
-            );
-        let h = if is_buds { s(84.0) } else { s(92.0) };
-        let card = rect_i32(pad, y, right, y + h);
-        cards.push(WirelessCardLayout {
-            card,
-            hide_btn: make_hide(card),
-            is_feature: !is_buds,
-            is_span: true,
-        });
-        y += h;
-    } else {
-        let pair_h = s(100.0);
-        let span_h = s(74.0);
-        let mut idx = 0;
-        while idx < count {
-            if idx > 0 {
-                y += gap;
-            }
-            if idx + 1 == count {
-                // Odd trailing card spans both columns.
-                let card = rect_i32(pad, y, right, y + span_h);
-                cards.push(WirelessCardLayout {
-                    card,
-                    hide_btn: make_hide(card),
-                    is_feature: false,
-                    is_span: true,
-                });
-                y += span_h;
-                idx += 1;
+    let mut y = body_top + summary_h + s(6.0);
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        let expanded = panel.expanded_device_idx == Some(i);
+        let row_h = s(58.0);
+        let summary_rect = rect_i32(pad, y, right, y + row_h);
+        let detail_top = summary_rect.bottom;
+        let detail_h = if expanded { s(88.0) } else { 0 };
+        let controls_top = detail_top + s(6.0);
+        let toggle_w = s(42.0);
+        let toggle_h = s(22.0);
+        let alert_toggle = rect_i32(
+            right - toggle_w,
+            controls_top,
+            right,
+            controls_top + toggle_h,
+        );
+        let threshold_top = controls_top + s(29.0);
+        let threshold_gap = s(5.0);
+        let threshold_w = ((content_w - threshold_gap * 2) / 3).max(s(36.0));
+        let threshold_buttons = std::array::from_fn(|threshold| {
+            let left = pad + threshold as i32 * (threshold_w + threshold_gap);
+            let right_edge = if threshold == 2 {
+                (left + threshold_w).min(right)
             } else {
-                let left_card = rect_i32(pad, y, pad + col_w, y + pair_h);
-                let right_card = rect_i32(pad + col_w + gap, y, right, y + pair_h);
-                cards.push(WirelessCardLayout {
-                    card: left_card,
-                    hide_btn: make_hide(left_card),
-                    is_feature: false,
-                    is_span: false,
-                });
-                cards.push(WirelessCardLayout {
-                    card: right_card,
-                    hide_btn: make_hide(right_card),
-                    is_feature: false,
-                    is_span: false,
-                });
-                y += pair_h;
-                idx += 2;
-            }
+                left + threshold_w
+            };
+            rect_i32(left, threshold_top, right_edge, threshold_top + s(24.0))
+        });
+        let footer_top = controls_top + s(59.0);
+        let action_w = s(28.0);
+        let action_h = s(22.0);
+        let history_btn = rect_i32(
+            right - action_w * 2 - s(6.0),
+            footer_top,
+            right - action_w - s(6.0),
+            footer_top + action_h,
+        );
+        let hide_btn = rect_i32(right - action_w, footer_top, right, footer_top + action_h);
+        rows.push(WirelessCardLayout {
+            card: summary_rect,
+            presentation: WirelessCardPresentation::ListRow,
+            expanded,
+            alert_toggle,
+            threshold_buttons,
+            history_btn,
+            hide_btn,
+        });
+        y += row_h + detail_h;
+        if i + 1 < count {
+            y += s(1.0);
         }
     }
 
-    if count > 6 {
-        y += s(14.0);
-    }
-
     let toast = layout_wb_toast(panel, pad, right, &mut y, dpi);
-    (cards, None, toast, (y - body_top).max(s(48.0)))
+    WirelessListLayout {
+        rows,
+        summary,
+        low_filter,
+        empty_buttons: None,
+        toast,
+        filtered_empty: false,
+        total_h: (y - body_top).max(summary_h),
+    }
 }
 
 fn layout_wb_toast(
@@ -2076,7 +2094,9 @@ pub(crate) fn wireless_battery_panel_height_px(
     content_w: i32,
 ) -> i32 {
     match panel.view {
-        WirelessFlyoutView::Grid => wireless_battery_grid_layout(panel, 0, 0, content_w, dpi).3,
+        WirelessFlyoutView::Grid => {
+            wireless_battery_list_layout(panel, 0, 0, content_w, dpi).total_h
+        }
         WirelessFlyoutView::Detail(_) => {
             wireless_battery_detail_rects(panel, 0, 0, content_w, dpi).total_h
         }
@@ -3464,9 +3484,12 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
 
                 match panel.view {
                     WirelessFlyoutView::Grid => {
-                        let (cards, empty_btns, toast, total_h) =
-                            wireless_battery_grid_layout(panel, y, pad, content_w, dpi);
-                        if let Some((primary_rc, bt_rc)) = empty_btns {
+                        let cards = wireless_battery_list_layout(panel, y, pad, content_w, dpi);
+                        if let Some(filter_rc) = cards.low_filter {
+                            targets
+                                .push(HitTarget::click(WIRELESS_BATTERY_LOW_FILTER_ID, filter_rc));
+                        }
+                        if let Some((primary_rc, bt_rc)) = cards.empty_buttons {
                             targets.push(HitTarget::click(
                                 WIRELESS_BATTERY_EMPTY_ACTION_ID,
                                 primary_rc,
@@ -3476,21 +3499,37 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                                 bt_rc,
                             ));
                         } else {
-                            for (i, card) in cards.iter().enumerate() {
+                            for (i, row) in cards.rows.iter().enumerate() {
                                 targets.push(HitTarget::click(
                                     WIRELESS_BATTERY_CARD_BASE + i as u32,
-                                    card.card,
+                                    row.card,
                                 ));
-                                targets.push(HitTarget::overlay_click(
-                                    WIRELESS_BATTERY_HIDE_BASE + i as u32,
-                                    card.hide_btn,
-                                ));
+                                if row.expanded {
+                                    targets.push(HitTarget::click(
+                                        WIRELESS_BATTERY_ALERT_BASE + i as u32,
+                                        row.alert_toggle,
+                                    ));
+                                    for option in 0..3 {
+                                        targets.push(HitTarget::click(
+                                            WIRELESS_BATTERY_THRESHOLD_BASE + i as u32 * 3 + option,
+                                            row.threshold_buttons[option as usize],
+                                        ));
+                                    }
+                                    targets.push(HitTarget::click(
+                                        WIRELESS_BATTERY_DEVICE_DETAIL_BASE + i as u32,
+                                        row.history_btn,
+                                    ));
+                                    targets.push(HitTarget::click(
+                                        WIRELESS_BATTERY_HIDE_BASE + i as u32,
+                                        row.hide_btn,
+                                    ));
+                                }
                             }
                         }
-                        if let Some((_, undo_rc)) = toast {
+                        if let Some((_, undo_rc)) = cards.toast {
                             targets.push(HitTarget::click(WIRELESS_BATTERY_UNDO_HIDE_ID, undo_rc));
                         }
-                        y += total_h;
+                        y += cards.total_h;
                     }
                     WirelessFlyoutView::Detail(_) => {
                         let rects = wireless_battery_detail_rects(panel, y, pad, content_w, dpi);
@@ -3528,6 +3567,7 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
 #[cfg(test)]
 mod height_parity_tests {
     use super::*;
+    use crate::chip_spec::WirelessChipState;
 
     fn audio_block(id_base: u32, compact: bool) -> FlyoutBlock {
         FlyoutBlock::AudioSliderSection {
@@ -4089,5 +4129,133 @@ mod height_parity_tests {
             .collect();
         assert!(!group_is_grid(&list, 9));
         assert_eq!(reorder_drop_target(&list, 9, 0, 500, 100), 2);
+    }
+
+    fn wireless_panel(expanded_device_idx: Option<usize>) -> WirelessBatteryPanelSpec {
+        use opentaskbar_widgets::telemetry::BluetoothDeviceKind;
+
+        WirelessBatteryPanelSpec {
+            header_title: "Wireless batteries".into(),
+            header_pill: "Devices 1 · Alerts 1".into(),
+            back_label: "Devices".into(),
+            refreshing_label: "Refreshing".into(),
+            refreshing: false,
+            view: WirelessFlyoutView::Grid,
+            selected_earbud_part: 0,
+            devices: vec![WirelessFlyoutDevice {
+                key: "mouse-1".into(),
+                name: "Wireless mouse".into(),
+                kind: BluetoothDeviceKind::Mouse,
+                percent: Some(14),
+                percent_text: "14%".into(),
+                secondary_level: None,
+                state: WirelessChipState::Low,
+                coarse: false,
+                conn_short: "Bluetooth".into(),
+                conn_full: "Bluetooth".into(),
+                estimate_mini: String::new(),
+                detail_subtitle: String::new(),
+                state_badge_short: Some("Low".into()),
+                state_badge_full: Some("Low".into()),
+                history: [Some(14); 25],
+                forecast: None,
+                no_forecast_reason: String::new(),
+                earbuds: None,
+                accessible_name: "Wireless mouse 14%, Low".into(),
+                hide_accessible_name: "Hide Wireless mouse".into(),
+            }],
+            summary_label: "Devices 1".into(),
+            low_filter_label: "Low (1)".into(),
+            low_filter: WirelessBatteryFilterState::AllDevices,
+            filtered_empty_label: "No low batteries".into(),
+            expanded_device_idx,
+            device_alert_overrides: vec![0],
+            global_alert_threshold: 20,
+            alert_label: "Low battery alert".into(),
+            threshold_labels: ["10%".into(), "20%".into(), "30%".into()],
+            alert_accessible_names: vec!["Wireless mouse: Low battery alert".into()],
+            threshold_accessible_names: vec![[
+                "Wireless mouse: Low battery alert 10%".into(),
+                "Wireless mouse: Low battery alert 20%".into(),
+                "Wireless mouse: Low battery alert 30%".into(),
+            ]],
+            history_accessible_names: vec!["Wireless mouse battery history".into()],
+            empty_title: "No devices".into(),
+            empty_action_label: "Refresh".into(),
+            empty_action_is_restore: false,
+            empty_bt_settings_label: "Bluetooth settings".into(),
+            bt_settings_accessible_name: "Bluetooth settings".into(),
+            refresh_accessible_name: "Refresh".into(),
+            settings_accessible_name: "Widget settings".into(),
+            hide_accessible_name: "Hide device".into(),
+            toast: None,
+            chart_labels: WirelessChartLabels::default(),
+            initial_hover_index: None,
+        }
+    }
+
+    #[test]
+    fn wireless_device_rows_are_vertical_and_expansion_adds_only_inline_controls() {
+        let dpi = 1.5;
+        let collapsed = wireless_panel(None);
+        let expanded = wireless_panel(Some(0));
+        let collapsed_layout = wireless_battery_list_layout(&collapsed, 40, 24, 324, dpi);
+        let expanded_layout = wireless_battery_list_layout(&expanded, 40, 24, 324, dpi);
+        let row = expanded_layout.rows[0];
+
+        assert_eq!(row.card.left, 24);
+        assert_eq!(row.card.right, 348);
+        assert_eq!(row.card.bottom - row.card.top, (58.0 * dpi).round() as i32);
+        assert!(row.expanded);
+        assert_eq!(
+            expanded_layout.total_h - collapsed_layout.total_h,
+            (88.0 * dpi).round() as i32
+        );
+        assert!(expanded_layout.low_filter.is_some());
+        assert!(row.alert_toggle.left >= row.card.left);
+        assert!(row.history_btn.right <= row.card.right);
+        assert!(row.hide_btn.right <= row.card.right);
+
+        let spec = FlyoutSpec {
+            atmosphere: None,
+            title: std::borrow::Cow::Borrowed(""),
+            subtitle: None,
+            width_dips: 356.0,
+            blocks: vec![FlyoutBlock::WirelessBatteryPanel(Box::new(expanded))],
+        };
+        let width_px = (356.0 * dpi).round() as i32;
+        let (_, _, targets) = layout_flyout(&spec, width_px, dpi);
+        for id in [
+            WIRELESS_BATTERY_LOW_FILTER_ID,
+            WIRELESS_BATTERY_CARD_BASE,
+            WIRELESS_BATTERY_ALERT_BASE,
+            WIRELESS_BATTERY_THRESHOLD_BASE,
+            WIRELESS_BATTERY_THRESHOLD_BASE + 1,
+            WIRELESS_BATTERY_THRESHOLD_BASE + 2,
+            WIRELESS_BATTERY_DEVICE_DETAIL_BASE,
+            WIRELESS_BATTERY_HIDE_BASE,
+        ] {
+            assert!(
+                targets.iter().any(|target| target.id == id),
+                "missing target {id}"
+            );
+        }
+        assert!(targets.iter().all(|target| target.rect.right <= width_px));
+    }
+
+    #[test]
+    fn wireless_low_filter_keeps_a_reachable_empty_filtered_state() {
+        let mut panel = wireless_panel(None);
+        panel.devices.clear();
+        panel.device_alert_overrides.clear();
+        panel.alert_accessible_names.clear();
+        panel.threshold_accessible_names.clear();
+        panel.history_accessible_names.clear();
+        panel.low_filter = WirelessBatteryFilterState::LowOnlyNoMatches;
+        let layout = wireless_battery_list_layout(&panel, 40, 24, 324, 1.0);
+        assert!(layout.filtered_empty);
+        assert!(layout.low_filter.is_some());
+        assert!(layout.empty_buttons.is_none());
+        assert_eq!(layout.rows.len(), 0);
     }
 }

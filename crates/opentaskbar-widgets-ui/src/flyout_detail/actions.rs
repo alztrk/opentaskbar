@@ -5034,6 +5034,13 @@ impl WidgetRuntime {
                         self.refresh_bluetooth_devices_forced(settings);
                         LiveOutcome::Update(build(self, settings, &session))
                     }
+                    LiveEvent::Click(flyout::WIRELESS_BATTERY_LOW_FILTER_ID) => {
+                        session.show_low_only = !session.show_low_only;
+                        session.selected_device_key = None;
+                        session.expanded_device_key = None;
+                        session.selected_earbud_part = 0;
+                        LiveOutcome::Update(build(self, settings, &session))
+                    }
                     LiveEvent::Click(flyout::WIRELESS_BATTERY_EMPTY_ACTION_ID) => {
                         if !settings.ignored_wireless_devices.is_empty() {
                             settings.ignored_wireless_devices.clear();
@@ -5088,6 +5095,76 @@ impl WidgetRuntime {
                         LiveOutcome::Update(build(self, settings, &session))
                     }
                     LiveEvent::Click(id)
+                        if (flyout::WIRELESS_BATTERY_ALERT_BASE
+                            ..flyout::WIRELESS_BATTERY_ALERT_BASE + 32)
+                            .contains(&id) =>
+                    {
+                        let idx = (id - flyout::WIRELESS_BATTERY_ALERT_BASE) as usize;
+                        let current = build(self, settings, &session);
+                        if let Some(flyout::FlyoutBlock::WirelessBatteryPanel(panel)) =
+                            current.blocks.first()
+                            && let Some(device) = panel.devices.get(idx)
+                        {
+                            let override_value =
+                                panel.device_alert_overrides.get(idx).copied().unwrap_or(0);
+                            let next_override = if override_value == -1 {
+                                (panel.global_alert_threshold == 0).then_some(20)
+                            } else if override_value == 0 && panel.global_alert_threshold == 0 {
+                                Some(20)
+                            } else {
+                                Some(-1)
+                            };
+                            wireless_battery_flyout::set_device_alert_override(
+                                settings,
+                                &device.key,
+                                next_override,
+                            );
+                            settings_changed = true;
+                            refresh_chip(&self.chip_spec("bluetoothbattery", settings, is_dark));
+                        }
+                        LiveOutcome::Update(build(self, settings, &session))
+                    }
+                    LiveEvent::Click(id)
+                        if (flyout::WIRELESS_BATTERY_THRESHOLD_BASE
+                            ..flyout::WIRELESS_BATTERY_DEVICE_DETAIL_BASE)
+                            .contains(&id) =>
+                    {
+                        let offset = id - flyout::WIRELESS_BATTERY_THRESHOLD_BASE;
+                        let idx = (offset / 3) as usize;
+                        let threshold = [10, 20, 30][(offset % 3) as usize];
+                        let current = build(self, settings, &session);
+                        if let Some(flyout::FlyoutBlock::WirelessBatteryPanel(panel)) =
+                            current.blocks.first()
+                            && let Some(device) = panel.devices.get(idx)
+                        {
+                            wireless_battery_flyout::set_device_alert_override(
+                                settings,
+                                &device.key,
+                                Some(threshold),
+                            );
+                            settings_changed = true;
+                            refresh_chip(&self.chip_spec("bluetoothbattery", settings, is_dark));
+                        }
+                        LiveOutcome::Update(build(self, settings, &session))
+                    }
+                    LiveEvent::Click(id)
+                        if (flyout::WIRELESS_BATTERY_DEVICE_DETAIL_BASE
+                            ..flyout::WIRELESS_BATTERY_DEVICE_DETAIL_BASE + 32)
+                            .contains(&id) =>
+                    {
+                        let idx = (id - flyout::WIRELESS_BATTERY_DEVICE_DETAIL_BASE) as usize;
+                        let current = build(self, settings, &session);
+                        if let Some(flyout::FlyoutBlock::WirelessBatteryPanel(panel)) =
+                            current.blocks.first()
+                            && let Some(device) = panel.devices.get(idx)
+                        {
+                            session.selected_device_key = Some(device.key.clone());
+                            session.expanded_device_key = None;
+                            session.selected_earbud_part = 0;
+                        }
+                        LiveOutcome::Update(build(self, settings, &session))
+                    }
+                    LiveEvent::Click(id)
                         if (flyout::WIRELESS_BATTERY_BUD_TAB_BASE
                             ..flyout::WIRELESS_BATTERY_BUD_TAB_BASE + 3)
                             .contains(&id) =>
@@ -5107,8 +5184,12 @@ impl WidgetRuntime {
                             current.blocks.first()
                             && let Some(dev) = panel.devices.get(idx)
                         {
-                            session.selected_device_key = Some(dev.key.clone());
-                            session.selected_earbud_part = 0;
+                            if session.expanded_device_key.as_deref() == Some(dev.key.as_str()) {
+                                session.expanded_device_key = None;
+                            } else {
+                                session.expanded_device_key = Some(dev.key.clone());
+                            }
+                            session.selected_device_key = None;
                         }
                         LiveOutcome::Update(build(self, settings, &session))
                     }
@@ -5139,6 +5220,8 @@ impl WidgetRuntime {
                                     settings.ignored_wireless_devices.push(mid.clone());
                                 }
                             }
+                            session.expanded_device_key = None;
+                            session.selected_device_key = None;
                             session.last_hidden = Some((dev.name.clone(), member_ids));
                             settings_changed = true;
                             self.tooltip_text = None;

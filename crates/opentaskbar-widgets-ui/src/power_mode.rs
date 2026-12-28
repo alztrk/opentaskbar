@@ -19,7 +19,7 @@ use opentaskbar_platform::power_mode::{
 use opentaskbar_ui::chip_spec::{PowerModeChipLevel, WidgetChipSpec};
 use opentaskbar_ui::flyout::{
     FlyoutBlock, FlyoutSpec, LiveEvent, LiveOutcome, POWER_MODE_PANEL_WIDTH_DIPS,
-    PowerModePanelSpec, PowerModeRow,
+    PowerModePanelPresentation, PowerModePanelSpec, PowerModeRow,
 };
 
 pub const ACTION_TAB_BATTERY: u32 = 1;
@@ -651,6 +651,7 @@ pub fn build_power_mode_flyout(
     let panel = PowerModePanelSpec {
         title: loc::t("WidgetPowerMode").to_owned(),
         has_battery: snap.has_battery,
+        presentation: PowerModePanelPresentation::V8,
         viewing_battery: snap.has_battery && viewed == PowerSource::OnBattery,
         live_on_battery: snap.has_battery && snap.source == PowerSource::OnBattery,
         battery_tab_id: ACTION_TAB_BATTERY,

@@ -852,7 +852,7 @@ impl FlyoutState<'_> {
                 false
             }
             WirelessFlyoutView::Grid => {
-                if !matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+                if !matches!(key, VK_UP | VK_DOWN) {
                     return false;
                 }
                 let count = panel.devices.len().min(32);
@@ -869,16 +869,29 @@ impl FlyoutState<'_> {
                         .contains(&id)
                     {
                         Some((id - WIRELESS_BATTERY_HIDE_BASE) as usize)
+                    } else if (WIRELESS_BATTERY_ALERT_BASE
+                        ..WIRELESS_BATTERY_ALERT_BASE + count as u32)
+                        .contains(&id)
+                    {
+                        Some((id - WIRELESS_BATTERY_ALERT_BASE) as usize)
+                    } else if (WIRELESS_BATTERY_THRESHOLD_BASE
+                        ..WIRELESS_BATTERY_THRESHOLD_BASE + count as u32 * 3)
+                        .contains(&id)
+                    {
+                        Some(((id - WIRELESS_BATTERY_THRESHOLD_BASE) / 3) as usize)
+                    } else if (WIRELESS_BATTERY_DEVICE_DETAIL_BASE
+                        ..WIRELESS_BATTERY_DEVICE_DETAIL_BASE + count as u32)
+                        .contains(&id)
+                    {
+                        Some((id - WIRELESS_BATTERY_DEVICE_DETAIL_BASE) as usize)
                     } else {
                         None
                     }
                 });
                 let next_card = match (cur_card, key) {
                     (None, _) => 0,
-                    (Some(i), VK_LEFT) => i.saturating_sub(1),
-                    (Some(i), VK_RIGHT) => (i + 1).min(count - 1),
-                    (Some(i), VK_UP) => i.saturating_sub(2),
-                    (Some(i), VK_DOWN) => (i + 2).min(count - 1),
+                    (Some(i), VK_UP) => i.saturating_sub(1),
+                    (Some(i), VK_DOWN) => (i + 1).min(count - 1),
                     _ => return false,
                 };
                 let target_id = WIRELESS_BATTERY_CARD_BASE + next_card as u32;

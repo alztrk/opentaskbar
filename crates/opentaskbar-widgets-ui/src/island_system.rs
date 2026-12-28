@@ -329,14 +329,9 @@ impl SystemCard {
             Self::Wireless { devices, .. } => 104.0 + 30.0 * devices.len().clamp(1, 4) as f32,
             Self::Storage { drives, .. } => 104.0 + 40.0 * drives.len().clamp(1, 4) as f32,
             Self::Stats(card) => {
-                let metric_rows = card.metrics.len().div_ceil(2).max(1);
-                let process_rows = match &card.processes {
-                    ProcessList::Ready(rows) => rows.len().max(1),
-                    ProcessList::Status(_) => 1,
-                };
-                // Fit the metric tiles, process heading and every process row
-                // above the panel's bottom inset at the standard expanded size.
-                112.0 * metric_rows as f32 + 26.0 * process_rows as f32 + 66.0
+                // Three open metric rows match the approved V4 hierarchy. The
+                // process list remains available in the full System Stats flyout.
+                42.0 + 50.0 * card.metrics.len().max(1) as f32
             }
             Self::Net(_) => 200.0,
             Self::Audio(audio) => {

@@ -8,8 +8,9 @@ use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
 use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
 use opentaskbar_ui::flyout::{
-    FlyoutBlock, FlyoutSpec, WirelessBatteryPanelSpec, WirelessChartLabels, WirelessFlyoutDevice,
-    WirelessFlyoutEarbudPart, WirelessFlyoutToast, WirelessFlyoutView,
+    FlyoutBlock, FlyoutSpec, WirelessBatteryFilterState, WirelessBatteryPanelSpec,
+    WirelessChartLabels, WirelessFlyoutDevice, WirelessFlyoutEarbudPart, WirelessFlyoutToast,
+    WirelessFlyoutView,
 };
 use opentaskbar_widgets::telemetry::{self, BluetoothBatteryDevice, BluetoothDeviceKind};
 use opentaskbar_widgets::wireless_history::{
@@ -91,7 +92,47 @@ pub fn flush_shared_wireless_history() {
 pub struct WirelessFlyoutSession {
     pub selected_device_key: Option<String>,
     pub selected_earbud_part: usize,
+    pub expanded_device_key: Option<String>,
+    pub show_low_only: bool,
     pub last_hidden: Option<(String, Vec<String>)>,
+}
+
+fn same_alert_device(candidate: &str, device_key: &str) -> bool {
+    opentaskbar_platform::wireless_battery::physical_key(candidate)
+        == opentaskbar_platform::wireless_battery::physical_key(device_key)
+        || candidate.trim().eq_ignore_ascii_case(device_key)
+}
+
+fn device_alert_override(settings: &DockSettings, device_key: &str) -> i32 {
+    settings
+        .wireless_battery_device_alerts
+        .iter()
+        .find(|(key, _)| same_alert_device(key, device_key))
+        .map_or(0, |(_, value)| *value)
+}
+
+/// Writes a per-device alert override while consolidating aliases for the same
+/// physical device into its stable physical identity key.
+pub fn set_device_alert_override(
+    settings: &mut DockSettings,
+    device_key: &str,
+    value: Option<i32>,
+) {
+    let canonical = opentaskbar_platform::wireless_battery::physical_key(device_key);
+    let existing: Vec<String> = settings
+        .wireless_battery_device_alerts
+        .keys()
+        .filter(|key| same_alert_device(key, device_key))
+        .cloned()
+        .collect();
+    for key in existing {
+        settings.wireless_battery_device_alerts.remove(&key);
+    }
+    if let Some(value) = value {
+        settings
+            .wireless_battery_device_alerts
+            .insert(canonical, value);
+    }
 }
 
 /// Formats a compact localized remaining-time string (`~3d 13h`, `~4h`, `~35m`).
@@ -497,12 +538,6 @@ pub fn build_wireless_battery_flyout(
             .then_with(|| a.percent.unwrap_or(101).cmp(&b.percent.unwrap_or(101)))
     });
 
-    let view = session
-        .selected_device_key
-        .as_deref()
-        .and_then(|key| devices.iter().position(|d| d.key == key))
-        .map_or(WirelessFlyoutView::Grid, WirelessFlyoutView::Detail);
-
     let alert_count = devices
         .iter()
         .filter(|d| {
@@ -512,6 +547,7 @@ pub fn build_wireless_battery_flyout(
             )
         })
         .count();
+    let total_device_count = devices.len();
     let header_pill = if devices.is_empty() {
         String::new()
     } else if alert_count > 0 {
@@ -522,8 +558,45 @@ pub fn build_wireless_battery_flyout(
     } else {
         loc::t_fmt("WirelessBatteryCountOnly", &[&devices.len().to_string()])
     };
+    let summary_label = loc::t_fmt(
+        "WirelessBatteryCountOnly",
+        &[&total_device_count.to_string()],
+    );
+    let low_filter_label = loc::t_fmt("WirelessBatteryLowFilterCount", &[&alert_count.to_string()]);
+    let show_low_only = session.show_low_only && total_device_count > 0;
+    let low_filter = if total_device_count == 0 {
+        WirelessBatteryFilterState::Disabled
+    } else if show_low_only && alert_count == 0 {
+        WirelessBatteryFilterState::LowOnlyNoMatches
+    } else if show_low_only {
+        WirelessBatteryFilterState::LowOnly
+    } else {
+        WirelessBatteryFilterState::AllDevices
+    };
+    if show_low_only {
+        devices.retain(|device| {
+            matches!(
+                device.state,
+                WirelessChipState::Low | WirelessChipState::Critical
+            )
+        });
+    }
 
-    let all_hidden = devices.is_empty() && !ignored.is_empty();
+    let view = session
+        .selected_device_key
+        .as_deref()
+        .and_then(|key| devices.iter().position(|d| d.key == key))
+        .map_or(WirelessFlyoutView::Grid, WirelessFlyoutView::Detail);
+    let expanded_device_idx = session
+        .expanded_device_key
+        .as_deref()
+        .and_then(|key| devices.iter().position(|device| device.key == key));
+    let device_alert_overrides: Vec<i32> = devices
+        .iter()
+        .map(|device| device_alert_override(settings, &device.key))
+        .collect();
+
+    let all_hidden = total_device_count == 0 && !ignored.is_empty();
     let empty_title = if all_hidden {
         t_owned("WirelessBatteryAllHidden")
     } else {
@@ -587,6 +660,28 @@ pub fn build_wireless_battery_flyout(
         }
         chart_labels.chart_accessible_name = values.join(", ");
     }
+    let alert_label = t_owned("WirelessBatteryAlertLabel");
+    let threshold_labels =
+        [10, 20, 30].map(|threshold| loc::t_fmt("Percent", &[&threshold.to_string()]));
+    let alert_accessible_names = devices
+        .iter()
+        .map(|device| loc::t_fmt("WirelessBatteryAlertAccessibleForDevice", &[&device.name]))
+        .collect();
+    let threshold_accessible_names = devices
+        .iter()
+        .map(|device| {
+            std::array::from_fn(|option| {
+                loc::t_fmt(
+                    "WirelessBatteryAlertThresholdAccessibleForDevice",
+                    &[&device.name, &threshold_labels[option]],
+                )
+            })
+        })
+        .collect();
+    let history_accessible_names = devices
+        .iter()
+        .map(|device| loc::t_fmt("WirelessBatteryHistoryAccessibleForDevice", &[&device.name]))
+        .collect();
     let panel = WirelessBatteryPanelSpec {
         header_title: t_owned("WirelessBatteryFlyoutTitle"),
         header_pill,
@@ -596,6 +691,18 @@ pub fn build_wireless_battery_flyout(
         view,
         selected_earbud_part: session.selected_earbud_part,
         devices,
+        summary_label,
+        low_filter_label,
+        low_filter,
+        filtered_empty_label: t_owned("WirelessBatteryNoLowDevices"),
+        expanded_device_idx,
+        device_alert_overrides,
+        global_alert_threshold: low_threshold,
+        alert_label,
+        threshold_labels,
+        alert_accessible_names,
+        threshold_accessible_names,
+        history_accessible_names,
         empty_title,
         empty_action_label,
         empty_action_is_restore: all_hidden,
@@ -1390,6 +1497,37 @@ fn wrap_sample_panel(
     } else {
         loc::t_fmt("WirelessBatteryCountOnly", &[&devices.len().to_string()])
     };
+    let summary_label = loc::t_fmt("WirelessBatteryCountOnly", &[&devices.len().to_string()]);
+    let low_filter_label = loc::t_fmt("WirelessBatteryLowFilterCount", &[&alerts.to_string()]);
+    let alert_label = t_owned("WirelessBatteryAlertLabel");
+    let threshold_labels =
+        [10, 20, 30].map(|threshold| loc::t_fmt("Percent", &[&threshold.to_string()]));
+    let alert_accessible_names = devices
+        .iter()
+        .map(|device| loc::t_fmt("WirelessBatteryAlertAccessibleForDevice", &[&device.name]))
+        .collect();
+    let threshold_accessible_names = devices
+        .iter()
+        .map(|device| {
+            std::array::from_fn(|option| {
+                loc::t_fmt(
+                    "WirelessBatteryAlertThresholdAccessibleForDevice",
+                    &[&device.name, &threshold_labels[option]],
+                )
+            })
+        })
+        .collect();
+    let chart_labels = localized_chart_labels();
+    let history_accessible_names = devices
+        .iter()
+        .map(|device| loc::t_fmt("WirelessBatteryHistoryAccessibleForDevice", &[&device.name]))
+        .collect();
+    let device_alert_overrides = vec![0; devices.len()];
+    let low_filter = if devices.is_empty() {
+        WirelessBatteryFilterState::Disabled
+    } else {
+        WirelessBatteryFilterState::AllDevices
+    };
     let panel = WirelessBatteryPanelSpec {
         header_title: t_owned("WirelessBatteryFlyoutTitle"),
         header_pill,
@@ -1399,6 +1537,18 @@ fn wrap_sample_panel(
         view,
         selected_earbud_part,
         devices,
+        summary_label,
+        low_filter_label,
+        low_filter,
+        filtered_empty_label: t_owned("WirelessBatteryNoLowDevices"),
+        expanded_device_idx: None,
+        device_alert_overrides,
+        global_alert_threshold: 0,
+        alert_label,
+        threshold_labels,
+        alert_accessible_names,
+        threshold_accessible_names,
+        history_accessible_names,
         empty_title: if all_hidden {
             t_owned("WirelessBatteryAllHidden")
         } else {
@@ -1416,7 +1566,7 @@ fn wrap_sample_panel(
         settings_accessible_name: t_owned("DeveloperConfigure"),
         hide_accessible_name: t_owned("WirelessBatteryHideDevice"),
         toast: None,
-        chart_labels: localized_chart_labels(),
+        chart_labels,
         initial_hover_index,
     };
     FlyoutSpec {
@@ -1481,6 +1631,104 @@ pub fn sample_wireless_flyout_empty(all_hidden: bool) -> FlyoutSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_only_filter_and_device_alert_overrides_use_real_settings() {
+        let rows = [
+            BluetoothBatteryDevice::new(
+                "mouse-low".into(),
+                "Low mouse".into(),
+                12,
+                BluetoothDeviceKind::Mouse,
+            ),
+            BluetoothBatteryDevice::new(
+                "keyboard-ok".into(),
+                "Keyboard".into(),
+                82,
+                BluetoothDeviceKind::Keyboard,
+            ),
+        ];
+        let history = WirelessBatteryHistoryStore::default();
+        let mut settings = DockSettings {
+            wireless_battery_low_threshold: 20,
+            ..Default::default()
+        };
+        let mut session = WirelessFlyoutSession {
+            show_low_only: true,
+            ..Default::default()
+        };
+
+        let spec =
+            build_wireless_battery_flyout(&rows, false, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert!(panel.low_filter.is_low_only());
+        assert!(panel.low_filter.is_enabled());
+        assert_eq!(panel.devices.len(), 1);
+        assert_eq!(panel.devices[0].name, "Low mouse");
+        assert_eq!(panel.device_alert_overrides, [0]);
+
+        set_device_alert_override(&mut settings, &rows[0].id, Some(30));
+        let spec =
+            build_wireless_battery_flyout(&rows, false, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert_eq!(panel.device_alert_overrides, [30]);
+
+        session.show_low_only = false;
+        let spec =
+            build_wireless_battery_flyout(&rows, false, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert_eq!(panel.devices.len(), 2);
+        assert_eq!(panel.device_alert_overrides[0], 30);
+        assert_eq!(panel.device_alert_overrides[1], 0);
+
+        set_device_alert_override(&mut settings, &rows[0].id, None);
+        assert!(settings.wireless_battery_device_alerts.is_empty());
+
+        session.show_low_only = false;
+        let spec = build_wireless_battery_flyout(
+            &rows[1..],
+            false,
+            &history,
+            100_000,
+            &settings,
+            &session,
+        );
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert!(panel.low_filter.is_enabled());
+        assert_eq!(panel.devices.len(), 1);
+
+        session.show_low_only = true;
+        let spec = build_wireless_battery_flyout(
+            &rows[1..],
+            false,
+            &history,
+            100_000,
+            &settings,
+            &session,
+        );
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert!(panel.low_filter.is_enabled());
+        assert!(panel.low_filter.is_low_only());
+        assert!(panel.low_filter.has_no_matches());
+        assert_eq!(panel.devices.len(), 0);
+
+        let spec =
+            build_wireless_battery_flyout(&[], false, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert_eq!(panel.low_filter, WirelessBatteryFilterState::Disabled);
+    }
 
     #[test]
     fn wireless_panel_tracks_selection_and_hiding_without_polling() {

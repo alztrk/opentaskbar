@@ -937,7 +937,13 @@ fn flyout_targets(spec: &FlyoutSpec) -> impl Iterator<Item = (u32, FlyoutTargetK
                             WIRELESS_BATTERY_BT_SETTINGS_ID,
                             action(WIRELESS_BATTERY_BT_SETTINGS_ID),
                         ));
-                        if panel.devices.is_empty() {
+                        if panel.low_filter.is_enabled() {
+                            row[7] = Some((
+                                WIRELESS_BATTERY_LOW_FILTER_ID,
+                                action(WIRELESS_BATTERY_LOW_FILTER_ID),
+                            ));
+                        }
+                        if panel.devices.is_empty() && !panel.low_filter.is_low_only() {
                             row[4] = Some((
                                 WIRELESS_BATTERY_EMPTY_ACTION_ID,
                                 action(WIRELESS_BATTERY_EMPTY_ACTION_ID),
@@ -1003,6 +1009,9 @@ fn flyout_targets(spec: &FlyoutSpec) -> impl Iterator<Item = (u32, FlyoutTargetK
             .chain(wb_devices.iter().enumerate().flat_map(move |(i, dev)| {
                 let card_id = WIRELESS_BATTERY_CARD_BASE + i as u32;
                 let hide_id = WIRELESS_BATTERY_HIDE_BASE + i as u32;
+                let alert_id = WIRELESS_BATTERY_ALERT_BASE + i as u32;
+                let threshold_base = WIRELESS_BATTERY_THRESHOLD_BASE + i as u32 * 3;
+                let history_id = WIRELESS_BATTERY_DEVICE_DETAIL_BASE + i as u32;
                 [
                     (
                         card_id,
@@ -1011,6 +1020,36 @@ fn flyout_targets(spec: &FlyoutSpec) -> impl Iterator<Item = (u32, FlyoutTargetK
                     (
                         hide_id,
                         identified(hide_id, Some(dev.key.as_str()), dev.name.as_str(), 1),
+                    ),
+                    (
+                        alert_id,
+                        identified(alert_id, Some(dev.key.as_str()), dev.name.as_str(), 2),
+                    ),
+                    (
+                        threshold_base,
+                        identified(threshold_base, Some(dev.key.as_str()), dev.name.as_str(), 3),
+                    ),
+                    (
+                        threshold_base + 1,
+                        identified(
+                            threshold_base + 1,
+                            Some(dev.key.as_str()),
+                            dev.name.as_str(),
+                            4,
+                        ),
+                    ),
+                    (
+                        threshold_base + 2,
+                        identified(
+                            threshold_base + 2,
+                            Some(dev.key.as_str()),
+                            dev.name.as_str(),
+                            5,
+                        ),
+                    ),
+                    (
+                        history_id,
+                        identified(history_id, Some(dev.key.as_str()), dev.name.as_str(), 6),
                     ),
                 ]
             }))
@@ -1529,12 +1568,19 @@ pub const WIRELESS_BATTERY_EMPTY_ACTION_ID: u32 = 305;
 pub const WIRELESS_BATTERY_EMPTY_BT_SETTINGS_ID: u32 = 306;
 pub const WIRELESS_BATTERY_UNDO_HIDE_ID: u32 = 307;
 pub const WIRELESS_BATTERY_CHART_ID: u32 = 308;
+pub const WIRELESS_BATTERY_LOW_FILTER_ID: u32 = 309;
 /// Hit-target ID base for up to 3 earbud part tabs (`Left`, `Right`, `Case`).
 pub const WIRELESS_BATTERY_BUD_TAB_BASE: u32 = 320;
-/// Hit-target ID base for up to 32 device cards in the Layout B card grid.
+/// Hit-target ID base for up to 32 device summary rows.
 pub const WIRELESS_BATTERY_CARD_BASE: u32 = 400;
-/// Hit-target ID base for per-card hide buttons (`450..482`).
+/// Hit-target ID base for hide buttons in expanded device rows.
 pub const WIRELESS_BATTERY_HIDE_BASE: u32 = 450;
+/// Hit-target ID base for per-device low-battery alert toggles.
+pub const WIRELESS_BATTERY_ALERT_BASE: u32 = 500;
+/// Hit-target ID base for three threshold choices per device.
+pub const WIRELESS_BATTERY_THRESHOLD_BASE: u32 = 540;
+/// Hit-target ID base for opening a device's history and forecast detail.
+pub const WIRELESS_BATTERY_DEVICE_DETAIL_BASE: u32 = 640;
 
 /// Active view inside [`WirelessBatteryPanelSpec`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1542,6 +1588,33 @@ pub enum WirelessFlyoutView {
     #[default]
     Grid,
     Detail(usize),
+}
+
+/// Filter state for the device list, including the low-only no-match result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WirelessBatteryFilterState {
+    #[default]
+    Disabled,
+    AllDevices,
+    LowOnly,
+    LowOnlyNoMatches,
+}
+
+impl WirelessBatteryFilterState {
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    #[must_use]
+    pub const fn is_low_only(self) -> bool {
+        matches!(self, Self::LowOnly | Self::LowOnlyNoMatches)
+    }
+
+    #[must_use]
+    pub const fn has_no_matches(self) -> bool {
+        matches!(self, Self::LowOnlyNoMatches)
+    }
 }
 
 /// One earbud component (`Left`, `Right`, or `Case`) inside [`WirelessFlyoutDevice`].
@@ -1593,7 +1666,7 @@ pub struct WirelessFlyoutToast {
 }
 
 /// Localized labels used by the interactive 24-hour battery chart and detail hero.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WirelessChartLabels {
     pub axis_start: String,
     pub axis_now: String,
@@ -1613,7 +1686,7 @@ pub struct WirelessChartLabels {
     pub chart_accessible_name: String,
 }
 
-/// Complete declarative model for the Layout B Wireless & Bluetooth Batteries flyout panel.
+/// Complete declarative model for the Wireless & Bluetooth Batteries flyout panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WirelessBatteryPanelSpec {
     pub header_title: String,
@@ -1624,6 +1697,19 @@ pub struct WirelessBatteryPanelSpec {
     pub view: WirelessFlyoutView,
     pub selected_earbud_part: usize,
     pub devices: Vec<WirelessFlyoutDevice>,
+    pub summary_label: String,
+    pub low_filter_label: String,
+    pub low_filter: WirelessBatteryFilterState,
+    pub filtered_empty_label: String,
+    pub expanded_device_idx: Option<usize>,
+    /// Per-device overrides: `-1` muted, `0` inherits the global threshold, or `10/20/30`.
+    pub device_alert_overrides: Vec<i32>,
+    pub global_alert_threshold: u8,
+    pub alert_label: String,
+    pub threshold_labels: [String; 3],
+    pub alert_accessible_names: Vec<String>,
+    pub threshold_accessible_names: Vec<[String; 3]>,
+    pub history_accessible_names: Vec<String>,
     pub empty_title: String,
     pub empty_action_label: String,
     pub empty_action_is_restore: bool,
