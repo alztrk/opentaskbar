@@ -1137,3 +1137,149 @@ fn tray_owner_is_found_when_the_app_uses_its_window_handle_as_icon_uid() {
     assert_eq!(registered_tray_owner(&windows, 5, |_, _| false), None);
     assert_eq!(registered_tray_owner(&windows, 5, |_, uid| uid == 5), None);
 }
+
+#[test]
+fn dedupe_drops_registry_row_sharing_live_display_name() {
+    // NVIDIA: one live icon plus a registry supplement from another binary,
+    // same display name and tooltip. Only the live row may remain.
+    let live = BackgroundApp {
+        name: "NVIDIA Container".into(),
+        tooltip: Some("NVIDIA 設定".into()),
+        exe_path: r"C:\Windows\System32\nvcontainer.exe".into(),
+        pid: 100,
+        tray_hwnd: 10,
+        tray_uid: Some(1),
+        callback_message: 0x8000,
+        ..Default::default()
+    };
+    let registry = BackgroundApp {
+        name: "NVIDIA Container".into(),
+        tooltip: Some("NVIDIA 設定".into()),
+        exe_path: r"C:\Program Files\NVIDIA Corporation\NVIDIA App\NVIDIA App.exe".into(),
+        pid: 200,
+        ..Default::default()
+    };
+    let other = BackgroundApp {
+        name: "Other App".into(),
+        tooltip: Some("Other".into()),
+        exe_path: r"C:\Apps\Other.exe".into(),
+        pid: 300,
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, registry, other]);
+    assert_eq!(out.len(), 2);
+    assert_eq!(
+        out.iter().filter(|app| app.name == "NVIDIA Container").count(),
+        1
+    );
+    assert!(out.iter().any(|app| app.tray_hwnd == 10));
+}
+
+fn live_row(name: &str, tooltip: Option<&str>, exe: &str, hwnd: usize) -> BackgroundApp {
+    BackgroundApp {
+        name: name.into(),
+        tooltip: tooltip.map(str::to_owned),
+        exe_path: exe.into(),
+        pid: hwnd as u32,
+        tray_hwnd: hwnd,
+        tray_uid: Some(hwnd as u32),
+        callback_message: 0x8000,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn dedupe_collapses_same_name_live_rows_when_one_tooltip_is_empty() {
+    // NVIDIA/MAONO-style: two binaries, same display name, and only one
+    // row carries a tooltip, so the pair is indistinguishable in the grid.
+    let out = dedupe_background_rows(vec![
+        live_row(
+            "NVIDIA Container",
+            Some("NVIDIA 設定"),
+            r"C:\Windows\System32\nvcontainer.exe",
+            10,
+        ),
+        live_row(
+            "NVIDIA Container",
+            None,
+            r"C:\Program Files\NVIDIA Corporation\NVIDIA App\NVIDIA App.exe",
+            20,
+        ),
+    ]);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn dedupe_keeps_same_name_live_rows_with_distinct_tooltips() {
+    // Same name and artwork but different functions with different
+    // tooltips: both stay.
+    let out = dedupe_background_rows(vec![
+        live_row(
+            "Maono",
+            Some("Maono Link"),
+            r"C:\Apps\Maono\MaonoLink.exe",
+            10,
+        ),
+        live_row(
+            "Maono",
+            Some("Maono AI noise reduction"),
+            r"C:\Apps\Maono\MaonoAIServices.exe",
+            20,
+        ),
+    ]);
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn dedupe_collapses_same_exe_live_rows_sharing_a_tooltip() {
+    // Name source differs per row (PE name vs tooltip) while the tooltip
+    // itself is identical: one app, one icon.
+    let out = dedupe_background_rows(vec![
+        live_row("Container", Some("NVIDIA 設定"), r"C:\Apps\host.exe", 10),
+        live_row("NVIDIA 設定", Some("NVIDIA 設定"), r"C:\Apps\host.exe", 20),
+    ]);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn dedupe_drops_registry_row_with_swapped_name_and_tooltip() {
+    let live = live_row(
+        "NVIDIA Container",
+        Some("NVIDIA 設定"),
+        r"C:\Windows\System32\nvcontainer.exe",
+        10,
+    );
+    let registry = BackgroundApp {
+        name: "NVIDIA 設定".into(),
+        tooltip: Some("NVIDIA Container".into()),
+        exe_path: r"C:\Program Files\NVIDIA Corporation\NVIDIA App\NVIDIA App.exe".into(),
+        pid: 200,
+        ..Default::default()
+    };
+    let out = dedupe_background_rows(vec![live, registry]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].tray_hwnd, 10);
+}
+
+#[test]
+fn dedupe_drops_windows_microphone_privacy_indicator() {
+    // The Windows microphone-in-use indicator is attributed to the app
+    // using the mic, so it must not appear as a second MAONO icon; the
+    // native overflow grid never contains it.
+    let out = dedupe_background_rows(vec![
+        live_row(
+            "Maono",
+            Some("Maono Link"),
+            r"C:\Apps\Maono\MaonoLink.exe",
+            10,
+        ),
+        live_row(
+            "Maono",
+            Some("次によりマイクが使用中: MaonoAIServices"),
+            r"C:\Apps\Maono\MaonoAIServices.exe",
+            20,
+        ),
+    ]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].tray_hwnd, 10);
+}
