@@ -1,4 +1,72 @@
-use super::VolumeLevel;
+use super::*;
+use std::sync::atomic::Ordering;
+
+fn signal_with_failing_post() -> Signal {
+    Signal {
+        hwnd: 0,
+        level_msg: 0x8001,
+        endpoint_msg: 0x8002,
+        latest: AtomicU32::new(0),
+        pending: AtomicBool::new(false),
+        endpoint_pending: AtomicBool::new(false),
+        endpoint_posted: AtomicBool::new(false),
+    }
+}
+
+#[test]
+fn failed_level_post_allows_a_later_notification_to_retry() {
+    let signal = signal_with_failing_post();
+    let level = VolumeLevel {
+        pct: 42,
+        muted: false,
+    };
+    let mut posts = 0;
+    signal.publish_level(level, &mut |_| {
+        posts += 1;
+        false
+    });
+    assert!(!signal.pending.load(Ordering::Acquire));
+    assert_eq!(
+        VolumeLevel::unpack(signal.latest.load(Ordering::Acquire)),
+        level
+    );
+    signal.publish_level(level, &mut |_| {
+        posts += 1;
+        true
+    });
+    assert_eq!(posts, 2, "a failed post must not suppress the next attempt");
+    assert!(signal.pending.load(Ordering::Acquire));
+    signal.pending.store(false, Ordering::Release);
+    assert_eq!(
+        VolumeLevel::unpack(signal.latest.load(Ordering::Acquire)),
+        level
+    );
+}
+
+#[test]
+fn failed_endpoint_post_stays_pending_until_retry_and_take() {
+    let signal = signal_with_failing_post();
+    let mut posts = 0;
+    signal.request_endpoint(&mut |_| {
+        posts += 1;
+        false
+    });
+    assert_eq!(posts, 1);
+    assert!(!signal.endpoint_posted.load(Ordering::Acquire));
+    assert!(signal.endpoint_pending.load(Ordering::Acquire));
+    // A later level callback retries the still-pending rebind request.
+    signal.retry_endpoint(&mut |msg| {
+        assert_eq!(msg, 0x8002);
+        posts += 1;
+        true
+    });
+    assert_eq!(posts, 2);
+    assert!(signal.endpoint_posted.load(Ordering::Acquire));
+    assert!(signal.take_endpoint());
+    assert!(!signal.endpoint_pending.load(Ordering::Acquire));
+    assert!(!signal.endpoint_posted.load(Ordering::Acquire));
+    assert!(!signal.take_endpoint());
+}
 
 #[test]
 fn scalar_maps_to_rounded_clamped_percent() {

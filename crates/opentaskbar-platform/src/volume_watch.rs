@@ -63,14 +63,48 @@ struct Signal {
     latest: AtomicU32,
     /// Set while a level message is queued, so a spinning knob posts one message per UI turn.
     pending: AtomicBool,
+    /// Set while the default output device change still needs the dock to rebind.
+    endpoint_pending: AtomicBool,
+    /// Set once the endpoint message is queued, so callbacks do not post it repeatedly.
+    endpoint_posted: AtomicBool,
 }
 
 impl Signal {
-    fn post(&self, msg: u32) {
+    fn post(&self, msg: u32) -> bool {
         // SAFETY: `PostMessageW` is thread-safe; a destroyed window only makes it fail.
-        unsafe {
-            PostMessageW(self.hwnd as HWND, msg, 0, 0);
+        unsafe { PostMessageW(self.hwnd as HWND, msg, 0, 0) != 0 }
+    }
+
+    /// Publishes the newest level and posts one coalesced notification. A failed post clears
+    /// the pending flag so a later callback retries instead of stalling forever.
+    fn publish_level(&self, level: VolumeLevel, post: &mut impl FnMut(u32) -> bool) {
+        self.latest.store(level.pack(), Ordering::Release);
+        if !self.pending.swap(true, Ordering::AcqRel) && !post(self.level_msg) {
+            self.pending.store(false, Ordering::Release);
         }
+    }
+
+    /// Requests a default-device rebind notification and retries it after a failed post.
+    fn request_endpoint(&self, post: &mut impl FnMut(u32) -> bool) {
+        self.endpoint_pending.store(true, Ordering::Release);
+        if !self.endpoint_posted.swap(true, Ordering::AcqRel) && !post(self.endpoint_msg) {
+            self.endpoint_posted.store(false, Ordering::Release);
+        }
+    }
+
+    /// Retries a previously failed endpoint notification from a later callback.
+    fn retry_endpoint(&self, post: &mut impl FnMut(u32) -> bool) {
+        if self.endpoint_pending.load(Ordering::Acquire)
+            && !self.endpoint_posted.load(Ordering::Acquire)
+        {
+            self.request_endpoint(post);
+        }
+    }
+
+    /// Clears the queued rebind state when the dock handles the endpoint message.
+    fn take_endpoint(&self) -> bool {
+        self.endpoint_posted.store(false, Ordering::Release);
+        self.endpoint_pending.swap(false, Ordering::AcqRel)
     }
 }
 
@@ -82,7 +116,7 @@ mod notifier {
     use super::{
         AUDIO_VOLUME_NOTIFICATION_DATA, Arc, DEVICE_STATE, EDataFlow, ERole,
         IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl, IMMNotificationClient,
-        IMMNotificationClient_Impl, Ordering, PCWSTR, PROPERTYKEY, Result, Signal, VolumeLevel,
+        IMMNotificationClient_Impl, PCWSTR, PROPERTYKEY, Result, Signal, VolumeLevel,
         eMultimedia, eRender, implement,
     };
 
@@ -99,10 +133,9 @@ mod notifier {
                 return Ok(());
             };
             let level = VolumeLevel::from_scalar(data.fMasterVolume, data.bMuted.as_bool());
-            self.signal.latest.store(level.pack(), Ordering::Release);
-            if !self.signal.pending.swap(true, Ordering::AcqRel) {
-                self.signal.post(self.signal.level_msg);
-            }
+            let mut post = |msg| self.signal.post(msg);
+            self.signal.publish_level(level, &mut post);
+            self.signal.retry_endpoint(&mut post);
             Ok(())
         }
     }
@@ -124,7 +157,8 @@ mod notifier {
             // Matches the endpoint `bind_default` follows; re-binding must not happen on this
             // thread (Core Audio forbids unregistering from inside a callback).
             if flow == eRender && role == eMultimedia {
-                self.signal.post(self.signal.endpoint_msg);
+                let mut post = |msg| self.signal.post(msg);
+                self.signal.request_endpoint(&mut post);
             }
             Ok(())
         }
@@ -157,6 +191,8 @@ impl VolumeWatcher {
             endpoint_msg,
             latest: AtomicU32::new(0),
             pending: AtomicBool::new(false),
+            endpoint_pending: AtomicBool::new(false),
+            endpoint_posted: AtomicBool::new(false),
         });
         let callback: IAudioEndpointVolumeCallback = Notifier {
             signal: Arc::clone(&signal),
@@ -212,6 +248,12 @@ impl VolumeWatcher {
     pub fn take_level(&self) -> VolumeLevel {
         self.signal.pending.store(false, Ordering::Release);
         VolumeLevel::unpack(self.signal.latest.load(Ordering::Acquire))
+    }
+
+    /// Returns whether the default output device changed since the last call and clears
+    /// the queued rebind request.
+    pub fn take_endpoint_changed(&self) -> bool {
+        self.signal.take_endpoint()
     }
 
     fn unbind(&mut self) {

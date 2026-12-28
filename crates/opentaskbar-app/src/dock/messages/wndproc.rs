@@ -3441,7 +3441,13 @@ impl DockState {
 
     /// The default output device changed: follow it and refresh the cached level silently.
     pub(crate) fn handle_audio_endpoint_changed(&mut self) {
-        let Some(level) = self.volume_watcher.as_mut().and_then(|w| w.rebind()) else {
+        let Some(watcher) = self.volume_watcher.as_mut() else {
+            return;
+        };
+        if !watcher.take_endpoint_changed() {
+            return;
+        }
+        let Some(level) = watcher.rebind() else {
             return;
         };
         self.widget_runtime.audio_vol = u32::from(level.pct);
