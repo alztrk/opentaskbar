@@ -79,7 +79,6 @@ mod imp {
     use opentaskbar_core::wide;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    #[cfg(test)]
     use windows_sys::Win32::UI::WindowsAndMessaging::WM_APP;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows,
@@ -97,7 +96,12 @@ mod imp {
     const TASKBAND_CLASS: &str = "MSTaskSwWClass";
     const TAP_CLASS: &str = "OpenTaskbarOverlayIconTap";
     const REINSTALL_TIMER: usize = 1;
+    const MESSAGE_RECOVERY_TIMER: usize = 2;
     const REINSTALL_ATTEMPTS: u8 = 10;
+    const REINSTALL_INTERVAL_MS: u32 = 500;
+    const MESSAGE_RECOVERY_INTERVAL_MS: u32 = 5_000;
+    /// Posted to the tap window to retry a timer arm after `SetTimer` failed.
+    const RETRY_TIMER_MESSAGE: u32 = WM_APP + 1;
     /// `ITaskbarList3::SetOverlayIcon`: `wParam` = app window, `lParam` = `HICON` (0 clears).
     pub(super) const MSG_SET_OVERLAY_ICON: u32 = WM_USER + 79;
     #[cfg(test)]
@@ -192,12 +196,110 @@ mod imp {
         band: HWND,
     }
 
+    /// Outcome of arming a recovery timer.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum TimerArm {
+        Armed,
+        RetryPosted,
+        Exhausted,
+    }
+
+    /// Recovery bookkeeping for the tap thread, kept separate from Win32
+    /// handles so failure and recovery paths can be tested deterministically.
+    #[derive(Default)]
+    pub(super) struct RecoveryState {
+        taskbar_created_msg: u32,
+        reinstall_attempts: u8,
+        timer_retry_attempts: u8,
+        message_failure_logged: bool,
+    }
+
+    impl RecoveryState {
+        pub(super) fn taskbar_created_msg(&self) -> u32 {
+            self.taskbar_created_msg
+        }
+
+        /// Registers `TaskbarCreated` once; a failed registration may be retried.
+        pub(super) fn register_taskbar_created(&mut self, register: impl FnOnce() -> u32) -> bool {
+            if self.taskbar_created_msg != 0 {
+                return true;
+            }
+            let msg = register();
+            if msg == 0 {
+                return false;
+            }
+            self.taskbar_created_msg = msg;
+            self.message_failure_logged = false;
+            true
+        }
+
+        /// True only for the first failure so periodic retries do not repeat
+        /// the same warning every few seconds.
+        pub(super) fn note_message_failure(&mut self) -> bool {
+            let first = !self.message_failure_logged;
+            self.message_failure_logged = true;
+            first
+        }
+
+        /// Schedules an install retry. SetTimer failures do not consume an
+        /// install attempt; a bounded posted message retries timer creation.
+        pub(super) fn schedule_reinstall(
+            &mut self,
+            set_timer: impl FnOnce() -> bool,
+            post_retry: impl FnOnce() -> bool,
+        ) -> TimerArm {
+            if self.reinstall_attempts >= REINSTALL_ATTEMPTS {
+                return TimerArm::Exhausted;
+            }
+            if set_timer() {
+                self.reinstall_attempts += 1;
+                self.timer_retry_attempts = 0;
+                return TimerArm::Armed;
+            }
+            self.retry_timer_later(post_retry)
+        }
+
+        /// Arms the periodic `TaskbarCreated` re-registration timer.
+        pub(super) fn schedule_message_recovery(
+            &mut self,
+            set_timer: impl FnOnce() -> bool,
+            post_retry: impl FnOnce() -> bool,
+        ) -> TimerArm {
+            if set_timer() {
+                self.timer_retry_attempts = 0;
+                TimerArm::Armed
+            } else {
+                self.retry_timer_later(post_retry)
+            }
+        }
+
+        fn retry_timer_later(&mut self, post_retry: impl FnOnce() -> bool) -> TimerArm {
+            if self.timer_retry_attempts >= REINSTALL_ATTEMPTS {
+                return TimerArm::Exhausted;
+            }
+            if post_retry() {
+                self.timer_retry_attempts += 1;
+                TimerArm::RetryPosted
+            } else {
+                TimerArm::Exhausted
+            }
+        }
+
+        pub(super) fn install_succeeded(&mut self) {
+            self.reinstall_attempts = 0;
+            self.timer_retry_attempts = 0;
+        }
+
+        pub(super) fn reset_reinstall_attempts(&mut self) {
+            self.reinstall_attempts = 0;
+        }
+    }
+
     /// Tap-thread state.
     struct TapState {
         tap: HWND,
-        taskbar_created_msg: u32,
         installation: Option<Installation>,
-        reinstall_attempts: u8,
+        recovery: RecoveryState,
     }
 
     thread_local! {
@@ -370,9 +472,6 @@ mod imp {
         // apps can already send `ITaskbarList` messages under default UIPI. Do not relax
         // UIPI with `MSGFLT_ALLOW`: that would let lower-integrity senders relay unvalidated
         // pointer-bearing `WM_USER` messages to Explorer.
-        let taskbar_created = wide("TaskbarCreated");
-        // SAFETY: NUL-terminated name buffer.
-        let taskbar_created_msg = unsafe { RegisterWindowMessageW(taskbar_created.as_ptr()) };
         if !lifecycle.publish(hwnd as usize) {
             // The dock already fell back while the window was being created.
             // SAFETY: this thread owns the window and has installed no tap.
@@ -386,14 +485,15 @@ mod imp {
                 "Overlay icons unavailable until Explorer's taskbar band appears.",
             );
         }
+        let recovery = RecoveryState::default();
         TAP.with(|tap| {
             *tap.borrow_mut() = Some(TapState {
                 tap: hwnd,
-                taskbar_created_msg,
                 installation,
-                reinstall_attempts: 0,
+                recovery,
             });
         });
+        ensure_message_registration(hwnd);
         if installation.is_none() {
             schedule_reinstall(hwnd);
         }
@@ -592,6 +692,38 @@ mod imp {
         result as LRESULT
     }
 
+    /// Registers the `TaskbarCreated` message if needed. A failed registration
+    /// leaves a periodic timer that retries it; the install retry path also
+    /// retries on its own timer so a later Explorer start can be noticed.
+    fn ensure_message_registration(tap: HWND) {
+        let (registered, log_failure) = TAP.with(|tap| {
+            tap.borrow_mut().as_mut().map_or((true, false), |state| {
+                let registered = state.recovery.register_taskbar_created(|| {
+                    let name = wide("TaskbarCreated");
+                    // SAFETY: NUL-terminated name buffer.
+                    unsafe { RegisterWindowMessageW(name.as_ptr()) }
+                });
+                (
+                    registered,
+                    !registered && state.recovery.note_message_failure(),
+                )
+            })
+        });
+        if registered {
+            // SAFETY: this timer belongs to the tap window on this thread.
+            unsafe {
+                KillTimer(tap, MESSAGE_RECOVERY_TIMER);
+            }
+            return;
+        }
+        if log_failure {
+            opentaskbar_core::log::warn(
+                "TaskbarCreated message registration failed; retrying overlay recovery.",
+            );
+        }
+        schedule_message_recovery(tap);
+    }
+
     /// Re-installs on the tray of a restarted Explorer.
     fn reinstall() {
         let Some(tap) = TAP.with(|tap| tap.borrow().as_ref().map(|state| state.tap)) else {
@@ -606,7 +738,7 @@ mod imp {
                         uninstall(tap, previous);
                     }
                     state.installation = Some(installation);
-                    state.reinstall_attempts = 0;
+                    state.recovery.install_succeeded();
                 }
             });
             // SAFETY: this timer belongs to the tap window on this thread.
@@ -616,24 +748,52 @@ mod imp {
         } else {
             schedule_reinstall(tap);
         }
+        ensure_message_registration(tap);
     }
 
     fn schedule_reinstall(tap: HWND) {
-        let scheduled = TAP.with(|tap| {
-            if let Some(state) = tap.borrow_mut().as_mut()
-                && state.reinstall_attempts < REINSTALL_ATTEMPTS
-            {
-                state.reinstall_attempts += 1;
-                return true;
-            }
-            false
+        let arm = TAP.with(|slot| {
+            slot.borrow_mut().as_mut().map(|state| {
+                state.recovery.schedule_reinstall(
+                    // SAFETY: the timer is owned by the tap window on this thread.
+                    || unsafe { SetTimer(tap, REINSTALL_TIMER, REINSTALL_INTERVAL_MS, None) != 0 },
+                    // SAFETY: bounded retry message posted to our own window.
+                    || unsafe { PostMessageW(tap, RETRY_TIMER_MESSAGE, REINSTALL_TIMER, 0) != 0 },
+                )
+            })
         });
-        // SAFETY: the timer is bounded and owned by the tap window.
-        unsafe {
-            if scheduled {
-                SetTimer(tap, REINSTALL_TIMER, 500, None);
-            } else {
+        if matches!(arm, Some(TimerArm::Exhausted)) {
+            // SAFETY: this timer belongs to the tap window on this thread.
+            unsafe {
                 KillTimer(tap, REINSTALL_TIMER);
+            }
+        }
+    }
+
+    fn schedule_message_recovery(tap: HWND) {
+        let arm = TAP.with(|slot| {
+            slot.borrow_mut().as_mut().map(|state| {
+                state.recovery.schedule_message_recovery(
+                    // SAFETY: the timer is owned by the tap window on this thread.
+                    || unsafe {
+                        SetTimer(
+                            tap,
+                            MESSAGE_RECOVERY_TIMER,
+                            MESSAGE_RECOVERY_INTERVAL_MS,
+                            None,
+                        ) != 0
+                    },
+                    // SAFETY: bounded retry message posted to our own window.
+                    || unsafe {
+                        PostMessageW(tap, RETRY_TIMER_MESSAGE, MESSAGE_RECOVERY_TIMER, 0) != 0
+                    },
+                )
+            })
+        });
+        if matches!(arm, Some(TimerArm::Exhausted)) {
+            // SAFETY: this timer belongs to the tap window on this thread.
+            unsafe {
+                KillTimer(tap, MESSAGE_RECOVERY_TIMER);
             }
         }
     }
@@ -647,12 +807,12 @@ mod imp {
         let taskbar_created_msg = TAP.with(|tap| {
             tap.borrow()
                 .as_ref()
-                .map_or(0, |state| state.taskbar_created_msg)
+                .map_or(0, |state| state.recovery.taskbar_created_msg())
         });
         if msg != 0 && msg == taskbar_created_msg {
             TAP.with(|tap| {
                 if let Some(state) = tap.borrow_mut().as_mut() {
-                    state.reinstall_attempts = 0;
+                    state.recovery.reset_reinstall_attempts();
                 }
             });
             reinstall();
@@ -661,6 +821,18 @@ mod imp {
         match msg {
             WM_TIMER if wparam == REINSTALL_TIMER => {
                 reinstall();
+                return 0;
+            }
+            WM_TIMER if wparam == MESSAGE_RECOVERY_TIMER => {
+                ensure_message_registration(hwnd);
+                return 0;
+            }
+            RETRY_TIMER_MESSAGE => {
+                match wparam {
+                    REINSTALL_TIMER => schedule_reinstall(hwnd),
+                    MESSAGE_RECOVERY_TIMER => schedule_message_recovery(hwnd),
+                    _ => {}
+                }
                 return 0;
             }
             WM_CLOSE | WM_DESTROY => {

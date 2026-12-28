@@ -190,8 +190,18 @@ static REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// Result of the most recent asynchronous `set()` request, consumed by callers
 /// that want to show a real error instead of the optimistic chip state.
 static LAST_SET_FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
-/// Cancellation flag for the background monitor loop.
-static MONITOR_STOP: Mutex<bool> = Mutex::new(false);
+/// Cancellation flag and wake generation for the background monitor loop.
+/// `wake_state_monitor()` bumps the generation so a resume breaks the
+/// suspended 300 s wait; the predicate must observe the change.
+#[derive(Default)]
+struct MonitorSignal {
+    stop: bool,
+    wake_generation: u64,
+}
+static MONITOR_SIGNAL: Mutex<MonitorSignal> = Mutex::new(MonitorSignal {
+    stop: false,
+    wake_generation: 0,
+});
 static MONITOR_WAKE: Condvar = Condvar::new();
 /// Join handle of the running monitor loop, taken by `stop_state_monitor`.
 static MONITOR_JOIN: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
@@ -238,26 +248,48 @@ impl Drop for RefreshInFlightGuard {
 const SUSPENDED_INTERVAL: Duration = Duration::from_secs(300);
 
 /// Waits one refresh interval; returns `true` when the monitor was asked to stop.
-/// The predicate makes an already-requested stop return immediately and closes
-/// the lost-wake race between a stop request and the worker parking.
+/// The predicate makes an already-requested stop or wake return immediately and
+/// closes the lost-wake race between a stop/wake request and the worker parking.
 fn monitor_wait_interval() -> bool {
     let interval = if super::session_state::is_suspended() {
         SUSPENDED_INTERVAL
     } else {
         REFRESH_INTERVAL
     };
-    let Ok(stop) = MONITOR_STOP.lock() else {
+    wait_for_signal_or_wake(&MONITOR_SIGNAL, &MONITOR_WAKE, interval)
+}
+
+/// Shared wait used by the monitor loop and its deterministic tests.
+fn wait_for_signal_or_wake(
+    signal: &Mutex<MonitorSignal>,
+    wake: &Condvar,
+    interval: Duration,
+) -> bool {
+    let Ok(signal) = signal.lock() else {
         return false;
     };
-    let Ok((stop, _)) = MONITOR_WAKE.wait_timeout_while(stop, interval, |stop| !*stop) else {
+    let generation = signal.wake_generation;
+    // `wait_timeout_while` returns on its own predicate matching. The predicate
+    // covers both stop and a newer wake generation; `wake_state_monitor()` bumps
+    // it under the same lock so a resume cannot be lost before parking.
+    let Ok((signal, _)) = wake.wait_timeout_while(signal, interval, |signal| {
+        !signal.stop && signal.wake_generation == generation
+    }) else {
         return false;
     };
-    *stop
+    signal.stop
 }
 
 /// Wakes the state monitor after a suspension change so a resume refreshes at once.
 pub fn wake_state_monitor() {
-    MONITOR_WAKE.notify_all();
+    request_monitor_wake(&MONITOR_SIGNAL, &MONITOR_WAKE);
+}
+
+fn request_monitor_wake(signal: &Mutex<MonitorSignal>, wake: &Condvar) {
+    if let Ok(mut signal) = signal.lock() {
+        signal.wake_generation = signal.wake_generation.wrapping_add(1);
+    }
+    wake.notify_all();
 }
 
 fn vtbl<T>(object: *mut c_void) -> Option<*const T> {
@@ -744,8 +776,8 @@ pub fn install_state_monitor() {
 }
 
 fn reset_monitor_stop() {
-    if let Ok(mut stop) = MONITOR_STOP.lock() {
-        *stop = false;
+    if let Ok(mut signal) = MONITOR_SIGNAL.lock() {
+        signal.stop = false;
     }
 }
 
@@ -753,8 +785,8 @@ fn reset_monitor_stop() {
 /// (bounded). Safe to call more than once; a later `install_state_monitor()`
 /// restarts the loop.
 pub fn stop_state_monitor() {
-    if let Ok(mut stop) = MONITOR_STOP.lock() {
-        *stop = true;
+    if let Ok(mut signal) = MONITOR_SIGNAL.lock() {
+        signal.stop = true;
     }
     MONITOR_WAKE.notify_all();
     let handle = MONITOR_JOIN.lock().ok().and_then(|mut slot| slot.take());

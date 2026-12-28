@@ -2,6 +2,7 @@
 mod non_store {
     use std::sync::Arc;
 
+    use super::super::imp::{RecoveryState, TimerArm};
     use super::super::{OverlayStore, RawIcon, is_taskbar_list_message, overlay_change};
 
     #[test]
@@ -98,6 +99,81 @@ mod non_store {
         assert_eq!(tint(&store, &[1]), None);
         assert_eq!(tint(&store, &[2]), Some(20));
         assert!(!store.retain_live(|_| true));
+    }
+
+    #[test]
+    fn failed_taskbar_message_registration_retries_until_it_succeeds() {
+        let mut recovery = RecoveryState::default();
+        assert!(!recovery.register_taskbar_created(|| 0));
+        assert_eq!(recovery.taskbar_created_msg(), 0);
+
+        // A failed SetTimer falls back to a posted retry message instead of
+        // silently giving up the message recovery path.
+        let mut posts = 0;
+        assert_eq!(
+            recovery.schedule_message_recovery(
+                || false,
+                || {
+                    posts += 1;
+                    true
+                }
+            ),
+            TimerArm::RetryPosted
+        );
+        assert_eq!(posts, 1);
+
+        assert!(recovery.register_taskbar_created(|| 0xC123));
+        assert_eq!(recovery.taskbar_created_msg(), 0xC123);
+        // A registered message is not re-registered on later calls.
+        assert!(recovery.register_taskbar_created(|| panic!("must not re-register")));
+    }
+
+    #[test]
+    fn failed_reinstall_timer_does_not_consume_attempts_and_recovers() {
+        let mut recovery = RecoveryState::default();
+        let mut retries = 0;
+        assert_eq!(
+            recovery.schedule_reinstall(
+                || false,
+                || {
+                    retries += 1;
+                    true
+                }
+            ),
+            TimerArm::RetryPosted
+        );
+        assert_eq!(retries, 1);
+
+        // The retry now arms the timer; the retry counter resets.
+        assert_eq!(
+            recovery.schedule_reinstall(|| true, || panic!("no retry needed")),
+            TimerArm::Armed
+        );
+        assert_eq!(
+            recovery.schedule_reinstall(|| false, || false),
+            TimerArm::Exhausted,
+            "a failed posted retry exhausts this path"
+        );
+    }
+
+    #[test]
+    fn reinstall_attempts_stay_bounded_and_reset_after_success() {
+        let mut recovery = RecoveryState::default();
+        for _ in 0..10 {
+            assert_eq!(
+                recovery.schedule_reinstall(|| true, || false),
+                TimerArm::Armed
+            );
+        }
+        assert_eq!(
+            recovery.schedule_reinstall(|| true, || false),
+            TimerArm::Exhausted
+        );
+        recovery.install_succeeded();
+        assert_eq!(
+            recovery.schedule_reinstall(|| true, || false),
+            TimerArm::Armed
+        );
     }
 }
 

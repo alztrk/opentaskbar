@@ -93,13 +93,45 @@ fn refresh_flag_is_cleared_when_the_worker_panics() {
 #[test]
 fn monitor_stop_flag_can_be_raised_and_reset() {
     stop_state_monitor();
-    assert!(*MONITOR_STOP.lock().unwrap());
+    assert!(MONITOR_SIGNAL.lock().unwrap().stop);
     // The interval wait returns immediately once a stop is requested.
     let started = std::time::Instant::now();
     assert!(monitor_wait_interval());
     assert!(started.elapsed() < Duration::from_secs(1));
     reset_monitor_stop();
-    assert!(!*MONITOR_STOP.lock().unwrap());
+    assert!(!MONITOR_SIGNAL.lock().unwrap().stop);
+}
+
+#[test]
+fn resume_wake_ends_a_long_suspended_wait() {
+    let signal = Mutex::new(MonitorSignal::default());
+    let wake = Condvar::new();
+    // The waiter mimics the monitor loop: it parks for the 300 s suspended
+    // interval and only returns when the wake generation changes.
+    let started = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (started_ref, signal_ref, wake_ref) = (&started, &signal, &wake);
+        let handle = scope.spawn(move || {
+            started_ref.store(true, Ordering::Release);
+            let begin = std::time::Instant::now();
+            let stopped = wait_for_signal_or_wake(signal_ref, wake_ref, SUSPENDED_INTERVAL);
+            (!stopped, begin.elapsed())
+        });
+        while !started.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        // Let the waiter park on the suspended wait; a wake that lands before
+        // it parks is also observed because the generation is captured inside
+        // the wait under the same lock.
+        std::thread::sleep(Duration::from_millis(50));
+        request_monitor_wake(&signal, &wake);
+        let (not_stopped, elapsed) = handle.join().unwrap();
+        assert!(not_stopped, "resume wake must not be treated as a stop");
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "a resume wake must break the suspended wait, took {elapsed:?}"
+        );
+    });
 }
 
 #[test]
