@@ -7,6 +7,51 @@ use plainui::components::{
     Button, ButtonSize as PlainButtonSize, ButtonVariant as PlainButtonVariant,
 };
 
+thread_local! {
+    /// Configuration generations per Settings view and social widget. Changing the
+    /// saved target or credential bumps the generation so an in-flight connection
+    /// test cannot publish a stale result afterwards.
+    static SOCIAL_TEST_GENERATIONS:
+        std::cell::RefCell<HashMap<(u64, &'static str), u64>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn social_test_generation(entity: u64, wid: &'static str) -> u64 {
+    SOCIAL_TEST_GENERATIONS.with(|map| map.borrow().get(&(entity, wid)).copied().unwrap_or(0))
+}
+
+fn bump_social_test_generation(entity: u64, wid: &'static str) {
+    SOCIAL_TEST_GENERATIONS.with(|map| {
+        let mut map = map.borrow_mut();
+        let next = map
+            .get(&(entity, wid))
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(1)
+            .max(1);
+        map.insert((entity, wid), next);
+    });
+}
+
+/// Publishes a completed social connection test only when the widget configuration
+/// has not changed since the test started.
+fn publish_social_result(
+    testing: &mut HashSet<&'static str>,
+    status: &mut HashMap<&'static str, (bool, String)>,
+    wid: &'static str,
+    started_generation: u64,
+    current_generation: u64,
+    result: (bool, String),
+) -> bool {
+    testing.remove(wid);
+    if started_generation != current_generation {
+        status.remove(wid);
+        return false;
+    }
+    status.insert(wid, result);
+    true
+}
+
 fn list_remove_button(
     id: impl Into<gpui::ElementId>,
     t: &UiTheme,
@@ -3069,6 +3114,7 @@ impl SettingsView {
                         let len = next.encode_utf16().count();
                         this.social_id_buffers.insert(wid, next);
                         this.social_id_selections.insert(wid, len..len);
+                        bump_social_test_generation(cx.entity_id().as_u64(), wid);
                         this.social_test_status.remove(wid);
                         this.auto_save(cx);
                     }),
@@ -3174,6 +3220,7 @@ impl SettingsView {
                     };
                     this.social_testing.insert(wid);
                     this.social_test_status.remove(wid);
+                    let generation = social_test_generation(cx.entity_id().as_u64(), wid);
                     cx.notify();
                     cx.spawn(async move |this, cx| {
                         let result = cx
@@ -3183,8 +3230,15 @@ impl SettingsView {
                             })
                             .await;
                         let _ = this.update(cx, |view, cx| {
-                            view.social_testing.remove(wid);
-                            view.social_test_status.insert(wid, result);
+                            let current = social_test_generation(cx.entity_id().as_u64(), wid);
+                            publish_social_result(
+                                &mut view.social_testing,
+                                &mut view.social_test_status,
+                                wid,
+                                generation,
+                                current,
+                                result,
+                            );
                             cx.notify();
                         });
                     })
@@ -3278,6 +3332,7 @@ impl SettingsView {
                         let len = next.encode_utf16().count();
                         this.social_id_buffers.insert(wid, next);
                         this.social_id_selections.insert(wid, len..len);
+                        bump_social_test_generation(cx.entity_id().as_u64(), wid);
                         this.social_test_status.remove(wid);
                         this.auto_save(cx);
                     }),
@@ -3371,6 +3426,7 @@ impl SettingsView {
                         if widgets::telemetry::save_dpapi_secret(secret_key, &trimmed) {
                             this.social_secret_buffers.remove(wid);
                             this.social_secret_selections.remove(wid);
+                            bump_social_test_generation(cx.entity_id().as_u64(), wid);
                             this.social_test_status.remove(wid);
                             notify_docks_reload();
                             let target = match wid {
@@ -3387,6 +3443,8 @@ impl SettingsView {
                             };
                             if !target.is_empty() {
                                 this.social_testing.insert(wid);
+                                let generation =
+                                    social_test_generation(cx.entity_id().as_u64(), wid);
                                 cx.notify();
                                 cx.spawn(async move |this, cx| {
                                     let result = cx
@@ -3396,9 +3454,19 @@ impl SettingsView {
                                         })
                                         .await;
                                     let _ = this.update(cx, |view, cx| {
-                                        view.social_testing.remove(wid);
-                                        view.social_test_status.insert(wid, result);
-                                        notify_docks_reload();
+                                        let current =
+                                            social_test_generation(cx.entity_id().as_u64(), wid);
+                                        let published = publish_social_result(
+                                            &mut view.social_testing,
+                                            &mut view.social_test_status,
+                                            wid,
+                                            generation,
+                                            current,
+                                            result,
+                                        );
+                                        if published {
+                                            notify_docks_reload();
+                                        }
                                         cx.notify();
                                     });
                                 })
@@ -3428,6 +3496,7 @@ impl SettingsView {
                         widgets::telemetry::clear_dpapi_secret(secret_key);
                         this.social_secret_buffers.remove(wid);
                         this.social_secret_selections.remove(wid);
+                        bump_social_test_generation(cx.entity_id().as_u64(), wid);
                         this.social_test_status.remove(wid);
                         notify_docks_reload();
                         cx.notify();
@@ -3500,6 +3569,38 @@ fn low_threshold_options(language: &str) -> Vec<(String, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_social_test_completion_is_discarded() {
+        let mut testing = HashSet::from(["social_x"]);
+        let mut status = HashMap::new();
+        let published = publish_social_result(
+            &mut testing,
+            &mut status,
+            "social_x",
+            1,
+            2,
+            (true, "old success".to_owned()),
+        );
+        assert!(!published);
+        assert!(testing.is_empty());
+        assert!(status.is_empty());
+
+        let published = publish_social_result(
+            &mut testing,
+            &mut status,
+            "social_x",
+            2,
+            2,
+            (false, "current failure".to_owned()),
+        );
+        assert!(published);
+        assert!(testing.is_empty());
+        assert_eq!(
+            status.get("social_x").map(|(ok, msg)| (*ok, msg.as_str())),
+            Some((false, "current failure"))
+        );
+    }
 
     #[test]
     fn low_threshold_options_follow_the_locale_percent_pattern() {

@@ -8,6 +8,51 @@
 use crate::components::{badge, button, button_with_state};
 use crate::*;
 
+thread_local! {
+    /// Configuration generations per Settings view and analytics provider. Mutating a
+    /// provider's site or key bumps the generation so an in-flight test cannot publish
+    /// a stale status afterwards.
+    static ANALYTICS_TEST_GENERATIONS:
+        std::cell::RefCell<HashMap<(u64, &'static str), u64>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn analytics_generation(entity: u64, wid: &'static str) -> u64 {
+    ANALYTICS_TEST_GENERATIONS.with(|map| map.borrow().get(&(entity, wid)).copied().unwrap_or(0))
+}
+
+fn bump_analytics_generation(entity: u64, wid: &'static str) {
+    ANALYTICS_TEST_GENERATIONS.with(|map| {
+        let mut map = map.borrow_mut();
+        let next = map
+            .get(&(entity, wid))
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(1)
+            .max(1);
+        map.insert((entity, wid), next);
+    });
+}
+
+/// Publishes a completed analytics test only when the provider configuration has not
+/// changed since the test started.
+fn publish_analytics_result(
+    testing: &mut HashSet<&'static str>,
+    status: &mut HashMap<&'static str, (bool, String)>,
+    wid: &'static str,
+    started_generation: u64,
+    current_generation: u64,
+    result: (bool, String),
+) -> bool {
+    testing.remove(wid);
+    if started_generation != current_generation {
+        status.remove(wid);
+        return false;
+    }
+    status.insert(wid, result);
+    true
+}
+
 impl SettingsView {
     pub(crate) fn render_analytics_provider_drawer(
         &self,
@@ -200,6 +245,7 @@ impl SettingsView {
                         this.plausible_site_id_buf = normalized;
                         let len = this.plausible_site_id_buf.encode_utf16().count();
                         this.plausible_site_id_selection = len..len;
+                        bump_analytics_generation(cx.entity_id().as_u64(), "dev_plausible");
                         this.analytics_test_status.remove("dev_plausible");
                         this.auto_save(cx);
                     }),
@@ -275,6 +321,7 @@ impl SettingsView {
                         if widgets::telemetry::save_dpapi_secret(secret_key, &trimmed) {
                             this.analytics_secret_buffers.remove(wid);
                             this.analytics_secret_selections.remove(wid);
+                            bump_analytics_generation(cx.entity_id().as_u64(), wid);
                             this.analytics_test_status.remove(wid);
                             notify_docks_reload();
                             if widgets::telemetry::analytics_is_configured(wid, &this.settings) {
@@ -304,6 +351,7 @@ impl SettingsView {
                         widgets::telemetry::clear_dpapi_secret(secret_key);
                         this.analytics_secret_buffers.remove(wid);
                         this.analytics_secret_selections.remove(wid);
+                        bump_analytics_generation(cx.entity_id().as_u64(), wid);
                         this.analytics_test_status.remove(wid);
                         notify_docks_reload();
                         cx.notify();
@@ -334,6 +382,8 @@ impl SettingsView {
         self.analytics_testing.insert(wid);
         self.analytics_test_status.remove(wid);
         let settings = self.settings.clone();
+        let entity = cx.entity_id().as_u64();
+        let generation = analytics_generation(entity, wid);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -341,12 +391,57 @@ impl SettingsView {
                 .spawn(async move { widgets::telemetry::test_analytics_connection(wid, &settings) })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.analytics_testing.remove(wid);
-                view.analytics_test_status.insert(wid, result);
-                notify_docks_reload();
+                let current = analytics_generation(cx.entity_id().as_u64(), wid);
+                let published = publish_analytics_result(
+                    &mut view.analytics_testing,
+                    &mut view.analytics_test_status,
+                    wid,
+                    generation,
+                    current,
+                    result,
+                );
+                if published {
+                    notify_docks_reload();
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_analytics_test_completion_is_discarded() {
+        let mut testing = HashSet::from(["dev_plausible"]);
+        let mut status = HashMap::new();
+        let published = publish_analytics_result(
+            &mut testing,
+            &mut status,
+            "dev_plausible",
+            1,
+            2,
+            (true, "old success".to_owned()),
+        );
+        assert!(!published);
+        assert!(testing.is_empty());
+        assert!(status.is_empty());
+
+        let published = publish_analytics_result(
+            &mut testing,
+            &mut status,
+            "dev_plausible",
+            2,
+            2,
+            (true, "current success".to_owned()),
+        );
+        assert!(published);
+        assert_eq!(
+            status.get("dev_plausible").map(|(ok, msg)| (*ok, msg.as_str())),
+            Some((true, "current success"))
+        );
     }
 }
