@@ -3304,11 +3304,11 @@ fn chrome_profiles_and_web_apps_keep_distinct_slots_with_default_settings() {
         .iter()
         .map(|slot| slot_icon_key(slot).unwrap())
         .collect();
-    assert_eq!(icon_keys[0], "hwnd:101:chrome");
-    assert_eq!(icon_keys[1], "hwnd:102:chrome.userdata.profile6");
+    assert_eq!(icon_keys[0], "hwnd:101:chrome:Default profile");
+    assert_eq!(icon_keys[1], "hwnd:102:chrome.userdata.profile6:Default profile");
     assert_eq!(
         icon_keys[2],
-        "hwnd:104:chrome._crx_example.userdata.profile6"
+        "hwnd:104:chrome._crx_example.userdata.profile6:Default profile"
     );
 
     // The runtime avatar overlay must cover the avatar already embedded in

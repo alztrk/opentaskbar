@@ -545,7 +545,16 @@ pub fn pinned_slot_identity(
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(pin_icon))
     {
-        if candidates
+        // A shortcut icon source must not jump ahead of the executable
+        // candidate: shell extraction for a `.lnk` can return a plated
+        // tile where the executable itself has a plain glyph.
+        let pin_icon_is_shortcut = Path::new(pin_icon)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
+        if pin_icon_is_shortcut && !candidates.is_empty() {
+            candidates.push(pin_icon.to_owned());
+        } else if candidates
             .first()
             .is_some_and(|first| apps_folder_aumid_from_spec(first).is_some())
         {
@@ -814,7 +823,18 @@ pub fn slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
 /// Manager), falls back to `"hwnd:<handle>"` so `extract_hwnd_icon_bgra` still
 /// runs and caches cleanly.
 pub fn compute_slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
-    if let Some(id) = slot.aumid.as_deref()
+    // A pinned Chromium PWA keeps its pin artwork while running: the
+    // window's class icon is the browser's, so the hwnd route below would
+    // swap the PWA icon (e.g. X) for the Chrome icon on launch. Unpinned
+    // PWA windows and browser profile slots keep the hwnd route.
+    let pinned_pwa = slot.pinned
+        && slot
+            .aumid
+            .as_deref()
+            .is_some_and(is_chromium_pwa_aumid)
+        && !slot.icon_source.trim().is_empty();
+    if !pinned_pwa
+        && let Some(id) = slot.aumid.as_deref()
         && let Some(hwnd) = slot.rep_hwnd.filter(|&hwnd| hwnd != 0)
         && (is_chromium_pwa_aumid(id)
             || slot
@@ -822,8 +842,18 @@ pub fn compute_slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
                 .iter()
                 .any(|source| is_chromium_browser_exe(source)))
     {
+        // Include the representative window title: a Chromium web-app
+        // window first appears with the browser icon and only later gets
+        // its own favicon/title, and a settled hwnd-keyed icon is never
+        // reloaded. The title change re-keys the icon so it reloads.
+        let rep_title = slot
+            .windows
+            .iter()
+            .find(|w| w.hwnd as isize == hwnd)
+            .map(|w| w.title.trim())
+            .unwrap_or_default();
         return Some(Cow::Owned(format!(
-            "hwnd:{hwnd}:{}",
+            "hwnd:{hwnd}:{}:{rep_title}",
             id.to_ascii_lowercase()
         )));
     }
@@ -1637,7 +1667,19 @@ pub(super) fn build_slot_list(
                 // Stickiness: keep the established representative window while
                 // it still exists so the slot icon never flips to a secondary
                 // window's icon.
-                let rep_hwnd = if list.iter().any(|w| Some(w.hwnd as isize) == old.rep_hwnd) {
+                // Stickiness must not keep a parent-browser window as the
+                // representative of a PWA slot (its icon is Chrome's, not
+                // the web app's): only keep the old rep when its AUMID
+                // still matches the slot identity.
+                let rep_hwnd = if list.iter().any(|w| {
+                    Some(w.hwnd as isize) == old.rep_hwnd
+                        && match (&aumid, w.aumid.trim()) {
+                            (Some(id), win_id) if is_chromium_pwa_aumid(id) => {
+                                win_id.eq_ignore_ascii_case(id)
+                            }
+                            _ => true,
+                        }
+                }) {
                     old.rep_hwnd
                 } else {
                     rep_hwnd
@@ -1768,8 +1810,17 @@ pub(super) fn build_slot_list(
                     (old.icon_source.clone(), old.icon_candidates.clone())
                 };
                 // Stickiness: keep the established representative window while
-                // it still exists in this group.
-                let rep_hwnd = if list.iter().any(|w| Some(w.hwnd as isize) == old.rep_hwnd) {
+                // it still exists in this group, unless it is a parent-browser
+                // window standing in for a PWA slot (Chrome icon bug).
+                let rep_hwnd = if list.iter().any(|w| {
+                    Some(w.hwnd as isize) == old.rep_hwnd
+                        && match (&new_aumid, w.aumid.trim()) {
+                            (Some(id), win_id) if is_chromium_pwa_aumid(id) => {
+                                win_id.eq_ignore_ascii_case(id)
+                            }
+                            _ => true,
+                        }
+                }) {
                     old.rep_hwnd
                 } else {
                     rep_hwnd
