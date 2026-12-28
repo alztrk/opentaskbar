@@ -725,17 +725,6 @@ impl DockSettings {
         if !(0..=200).contains(&self.island_gap_dips) {
             errors.push("IslandGapDipsOutOfRange");
         }
-        if !is_finite(self.icon_container_opacity)
-            || !(0.0..=1.0).contains(&self.icon_container_opacity)
-        {
-            errors.push("IconContainerOpacityOutOfRange");
-        }
-        if !is_finite(self.glass_noise) || !(0.0..=1.0).contains(&self.glass_noise) {
-            errors.push("GlassNoiseOutOfRange");
-        }
-        if !is_finite(self.glass_readability) || !(0.0..=1.0).contains(&self.glass_readability) {
-            errors.push("GlassReadabilityOutOfRange");
-        }
         if self.weather_city.len() > 80 {
             errors.push("WeatherCityTooLong");
         }

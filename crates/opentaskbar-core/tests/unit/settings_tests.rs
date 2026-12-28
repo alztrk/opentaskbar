@@ -414,6 +414,28 @@ fn validate_reports_reference_rules() {
 }
 
 #[test]
+fn validate_reports_each_out_of_range_code_once() {
+    let s = DockSettings {
+        icon_container_opacity: f64::NAN,
+        glass_noise: f64::NAN,
+        glass_readability: f64::NAN,
+        ..DockSettings::default()
+    };
+    let errors = s.validate();
+    for rule in [
+        "IconContainerOpacityOutOfRange",
+        "GlassNoiseOutOfRange",
+        "GlassReadabilityOutOfRange",
+    ] {
+        assert_eq!(
+            errors.iter().filter(|code| **code == rule).count(),
+            1,
+            "{rule} should appear exactly once: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn validate_rejects_hotkey_conflict_and_widget_subset() {
     let mut s = DockSettings {
         custom_launcher_hotkey: Some("Ctrl+Alt+D".to_owned()),
