@@ -667,6 +667,22 @@ impl DcompEngine {
                     }
                 }
                 SystemCard::Quick(quick) => {
+                    if quick.view == crate::widgets::island_system::QuickSettingsView::Home
+                        && let Some(header) = sys.page_header
+                    {
+                        let label = match quick.page {
+                            crate::widgets::island_system::QuickSettingsPage::Connectivity => {
+                                loc::t(loc::Key::QuickPageConnectivity)
+                            }
+                            crate::widgets::island_system::QuickSettingsPage::DisplaySound => {
+                                loc::t(loc::Key::QuickPageDisplaySound)
+                            }
+                            crate::widgets::island_system::QuickSettingsPage::System => {
+                                loc::t(loc::Key::QuickPageSystem)
+                            }
+                        };
+                        ink.text(label, 11.0, true, 1, header, muted, 0.96)?;
+                    }
                     let draw_tile = |tile: &crate::widgets::island_system::QuickTile,
                                      action_index: usize,
                                      rect: Rect|
@@ -1263,6 +1279,29 @@ impl DcompEngine {
                                 )?;
                             }
                         }
+                        if let Some(rect) = sys.settings_button {
+                            let action_index =
+                                layout.buttons.len().saturating_sub(sys.page_dots.len() + 1);
+                            ink.button(
+                                rect,
+                                8.0,
+                                false,
+                                hovered(action_index),
+                                pressed(action_index),
+                            )?;
+                            if !hovered(action_index) && !pressed(action_index) {
+                                ink.outline(rect, 8.0, pal.border_rgb, 0.8)?;
+                            }
+                            ink.text(
+                                loc::t(loc::Key::QuickSettingsSystemSettings),
+                                11.0,
+                                false,
+                                0,
+                                rect,
+                                fg,
+                                0.98,
+                            )?;
+                        }
                     }
                     if quick.view == crate::widgets::island_system::QuickSettingsView::Home {
                         let dot_start = layout.buttons.len().saturating_sub(sys.page_dots.len());
@@ -1303,7 +1342,7 @@ impl DcompEngine {
                             let (label, value, muted_value, ratio, slider_glyph) = match slider.kind
                             {
                                 SystemSlider::Volume => (
-                                    loc::t(loc::Key::AudioOutput),
+                                    loc::t(loc::Key::LauncherSound),
                                     quick.volume.min(100),
                                     quick.muted,
                                     quick.volume.min(100) as f32 / 100.0,
@@ -1312,7 +1351,7 @@ impl DcompEngine {
                                 SystemSlider::Microphone => {
                                     let (value, is_muted) = quick.microphone.unwrap_or((0, true));
                                     (
-                                        loc::t(loc::Key::AudioInput),
+                                        loc::t(loc::Key::Microphone),
                                         value.min(100),
                                         is_muted,
                                         if is_muted {

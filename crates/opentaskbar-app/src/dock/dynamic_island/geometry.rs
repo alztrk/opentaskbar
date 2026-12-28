@@ -3033,6 +3033,10 @@ pub(crate) struct IslandSliderLayout {
 pub(crate) struct IslandSystemLayout {
     /// Card heading: widget glyph and name.
     pub(crate) title: DipRect,
+    /// Quick Settings home-page heading.
+    pub(crate) page_header: Option<DipRect>,
+    /// Optional Windows Settings handoff on the Quick Settings System page.
+    pub(crate) settings_button: Option<DipRect>,
     /// List rows: wireless devices, drives or busiest processes.
     pub(crate) rows: Vec<DipRect>,
     /// Section captions inside Quick Settings radio detail views.
@@ -3438,6 +3442,8 @@ pub(crate) fn island_system_detail_layout(
                 let page_dot_center_x = r - 12.0;
                 let page_right =
                     (page_dot_center_x - page_dot_size * 0.5 - page_dot_gap).max(l + 120.0);
+                system.page_header = Some((l, y, page_right, y + 18.0));
+                y += 22.0;
                 let tiles = quick_grid_tiles(l, page_right, y);
                 system.tiles.extend(tiles);
                 let page_dot_center_y = (y + panel.3) * 0.5;
@@ -3531,6 +3537,11 @@ pub(crate) fn island_system_detail_layout(
                     if quick.brightness.is_some() {
                         push_slider(SystemSlider::Brightness);
                     }
+                }
+                if quick.page == crate::widgets::island_system::QuickSettingsPage::System {
+                    let rect = (l, y + 10.0, page_right, y + 44.0);
+                    system.settings_button = Some(rect);
+                    buttons.push(rect);
                 }
                 buttons.extend(system.page_dots.iter().copied());
                 system.values.shrink_to_fit();

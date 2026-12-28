@@ -1163,6 +1163,8 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     assert!((quick_layout.buttons[0].2 - quick_layout.buttons[1].0).abs() < 0.01);
     assert!((quick_layout.buttons[2].2 - quick_layout.buttons[3].0).abs() < 0.01);
     let quick_sys = quick_layout.system.as_ref().unwrap();
+    assert!(quick_sys.page_header.is_some());
+    assert!(quick_sys.settings_button.is_none());
     assert_eq!(quick_sys.tiles.len(), 3);
     assert!(
         quick_sys
@@ -1178,6 +1180,12 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
             .sliders
             .iter()
             .all(|slider| (slider.track.3 - slider.track.1 - 50.0).abs() < 0.01)
+    );
+    assert!(
+        quick_sys
+            .sliders
+            .iter()
+            .all(|slider| slider.track.3 <= quick_layout.panel.3)
     );
     for (index, slider) in quick_sys.sliders.iter().enumerate() {
         assert_eq!(
@@ -1244,6 +1252,7 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     );
     assert_eq!(display_layout.buttons.len(), 6);
     let display_sys = display_layout.system.as_ref().unwrap();
+    assert!(display_sys.page_header.is_some());
     assert_eq!(display_sys.sliders.len(), 2);
     assert_eq!(display_sys.sliders[0].kind, SystemSlider::Microphone);
     assert_eq!(display_sys.sliders[1].kind, SystemSlider::Brightness);
@@ -1254,6 +1263,12 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
             .sliders
             .iter()
             .all(|slider| (slider.track.3 - slider.track.1 - 50.0).abs() < 0.01)
+    );
+    assert!(
+        display_sys
+            .sliders
+            .iter()
+            .all(|slider| slider.track.3 <= display_layout.panel.3)
     );
     assert!(display_sys.sliders[0].track.2 <= display_sys.page_dots[0].0);
 
@@ -1268,8 +1283,16 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         MEDIA_EXPANDED_HEADER_DIPS + quick_card.expanded_height(),
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
-    assert_eq!(system_layout.buttons.len(), 6);
-    assert_eq!(system_layout.system.as_ref().unwrap().sliders.len(), 0);
+    assert_eq!(system_layout.buttons.len(), 7);
+    let system_layout_data = system_layout.system.as_ref().unwrap();
+    assert_eq!(system_layout_data.sliders.len(), 0);
+    assert!(system_layout_data.page_header.is_some());
+    let settings_button = system_layout_data.settings_button.unwrap();
+    assert!(settings_button.3 <= system_layout.panel.3);
+    assert_eq!(
+        system_layout.buttons[3], settings_button,
+        "system settings follows the three control tiles when power mode is unavailable"
+    );
 
     let SystemCard::Quick(mut supported_system) = quick_card.clone() else {
         unreachable!();
@@ -1284,10 +1307,16 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
     let supported_system_layout_data = supported_system_layout.system.as_ref().unwrap();
-    assert_eq!(supported_system_layout.buttons.len(), 9);
+    assert_eq!(supported_system_layout.buttons.len(), 10);
     assert_eq!(supported_system_layout_data.tiles.len(), 3);
     assert_eq!(supported_system_layout_data.values.len(), 3);
     assert_eq!(supported_system_layout_data.section_headers.len(), 1);
+    let settings_button = supported_system_layout_data.settings_button.unwrap();
+    assert!(settings_button.3 <= supported_system_layout.panel.3);
+    assert_eq!(
+        supported_system_layout.buttons[6], settings_button,
+        "system settings follows the three power-mode segments"
+    );
     assert!(
         supported_system_layout_data
             .values

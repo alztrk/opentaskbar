@@ -5154,10 +5154,17 @@ fn quick_settings_island_pages_keep_their_actions_and_audio_card_has_both_device
         let expected = match page {
             QuickSettingsPage::Connectivity => 8,
             QuickSettingsPage::DisplaySound => 6,
-            QuickSettingsPage::System if card.power_mode_supported => 9,
-            QuickSettingsPage::System => 6,
+            QuickSettingsPage::System if card.power_mode_supported => 10,
+            QuickSettingsPage::System => 7,
         };
         assert_eq!(spec.actions.len(), expected);
+        if page == QuickSettingsPage::System {
+            assert!(
+                spec.actions
+                    .iter()
+                    .any(|action| action.id == "quick_system_settings")
+            );
+        }
         for index in 0..3 {
             assert!(
                 spec.actions

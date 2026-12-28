@@ -510,6 +510,9 @@ impl DynamicIslandWindow {
             "quick_airplane" if !self.preview_mode => {
                 crate::platform::pins::launch("ms-settings:network-airplanemode".to_owned());
             }
+            "quick_system_settings" if !self.preview_mode => {
+                crate::platform::pins::launch("ms-settings:system".to_owned());
+            }
             "quick_power_efficiency" => {
                 self.runtime.get().handle_island_detail_action(
                     "powermode",

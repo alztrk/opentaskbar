@@ -1296,8 +1296,13 @@ impl WidgetRuntime {
                                     card.power_mode
                                         == opentaskbar_platform::power_mode::PowerMode::BestPerformance,
                                 ),
-                            ]);
+                                ]);
                             }
+                            actions.push(act(
+                                "quick_system_settings",
+                                loc::t(loc::Key::QuickSettingsSystemSettings),
+                                false,
+                            ));
                             actions
                         }
                     },
