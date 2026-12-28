@@ -178,9 +178,10 @@ struct StreamFlyoutChannel {
     started_at_unix: Option<i64>,
 }
 
-/// Shared Twitch/Kick flyout builder. The selected channel is presented in the hero,
-/// while other live/offline rows map to action IDs `100..` alongside their exact login
-/// snapshot, avoiding TOCTOU mismatches if a poll completes while the flyout is open.
+/// Shared Twitch/Kick flyout builder. The selected channel leads the header and is
+/// presented in the hero, while other live/offline rows map to action IDs `100..`
+/// alongside their exact login snapshot, avoiding TOCTOU mismatches if a poll
+/// completes while the flyout is open.
 #[allow(clippy::too_many_arguments)]
 fn stream_flyout_with_logins<FC, FL>(
     empty_status: Option<loc::Key>,
@@ -222,11 +223,22 @@ where
         .is_none()
         .then(|| primary_metric.map(|channel| channel.login.clone()))
         .flatten();
+    let (header_title, header_subtitle) = primary_metric.map_or_else(
+        || (loc::t(title_key).to_owned(), status.clone()),
+        |channel| {
+            let name = if channel.display_name.is_empty() {
+                channel.login.as_str()
+            } else {
+                channel.display_name.as_str()
+            };
+            (name.to_owned(), loc::t(title_key).to_owned())
+        },
+    );
     let mut blocks = vec![FlyoutBlock::HeroHeader {
         glyph: 0xE93E,
         glyph_color: hero_color,
-        title: loc::t(title_key.cow()),
-        subtitle: Some(status),
+        title: Cow::Owned(header_title),
+        subtitle: Some(header_subtitle),
         right_value: None,
         avatar: primary_metric.and_then(|channel| channel.avatar.clone()),
     }];
@@ -386,7 +398,7 @@ where
             atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
-            width_dips: if live.is_empty() { 320.0 } else { 416.0 },
+            width_dips: 372.0,
             blocks,
         },
         row_logins,

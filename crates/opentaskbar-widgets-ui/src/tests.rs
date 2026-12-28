@@ -3531,14 +3531,17 @@ fn twitch_flyout_builds_clickable_live_and_offline_rows_with_followers() {
     }
     let (spec, row_logins, primary_login) = runtime.twitch_flyout_with_logins(&settings);
     assert_eq!(spec.atmosphere, None);
+    assert_eq!(spec.width_dips, 372.0);
     assert_eq!(primary_login.as_deref(), Some("alpha"));
     assert_eq!(row_logins, vec!["beta".to_owned()]);
     assert!(matches!(
         &spec.blocks[0],
         FlyoutBlock::HeroHeader {
+            title,
+            subtitle: Some(subtitle),
             right_value: None,
             ..
-        }
+        } if title == "Alpha" && subtitle == loc::t(loc::Key::WidgetTwitch)
     ));
     let rows: Vec<(u32, String, Option<String>, Option<String>)> = spec
         .blocks
@@ -4755,14 +4758,17 @@ fn kick_flyout_renders_live_and_clickable_offline_rows_with_followers() {
     }
     let (spec, slugs, primary_slug) = runtime.kick_flyout_with_logins(&settings, true);
     assert_eq!(spec.atmosphere, None);
+    assert_eq!(spec.width_dips, 372.0);
     assert_eq!(primary_slug.as_deref(), Some("xqc"));
     assert_eq!(slugs, vec!["elraenn".to_owned()]);
     assert!(matches!(
         &spec.blocks[0],
         FlyoutBlock::HeroHeader {
+            title,
+            subtitle: Some(subtitle),
             right_value: None,
             ..
-        }
+        } if title == "xQc" && subtitle == loc::t(loc::Key::WidgetKick)
     ));
     let rows: Vec<(u32, String, Option<String>, Option<String>)> = spec
         .blocks
