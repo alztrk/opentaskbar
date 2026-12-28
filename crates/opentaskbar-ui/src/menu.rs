@@ -1105,8 +1105,8 @@ impl MenuPane {
         if !hdc.is_null() {
             if self.dcomp_fg.is_some() {
                 self.paint_glass_surface();
-            } else if let Some(ref d2d) = self.d2d {
-                let _ = self.paint_d2d(d2d);
+            } else if self.d2d.is_some() {
+                self.paint_d2d_recovering();
             }
             unsafe {
                 EndPaint(self.hwnd, &ps);
@@ -1115,6 +1115,32 @@ impl MenuPane {
         // Mirrors the rows that were just painted; unchanged rows touch no
         // window, so this stays cheap on every frame.
         self.sync_accessible();
+    }
+
+    /// Paints through the D2D render target and recreates it once when Direct2D
+    /// reports `D2DERR_RECREATE_TARGET` after device loss. A failed recreation
+    /// drops the renderer to the existing no-renderer fallback.
+    fn paint_d2d_recovering(&mut self) {
+        let Some(d2d) = self.d2d.as_ref() else {
+            return;
+        };
+        let Err(error) = self.paint_d2d(d2d) else {
+            return;
+        };
+        if !is_recreate_target_error(&error) {
+            return;
+        }
+        let formats = self.d2d.take().map(|d2d| d2d.formats);
+        let (w_px, h_px) = self.live_client_size_px();
+        let (hwnd, dpi) = (self.hwnd, self.dpi);
+        let mut replacement = None;
+        recreate_after_target_loss(&mut replacement, &error, || {
+            create_menu_d2d(hwnd, w_px, h_px, dpi, formats)
+        });
+        if let Some(ref d2d) = replacement {
+            let _ = self.paint_d2d(d2d);
+        }
+        self.d2d = replacement;
     }
 
     fn paint_d2d(&self, d2d: &MenuD2d) -> windows::core::Result<()> {
@@ -1153,6 +1179,26 @@ impl MenuPane {
             res.and(end_res)
         }
     }
+}
+
+/// Whether a Direct2D draw error reports a lost device that requires recreating
+/// the HWND render target and its device-dependent resources.
+fn is_recreate_target_error(error: &windows::core::Error) -> bool {
+    error.code() == windows::Win32::Foundation::D2DERR_RECREATE_TARGET
+}
+
+/// Replaces `slot` only for a `D2DERR_RECREATE_TARGET` error. Returns `true` when
+/// a replacement renderer was created; other errors leave the slot untouched.
+fn recreate_after_target_loss<T>(
+    slot: &mut Option<T>,
+    error: &windows::core::Error,
+    recreate: impl FnOnce() -> Option<T>,
+) -> bool {
+    if !is_recreate_target_error(error) {
+        return false;
+    }
+    *slot = recreate();
+    slot.is_some()
 }
 
 thread_local! {

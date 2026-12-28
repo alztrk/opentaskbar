@@ -1671,6 +1671,37 @@ fn native_app_commands_do_not_wait_for_the_app() {
 }
 
 #[test]
+fn lost_d2d_target_is_recreated_and_other_errors_are_left_alone() {
+    use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_OUTOFMEMORY};
+
+    let recreate_target = windows::core::Error::from(D2DERR_RECREATE_TARGET);
+    let out_of_memory = windows::core::Error::from(E_OUTOFMEMORY);
+
+    let mut slot = Some("old");
+    assert!(!super::recreate_after_target_loss(
+        &mut slot,
+        &out_of_memory,
+        || Some("new")
+    ));
+    assert_eq!(slot, Some("old"));
+
+    assert!(super::recreate_after_target_loss(
+        &mut slot,
+        &recreate_target,
+        || Some("new")
+    ));
+    assert_eq!(slot, Some("new"));
+
+    // A failed recreation falls back to the no-renderer state.
+    assert!(!super::recreate_after_target_loss(
+        &mut slot,
+        &recreate_target,
+        || None
+    ));
+    assert_eq!(slot, None);
+}
+
+#[test]
 fn menu_entry_and_option_cow_sizes_stay_bounded() {
     use std::borrow::Cow;
     use std::mem::size_of;
