@@ -177,6 +177,21 @@ impl DockSettings {
         true
     }
 
+    /// Whether [`Self::set_app_icon_style`] would accept a change for `app`: blank specs
+    /// are rejected, existing overrides can always be edited, and new ones need room.
+    #[must_use]
+    pub fn can_set_app_icon_style(&self, app: &str) -> bool {
+        let trimmed = app.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let key = ordinal_ignore_case_key(trimmed);
+        self.app_icon_styles
+            .iter()
+            .any(|entry| ordinal_ignore_case_key(entry.app.trim()) == key)
+            || self.app_icon_styles.len() < MAX_APP_ICON_STYLES
+    }
+
     /// Removes the per-app icon look override for `app`, returning `true` if one existed.
     pub fn reset_app_icon_style(&mut self, app: &str) -> bool {
         let trimmed = app.trim();

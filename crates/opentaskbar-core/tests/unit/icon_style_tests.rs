@@ -113,6 +113,18 @@ fn set_app_icon_style_enforces_cap_for_new_entries_only() {
 }
 
 #[test]
+fn can_set_app_icon_style_reports_cap_and_existing_edits() {
+    let mut settings = DockSettings::default();
+    assert!(!settings.can_set_app_icon_style("   "));
+    assert!(settings.can_set_app_icon_style("app.exe"));
+    for i in 0..MAX_APP_ICON_STYLES {
+        assert!(settings.set_app_icon_style(&format!("app-{i}.exe"), IconStyle::Neon));
+    }
+    assert!(!settings.can_set_app_icon_style("new.exe"));
+    assert!(settings.can_set_app_icon_style("APP-0.EXE"));
+}
+
+#[test]
 fn normalize_trims_dedups_keeps_unknown_and_caps() {
     let mut list = vec![
         AppIconStyle {

@@ -240,30 +240,7 @@ impl SettingsView {
 
         let mut list = div().w_full().min_w_0().flex().flex_col().gap(px(6.0));
         for (index, (spec, name, image)) in app_rows.into_iter().enumerate() {
-            let current = self.settings.app_icon_style(&spec).map(IconStyle::resolved);
-            let mut options: Vec<(String, Option<IconStyle>)> =
-                Vec::with_capacity(IconStyle::ALL.len() + 1);
-            options.push((loc::t("AppIconStyleUseGlobal").to_owned(), None));
-            for style in IconStyle::ALL {
-                options.push((loc::t(style.label_key()).to_owned(), Some(style)));
-            }
-
-            let dropdown = self.enum_dropdown(
-                format!("app-icon-style-{index}"),
-                t,
-                options,
-                current,
-                move |this, choice, cx| {
-                    let changed = match choice {
-                        None => this.settings.reset_app_icon_style(&spec),
-                        Some(style) => this.settings.set_app_icon_style(&spec, style),
-                    };
-                    if changed {
-                        this.auto_save(cx);
-                    }
-                },
-                cx,
-            );
+            let dropdown = self.app_icon_style_dropdown(index, spec, t, cx);
 
             let icon_el = match image {
                 Some(image) => img(image)
@@ -308,5 +285,162 @@ impl SettingsView {
         }
 
         container.child(list).into_any_element()
+    }
+
+    /// Per-app look dropdown. Disabled for an app without an override when the override
+    /// cap is full, while existing overrides remain editable.
+    fn app_icon_style_dropdown(
+        &self,
+        index: usize,
+        spec: String,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let current = self.settings.app_icon_style(&spec).map(IconStyle::resolved);
+        let editable = self.settings.can_set_app_icon_style(&spec);
+        let mut options: Vec<(String, Option<IconStyle>)> =
+            Vec::with_capacity(IconStyle::ALL.len() + 1);
+        options.push((loc::t("AppIconStyleUseGlobal").to_owned(), None));
+        for style in IconStyle::ALL {
+            options.push((loc::t(style.label_key()).to_owned(), Some(style)));
+        }
+        self.enum_dropdown_with_state(
+            format!("app-icon-style-{index}"),
+            t,
+            editable,
+            options,
+            current,
+            move |this, choice, cx| {
+                let changed = match choice {
+                    None => this.settings.reset_app_icon_style(&spec),
+                    Some(style) => this.settings.set_app_icon_style(&spec, style),
+                };
+                if changed {
+                    this.auto_save(cx);
+                }
+            },
+            cx,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, Entity, TestAppContext, px};
+    use opentaskbar_core::settings::{AppIconStyle, DockSettings, MAX_APP_ICON_STYLES};
+
+    struct DropdownHost {
+        view: Entity<SettingsView>,
+        caps: Vec<String>,
+    }
+
+    impl gpui::Render for DropdownHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let rows = self.view.update(cx, |view, cx| {
+                let t = UiTheme::for_settings_background(
+                    true,
+                    view.settings.settings_background,
+                    view.settings.settings_opacity,
+                );
+                self.caps
+                    .iter()
+                    .enumerate()
+                    .map(|(index, spec)| {
+                        view.app_icon_style_dropdown(index, spec.clone(), &t, cx)
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            });
+            div().size_full().flex().flex_col().children(rows)
+        }
+    }
+
+    fn capped_settings() -> DockSettings {
+        let mut settings = DockSettings {
+            app_icon_styles: (0..MAX_APP_ICON_STYLES)
+                .map(|i| AppIconStyle {
+                    app: format!("app-{i}.exe"),
+                    style: IconStyle::Neon,
+                })
+                .collect(),
+            ..DockSettings::default()
+        };
+        settings.user_pinned_apps = vec!["app-0.exe".to_owned(), "new.exe".to_owned()];
+        settings
+    }
+
+    #[gpui::test]
+    fn capped_icon_overrides_disable_new_rows_but_keep_existing_edits(cx: &mut TestAppContext) {
+        use plainui::accessibility::{SemanticRole, accessibility_tree};
+        let _window_guard = crate::window_chrome::settings_view_test_guard();
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SettingsView::new_with_recovery(
+                    capped_settings(),
+                    None,
+                    gpui::size(px(720.0), px(480.0)),
+                    window,
+                    cx,
+                )
+            });
+            cx.observe(&view, |_, _, cx| cx.notify()).detach();
+            DropdownHost {
+                view,
+                caps: vec!["app-0.exe".to_owned(), "new.exe".to_owned()],
+            }
+        });
+        cx.run_until_parked();
+
+        let tree = cx.update(|window, _| {
+            accessibility_tree(gpui::Window::window_handle(window).window_id())
+        });
+        let combos: Vec<_> = tree
+            .iter()
+            .filter(|node| node.info.role == SemanticRole::ComboBox)
+            .collect();
+        assert_eq!(combos.len(), 2, "one dropdown per app row");
+        assert!(
+            !combos.iter().all(|node| node.info.disabled),
+            "an existing override remains editable at the cap"
+        );
+        assert!(
+            combos.iter().any(|node| node.info.disabled),
+            "a new override is disabled at the cap"
+        );
+
+        // Selecting a new style for the existing override at the cap still applies.
+        let (view, applied) = cx.update(|_, app| {
+            let view = host.read(app).view.clone();
+            let applied = view.update(app, |this, _| {
+                this.settings
+                    .set_app_icon_style("app-0.exe", IconStyle::Round)
+            });
+            (view, applied)
+        });
+        assert!(applied);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).settings.app_icon_style("app-0.exe")),
+            Some(IconStyle::Round)
+        );
+        let (view, added) = cx.update(|_, app| {
+            let view = host.read(app).view.clone();
+            let added = view.update(app, |this, _| {
+                this.settings
+                    .set_app_icon_style("new.exe", IconStyle::Round)
+            });
+            (view, added)
+        });
+        assert!(!added);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).settings.app_icon_style("new.exe")),
+            None
+        );
+
+        crate::window_chrome::reset_window_change_signal();
     }
 }
