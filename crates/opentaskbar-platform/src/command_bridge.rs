@@ -2,10 +2,12 @@
 //!
 //! Delivers validated `ExternalCommand` payloads from a secondary `OpenTaskBar.exe`
 //! invocation (`opentaskbar://...` or `--command <cmd>`) to the running dock receiver
-//! window with a bounded 1500 ms `SendMessageTimeoutW` timeout and unique `dwData` magic.
+//! window with a bounded 1500 ms `SendMessageTimeoutW` budget (shared across all-dock
+//! fan-out) and unique `dwData` magic.
 
 use std::ffi::c_void;
 use std::io::Write as _;
+use std::time::{Duration, Instant};
 
 use opentaskbar_core::external_command::{
     COPYDATA_MAGIC, DOCK_COMMAND_WINDOW_CLASS, ExternalCommand, MAX_COMMAND_BYTES,
@@ -36,10 +38,11 @@ pub(crate) struct CopyDataStruct {
     pub(crate) payload: *const c_void,
 }
 
-fn send_copydata_to_hwnd(hwnd: HWND, cds: &CopyDataStruct) -> bool {
+fn send_copydata_to_hwnd(hwnd: HWND, cds: &CopyDataStruct, timeout_ms: u32) -> bool {
     let mut result: usize = 0;
     // SAFETY: `cds` and its payload remain alive for the entire synchronous `SendMessageTimeoutW`
-    // call; `SMTO_ABORTIFHUNG` + 1500 ms prevents hanging on an unresponsive window.
+    // call; `SMTO_ABORTIFHUNG` + the caller's remaining budget prevents hanging on an
+    // unresponsive window.
     let sent = unsafe {
         SendMessageTimeoutW(
             hwnd,
@@ -47,11 +50,45 @@ fn send_copydata_to_hwnd(hwnd: HWND, cds: &CopyDataStruct) -> bool {
             0,
             std::ptr::addr_of!(*cds) as LPARAM,
             SMTO_ABORTIFHUNG | SMTO_NORMAL,
-            SEND_TIMEOUT_MS,
+            timeout_ms,
             &raw mut result,
         )
     };
     sent != 0 && result != 0
+}
+
+fn remaining_budget_ms(deadline: Instant, now: Instant) -> u32 {
+    deadline
+        .saturating_duration_since(now)
+        .as_millis()
+        .try_into()
+        .unwrap_or(u32::MAX)
+}
+
+/// Delivers `cds` to every enumerated dock window within one shared `SEND_TIMEOUT_MS`
+/// budget. Targets that remain after the budget is spent are skipped rather than extending
+/// the wait; the enumeration itself always runs to at most 32 windows.
+fn fan_out_bounded(
+    mut enumerate: impl FnMut() -> Option<HWND>,
+    mut send: impl FnMut(HWND, u32) -> bool,
+    clock: &mut impl FnMut() -> Instant,
+) -> bool {
+    let start = clock();
+    let deadline = start + Duration::from_millis(u64::from(SEND_TIMEOUT_MS));
+    let mut any_accepted = false;
+    for _ in 0..32 {
+        let Some(hwnd) = enumerate() else {
+            break;
+        };
+        let remaining = remaining_budget_ms(deadline, clock());
+        if remaining == 0 {
+            break;
+        }
+        if send(hwnd, remaining) {
+            any_accepted = true;
+        }
+    }
+    any_accepted
 }
 
 /// Returns `true` when `command` should be delivered to every monitor's dock window so
@@ -81,27 +118,27 @@ pub fn send_command_to_running_dock(command: &ExternalCommand) -> bool {
     let class = wide(DOCK_COMMAND_WINDOW_CLASS);
 
     if is_all_docks_command(command) {
-        let mut any_accepted = false;
         let mut cursor: HWND = std::ptr::null_mut();
-        for _ in 0..32 {
-            // SAFETY: top-level window enumeration by null-terminated UTF-16 class name.
-            let next = unsafe {
-                FindWindowExW(
-                    std::ptr::null_mut(),
-                    cursor,
-                    class.as_ptr(),
-                    std::ptr::null(),
-                )
-            };
-            if next.is_null() {
-                break;
-            }
-            if send_copydata_to_hwnd(next, &cds) {
-                any_accepted = true;
-            }
-            cursor = next;
-        }
-        return any_accepted;
+        return fan_out_bounded(
+            || {
+                // SAFETY: top-level window enumeration by null-terminated UTF-16 class name.
+                let next = unsafe {
+                    FindWindowExW(
+                        std::ptr::null_mut(),
+                        cursor,
+                        class.as_ptr(),
+                        std::ptr::null(),
+                    )
+                };
+                if next.is_null() {
+                    return None;
+                }
+                cursor = next;
+                Some(next)
+            },
+            |hwnd, timeout| send_copydata_to_hwnd(hwnd, &cds, timeout),
+            &mut Instant::now,
+        );
     }
 
     // Prefer the primary monitor's dock window deterministically; fall back to any dock HWND.
@@ -115,7 +152,7 @@ pub fn send_command_to_running_dock(command: &ExternalCommand) -> bool {
     if hwnd.is_null() {
         return false;
     }
-    send_copydata_to_hwnd(hwnd, &cds)
+    send_copydata_to_hwnd(hwnd, &cds, SEND_TIMEOUT_MS)
 }
 
 /// Validates and parses an incoming `WM_COPYDATA` `lParam` carrying an external command.
@@ -243,5 +280,62 @@ mod tests {
         // Null lParam
         // SAFETY: `0` is explicitly accepted as a null pointer by `parse_copydata_command`.
         assert_eq!(unsafe { parse_copydata_command(0) }, None);
+    }
+
+    #[test]
+    fn all_dock_fan_out_shares_one_timeout_budget() {
+        use std::cell::Cell;
+
+        let now = Cell::new(Instant::now());
+        let targets = [1usize, 2, 3, 4];
+        let mut index = 0usize;
+        let mut budgets = Vec::new();
+        let delivered = fan_out_bounded(
+            || {
+                let hwnd = targets.get(index).copied()?;
+                index += 1;
+                Some((hwnd + 1) as HWND)
+            },
+            |_, timeout| {
+                // Simulate each unresponsive target consuming its entire budget.
+                budgets.push(timeout);
+                now.set(now.get() + Duration::from_millis(u64::from(timeout)));
+                false
+            },
+            &mut || now.get(),
+        );
+        assert!(!delivered);
+        assert_eq!(budgets, vec![SEND_TIMEOUT_MS]);
+    }
+
+    #[test]
+    fn all_dock_fan_out_still_attempts_each_target_and_reports_any_acceptance() {
+        use std::cell::Cell;
+        let now = Cell::new(Instant::now());
+        let targets = [1usize, 2, 3];
+        let mut index = 0usize;
+        let mut seen = Vec::new();
+        let delivered = fan_out_bounded(
+            || {
+                let hwnd = targets.get(index).copied()?;
+                index += 1;
+                Some((hwnd + 1) as HWND)
+            },
+            |hwnd, timeout| {
+                seen.push((hwnd as usize, timeout));
+                now.set(now.get() + Duration::from_millis(100));
+                hwnd as usize == 3
+            },
+            &mut || now.get(),
+        );
+        assert!(delivered);
+        assert_eq!(
+            seen,
+            vec![
+                (2, SEND_TIMEOUT_MS),
+                (3, SEND_TIMEOUT_MS - 100),
+                (4, SEND_TIMEOUT_MS - 200),
+            ]
+        );
     }
 }
