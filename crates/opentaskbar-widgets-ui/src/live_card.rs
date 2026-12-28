@@ -636,15 +636,19 @@ impl WidgetRuntime {
                 kick_live_detail(&kick_channels(settings), &cache, self.now_unix_secs_i64())
             }
             LivePlatform::YouTube => {
-                let configured = telemetry::social_is_configured(
-                    telemetry::SOCIAL_YOUTUBE_ID,
-                    &settings.youtube_channel_id,
-                );
                 let snap = self
                     .social
                     .lock()
                     .map(|g| g.youtube.clone())
                     .unwrap_or_default();
+                let configured = if self.is_preview() {
+                    snap.data.is_some()
+                } else {
+                    telemetry::social_is_configured(
+                        telemetry::SOCIAL_YOUTUBE_ID,
+                        &settings.youtube_channel_id,
+                    )
+                };
                 youtube_live_detail(
                     configured,
                     &settings.youtube_channel_id,

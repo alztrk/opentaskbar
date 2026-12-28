@@ -2090,26 +2090,44 @@ impl WidgetRuntime {
                 )
             }
             "quicknotes" => {
-                let summary = self.local_widget_store.lock().map_or_else(
+                let (headline, subtitle, rows) = self.local_widget_store.lock().map_or_else(
                     |_| {
+                        let error = loc::t(loc::Key::LocalWidgetDataError).to_owned();
                         (
                             "–".to_owned(),
-                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
-                            true,
+                            String::new(),
+                            vec![row(loc::t(loc::Key::WidgetDetailStatus), error, None)],
                         )
                     },
                     |store| {
-                        local_widgets::local_widget_chip_text(
+                        let summary = local_widgets::local_widget_chip_text(
                             &store,
                             id,
                             setting_bool(settings, "QuickNotesShowTitle", true),
-                        )
+                        );
+                        let Some(note) = store
+                            .data()
+                            .and_then(|data| local_widgets::ordered_notes(data).into_iter().next())
+                        else {
+                            return (
+                                summary.0,
+                                String::new(),
+                                vec![row(loc::t(loc::Key::WidgetDetailStatus), summary.1, None)],
+                            );
+                        };
+                        let body = note.body.lines().next().unwrap_or_default();
+                        let rows = if body.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![row(body.to_owned(), String::new(), None)]
+                        };
+                        (note.title.clone(), summary.1, rows)
                     },
                 );
                 make_spec(
-                    summary.0,
-                    String::new(),
-                    vec![row(loc::t(loc::Key::WidgetDetailStatus), summary.1, None)],
+                    headline,
+                    subtitle,
+                    rows,
                     vec![
                         act("open_flyout", loc::t(loc::Key::QuickNotesNew), true),
                         act("open_settings", loc::t(loc::Key::Settings), false),
@@ -2969,16 +2987,20 @@ impl WidgetRuntime {
                 )
             }
             "social_youtube" => {
-                let configured = telemetry::social_is_configured(
-                    telemetry::SOCIAL_YOUTUBE_ID,
-                    &settings.youtube_channel_id,
-                );
                 let snap = self
                     .social
                     .lock()
                     .ok()
                     .map(|g| g.youtube.clone())
                     .unwrap_or_default();
+                let configured = if self.is_preview() {
+                    snap.data.is_some()
+                } else {
+                    telemetry::social_is_configured(
+                        telemetry::SOCIAL_YOUTUBE_ID,
+                        &settings.youtube_channel_id,
+                    )
+                };
                 if let Some(stats) = snap.data {
                     let subs = if stats.hidden_subscriber_count {
                         "–".to_owned()

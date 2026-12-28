@@ -1681,6 +1681,27 @@ mod tests {
         );
         assert!(runtime.twitch.lock().expect("twitch").live_count() > 0);
         assert!(runtime.kick.lock().expect("kick").live_count() > 0);
+        let youtube = runtime.island_detail_spec("social_youtube", &settings);
+        assert_eq!(youtube.subtitle, "OpenTaskbar Studio");
+        assert!(youtube.empty.is_none());
+        assert!(
+            youtube.headline.contains("48.2K"),
+            "YouTube Island preview must show the seeded subscriber count"
+        );
+        let youtube_live = runtime
+            .island_live_detail("social_youtube", &settings)
+            .expect("YouTube Island live detail");
+        assert_eq!(youtube_live.channel, "OpenTaskbar Studio");
+        assert!(youtube_live.meta.contains("48.2K"));
+        let quick_notes = runtime.island_detail_spec("quicknotes", &settings);
+        assert_eq!(quick_notes.headline, "Design Review");
+        assert_eq!(quick_notes.subtitle, "2 notes");
+        assert_eq!(
+            quick_notes.rows[0].label,
+            "Check contrast, spacing, and DPI scaling."
+        );
+        let screen_time = runtime.island_detail_spec("screentime", &settings);
+        assert_eq!(screen_time.headline, "4h 13m");
         let ai = runtime.ai_usage.lock().expect("AI usage");
         let opencode = ai
             .providers

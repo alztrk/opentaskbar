@@ -676,19 +676,15 @@ pub(crate) fn preview_sample_tracker() -> ScreenTimeTracker {
 }
 
 fn sample_store() -> (ScreenTimeStore, CivilDate) {
-    let today = CivilDate {
-        year: 2026,
-        month: 11,
-        day: 28,
-    };
+    let today = crate::PreviewClock::default_fixed().civil_date();
     let totals: [u64; 7] = [
-        4 * 3600 + 5 * 60,  // Sun Nov 22: 4h 5m
-        5 * 3600 + 42 * 60, // Mon Nov 23: 5h 42m
-        6 * 3600 + 18 * 60, // Tue Nov 24: 6h 18m
-        5 * 3600 + 12 * 60, // Wed Nov 25: 5h 12m
-        4 * 3600 + 41 * 60, // Thu Nov 26: 4h 41m
-        3 * 3600 + 54 * 60, // Fri Nov 27: 3h 54m
-        4 * 3600 + 13 * 60, // Sat Nov 28 (Today): 4h 13m
+        4 * 3600 + 5 * 60,  // Day -6: 4h 5m
+        5 * 3600 + 42 * 60, // Day -5: 5h 42m
+        6 * 3600 + 18 * 60, // Day -4: 6h 18m
+        5 * 3600 + 12 * 60, // Day -3: 5h 12m
+        4 * 3600 + 41 * 60, // Day -2: 4h 41m
+        3 * 3600 + 54 * 60, // Day -1: 3h 54m
+        4 * 3600 + 13 * 60, // Today: 4h 13m
     ];
 
     let mut store = ScreenTimeStore::default();
