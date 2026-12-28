@@ -91,8 +91,8 @@ pub fn zip_entries(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, DiagnosticE
 }
 
 /// Writes an already-built archive. Existing files are replaced (the user
-/// confirmed the location in the native save dialog); a failed first write is
-/// removed instead of leaving a half-written package behind.
+/// confirmed the location in the native save dialog); the archive is written
+/// and synced to a sibling temp file first so a failure preserves the old file.
 pub fn write_archive_bytes(
     path: &Path,
     bytes: &[u8],
@@ -106,15 +106,20 @@ pub fn write_archive_bytes(
         });
     }
     ensure_no_reparse_point(path)?;
-    let existed = path.exists();
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp_path = PathBuf::from(tmp);
+    ensure_no_reparse_point(&tmp_path)?;
     let result = (|| -> Result<(), DiagnosticError> {
-        let mut file = fs::File::create(path).map_err(DiagnosticError::Io)?;
+        let mut file = fs::File::create(&tmp_path).map_err(DiagnosticError::Io)?;
         file.write_all(bytes).map_err(DiagnosticError::Io)?;
         file.sync_all().map_err(DiagnosticError::Io)?;
-        Ok(())
+        drop(file);
+        opentaskbar_core::settings::replace_file_with_retry(&tmp_path, path)
+            .map_err(DiagnosticError::Io)
     })();
-    if result.is_err() && !existed {
-        let _ = fs::remove_file(path);
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
     }
     result
 }
@@ -144,6 +149,25 @@ mod tests {
                 "{name} should be accepted"
             );
         }
+    }
+
+    #[test]
+    fn archive_write_preserves_previous_file_when_temp_write_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentaskbar-diagnostics-archive-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("package.zip");
+        fs::write(&path, b"old archive").unwrap();
+        // Block the sibling temp path with a directory so File::create fails.
+        let tmp = dir.join("package.zip.tmp");
+        fs::create_dir(&tmp).unwrap();
+        let error = write_archive_bytes(&path, b"new archive", 1024).unwrap_err();
+        assert!(matches!(error, DiagnosticError::Io(_)));
+        assert_eq!(fs::read(&path).unwrap(), b"old archive");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

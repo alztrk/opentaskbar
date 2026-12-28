@@ -148,7 +148,11 @@ impl SettingsView {
                     return;
                 };
                 let s = loc::t(TroubleshootingStrings::BUNDLE);
-                this.diagnostic_status = match std::fs::write(&path, &archive) {
+                this.diagnostic_status = match opentaskbar_platform::diagnostics::archive::write_archive_bytes(
+                    &path,
+                    &archive,
+                    opentaskbar_platform::diagnostics::MAX_ARCHIVE_BYTES,
+                ) {
                     Ok(()) => loc::t(s.saved.arg(path.to_string_lossy().as_ref())),
                     Err(error) => loc::t(
                         s.save_failed
