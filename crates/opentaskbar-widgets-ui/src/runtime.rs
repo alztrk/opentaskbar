@@ -383,6 +383,8 @@ const REL_POWER_MODE: u64 = 1 << 32;
 /// timer period. The 1 s `POLL_TTL` remains the floor for hover/click/animation
 /// refreshes, which never poll more often than this.
 const LIVE_POLL_TTL: Duration = Duration::from_secs(2);
+/// IME/layout indicator cadence: fast enough to feel instant on toggle.
+const KEYBOARD_POLL_TTL: Duration = Duration::from_millis(150);
 /// Media session fallback poll. SMTC events update the session asynchronously and the
 /// media timeline is synchronized on every tick regardless.
 const MEDIA_POLL_TTL: Duration = Duration::from_secs(2);
@@ -1534,6 +1536,29 @@ impl WidgetRuntime {
         self.poll_deadlines.next_delay(now)
     }
 
+    /// Whether the next poll deadline is the keyboard/IME sample.
+    pub fn next_poll_is_keyboard(&self, now: Instant) -> bool {
+        self.poll_deadlines.next_is_keyboard(now)
+    }
+
+    /// Keyboard-only sample for animation frames: refreshes the IME code
+    /// when its deadline passed and re-arms it, without running the heavy
+    /// provider graph or consuming other sources' deadlines. Returns
+    /// whether a sample ran.
+    pub fn tick_keyboard_only(&mut self, settings: &DockSettings) -> bool {
+        if !settings.is_widget_enabled("keyboard") {
+            return false;
+        }
+        let now = Instant::now();
+        if !self.poll_deadlines.due(now).contains(PollSource::Keyboard) {
+            return false;
+        }
+        self.refresh_poll_snapshot(false, true, now);
+        self.poll_deadlines
+            .note(PollSource::Keyboard, now + KEYBOARD_POLL_TTL);
+        true
+    }
+
     /// Marks every poll source due for the next tick. A settings reload is a
     /// deliberate full rebuild and must not wait for a source's deadline (a retry
     /// deadline would otherwise skip the block that reconciles with the new settings).
@@ -1550,6 +1575,7 @@ impl WidgetRuntime {
             PollSource::Media => now + self.media_poll_ttl(),
             PollSource::QuickSettings => now + QUICK_SETTINGS_POLL_TTL,
             PollSource::Brightness => now + BRIGHTNESS_POLL_TTL,
+            PollSource::Keyboard => now + KEYBOARD_POLL_TTL,
             PollSource::Bluetooth => now + BLUETOOTH_EVENT_POLL_TTL,
             PollSource::Weather => self
                 .weather_retry_at
@@ -1590,10 +1616,17 @@ impl WidgetRuntime {
     }
 
     /// Re-arms every source that ran in this tick.
-    fn advance_poll_deadlines(&mut self, due: PollDue, now: Instant) {
+    fn advance_poll_deadlines(&mut self, due: PollDue, now: Instant, settings: &DockSettings) {
         for source in PollSource::ALL {
             if due.contains(source) {
-                let at = self.next_poll_deadline(source, now);
+                // No keyboard widget: do not wake the dock at IME cadence.
+                let at = if source == PollSource::Keyboard
+                    && !settings.is_widget_enabled("keyboard")
+                {
+                    now + LIVE_POLL_TTL
+                } else {
+                    self.next_poll_deadline(source, now)
+                };
                 self.poll_deadlines.note(source, at);
             }
         }
@@ -1686,6 +1719,24 @@ impl WidgetRuntime {
             self.poll_deadlines.due(now)
         };
         if !due.any() {
+            return;
+        }
+        // IME-only tick: refresh just the keyboard code and re-arm, without
+        // running the whole provider graph at 150 ms cadence.
+        if due.contains(PollSource::Keyboard)
+            && !due.contains(PollSource::Sensors)
+            && !due.contains(PollSource::Feeds)
+            && !due.contains(PollSource::Media)
+            && !due.contains(PollSource::QuickSettings)
+            && !due.contains(PollSource::Brightness)
+            && !due.contains(PollSource::Weather)
+            && !due.contains(PollSource::Prayer)
+            && !due.contains(PollSource::Bluetooth)
+        {
+            if settings.is_widget_enabled("keyboard") {
+                self.refresh_poll_snapshot(false, true, now);
+            }
+            self.advance_poll_deadlines(due, now, settings);
             return;
         }
 
@@ -2376,7 +2427,7 @@ impl WidgetRuntime {
                 telemetry::refresh_social_follower(&self.social, platform, handle, false);
             }
         }
-        self.advance_poll_deadlines(due, now);
+        self.advance_poll_deadlines(due, now, settings);
     }
 
     /// A dock tick while the dock is fully hidden: timers, reminders, provider

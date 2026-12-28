@@ -1489,7 +1489,110 @@ pub fn active_keyboard_hkl(target_hwnd: Option<usize>) -> isize {
 }
 
 pub fn active_keyboard_code() -> String {
-    hkl_iso_code(active_keyboard_hkl(None))
+    active_keyboard_code_with_previous("")
+}
+
+/// Like [`active_keyboard_code`], keeping the previous Japanese IME
+/// conversion-mode symbol when the mode cannot be read this sample.
+///
+/// The IME window is briefly unreadable around focus changes; falling back
+/// to the language code there makes the chip flicker `あ` -> `JA` -> `あ`.
+/// Only a previous conversion-mode symbol is kept: a language switch is
+/// still reflected on the next sample, and a readable symbol always wins.
+pub fn active_keyboard_code_with_previous(previous: &str) -> String {
+    let code = hkl_iso_code(active_keyboard_hkl(None));
+    // Japanese IME: show the conversion mode like the Windows taskbar
+    // (\u{3042}/\u{30a2}/\u{ff71}/\u{ff21}/A) instead of the language code.
+    let symbol = if code == "JA" {
+        japanese_ime_symbol()
+    } else {
+        None
+    };
+    resolve_keyboard_code(&code, symbol, previous)
+}
+
+pub(crate) fn resolve_keyboard_code(
+    code: &str,
+    ime_symbol: Option<&str>,
+    previous: &str,
+) -> String {
+    if code != "JA" {
+        return code.to_owned();
+    }
+    if let Some(symbol) = ime_symbol {
+        return symbol.to_owned();
+    }
+    if matches!(
+        previous,
+        "\u{3042}" | "\u{30a2}" | "\u{ff71}" | "\u{ff21}" | "A"
+    ) {
+        return previous.to_owned();
+    }
+    "JA".to_owned()
+}
+
+/// Conversion-mode symbol of the foreground window's Japanese IME, or
+/// `None` when it cannot be read (no IME window, hung app, UIPI).
+fn japanese_ime_symbol() -> Option<&'static str> {
+    const WM_IME_CONTROL: u32 = 0x0283;
+    const IMC_GETOPENSTATUS: usize = 0x0005;
+    const IMC_GETCONVERSIONMODE: usize = 0x0001;
+    const IME_CMODE_NATIVE: isize = 0x0001;
+    const IME_CMODE_KATAKANA: isize = 0x0002;
+    const IME_CMODE_FULLSHAPE: isize = 0x0008;
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return None;
+        }
+        // ImmGetDefaultIMEWnd lives in imm32.dll; resolve it dynamically so
+        // no extra windows-sys feature is needed.
+        let dll: Vec<u16> = "imm32.dll\0".encode_utf16().collect();
+        let module = LoadLibraryW(dll.as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        let proc = GetProcAddress(module, c"ImmGetDefaultIMEWnd".as_ptr().cast());
+        let Some(proc) = proc else {
+            FreeLibrary(module);
+            return None;
+        };
+        let imm_get_default_ime_wnd: unsafe extern "system" fn(*mut core::ffi::c_void) -> *mut core::ffi::c_void =
+            core::mem::transmute(proc);
+        let ime_wnd = imm_get_default_ime_wnd(fg.cast());
+        FreeLibrary(module);
+        if ime_wnd.is_null() {
+            return None;
+        }
+        let query = |command: usize| -> Option<isize> {
+            let mut result: usize = 0;
+            let sent = SendMessageTimeoutW(
+                ime_wnd.cast(),
+                WM_IME_CONTROL,
+                command,
+                0,
+                SMTO_ABORTIFHUNG,
+                100,
+                &mut result,
+            );
+            (sent != 0).then_some(result as isize)
+        };
+        let open = query(IMC_GETOPENSTATUS)?;
+        if open == 0 {
+            return Some("A");
+        }
+        let mode = query(IMC_GETCONVERSIONMODE)?;
+        let native = mode & IME_CMODE_NATIVE != 0;
+        let katakana = mode & IME_CMODE_KATAKANA != 0;
+        let fullshape = mode & IME_CMODE_FULLSHAPE != 0;
+        Some(match (native, katakana, fullshape) {
+            (true, true, true) => "\u{30a2}",
+            (true, true, false) => "\u{ff71}",
+            (true, false, _) => "\u{3042}",
+            (false, _, true) => "\u{ff21}",
+            (false, _, false) => "A",
+        })
+    }
 }
 
 /// Returns `(hkl, short_code, localized_display_name)` matching `KeyboardLayoutWidget`.

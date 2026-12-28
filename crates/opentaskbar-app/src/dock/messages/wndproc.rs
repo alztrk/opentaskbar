@@ -3890,6 +3890,11 @@ impl DockState {
                     self.draw_frame(None);
                 }
                 deadlines_fresh = self.polls_widget_telemetry();
+            } else {
+                // The heavy refresh stays deferred, but the IME indicator
+                // must not freeze for the whole animation (hover magnify
+                // could postpone it by up to the base cadence).
+                deadlines_fresh = self.refresh_keyboard_chip();
             }
         }
         self.arm_widgets_timer(deadlines_fresh);

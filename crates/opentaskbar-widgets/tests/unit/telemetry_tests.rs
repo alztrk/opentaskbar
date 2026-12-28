@@ -2,6 +2,26 @@ use super::*;
 use std::time::Duration;
 
 #[test]
+fn unreadable_japanese_ime_keeps_previous_symbol() {
+    for symbol in ["\u{3042}", "\u{30a2}", "\u{ff71}", "\u{ff21}", "A"] {
+        assert_eq!(resolve_keyboard_code("JA", None, symbol), symbol);
+    }
+}
+
+#[test]
+fn keyboard_code_does_not_keep_stale_language_or_mask_readable_symbol() {
+    // First sample: nothing to keep yet.
+    assert_eq!(resolve_keyboard_code("JA", None, ""), "JA");
+    // EN -> JA with the IME briefly unreadable must not keep showing EN.
+    assert_eq!(resolve_keyboard_code("JA", None, "EN"), "JA");
+    // Switching away from Japanese is reflected immediately.
+    assert_eq!(resolve_keyboard_code("EN", None, "\u{3042}"), "EN");
+    assert_eq!(resolve_keyboard_code("KO", None, "\u{3042}"), "KO");
+    // A readable symbol always wins over the kept one.
+    assert_eq!(resolve_keyboard_code("JA", Some("A"), "\u{3042}"), "A");
+}
+
+#[test]
 fn recycle_bin_ttl_throttles_repeated_queries() {
     // No query yet: the first refresh_widgets call must be allowed to spawn one.
     assert!(recycle_bin_query_due(0, 10_000));
