@@ -1411,6 +1411,32 @@ pub(crate) fn search_monitor_action(
     (!positions_near((rect.0, rect.1), target)).then_some(target)
 }
 
+/// True when a re-assert move succeeded and the live window rect still sits at
+/// the requested target. Reads the rect once so logs never claim a stale anchor.
+fn reassert_landed(applied: bool, final_rect: Option<RECT>, target: (i32, i32)) -> bool {
+    applied && final_rect.is_some_and(|rect| positions_near((rect.left, rect.top), target))
+}
+
+/// True when Search already sits at the target recomputed from its live rect.
+fn search_position_matches(
+    hwnd: usize,
+    anchor: Anchor,
+    work: Anchor,
+    edge: DockEdge,
+    dpi: u32,
+) -> bool {
+    let Some(rect) = window_rect(hwnd) else {
+        return false;
+    };
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if !search_rect_is_panel(width, height, work.width()) {
+        return false;
+    }
+    let target = compute_search_target(anchor, width, height, work, edge, dpi);
+    positions_near((rect.left, rect.top), target)
+}
+
 /// Last successfully anchored Search window, for synchronous
 /// pre-positioning on the next open. SearchHost's window persists
 /// cloaked between opens (like the Start canvas), so it can be moved
@@ -1546,6 +1572,7 @@ fn search_worker(anchor: Anchor, edge: DockEdge, token: u64, writer_token: u64, 
         // SearchHost shrinks (or grows) during the entrance animation, the
         // frozen first-frame target would strand it at the clamped corner.
         let mut target = (x, y);
+        let mut last_apply_ok = true;
         let mut aborted = false;
         for _ in 0..SEARCH_SETTLE_FRAMES {
             thread::sleep(Duration::from_millis(SEARCH_SETTLE_DELAY_MS));
@@ -1570,7 +1597,7 @@ fn search_worker(anchor: Anchor, edge: DockEdge, token: u64, writer_token: u64, 
                     aborted = true;
                     break;
                 }
-                apply_position(hwnd, next.0, next.1);
+                last_apply_ok = apply_position(hwnd, next.0, next.1);
                 target = next;
             }
         }
@@ -1579,37 +1606,49 @@ fn search_worker(anchor: Anchor, edge: DockEdge, token: u64, writer_token: u64, 
         }
         // Bounded retry: if Search still sits away from the target recomputed
         // from its settled size, move it there instead of reporting success.
-        for _ in 0..SEARCH_SETTLE_RETRIES {
-            thread::sleep(Duration::from_millis(SEARCH_SETTLE_DELAY_MS));
-            if cancelled(FlyoutKind::Search, token, writer_token)
-                || !is_valid_host_hwnd(hwnd, flyout_writer::SEARCH_EXES)
-            {
-                return;
+        let mut retry_ok = last_apply_ok;
+        if !search_position_matches(hwnd, anchor, work, edge, dpi) {
+            for _ in 0..SEARCH_SETTLE_RETRIES {
+                thread::sleep(Duration::from_millis(SEARCH_SETTLE_DELAY_MS));
+                if cancelled(FlyoutKind::Search, token, writer_token)
+                    || !is_valid_host_hwnd(hwnd, flyout_writer::SEARCH_EXES)
+                {
+                    return;
+                }
+                let Some(rect) = window_rect(hwnd) else {
+                    retry_ok = false;
+                    break;
+                };
+                let Some(next) = search_monitor_action(
+                    (rect.left, rect.top, rect.right, rect.bottom),
+                    anchor,
+                    work,
+                    edge,
+                    dpi,
+                ) else {
+                    retry_ok = true;
+                    break;
+                };
+                if !is_valid_host_hwnd(hwnd, flyout_writer::SEARCH_EXES) {
+                    return;
+                }
+                retry_ok = apply_position(hwnd, next.0, next.1);
+                if !retry_ok {
+                    break;
+                }
+                target = next;
+                if search_position_matches(hwnd, anchor, work, edge, dpi) {
+                    break;
+                }
             }
-            let Some(rect) = window_rect(hwnd) else {
-                break;
-            };
-            let Some(next) = search_monitor_action(
-                (rect.left, rect.top, rect.right, rect.bottom),
-                anchor,
-                work,
-                edge,
-                dpi,
-            ) else {
-                break;
-            };
-            if !is_valid_host_hwnd(hwnd, flyout_writer::SEARCH_EXES) {
-                return;
-            }
-            if !apply_position(hwnd, next.0, next.1) {
-                break;
-            }
-            target = next;
         }
+        // Verify the final live rect against the target recomputed from its
+        // current size before reporting success or caching it for pre-positioning.
+        let anchored = retry_ok && search_position_matches(hwnd, anchor, work, edge, dpi);
         log::result(
             "SearchAnchor",
             "anchored",
-            true,
+            anchored,
             true,
             &[
                 ("hwnd", format!("{hwnd:#x}")),
@@ -1617,7 +1656,9 @@ fn search_worker(anchor: Anchor, edge: DockEdge, token: u64, writer_token: u64, 
                 ("y", target.1.to_string()),
             ],
         );
-        remember_search_window(hwnd, work);
+        if anchored {
+            remember_search_window(hwnd, work);
+        }
         monitor_search_while_open(hwnd, anchor, edge, token, writer_token);
         return;
     }
@@ -1749,11 +1790,12 @@ fn control_center_worker(
         {
             return;
         }
-        apply_position(hwnd, x, y);
+        let applied = apply_position(hwnd, x, y);
+        let anchored = reassert_landed(applied, window_rect(hwnd), (x, y));
         log::result(
             "ControlCenterAnchor",
             "anchored",
-            true,
+            anchored,
             true,
             &[
                 ("hwnd", format!("{hwnd:#x}")),
@@ -1761,6 +1803,11 @@ fn control_center_worker(
                 ("y", y.to_string()),
             ],
         );
+        if !anchored {
+            log::warn(format!(
+                "ControlCenterAnchor re-assert did not land hwnd={hwnd:#x} at ({x},{y})."
+            ));
+        }
         return;
     }
     log::result("ControlCenterAnchor", "window-not-found", false, false, &[]);
@@ -1769,6 +1816,24 @@ fn control_center_worker(
 #[cfg(test)]
 mod correction_tests {
     use super::*;
+
+    #[test]
+    fn late_reassert_requires_a_confirmed_final_rect() {
+        let target = (300, 240);
+        let rect = |left, top| RECT {
+            left,
+            top,
+            right: left + 300,
+            bottom: top + 240,
+        };
+        assert!(reassert_landed(true, Some(rect(300, 240)), target));
+        // Pixel jitter within tolerance still counts as landed.
+        assert!(reassert_landed(true, Some(rect(301, 241)), target));
+        // A failed move or a window that settled elsewhere must not report success.
+        assert!(!reassert_landed(false, Some(rect(300, 240)), target));
+        assert!(!reassert_landed(true, Some(rect(900, 600)), target));
+        assert!(!reassert_landed(true, None, target));
+    }
 
     #[test]
     fn correction_requires_stable_samples_and_accepts_pixel_jitter() {

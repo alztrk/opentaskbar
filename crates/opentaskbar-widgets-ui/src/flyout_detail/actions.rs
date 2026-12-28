@@ -56,63 +56,77 @@ impl AudioWriteQueueState {
     }
 }
 
-fn enqueue_audio_write(op: AudioWriteOp) {
-    type AudioWriteShared = Arc<(Mutex<AudioWriteQueueState>, std::sync::Condvar)>;
-    static QUEUE: OnceLock<Mutex<Option<AudioWriteShared>>> = OnceLock::new();
-    let slot = QUEUE.get_or_init(|| Mutex::new(None));
-    let Ok(mut shared_slot) = slot.lock() else {
+type AudioWriteShared = Arc<(Mutex<AudioWriteQueueState>, std::sync::Condvar)>;
+
+/// Ensures the audio write worker is running, retrying after a failed spawn.
+/// The queue stays `None` when the worker cannot start, so the next write
+/// attempts to start it again instead of queueing into an unconsumed slot.
+fn ensure_audio_worker(
+    slot: &Mutex<Option<AudioWriteShared>>,
+    spawn: impl FnOnce(Arc<(Mutex<AudioWriteQueueState>, std::sync::Condvar)>) -> bool,
+) -> Option<AudioWriteShared> {
+    let mut shared_slot = slot.lock().ok()?;
+    if let Some(existing) = shared_slot.as_ref() {
+        return Some(Arc::clone(existing));
+    }
+    let pair: AudioWriteShared = Arc::new((
+        Mutex::new(AudioWriteQueueState::default()),
+        std::sync::Condvar::new(),
+    ));
+    if !spawn(Arc::clone(&pair)) {
         opentaskbar_core::log::warn(
-            "Audio write queue is unavailable because its lock is poisoned.",
+            "Could not start the audio write worker; will retry on next change.",
         );
-        return;
-    };
-    if shared_slot.is_none() {
-        let pair: AudioWriteShared = Arc::new((
-            Mutex::new(AudioWriteQueueState::default()),
-            std::sync::Condvar::new(),
-        ));
-        let worker = Arc::clone(&pair);
-        let result = std::thread::Builder::new()
-            .name("opentaskbar-audio-write".to_owned())
-            .spawn(move || {
-                loop {
-                    let batch = {
-                        let Ok(mut state) = worker.0.lock() else {
-                            return;
-                        };
-                        while state.pending.is_empty() {
-                            match worker.1.wait(state) {
-                                Ok(next) => state = next,
-                                Err(_) => return,
-                            }
-                        }
-                        state.drain()
+        return None;
+    }
+    *shared_slot = Some(Arc::clone(&pair));
+    drop(shared_slot);
+    Some(pair)
+}
+
+fn spawn_audio_write_worker(worker: AudioWriteShared) -> bool {
+    std::thread::Builder::new()
+        .name("opentaskbar-audio-write".to_owned())
+        .spawn(move || {
+            loop {
+                let batch = {
+                    let Ok(mut state) = worker.0.lock() else {
+                        return;
                     };
-                    for item in batch {
-                        match item {
-                            AudioWriteOp::Master(pct) => set_audio_volume(pct),
-                            AudioWriteOp::MasterMute(muted) => telemetry::set_audio_mute(muted),
-                            AudioWriteOp::Mic(pct) => telemetry::set_mic_volume(pct),
-                            AudioWriteOp::MicMute(muted) => telemetry::set_mic_mute(muted),
-                            AudioWriteOp::App { session_id, pct } => {
-                                let _ = media_ext::set_app_volume(&session_id, pct);
-                            }
-                            AudioWriteOp::AppMute { session_id, muted } => {
-                                let _ = media_ext::set_app_mute(&session_id, muted);
-                            }
+                    while state.pending.is_empty() {
+                        match worker.1.wait(state) {
+                            Ok(next) => state = next,
+                            Err(_) => return,
+                        }
+                    }
+                    state.drain()
+                };
+                for item in batch {
+                    match item {
+                        AudioWriteOp::Master(pct) => set_audio_volume(pct),
+                        AudioWriteOp::MasterMute(muted) => telemetry::set_audio_mute(muted),
+                        AudioWriteOp::Mic(pct) => telemetry::set_mic_volume(pct),
+                        AudioWriteOp::MicMute(muted) => telemetry::set_mic_mute(muted),
+                        AudioWriteOp::App { session_id, pct } => {
+                            let _ = media_ext::set_app_volume(&session_id, pct);
+                        }
+                        AudioWriteOp::AppMute { session_id, muted } => {
+                            let _ = media_ext::set_app_mute(&session_id, muted);
                         }
                     }
                 }
-            });
-        if let Err(error) = result {
-            opentaskbar_core::log::warn(format!("Could not start the audio write worker: {error}"));
-            return;
-        }
-        *shared_slot = Some(pair);
-    }
-    if let Some(shared) = shared_slot.as_ref()
-        && let Ok(mut state) = shared.0.lock()
-    {
+            }
+        })
+        .is_ok()
+}
+
+fn enqueue_audio_write(op: AudioWriteOp) {
+    static QUEUE: OnceLock<Mutex<Option<AudioWriteShared>>> = OnceLock::new();
+    let slot = QUEUE.get_or_init(|| Mutex::new(None));
+    let Some(shared) = ensure_audio_worker(slot, spawn_audio_write_worker) else {
+        return;
+    };
+    if let Ok(mut state) = shared.0.lock() {
         state.push(op);
         shared.1.notify_one();
     }
@@ -239,6 +253,36 @@ pub fn queue_audio_default_device(
         }
     })
     .is_ok()
+}
+
+#[cfg(test)]
+#[test]
+fn failed_audio_worker_spawn_is_retried_on_the_next_write() {
+    let slot = Mutex::new(None);
+    let mut attempts = 0;
+    // First spawn fails: no worker slot is stored.
+    let first = ensure_audio_worker(&slot, |_| {
+        attempts += 1;
+        false
+    });
+    assert!(first.is_none());
+    assert_eq!(attempts, 1);
+    assert!(slot.lock().unwrap().is_none());
+
+    // Next write retries the spawn and succeeds, keeping the same slot for later writes.
+    let second = ensure_audio_worker(&slot, |pair| {
+        attempts += 1;
+        pair.0.lock().unwrap().push(AudioWriteOp::Master(42));
+        true
+    });
+    assert!(second.is_some());
+    assert_eq!(attempts, 2);
+    assert!(
+        matches!(second, Some(shared) if shared.0.lock().unwrap().drain() == vec![AudioWriteOp::Master(42)])
+    );
+
+    let third = ensure_audio_worker(&slot, |_| panic!("an existing worker must be reused"));
+    assert!(third.is_some());
 }
 
 #[cfg(test)]

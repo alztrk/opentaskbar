@@ -496,6 +496,92 @@ fn pid_cache_rejects_an_entry_whose_anchor_window_changed_owner() {
 }
 
 #[test]
+fn image_path_query_grows_for_an_insufficient_buffer_and_bounds_the_retry() {
+    let long_path = format!("C:\\{}\\app.exe", "a".repeat(1500));
+    let expected: Vec<u16> = long_path.encode_utf16().collect();
+    let mut calls = 0;
+    let path = read_process_image_path(|buffer, len| {
+        calls += 1;
+        if buffer.len() < expected.len() {
+            *len = (expected.len() + 1) as u32;
+            return false;
+        }
+        buffer[..expected.len()].copy_from_slice(&expected);
+        *len = expected.len() as u32;
+        true
+    });
+    assert_eq!(path.as_deref(), Some(long_path.as_str()));
+    assert_eq!(
+        calls, 2,
+        "the query must retry exactly once with the required size"
+    );
+
+    // A required length above the bound is reported as a failure, not retried forever.
+    let mut calls = 0;
+    let path = read_process_image_path(|_, len| {
+        calls += 1;
+        *len = (MAX_IMAGE_PATH_UTF16_UNITS + 1) as u32;
+        false
+    });
+    assert_eq!(path, None);
+    assert_eq!(calls, 1);
+
+    // A failure that does not report a larger requirement is not retried.
+    let mut calls = 0;
+    let path = read_process_image_path(|_, len| {
+        calls += 1;
+        *len = 1024;
+        false
+    });
+    assert_eq!(path, None);
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn unresolved_process_image_path_is_not_cached_and_is_retried() {
+    let window = HiddenWindow::new(WS_EX_TOOLWINDOW, w!("Cache retry"));
+    let pid = window_pid(window.0);
+    assert_ne!(pid, 0);
+    let mut cache = SnapshotCache::with_capacity(4);
+    cache.begin_pass();
+
+    // First pass: OpenProcess succeeded but the image-path query failed.
+    let first = cached_process_info_with(&mut cache, pid, window.0, |_| {
+        Some(ProcessInfo {
+            exe_path: String::new(),
+            aumid: "App".into(),
+        })
+    });
+    assert_eq!(first.map(|info| info.exe_path), Some(String::new()));
+    assert_eq!(cache.pid_count(), 0, "unresolved paths must not be cached");
+
+    // Second pass retries instead of reusing the incomplete result.
+    let mut loads = 0;
+    let second = cached_process_info_with(&mut cache, pid, window.0, |_| {
+        loads += 1;
+        Some(ProcessInfo {
+            exe_path: r"C:\Apps\app.exe".into(),
+            aumid: "App".into(),
+        })
+    });
+    assert_eq!(loads, 1);
+    assert_eq!(
+        second.map(|info| info.exe_path),
+        Some(r"C:\Apps\app.exe".into())
+    );
+    assert_eq!(cache.pid_count(), 1, "the resolved path is cached");
+
+    // Third pass uses the cached resolved path without loading again.
+    let third = cached_process_info_with(&mut cache, pid, window.0, |_| {
+        panic!("a resolved path must be served from the cache");
+    });
+    assert_eq!(
+        third.map(|info| info.exe_path),
+        Some(r"C:\Apps\app.exe".into())
+    );
+}
+
+#[test]
 fn pid_cache_is_bounded_and_never_displaces_a_pid_seen_in_the_same_pass() {
     let mut cache = SnapshotCache::with_capacity(2);
     cache.begin_pass();

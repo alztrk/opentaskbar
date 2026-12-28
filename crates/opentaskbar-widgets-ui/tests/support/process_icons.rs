@@ -1,13 +1,19 @@
+use opentaskbar_platform::icon_cache::RawIcon;
 use opentaskbar_ui::flyout::FlyoutIcon;
 
-/// Exercise real executable artwork in requested dumps without recording process names or paths.
-pub fn review_icons(count: usize) -> impl Iterator<Item = FlyoutIcon> {
+/// Collects up to `count` distinct executable icons from `paths`, extracting
+/// each path through `extract`. `extract` is never called for a zero count.
+pub fn collect_review_icons(
+    count: usize,
+    paths: impl IntoIterator<Item = String>,
+    mut extract: impl FnMut(&str) -> Option<RawIcon>,
+) -> Vec<FlyoutIcon> {
+    if count == 0 {
+        return Vec::new();
+    }
     let mut icons = Vec::new();
-    for process in opentaskbar_widgets::telemetry::sample_processes() {
-        let Some(path) = process.exe_path else {
-            continue;
-        };
-        let Some(raw) = opentaskbar_platform::icon_cache::extract_process_icon_cached(&path) else {
+    for path in paths {
+        let Some(raw) = extract(&path) else {
             continue;
         };
         if icons
@@ -25,5 +31,30 @@ pub fn review_icons(count: usize) -> impl Iterator<Item = FlyoutIcon> {
             break;
         }
     }
-    icons.into_iter()
+    icons
+}
+
+/// Exercise real executable artwork in requested dumps without recording process names or paths.
+pub fn review_icons(count: usize) -> impl Iterator<Item = FlyoutIcon> {
+    review_icons_with(count, || {
+        opentaskbar_widgets::telemetry::sample_processes()
+            .into_iter()
+            .filter_map(|process| process.exe_path)
+            .collect()
+    })
+}
+
+pub fn review_icons_with(
+    count: usize,
+    sample_paths: impl FnOnce() -> Vec<String>,
+) -> std::vec::IntoIter<FlyoutIcon> {
+    if count == 0 {
+        return Vec::new().into_iter();
+    }
+    collect_review_icons(
+        count,
+        sample_paths(),
+        opentaskbar_platform::icon_cache::extract_process_icon_cached,
+    )
+    .into_iter()
 }

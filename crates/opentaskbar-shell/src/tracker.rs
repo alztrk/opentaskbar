@@ -287,6 +287,32 @@ struct ProcessInfo {
     aumid: String,
 }
 
+/// Upper bound for an image path buffer; covers the Windows extended-length
+/// path limit (32,767 UTF-16 units) plus a terminating unit.
+const MAX_IMAGE_PATH_UTF16_UNITS: usize = 32_768;
+
+/// Reads a process image path, growing the buffer once the query reports that
+/// it needs more room (bounded by [`MAX_IMAGE_PATH_UTF16_UNITS`]).
+fn read_process_image_path(mut query: impl FnMut(&mut [u16], &mut u32) -> bool) -> Option<String> {
+    const INITIAL_CAPACITY: usize = 1024;
+    let mut capacity = INITIAL_CAPACITY;
+    loop {
+        let mut buffer = vec![0u16; capacity];
+        let mut len = capacity as u32;
+        if query(&mut buffer, &mut len) {
+            let len = (len as usize).min(buffer.len());
+            return (len > 0).then(|| String::from_utf16_lossy(&buffer[..len]));
+        }
+        // QueryFullProcessImageNameW reports the required capacity (including
+        // the terminating unit) in `len` when the buffer is too small.
+        let required = len as usize;
+        if required <= capacity || required > MAX_IMAGE_PATH_UTF16_UNITS {
+            return None;
+        }
+        capacity = required;
+    }
+}
+
 /// Opens one limited-query handle and reads both the image path and the
 /// packaged AUMID, so enumeration pays for only one `OpenProcess` per window.
 fn process_info(pid: u32) -> Option<ProcessInfo> {
@@ -296,19 +322,14 @@ fn process_info(pid: u32) -> Option<ProcessInfo> {
         if handle.is_null() {
             return None;
         }
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        let exe_path = read_process_image_path(|buffer, len| {
+            // SAFETY: caller provides a live process handle and a writable buffer.
+            QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), len) != 0
+        })
+        .unwrap_or_default();
         let aumid = process_aumid(handle);
         CloseHandle(handle);
-        Some(ProcessInfo {
-            exe_path: if ok != 0 {
-                String::from_utf16_lossy(&buf[..len as usize])
-            } else {
-                String::new()
-            },
-            aumid,
-        })
+        Some(ProcessInfo { exe_path, aumid })
     }
 }
 
@@ -599,6 +620,18 @@ impl SnapshotCache {
 /// still owned by that process, and re-queried with a single `OpenProcess`
 /// otherwise.
 fn cached_process_info(cache: &mut SnapshotCache, pid: u32, anchor: HWND) -> Option<ProcessInfo> {
+    cached_process_info_with(cache, pid, anchor, process_info)
+}
+
+/// Cache-aware lookup with an injected loader so failures and retries can be
+/// tested deterministically. An unresolved image path is not cached, so a
+/// transient failure is retried on a later pass.
+fn cached_process_info_with(
+    cache: &mut SnapshotCache,
+    pid: u32,
+    anchor: HWND,
+    load: impl FnOnce(u32) -> Option<ProcessInfo>,
+) -> Option<ProcessInfo> {
     let anchor_alive = cache
         .anchor_for_pid(pid)
         .is_some_and(|cached_anchor| window_pid(cached_anchor as HWND) == pid);
@@ -608,15 +641,17 @@ fn cached_process_info(cache: &mut SnapshotCache, pid: u32, anchor: HWND) -> Opt
             aumid: cached.aumid,
         });
     }
-    let info = process_info(pid)?;
-    cache.store_pid(
-        pid,
-        CachedPidInfo {
-            exe_path: info.exe_path.clone(),
-            aumid: info.aumid.clone(),
-            anchor: anchor as usize,
-        },
-    );
+    let info = load(pid)?;
+    if !info.exe_path.is_empty() {
+        cache.store_pid(
+            pid,
+            CachedPidInfo {
+                exe_path: info.exe_path.clone(),
+                aumid: info.aumid.clone(),
+                anchor: anchor as usize,
+            },
+        );
+    }
     Some(info)
 }
 
@@ -1564,11 +1599,10 @@ pub fn request_window_close(hwnd_val: usize, pid: u32) -> Result<(), WindowClose
 fn process_image_path_from_handle(
     handle: windows_sys::Win32::Foundation::HANDLE,
 ) -> Option<String> {
-    let mut buf = [0u16; 1024];
-    let mut len = buf.len() as u32;
-    // SAFETY: caller provides a live process handle opened with query access.
-    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) };
-    (ok != 0 && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    read_process_image_path(|buffer, len| {
+        // SAFETY: caller provides a live process handle opened with query access.
+        unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), len) != 0 }
+    })
 }
 
 /// Validates and terminates a process through one retained handle so a PID reuse

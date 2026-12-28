@@ -32,6 +32,43 @@ fn bgra_to_rgba_image(width: u32, height: u32, bgra: &[u8]) -> Result<image::Rgb
 #[path = "support/process_icons.rs"]
 mod process_icons;
 
+#[cfg(test)]
+mod process_icons_tests {
+    #[test]
+    fn zero_count_extracts_nothing_and_collects_no_icons() {
+        let mut extracted = 0;
+        let icons = super::process_icons::collect_review_icons(
+            0,
+            ["C:\\a.exe".to_owned(), "C:\\b.exe".to_owned()],
+            |_| {
+                extracted += 1;
+                Some(opentaskbar_platform::icon_cache::RawIcon {
+                    width: 1,
+                    height: 1,
+                    pixels: std::sync::Arc::from([1, 2, 3, 255]),
+                })
+            },
+        );
+        assert_eq!(icons, []);
+        assert_eq!(extracted, 0, "zero-count review must not extract icons");
+    }
+
+    #[test]
+    fn review_icons_returns_empty_without_sampling_when_count_is_zero() {
+        let mut sampled = false;
+        assert_eq!(super::process_icons::review_icons(0).count(), 0);
+        assert_eq!(
+            super::process_icons::review_icons_with(0, || {
+                sampled = true;
+                vec!["C:\\a.exe".to_owned()]
+            })
+            .count(),
+            0
+        );
+        assert!(!sampled, "zero count must not sample processes");
+    }
+}
+
 fn synthetic_thumb(top: (u8, u8, u8), bottom: (u8, u8, u8)) -> Arc<FlyoutIcon> {
     let (w, h) = (86u32, 62u32);
     let mut bgra = Vec::with_capacity((w * h * 4) as usize);
