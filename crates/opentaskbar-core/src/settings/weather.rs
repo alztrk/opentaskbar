@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 /// Dock chip visual appearance for the Weather widget.
 ///
 /// [`Self::Original`] is the default so existing users keep their exact current
-/// drawing, dimensions, and `WeatherCompactMode` behavior unchanged. The six
-/// redesigned appearances are opt-in.
+/// drawing, dimensions, and `WeatherCompactMode` behavior unchanged. The five
+/// redesigned appearances in [`Self::ALL`] are opt-in; [`Self::Pill`] is a
+/// retired legacy value that settings normalization migrates to
+/// [`Self::Original`] and never appears in the picker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WeatherAppearance {
     /// Original OpenTaskbar weather chip (tinted icon well, temp, place/condition, Hi/Lo).
@@ -19,7 +21,7 @@ pub enum WeatherAppearance {
     /// Daily low-to-high temperature range bar with current position dot.
     #[serde(alias = "range")]
     Range,
-    /// Semantic weather-tinted rounded capsule with optional city/wind tag.
+    /// Retired legacy appearance; migrated to [`Self::Original`] on load.
     #[serde(alias = "pill")]
     Pill,
     /// Temperature + secondary label beside a stacked humidity and wind column.

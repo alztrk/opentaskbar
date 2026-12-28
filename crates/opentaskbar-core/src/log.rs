@@ -167,13 +167,29 @@ fn parent_pid() -> u32 {
     0
 }
 
-/// Bounded, delimiter-safe rendering of a process's arguments for the
-/// SessionStart record: at most the first 8 arguments, each truncated to 48
-/// characters, joined with `|` so embedded spaces stay inside one field.
+/// Bounded, field-safe rendering of a process's arguments for the SessionStart
+/// record: at most the first 8 arguments, each truncated to 48 characters,
+/// joined with `|`. Whitespace and control characters are percent-encoded (and
+/// `%` itself) so the `key=value` log format stays parseable and one record
+/// never splits across lines.
 fn sanitized_args(args: &[String]) -> String {
     args.iter()
         .take(8)
-        .map(|arg| arg.chars().take(48).collect::<String>().replace('|', "/"))
+        .map(|arg| {
+            arg.chars()
+                .take(48)
+                .flat_map(|ch| match ch {
+                    ' ' => "%20".chars().collect::<Vec<_>>(),
+                    '\t' => "%09".chars().collect(),
+                    '\n' => "%0A".chars().collect(),
+                    '\r' => "%0D".chars().collect(),
+                    '|' => "/".chars().collect(),
+                    '%' => "%25".chars().collect(),
+                    c if c.is_control() => format!("%{:02X}", c as u32).chars().collect(),
+                    c => vec![c],
+                })
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("|")
 }

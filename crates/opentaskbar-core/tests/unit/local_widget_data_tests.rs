@@ -399,6 +399,72 @@ fn unsupported_or_inconsistent_data_is_rejected() {
 }
 
 #[test]
+fn invalid_records_do_not_shadow_later_valid_records_with_the_same_id() {
+    let path = temp_file("widget-data.json");
+    fs::create_dir_all(path.parent().expect("temp file parent")).expect("temp directory");
+    fs::write(
+        &path,
+        br#"{
+            "schema_version": 1,
+            "next_id": 8,
+            "notes": [
+                {"id":1,"title":"  ","body":"invalid title but valid id","pinned":false,"updated_at_unix_ms":0},
+                {"id":1,"title":"Valid note","body":"","pinned":false,"updated_at_unix_ms":0}
+            ],
+            "tasks": [
+                {"id":2,"title":"","completed":false,"created_at_unix_ms":0},
+                {"id":2,"title":"Valid task","completed":false,"created_at_unix_ms":0}
+            ],
+            "file_drop_entries": [
+                {"id":3,"path":"relative.txt","added_at_unix_ms":0},
+                {"id":3,"path":"C:\\Temp\\valid.txt","added_at_unix_ms":0}
+            ],
+            "clipboard_history_entries": [
+                {"id":4,"content":{"kind":"jpeg_base64","value":"AAAA"},"source_app":null,"captured_at_unix_ms":0,"pinned":false},
+                {"id":4,"content":{"kind":"text","value":"valid"},"source_app":null,"captured_at_unix_ms":0,"pinned":false}
+            ]
+        }"#,
+    )
+    .expect("invalid-first fixture");
+
+    let loaded = load_from(&path).expect("later valid records should load");
+    assert_eq!(loaded.notes().len(), 1);
+    assert_eq!(loaded.notes()[0].title, "Valid note");
+    assert_eq!(loaded.tasks().len(), 1);
+    assert_eq!(loaded.tasks()[0].title, "Valid task");
+    assert_eq!(loaded.file_drop_entries().len(), 1);
+    assert_eq!(loaded.file_drop_entries()[0].path, "C:\\Temp\\valid.txt");
+    assert_eq!(loaded.clipboard_history_entries().len(), 1);
+    assert_eq!(
+        loaded.clipboard_history_entries()[0].content,
+        ClipboardEntryContent::Text("valid".to_owned())
+    );
+
+    // Cross-collection collisions still let the first valid record win.
+    fs::write(
+        &path,
+        br#"{
+            "schema_version": 1,
+            "next_id": 6,
+            "notes": [
+                {"id":5,"title":"  ","body":"bad","pinned":false,"updated_at_unix_ms":0},
+                {"id":5,"title":"Note wins","body":"","pinned":false,"updated_at_unix_ms":0}
+            ],
+            "tasks": [
+                {"id":5,"title":"Task with same id","completed":false,"created_at_unix_ms":0}
+            ]
+        }"#,
+    )
+    .expect("cross-collection fixture");
+    let loaded = load_from(&path).expect("cross-collection data should load");
+    assert_eq!(loaded.notes().len(), 1);
+    assert_eq!(loaded.notes()[0].title, "Note wins");
+    assert_eq!(loaded.tasks(), []);
+
+    let _ = fs::remove_dir_all(path.parent().expect("temp file parent"));
+}
+
+#[test]
 fn broken_or_newer_records_are_skipped_without_losing_the_rest() {
     let path = temp_file("widget-data.json");
     fs::create_dir_all(path.parent().expect("temp file parent")).expect("temp directory");

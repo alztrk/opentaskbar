@@ -482,10 +482,12 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         let Ok(note) = QuickNote::deserialize(item) else {
             continue;
         };
+        // Validate the complete record before reserving its ID so an invalid
+        // record cannot shadow a later valid record with the same ID.
         if note.id == 0
-            || !ids.insert(note.id)
             || validate_title(&note.title).is_err()
             || note.body.chars().count() > MAX_NOTE_BODY_CHARS
+            || !ids.insert(note.id)
         {
             continue;
         }
@@ -510,7 +512,7 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         let Ok(task) = TodoTask::deserialize(item) else {
             continue;
         };
-        if task.id == 0 || !ids.insert(task.id) || validate_title(&task.title).is_err() {
+        if task.id == 0 || validate_title(&task.title).is_err() || !ids.insert(task.id) {
             continue;
         }
         max_id = max_id.max(task.id);
@@ -524,7 +526,7 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         let Ok(entry) = FileDropEntry::deserialize(item) else {
             continue;
         };
-        if entry.id == 0 || !ids.insert(entry.id) || validate_file_path(&entry.path).is_err() {
+        if entry.id == 0 || validate_file_path(&entry.path).is_err() || !ids.insert(entry.id) {
             continue;
         }
         max_id = max_id.max(entry.id);
@@ -539,9 +541,9 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
             continue;
         };
         if entry.id == 0
-            || !ids.insert(entry.id)
             || validate_clipboard_content(&entry.content).is_err()
             || validate_clipboard_source(entry.source_app.as_deref()).is_err()
+            || !ids.insert(entry.id)
         {
             continue;
         }

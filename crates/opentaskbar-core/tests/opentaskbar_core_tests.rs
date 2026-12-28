@@ -20,8 +20,10 @@
 
 use std::collections::BTreeSet;
 
-use opentaskbar_core::settings::{DockSettings, canonical_widget_setting_id};
-use serde::{Deserialize, Serialize};
+use opentaskbar_core::hotkey::HotkeyChoice;
+use opentaskbar_core::settings::{
+    DockProfile, DockSettings, StartButtonPlacement, canonical_widget_setting_id,
+};
 use serde_json::{Map, Value, json};
 
 /// 118 public constructor properties of `Models/DockSettings.cs` (in source order).
@@ -236,6 +238,7 @@ fn representative_value(key: &str) -> Value {
     ];
     const ARRAYS: &[&str] = &[
         "PinOrder",
+        "HiddenApps",
         "Widgets",
         "InstalledWidgets",
         "StackFolders",
@@ -407,16 +410,6 @@ fn alias_keys_do_not_disappear() {
     }
 }
 
-/// Local mirror of the *contract* `DockProfile` (adds `flatten extra` to the
-/// real type; this reference test does not depend on that change).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct ContractProfile {
-    name: String,
-    #[serde(flatten)]
-    extra: Map<String, Value>,
-}
-
 #[test]
 fn dock_profile_mandatory_fields_survive_round_trip() {
     let mut raw = Map::new();
@@ -426,88 +419,77 @@ fn dock_profile_mandatory_fields_survive_round_trip() {
     }
     raw.insert("SomeFutureProfileField".into(), json!("keep-me"));
 
-    let profile: ContractProfile = serde_json::from_value(Value::Object(raw)).unwrap();
+    let profile: DockProfile = serde_json::from_value(Value::Object(raw)).unwrap();
+    assert_eq!(profile.name, "Focus profile");
+    assert_eq!(profile.launcher_hotkey, Some(HotkeyChoice::AltSpace));
+    assert_eq!(profile.dock_hotkey, Some(HotkeyChoice::CtrlAltD));
     let back = serde_json::to_value(&profile).unwrap();
     let object = back.as_object().unwrap();
     for key in PROFILE_MANDATORY_KEYS {
         assert!(object.contains_key(*key), "profile field {key} was dropped");
     }
     assert_eq!(object["SomeFutureProfileField"], json!("keep-me"));
-}
-
-/// `DockSettingsStore.IsValid()` rule subset (C1 §validate).
-fn validate_contract(values: &Map<String, Value>) -> Vec<&'static str> {
-    let mut errors = Vec::new();
-    if values.get("LauncherHotkey") == values.get("DockHotkey")
-        && values.get("LauncherHotkey").is_some()
-    {
-        errors.push("hotkeys must differ");
-    }
-    for key in [
-        "DockWidthPercent",
-        "DockTopGapPercent",
-        "DockBottomGapPercent",
-        "DockHeightPercent",
-    ] {
-        if let Some(n) = values.get(key).and_then(Value::as_i64)
-            && !(10..=100).contains(&n)
-        {
-            errors.push("percent out of range");
-        }
-    }
-    if let Some(n) = values
-        .get("WirelessBatteryPollSeconds")
-        .and_then(Value::as_i64)
-        && !(15..=300).contains(&n)
-    {
-        errors.push("wireless poll out of range");
-    }
-    if let Some(n) = values.get("BurnInShiftMinutes").and_then(Value::as_i64)
-        && !(5..=120).contains(&n)
-    {
-        errors.push("burn-in interval out of range");
-    }
-    if let Some(n) = values
-        .get("OledLowBatteryThreshold")
-        .and_then(Value::as_i64)
-        && ![0, 10, 20, 30, 50].contains(&n)
-    {
-        errors.push("invalid low battery threshold");
-    }
-    if let Some(n) = values.get("AnimationFpsCap").and_then(Value::as_i64)
-        && ![0, 30, 60, 120].contains(&n)
-    {
-        errors.push("invalid animation fps cap");
-    }
-    if values.get("StartPlacement").and_then(Value::as_str) == Some("InWidgets")
-        && values.get("StartWidgetIndex").and_then(Value::as_i64) == Some(-1)
-    {
-        errors.push("invalid island placement");
-    }
-    errors
+    assert_eq!(profile.extra["SomeFutureProfileField"], json!("keep-me"));
 }
 
 #[test]
 fn validate_rejects_hotkey_collisions_and_out_of_range_values() {
-    let mut bad = Map::new();
-    bad.insert("LauncherHotkey".into(), json!("AltSpace"));
-    bad.insert("DockHotkey".into(), json!("AltSpace"));
-    bad.insert("DockWidthPercent".into(), json!(9));
-    bad.insert("WirelessBatteryPollSeconds".into(), json!(5));
-    bad.insert("StartPlacement".into(), json!("InWidgets"));
-    bad.insert("StartWidgetIndex".into(), json!(-1));
-    let errors = validate_contract(&bad);
-    assert_eq!(errors.len(), 4, "{errors:?}");
+    let mut bad = DockSettings {
+        launcher_hotkey: HotkeyChoice::AltSpace,
+        dock_hotkey: HotkeyChoice::AltSpace,
+        dock_width_percent: 9,
+        wireless_battery_poll_seconds: 5,
+        start_placement: StartButtonPlacement::InWidgets,
+        start_widget_index: -1,
+        burn_in_shift_minutes: 4,
+        oled_low_battery_threshold: 40,
+        animation_fps_cap: 90,
+        ..DockSettings::default()
+    };
+    let errors = bad.validate();
+    for code in [
+        "HotkeysConflict",
+        "DockWidthPercentOutOfRange",
+        "WirelessPollOutOfRange",
+        "BurnInShiftMinutesOutOfRange",
+        "OledLowBatteryThresholdInvalid",
+        "AnimationFpsCapInvalid",
+    ] {
+        assert!(errors.contains(&code), "missing {code}: {errors:?}");
+    }
+
+    // Production validation does not reject InWidgets with index -1 (the
+    // reference's IsValid() rule is intentionally not part of `validate()`).
+    let mut placed = DockSettings {
+        start_placement: StartButtonPlacement::InWidgets,
+        start_widget_index: -1,
+        ..DockSettings::default()
+    };
+    assert!(placed.validate().is_empty(), "{:?}", placed.validate());
+
+    // Undoing each violation clears its code.
+    bad.dock_hotkey = HotkeyChoice::CtrlAltD;
+    bad.dock_width_percent = 60;
+    bad.wireless_battery_poll_seconds = 30;
+    bad.burn_in_shift_minutes = 30;
+    bad.oled_low_battery_threshold = 0;
+    bad.animation_fps_cap = 0;
+    assert_eq!(bad.validate(), [] as [&str; 0]);
+
+    placed.dock_width_percent = 60;
+    assert_eq!(placed.validate(), [] as [&str; 0]);
 }
 
 #[test]
 fn validate_accepts_a_well_formed_settings_object() {
-    let mut good = Map::new();
-    good.insert("LauncherHotkey".into(), json!("AltSpace"));
-    good.insert("DockHotkey".into(), json!("CtrlAltD"));
-    good.insert("DockWidthPercent".into(), json!(60));
-    good.insert("WirelessBatteryPollSeconds".into(), json!(30));
-    assert_eq!(validate_contract(&good), [] as [&str; 0]);
+    let good = DockSettings {
+        launcher_hotkey: HotkeyChoice::AltSpace,
+        dock_hotkey: HotkeyChoice::CtrlAltD,
+        dock_width_percent: 60,
+        wireless_battery_poll_seconds: 30,
+        ..DockSettings::default()
+    };
+    assert_eq!(good.validate(), [] as [&str; 0]);
 }
 
 /// The subset rule itself is still enforced by `validate()`; only `load_from()`/`migrate_legacy()`
@@ -629,12 +611,17 @@ fn display_care_fields_round_trip_with_reference_pascal_case_names() {
 
 #[test]
 fn display_care_validation_matches_reference_ranges() {
-    let mut bad = Map::new();
-    bad.insert("BurnInShiftMinutes".into(), json!(4));
-    bad.insert("OledLowBatteryThreshold".into(), json!(40));
-    bad.insert("AnimationFpsCap".into(), json!(90));
-    let errors = validate_contract(&bad);
+    let bad = DockSettings {
+        burn_in_shift_minutes: 4,
+        oled_low_battery_threshold: 40,
+        animation_fps_cap: 90,
+        ..DockSettings::default()
+    };
+    let errors = bad.validate();
     assert_eq!(errors.len(), 3, "{errors:?}");
+    assert!(errors.contains(&"BurnInShiftMinutesOutOfRange"));
+    assert!(errors.contains(&"OledLowBatteryThresholdInvalid"));
+    assert!(errors.contains(&"AnimationFpsCapInvalid"));
 
     let mut settings = DockSettings {
         burn_in_shift_minutes: 121,

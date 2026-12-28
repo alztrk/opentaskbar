@@ -81,6 +81,27 @@ fn session_args_are_bounded_and_delimiter_safe() {
 }
 
 #[test]
+fn session_args_encode_whitespace_and_control_characters() {
+    let args = vec![
+        "--diagnostics=C:\\Users\\Jane Doe\\out".to_owned(),
+        "tab\there".to_owned(),
+        "line\nbreak\rreturn".to_owned(),
+        "100%".to_owned(),
+    ];
+    let rendered = sanitized_args(&args);
+    assert_eq!(
+        rendered,
+        "--diagnostics=C:\\Users\\Jane%20Doe\\out|tab%09here|line%0Abreak%0Dreturn|100%25"
+    );
+    assert!(
+        !rendered.contains(' '),
+        "spaces must not split key=value fields"
+    );
+    assert!(!rendered.contains('\n') && !rendered.contains('\r'));
+    assert!(!rendered.contains('\t'));
+}
+
+#[test]
 fn structured_events_always_carry_seq_and_writing_process() {
     let bare = event_fields(&[], 41, 8048);
     assert_eq!(bare[0], ("seq".to_owned(), "41".to_owned()));
