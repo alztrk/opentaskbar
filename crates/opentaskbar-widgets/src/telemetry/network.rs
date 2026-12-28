@@ -110,36 +110,69 @@ impl Drop for NetInFlightGuard {
     }
 }
 
+/// Spawns the network-sampler worker and returns its request sender.
+fn spawn_net_worker() -> std::io::Result<SyncSender<()>> {
+    let (tx, rx) = sync_channel::<()>(1);
+    std::thread::Builder::new()
+        .name("opentaskbar-net".to_owned())
+        .stack_size(NET_WORKER_STACK_BYTES)
+        .spawn(move || {
+            while rx.recv().is_ok() {
+                let _guard = NetInFlightGuard;
+                let totals = std::panic::catch_unwind(read_net_counters).ok().flatten();
+                let at = Instant::now();
+                let mut latest = NET_TOTALS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                latest.publish(totals, at);
+            }
+        })
+        .map(|_handle| tx)
+}
+
 /// Queues one adapter read unless one is already running or queued. Never blocks and
 /// never calls `GetIfTable2` on the caller's thread.
 fn request_net_totals() {
-    static WORKER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+    static WORKER: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
+    request_net_totals_with(&WORKER, spawn_net_worker);
+}
+
+/// Stores only a successfully spawned sender, so a transient spawn failure is
+/// retried on the next request instead of disabling sampling for the process.
+fn request_net_totals_with(
+    worker: &Mutex<Option<SyncSender<()>>>,
+    spawn: impl FnOnce() -> std::io::Result<SyncSender<()>>,
+) {
     if NET_TOTALS_IN_FLIGHT
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
         return;
     }
-    let worker = WORKER.get_or_init(|| {
-        let (tx, rx) = sync_channel::<()>(1);
-        std::thread::Builder::new()
-            .name("opentaskbar-net".to_owned())
-            .stack_size(NET_WORKER_STACK_BYTES)
-            .spawn(move || {
-                while rx.recv().is_ok() {
-                    let _guard = NetInFlightGuard;
-                    let totals = std::panic::catch_unwind(read_net_counters).ok().flatten();
-                    let at = Instant::now();
-                    let mut latest = NET_TOTALS
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    latest.publish(totals, at);
+    let queued = {
+        let mut slot = worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_none() {
+            match spawn() {
+                Ok(tx) => *slot = Some(tx),
+                Err(_) => {
+                    drop(slot);
+                    NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
+                    return;
                 }
-            })
-            .ok()
-            .map(|_| tx)
-    });
-    let queued = worker.as_ref().is_some_and(|tx| tx.try_send(()).is_ok());
+            }
+        }
+        match slot.as_ref().map(|tx| tx.try_send(())) {
+            Some(Ok(())) => true,
+            Some(Err(std::sync::mpsc::TrySendError::Full(()))) => false,
+            // The worker exited; clear the dead sender so the next request respawns.
+            Some(Err(std::sync::mpsc::TrySendError::Disconnected(()))) | None => {
+                *slot = None;
+                false
+            }
+        }
+    };
     if !queued {
         NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
     }
@@ -474,6 +507,36 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_start_failure_is_retried_on_the_next_request() {
+        let worker = Mutex::new(None);
+        NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
+        request_net_totals_with(&worker, || Err(std::io::Error::other("spawn failed")));
+        assert!(worker.lock().expect("worker slot").is_none());
+        assert!(!NET_TOTALS_IN_FLIGHT.load(Ordering::Acquire));
+
+        let (tx, rx) = sync_channel::<()>(1);
+        let mut spawned = 0;
+        request_net_totals_with(&worker, || {
+            spawned += 1;
+            Ok(tx)
+        });
+        assert_eq!(spawned, 1);
+        assert!(worker.lock().expect("worker slot").is_some());
+        assert_eq!(rx.try_recv(), Ok(()));
+        assert!(NET_TOTALS_IN_FLIGHT.load(Ordering::Acquire));
+
+        // A healthy worker is not respawned on later requests.
+        NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
+        request_net_totals_with(&worker, || {
+            spawned += 1;
+            Err(std::io::Error::other("must not respawn"))
+        });
+        assert_eq!(spawned, 1);
+        assert_eq!(rx.try_recv(), Ok(()));
+        NET_TOTALS_IN_FLIGHT.store(false, Ordering::Release);
+    }
 
     #[test]
     fn latest_totals_are_taken_once_per_generation() {

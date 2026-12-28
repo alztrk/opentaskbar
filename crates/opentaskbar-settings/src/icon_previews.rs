@@ -258,6 +258,14 @@ impl PreviewCache {
         to_request
     }
 
+    /// Releases claims whose work item was never handed to a running worker, so
+    /// a later sync can request those keys again.
+    pub(crate) fn release_in_flight(&mut self, keys: &[PreviewKey]) {
+        for key in keys {
+            self.in_flight.remove(key);
+        }
+    }
+
     pub(crate) fn complete(&mut self, key: PreviewKey, image: Option<Arc<RenderImage>>) {
         self.in_flight.remove(&key);
         match image {
@@ -544,7 +552,10 @@ impl IconPreviews {
                     .queue
                     .push_back(WorkItem::LoadApps(AppListInput::from_settings(settings)));
             }
-            self.ensure_worker_started(cx);
+            if !self.ensure_worker_started(cx) {
+                // Retry the app-list load on the next sync after a spawn failure.
+                self.apps_requested = false;
+            }
             return;
         }
 
@@ -561,12 +572,21 @@ impl IconPreviews {
         );
         let to_request = self.cache.sync_requests(&desired);
         if !to_request.is_empty() {
+            let mut queued = Vec::with_capacity(to_request.len());
             if let Ok(mut state) = self.shared.state.lock() {
                 for key in to_request {
-                    state.queue.push_back(WorkItem::Bake(key));
+                    state.queue.push_back(WorkItem::Bake(key.clone()));
+                    queued.push(key);
                 }
             }
-            self.ensure_worker_started(cx);
+            if !self.ensure_worker_started(cx) {
+                // The worker never started, so these claims can never complete:
+                // release them and drop the orphaned queue so the next sync retries.
+                if let Ok(mut state) = self.shared.state.lock() {
+                    state.queue.retain(|item| !matches!(item, WorkItem::Bake(_)));
+                }
+                self.cache.release_in_flight(&queued);
+            }
         }
     }
 
@@ -592,31 +612,18 @@ impl IconPreviews {
         (changed, running)
     }
 
-    fn ensure_worker_started(&mut self, cx: &mut Context<SettingsView>) {
-        let should_spawn = match self.shared.state.lock() {
-            Ok(mut state) => {
-                if state.running || state.queue.is_empty() {
-                    false
-                } else {
-                    state.running = true;
-                    true
-                }
-            }
-            Err(_) => return,
-        };
+    /// Returns `false` only when a required worker spawn failed.
+    fn ensure_worker_started(&mut self, cx: &mut Context<SettingsView>) -> bool {
+        self.ensure_worker_started_with(cx, spawn_preview_worker)
+    }
 
-        if should_spawn {
-            let shared = Arc::clone(&self.shared);
-            let spawned = std::thread::Builder::new()
-                .name("otb-icon-previews".into())
-                .spawn(move || run_worker_loop(shared));
-            if spawned.is_err() {
-                if let Ok(mut state) = self.shared.state.lock() {
-                    state.running = false;
-                    state.queue.clear();
-                }
-                return;
-            }
+    fn ensure_worker_started_with(
+        &mut self,
+        cx: &mut Context<SettingsView>,
+        spawn: impl FnOnce(Arc<WorkerShared>) -> std::io::Result<()>,
+    ) -> bool {
+        if !spawn_worker_if_needed(&self.shared, spawn) {
+            return false;
         }
 
         if !self.polling {
@@ -649,7 +656,44 @@ impl IconPreviews {
             })
             .detach();
         }
+        true
     }
+}
+
+fn spawn_preview_worker(shared: Arc<WorkerShared>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("otb-icon-previews".into())
+        .spawn(move || run_worker_loop(shared))
+        .map(|_| ())
+}
+
+/// Starts the worker when work is queued and none is running. Returns `false`
+/// only when a required spawn failed; the caller must then release the preview
+/// claims it created for that work so a later sync retries them.
+fn spawn_worker_if_needed(
+    shared: &Arc<WorkerShared>,
+    spawn: impl FnOnce(Arc<WorkerShared>) -> std::io::Result<()>,
+) -> bool {
+    let should_spawn = match shared.state.lock() {
+        Ok(mut state) => {
+            if state.running || state.queue.is_empty() {
+                false
+            } else {
+                state.running = true;
+                true
+            }
+        }
+        Err(_) => return true,
+    };
+
+    if should_spawn && spawn(Arc::clone(shared)).is_err() {
+        if let Ok(mut state) = shared.state.lock() {
+            state.running = false;
+            state.queue.clear();
+        }
+        return false;
+    }
+    true
 }
 
 impl Drop for IconPreviews {
@@ -683,6 +727,67 @@ mod tests {
             guarded(|| assert_eq!(1, 2, "simulated decoder panic")),
             None
         );
+    }
+
+    #[test]
+    fn spawn_failure_releases_claims_and_retries() {
+        let shared = Arc::new(WorkerShared::default());
+        let mut cache = PreviewCache::default();
+        let key = PreviewKey {
+            source: PreviewSource::Sample,
+            look: IconLook::new(IconStyle::Original, true),
+        };
+        assert_eq!(
+            cache.sync_requests(std::slice::from_ref(&key)),
+            vec![key.clone()]
+        );
+        {
+            let mut state = shared.state.lock().unwrap();
+            state.queue.push_back(WorkItem::Bake(key.clone()));
+        }
+        // Simulate a transient thread-spawn failure.
+        assert!(!spawn_worker_if_needed(&shared, |_| {
+            Err(std::io::Error::other("spawn failed"))
+        }));
+        {
+            let state = shared.state.lock().unwrap();
+            assert!(!state.running);
+            assert!(state.queue.is_empty());
+        }
+        // The view rolls the failed claims back; the next sync must retry.
+        cache.release_in_flight(&[key.clone()]);
+        assert_eq!(
+            cache.sync_requests(std::slice::from_ref(&key)),
+            vec![key.clone()]
+        );
+
+        shared
+            .state
+            .lock()
+            .unwrap()
+            .queue
+            .push_back(WorkItem::Bake(key.clone()));
+        let started = spawn_worker_if_needed(&shared, |_| Ok(()));
+        assert!(started);
+        let state = shared.state.lock().unwrap();
+        assert!(state.running);
+        assert_eq!(state.queue.len(), 1);
+    }
+
+    #[test]
+    fn cache_does_not_retry_while_a_key_is_in_flight() {
+        let mut cache = PreviewCache::default();
+        let key = PreviewKey {
+            source: PreviewSource::Sample,
+            look: IconLook::new(IconStyle::Original, true),
+        };
+        assert_eq!(
+            cache.sync_requests(std::slice::from_ref(&key)),
+            vec![key.clone()]
+        );
+        assert!(cache.sync_requests(std::slice::from_ref(&key)).is_empty());
+        cache.complete(key.clone(), None);
+        assert!(cache.sync_requests(std::slice::from_ref(&key)).is_empty());
     }
 
     #[test]
