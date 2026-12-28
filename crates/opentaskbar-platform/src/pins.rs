@@ -328,6 +328,54 @@ fn resolve_shortcut(lnk_path: &str) -> ShortcutMeta {
     }
 }
 
+fn has_extension(path: &str, extension: &str) -> bool {
+    Path::new(path.trim())
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+}
+
+/// Executable whose tray-resident instance a pin click may wake, if any.
+///
+/// A plain `.exe` pin wakes itself. A `.lnk` pin (the form native taskbar
+/// pins take) wakes its target only when the shortcut is a plain pointer
+/// to that executable: argument-carrying shortcuts (browser profiles and
+/// the like) and AUMID/packaged shortcuts keep their launch semantics and
+/// must not be collapsed into "wake whatever tray icon that exe owns".
+/// Cold launches still execute the original pin path, so shortcut working
+/// directory and icon semantics are preserved.
+pub fn tray_wake_target_exe(launch_path: &str) -> Option<String> {
+    let path = launch_path.trim();
+    if has_extension(path, "exe") {
+        return (!is_frame_host_spec(path)).then(|| path.to_owned());
+    }
+    if !has_extension(path, "lnk") {
+        return None;
+    }
+    let _com = super::com::ComApartment::sta()?;
+    let meta = resolve_shortcut(path);
+    tray_wake_target_from_meta(
+        meta.target_exe.as_deref(),
+        meta.has_arguments,
+        meta.aumid.as_deref(),
+    )
+}
+
+fn tray_wake_target_from_meta(
+    target_exe: Option<&str>,
+    has_arguments: bool,
+    aumid: Option<&str>,
+) -> Option<String> {
+    if has_arguments || aumid.is_some_and(|id| !id.trim().is_empty()) {
+        return None;
+    }
+    let target = target_exe?.trim();
+    (has_extension(target, "exe")
+        && !is_frame_host_spec(target)
+        && !target.to_ascii_lowercase().contains(r"\windowsapps\"))
+    .then(|| target.to_owned())
+}
+
 fn explorer_arguments_aumid(arguments: &str) -> Option<&str> {
     let arguments_lower = arguments.to_ascii_lowercase();
     let start = arguments_lower.find("shell:appsfolder\\")?;

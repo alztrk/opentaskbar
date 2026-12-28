@@ -81,6 +81,48 @@ fn legacy_pin_json_defaults_aumid_and_omits_it_when_serializing() {
 }
 
 #[test]
+fn tray_wake_target_resolves_plain_shortcuts_only() {
+    // Plain executable pins wake themselves; non-executables never wake.
+    assert_eq!(
+        tray_wake_target_exe(r"C:\Apps\WinAuth.exe").as_deref(),
+        Some(r"C:\Apps\WinAuth.exe")
+    );
+    assert_eq!(tray_wake_target_exe(r"C:\Apps\notes.txt"), None);
+    assert_eq!(
+        tray_wake_target_exe(r"C:\Windows\System32\ApplicationFrameHost.exe"),
+        None
+    );
+
+    // A plain shortcut target is wakeable; arguments, an AUMID, a packaged
+    // target or a non-executable target keep launch semantics instead.
+    assert_eq!(
+        tray_wake_target_from_meta(Some(r"C:\Apps\WinAuth.exe"), false, None).as_deref(),
+        Some(r"C:\Apps\WinAuth.exe")
+    );
+    assert_eq!(
+        tray_wake_target_from_meta(Some(r"C:\Apps\browser.exe"), true, None),
+        None
+    );
+    assert_eq!(
+        tray_wake_target_from_meta(Some(r"C:\Apps\app.exe"), false, Some("Example.App")),
+        None
+    );
+    assert_eq!(
+        tray_wake_target_from_meta(
+            Some(r"C:\Program Files\WindowsApps\Example_1.0\app.exe"),
+            false,
+            None
+        ),
+        None
+    );
+    assert_eq!(
+        tray_wake_target_from_meta(Some(r"C:\Apps\folder"), false, None),
+        None
+    );
+    assert_eq!(tray_wake_target_from_meta(None, false, None), None);
+}
+
+#[test]
 fn icon_candidates_prefer_appsfolder_and_exclude_frame_host() {
     assert_eq!(
         icon_candidates_for_app(

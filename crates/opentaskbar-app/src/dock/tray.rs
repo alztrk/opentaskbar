@@ -2267,6 +2267,101 @@ fn activate_background_app(
     launch_fallback(owner, &app, generation);
 }
 
+/// Dock app-pin click for an app with no visible window: if the exact
+/// executable is already running with a tray icon, wake that instance
+/// through the tray activation route instead of executing the exe again
+/// (which some apps treat as a fresh start). Returns `false` when no
+/// running tray instance exists, so the caller launches normally.
+pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
+    // Native taskbar pins are `.lnk` files; resolving a plain shortcut to
+    // its target lets those pins wake the tray-resident instance instead
+    // of executing the shortcut and paying a second process start.
+    let Some(path) = pins::tray_wake_target_exe(launch_path) else {
+        return false;
+    };
+    // Enumeration touches the registry and every top-level window, so it
+    // runs on the activation worker; the worker launches the pin itself
+    // when no tray-resident instance turns up, keeping cold launches
+    // working exactly once.
+    let generation = next_activation_generation();
+    let launch_path = launch_path.trim().to_owned();
+    dispatch_tray_activation(generation, None, move |generation, point| {
+        // Fast path: a live-observed tray icon needs no registry/window
+        // enumeration. Match by exact path first, then by file name (the
+        // pin path and the running image path can differ in directory).
+        let file = file_lower(&path);
+        let live_app = live_tray::snapshot()
+            .into_iter()
+            .filter(|icon| icon.pid != 0)
+            .filter(|icon| {
+                icon.exe_path.eq_ignore_ascii_case(&path)
+                    || file_lower(&icon.exe_path) == file
+            })
+            .min_by_key(|icon| {
+                (
+                    u8::from(!icon.exe_path.eq_ignore_ascii_case(&path)),
+                    u8::from(icon.hidden),
+                )
+            })
+            .map(|icon| BackgroundApp {
+                name: friendly_name(&icon.exe_path),
+                tooltip: Some(icon.tooltip.clone()),
+                exe_path: icon.exe_path.clone(),
+                hwnd: 0,
+                pid: icon.pid,
+                key: None,
+                tray_hwnd: icon.hwnd,
+                tray_uid: Some(icon.uid),
+                tray_guid: icon.guid.clone(),
+                callback_message: icon.callback_message,
+                tray_version: icon.version,
+                registry_icon: None,
+            });
+        if let Some(app) = live_app {
+            // Same route as a tray single click (which opens instantly):
+            // post to the tray callback first instead of the open-intent
+            // direct-restore path with its waits and fallbacks.
+            activate_background_app(owner, app, generation, point, Some(false), None);
+            return;
+        }
+        // Relaxed match over the enumerated rows: exact path wins, then a
+        // file-name match whose pid's real image confirms the same file,
+        // then a pid-less registry row for the exact path. This covers
+        // pins whose directory differs from the running image and rows
+        // whose owner pid could not be confirmed during enumeration.
+        let apps = enumerate_background_apps_identity_only();
+        let rank = |app: &BackgroundApp| -> Option<u8> {
+            let exact = app.exe_path.eq_ignore_ascii_case(&path);
+            if exact && app.pid != 0 {
+                Some(0)
+            } else if app.pid != 0
+                && file_lower(&app.exe_path) == file
+                && process_image_path(app.pid)
+                    .is_some_and(|image| file_lower(&image) == file)
+            {
+                Some(1)
+            } else if exact {
+                Some(2)
+            } else {
+                None
+            }
+        };
+        let app = apps
+            .into_iter()
+            .filter_map(|app| rank(&app).map(|r| (r, app)))
+            .min_by_key(|(r, _)| *r)
+            .map(|(_, app)| app);
+        if let Some(app) = app {
+            activate_background_app(owner, app, generation, point, Some(false), None);
+        } else if activation_is_current(generation) {
+            // Cold launch executes the original pin (shortcut included)
+            // so its working directory and launch semantics are kept.
+            launch_app_from_owner(owner, launch_path);
+        }
+    });
+    true
+}
+
 pub(super) fn open_pinned_app(owner_hwnd: usize, pin_key: &str) {
     open_pinned_app_for_generation(owner_hwnd, pin_key, next_activation_generation());
 }
