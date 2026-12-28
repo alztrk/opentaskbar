@@ -13,7 +13,15 @@ use serde::{Deserialize, Serialize};
 pub enum ClockAppearance {
     /// Existing OpenTaskbar clock layout (honors `ClockDateLayout`: Beside / DateFirst / Below).
     #[default]
-    #[serde(alias = "original", alias = "classic", alias = "default")]
+    #[serde(
+        alias = "original",
+        alias = "classic",
+        alias = "default",
+        alias = "TimezoneCapsule",
+        alias = "tz-capsule",
+        alias = "tz_capsule",
+        alias = "timezone-capsule"
+    )]
     Original,
     /// Two-line centered stack: time on top, compact date below.
     #[serde(alias = "stacked-classic", alias = "stacked_classic")]
@@ -30,35 +38,29 @@ pub enum ClockAppearance {
     /// Time and date with a 24-hour day progress percentage pill and 2.5 DIP bottom progress bar.
     #[serde(alias = "day-progress", alias = "day_progress")]
     DayProgress,
-    /// Local time and date paired with a sun/moon phase glyph and UTC offset badge.
-    #[serde(alias = "tz-capsule", alias = "tz_capsule", alias = "timezone-capsule")]
-    TimezoneCapsule,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
 }
 
 impl ClockAppearance {
-    /// Ordered user-selectable appearances shown in the Settings drawer picker:
-    /// Original (default) followed by the six opt-in appearances.
-    pub const ALL: [Self; 7] = [
+    /// Ordered user-selectable appearances shown in the Settings drawer picker.
+    pub const ALL: [Self; 6] = [
         Self::Original,
         Self::StackedClassic,
         Self::BesideSplit,
         Self::CalendarLeaf,
         Self::AnalogDial,
         Self::DayProgress,
-        Self::TimezoneCapsule,
     ];
 
-    /// The six opt-in appearances introduced by the clock appearance pack.
-    pub const OPT_IN: [Self; 6] = [
+    /// The five opt-in appearances introduced by the clock appearance pack.
+    pub const OPT_IN: [Self; 5] = [
         Self::StackedClassic,
         Self::BesideSplit,
         Self::CalendarLeaf,
         Self::AnalogDial,
         Self::DayProgress,
-        Self::TimezoneCapsule,
     ];
 
     /// Resolves `Unknown` to [`Self::Original`].
@@ -80,7 +82,6 @@ impl ClockAppearance {
             Self::CalendarLeaf => "ClockAppearanceCalendarLeaf",
             Self::AnalogDial => "ClockAppearanceAnalogDial",
             Self::DayProgress => "ClockAppearanceDayProgress",
-            Self::TimezoneCapsule => "ClockAppearanceTimezoneCapsule",
         }
     }
 
@@ -94,7 +95,6 @@ impl ClockAppearance {
             Self::CalendarLeaf => "ClockAppearanceCalendarLeafDesc",
             Self::AnalogDial => "ClockAppearanceAnalogDialDesc",
             Self::DayProgress => "ClockAppearanceDayProgressDesc",
-            Self::TimezoneCapsule => "ClockAppearanceTimezoneCapsuleDesc",
         }
     }
 }
@@ -108,12 +108,15 @@ pub enum PowerModeAppearance {
         alias = "gauge-label",
         alias = "gauge_label",
         alias = "classic",
-        alias = "default"
+        alias = "default",
+        alias = "IconOnly",
+        alias = "icon-only",
+        alias = "icon_only",
+        alias = "AccentCapsule",
+        alias = "accent-capsule",
+        alias = "accent_capsule"
     )]
     GaugeLabel,
-    /// Compact square pill with only the active profile icon (leaf / gauge / bolt).
-    #[serde(alias = "icon-only", alias = "icon_only")]
-    IconOnly,
     /// Three rising vertical step bars (1/2/3 lit) paired with the profile label.
     #[serde(alias = "step-bars", alias = "step_bars")]
     StepBars,
@@ -123,9 +126,6 @@ pub enum PowerModeAppearance {
     /// Rounded icon box with two-line stack: profile label and power source (`On battery` / `Plugged in`).
     #[serde(alias = "dual-stack", alias = "dual_stack")]
     DualStack,
-    /// Capsule filled proportionally to the active tier (34% / 67% / 100%) with icon, label, and 3 tier dots.
-    #[serde(alias = "accent-capsule", alias = "accent_capsule")]
-    AccentCapsule,
     /// Unrecognised value written by another build; behaves as [`Self::GaugeLabel`].
     #[serde(other)]
     Unknown,
@@ -139,34 +139,10 @@ impl PowerModeAppearance {
     #[must_use]
     pub const fn resolved(self) -> Self {
         match self {
-            Self::Unknown => Self::GaugeLabel,
-            other => other,
-        }
-    }
-
-    /// Locale key for the appearance's short card title.
-    #[must_use]
-    pub const fn label_key(self) -> &'static str {
-        match self.resolved() {
-            Self::GaugeLabel | Self::Unknown => "PowerModeAppearanceGaugeLabel",
-            Self::IconOnly => "PowerModeAppearanceIconOnly",
-            Self::StepBars => "PowerModeAppearanceStepBars",
-            Self::SegmentedTier => "PowerModeAppearanceSegmentedTier",
-            Self::DualStack => "PowerModeAppearanceDualStack",
-            Self::AccentCapsule => "PowerModeAppearanceAccentCapsule",
-        }
-    }
-
-    /// Locale key for the appearance's concise card description.
-    #[must_use]
-    pub const fn desc_key(self) -> &'static str {
-        match self.resolved() {
-            Self::GaugeLabel | Self::Unknown => "PowerModeAppearanceGaugeLabelDesc",
-            Self::IconOnly => "PowerModeAppearanceIconOnlyDesc",
-            Self::StepBars => "PowerModeAppearanceStepBarsDesc",
-            Self::SegmentedTier => "PowerModeAppearanceSegmentedTierDesc",
-            Self::DualStack => "PowerModeAppearanceDualStackDesc",
-            Self::AccentCapsule => "PowerModeAppearanceAccentCapsuleDesc",
+            Self::StepBars | Self::SegmentedTier | Self::DualStack | Self::Unknown => {
+                Self::GaugeLabel
+            }
+            Self::GaugeLabel => Self::GaugeLabel,
         }
     }
 }

@@ -946,7 +946,7 @@ mod tests {
         let mut settings = DockSettings::default();
         settings.set_widget_enabled("netspeed", true);
         let expected = settings.clone();
-        settings.net_speed_appearance = NetSpeedAppearance::FilledCapsule;
+        settings.net_speed_appearance = NetSpeedAppearance::DirectionBars;
         settings.net_speed_unit = NetSpeedUnit::Bits;
         settings.net_speed_poll_seconds = 5;
         settings.net_speed_show_icon = false;
@@ -1027,7 +1027,7 @@ mod tests {
             serde_json::json!({ "aiusage_claude": "Weekly" }),
         );
 
-        settings.opencode_appearance = OpenCodeAppearance::Reset;
+        settings.opencode_appearance = OpenCodeAppearance::Bars;
         settings.opencode_focus_period = OpenCodeFocusPeriod::Monthly;
         settings.opencode_warning_threshold = 90;
         settings.opencode_show_reset = false;
@@ -1155,14 +1155,14 @@ mod tests {
             ("awake", ChipLook::Stripe),
             ("currency:EUR-TRY", ChipLook::Trend),
             ("crypto:ETH", ChipLook::Arrow),
-            ("stockmarket", ChipLook::Badge),
+            ("stockmarket", ChipLook::Trend),
             ("dev_github_notifications", ChipLook::Count),
             ("dev_github_activity", ChipLook::Streak),
-            ("dev_github_overview", ChipLook::Capsule),
+            ("dev_github_overview", ChipLook::Stripe),
             ("githubactivity@primary", ChipLook::Stacked),
             ("gitstatus@primary", ChipLook::Commit),
-            ("dev_resend", ChipLook::Badge),
-            ("dev_linear", ChipLook::Capsule),
+            ("dev_resend", ChipLook::Stacked),
+            ("dev_linear", ChipLook::Stacked),
             ("dev_supabase", ChipLook::Stacked),
             ("dev_leetcode", ChipLook::Days),
             ("dev_plausible", ChipLook::Bar),
@@ -1171,13 +1171,13 @@ mod tests {
             ("twitch", ChipLook::Stacked),
             ("kick", ChipLook::Count),
             ("social_youtube", ChipLook::Labels),
-            ("social_twitch", ChipLook::Badge),
+            ("social_twitch", ChipLook::Labels),
             ("social_kick", ChipLook::Minimal),
             ("social_instagram", ChipLook::Split),
             ("social_x", ChipLook::Single),
-            ("quicknotes", ChipLook::Badge),
+            ("quicknotes", ChipLook::Minimal),
             ("stickynotes", ChipLook::Stacked),
-            ("todo", ChipLook::Badge),
+            ("todo", ChipLook::Stacked),
             ("filedrop", ChipLook::Stacked),
             ("clipboardhistory", ChipLook::Icon),
             ("email:1", ChipLook::Minimal),
@@ -1194,7 +1194,7 @@ mod tests {
             assert_eq!(settings, expected, "{id}");
         }
         settings.set_chip_look("worldclock", ChipLook::City);
-        settings.set_chip_look("worldclock@tokyo", ChipLook::UtcBadge);
+        settings.set_chip_look("worldclock@tokyo", ChipLook::Original);
         reset_widget_settings(&mut settings, WidgetEditor::Widget("worldclock".to_owned()));
         assert_eq!(settings, expected);
     }
@@ -1205,7 +1205,7 @@ mod tests {
 
         let mut settings = DockSettings::default();
         settings.set_widget_enabled("screentime", true);
-        settings.set_screen_time_chip_style(ScreenTimeChipStyle::FocusCapsule);
+        settings.set_screen_time_chip_style(ScreenTimeChipStyle::GoalRing);
         settings.set_screen_time_daily_goal_secs(10 * 3600);
         settings.set_screen_time_duration_format(ScreenTimeDurationFormat::Decimal);
         settings.set_screen_time_tracking_enabled(false);

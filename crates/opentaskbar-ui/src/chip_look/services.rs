@@ -41,7 +41,6 @@ impl Pen<'_> {
             icon,
             value,
             caption,
-            badge,
             lines,
             tone,
             attention,
@@ -56,9 +55,6 @@ impl Pen<'_> {
         } else {
             MarkInk::Tone(*tone)
         };
-        if look == Look::Capsule {
-            self.body(fill.map(ratio), ink);
-        }
         if detail == Detail::Tiny {
             return self.tiny(value);
         }
@@ -70,11 +66,6 @@ impl Pen<'_> {
         if detail == Detail::Lean {
             match look {
                 Look::Stacked => self.detailed(&lines[0], &lines[1], 12.0),
-                Look::Badge => {
-                    let value: String = value.chars().take(16).collect();
-                    self.badge(&value, ink);
-                }
-                Look::Capsule => self.main_value(badge.as_ref().unwrap_or(value), 12.0),
                 _ => self.main_value(value, 12.0),
             }
             if *attention {
@@ -87,28 +78,11 @@ impl Pen<'_> {
         match look {
             Look::Stacked => self.detailed(&lines[0], &lines[1], 12.5),
             Look::Minimal => self.main_value(value, 14.0),
-            // The filled capsule is about the rate or state it shows; the count follows.
-            Look::Capsule if let Some(badge) = badge => {
-                self.main_value(badge, 13.0);
-                self.x += 7.0;
-                if *icon == IslandDevIcon::Linear {
-                    self.caption(&format!("/ {value}"));
-                } else {
-                    self.caption(value);
-                }
-            }
             _ => {
                 self.main_value(value, 13.0);
-                match (look, badge) {
-                    (Look::Badge, Some(badge)) => {
-                        self.x += 8.0;
-                        self.badge(badge, ink);
-                    }
-                    (Look::Stripe, _) => {
-                        self.x += 7.0;
-                        self.caption(caption);
-                    }
-                    _ => {}
+                if look == Look::Stripe {
+                    self.x += 7.0;
+                    self.caption(caption);
                 }
             }
         }
@@ -185,10 +159,6 @@ impl Pen<'_> {
                     self.captioned_time(period, count);
                 }
             }
-            Look::Badge if !full => {
-                self.icon(*icon, MarkInk::Brand);
-                self.badge(count, ink);
-            }
             Look::Trend if trend.len() > 1 => {
                 if full {
                     self.icon(*icon, MarkInk::Brand);
@@ -209,18 +179,11 @@ impl Pen<'_> {
                 self.time(count, 13.0);
                 self.x += 7.0;
                 self.caption(period);
-                match (look, change) {
-                    (Look::Badge, Some(change)) => {
-                        self.x += 8.0;
-                        self.badge(change, ink);
-                    }
-                    // Too few days for a line leave the reported change in its place.
-                    (Look::Trend, Some(change)) => {
-                        self.x += 7.0;
-                        let width = self.time_width(change, 11.0);
-                        self.run(change, 11.0, true, width, ink);
-                    }
-                    _ => {}
+                // Too few days for a line leave the reported change in its place.
+                if let (Look::Trend, Some(change)) = (look, change) {
+                    self.x += 7.0;
+                    let width = self.time_width(change, 11.0);
+                    self.run(change, 11.0, true, width, ink);
                 }
             }
         }
@@ -260,16 +223,15 @@ pub(super) mod tests {
     use super::*;
     use opentaskbar_core::settings::ChipLookFamily as Family;
 
-    fn service(value: &str, badge: Option<&str>, attention: bool, stale: bool) -> ChipLookData {
+    fn service(value: &str, fill: Option<u16>, attention: bool, stale: bool) -> ChipLookData {
         ChipLookData::Service {
             icon: IslandDevIcon::Resend,
             value: value.into(),
             caption: "Last 7 days".into(),
-            badge: badge.map(Into::into),
             lines: [value.into(), "Delivered · 99%".into()],
             tone: MarkTone::Good,
             attention,
-            fill: badge.map(|_| 990),
+            fill,
             stale,
         }
     }
@@ -304,16 +266,11 @@ pub(super) mod tests {
         let mut samples = Vec::new();
         for family in [Family::Delivery, Family::Issues, Family::Project] {
             samples.extend([
-                (family, service("124", Some("99%"), false, false)),
+                (family, service("124", Some(990), false, false)),
                 (family, service("0", None, false, true)),
                 (
                     family,
-                    service(
-                        "ACTIVE_UNHEALTHY_FOR_A_LONG_TIME",
-                        Some("A long localized state of a service"),
-                        true,
-                        true,
-                    ),
+                    service("ACTIVE_UNHEALTHY_FOR_A_LONG_TIME", Some(990), true, true),
                 ),
                 (family, waiting.clone()),
             ]);
@@ -393,33 +350,23 @@ pub(super) mod tests {
 
     #[test]
     fn services_fill_only_known_shares_and_mark_attention_without_a_colour() {
-        let lit = |data: &ChipLookData, look| {
-            layout(data, look, None, &measure).marks.iter().any(|mark| {
-                matches!(
-                    mark,
-                    ChipMark::Body { ratio: Some(_), .. } | ChipMark::Arc { ratio: Some(_), .. }
-                )
-            })
+        let lit = |data: &ChipLookData| {
+            layout(data, Look::Stripe, None, &measure)
+                .marks
+                .iter()
+                .any(|mark| matches!(mark, ChipMark::Arc { ratio: Some(_), .. }))
         };
         let calm = service("0", None, false, false);
-        let busy = service("9", Some("99%"), true, false);
-        for look in [Look::Stripe, Look::Capsule] {
-            assert!(!lit(&calm, look) && lit(&busy, look), "{look:?}");
-        }
+        let busy = service("9", Some(990), true, false);
+        assert!(!lit(&calm) && lit(&busy));
         let dot = |look, attention| {
-            let data = service("9", Some("99%"), attention, false);
+            let data = service("9", Some(990), attention, false);
             layout(&data, look, None, &measure)
                 .marks
                 .iter()
                 .any(|mark| matches!(mark, ChipMark::Dot { .. }))
         };
-        for look in [
-            Look::Stripe,
-            Look::Badge,
-            Look::Stacked,
-            Look::Capsule,
-            Look::Minimal,
-        ] {
+        for look in [Look::Stripe, Look::Stacked, Look::Minimal] {
             assert!(dot(look, true) && !dot(look, false), "{look:?}");
         }
     }

@@ -130,7 +130,6 @@ impl AiStyleView {
         match (&self.data, look) {
             (AiStyleData::Quota(_), Look::Headline) => Look::Focus,
             (AiStyleData::Quota(_), Look::Split) => Look::Columns,
-            (AiStyleData::Quota(_), Look::Badge) => Look::Capsules,
             (AiStyleData::Balance { ratio: None, .. }, Look::Rings | Look::Segments) => {
                 Look::Headline
             }
@@ -165,7 +164,7 @@ pub fn layout(
 ) -> ChipLayout {
     let look = view.effective_look(look);
     // The reset time gives way before the readings are drawn any smaller.
-    let has_tail = show_reset && look != Look::Reset;
+    let has_tail = show_reset;
     let details = [
         (Detail::Full, if has_tail { 1.0 } else { SQUEEZE_MIN }),
         (Detail::NoReset, SQUEEZE_MIN),
@@ -286,24 +285,13 @@ impl Pen<'_> {
                     return;
                 }
                 let reported = !first.reset.is_empty() && first.reset != MISSING;
-                if look == Look::Reset && detail != Detail::Full && reported {
-                    // The countdown is the point of this look: it replaces the caption.
-                    if detail == Detail::Compact {
-                        self.tight_lead();
-                    } else {
-                        self.lead();
-                    }
-                    let width = self.percent_width(&first.percent, 12.0);
-                    self.stack(&first.percent, width, &first.reset, 12.0);
-                    return;
-                }
                 if detail == Detail::Compact {
                     self.compact_quota(windows, first, look);
                     return;
                 }
                 let has_reset = detail == Detail::Full && reported;
-                self.draw_quota(windows, first, look, has_reset);
-                if has_reset && show_reset && look != Look::Reset {
+                self.draw_quota(windows, first, look);
+                if has_reset && show_reset {
                     self.reset_tail(&first.reset);
                 }
             }
@@ -358,11 +346,6 @@ impl Pen<'_> {
                 let width = self.percent_width(percent, 12.0);
                 self.value_only(percent, 12.0, width);
             }
-            Look::Capsules => {
-                let width = self.percent_width(percent, 11.0);
-                let right = self.x + width + 16.0;
-                self.reading_pill(percent, right, first.ratio, ink);
-            }
             Look::Gauge => {
                 self.half_dial(first.ratio, ink);
                 let width = self.percent_width(percent, 11.0);
@@ -388,28 +371,6 @@ impl Pen<'_> {
                 self.x = right;
             }
         }
-    }
-
-    /// Reading centred in a pill that fills with it.
-    fn reading_pill(&mut self, value: &str, right: f32, ratio: Option<f32>, ink: MarkInk) {
-        self.marks.push(ChipMark::Pill {
-            left: self.x,
-            right,
-            height: 20.0 * self.font * self.scale,
-            ratio,
-            ink,
-        });
-        self.text(
-            value,
-            11.0,
-            true,
-            MarkAlign::Center,
-            self.x + 7.0,
-            right - 7.0,
-            0.0,
-            MarkInk::Primary,
-        );
-        self.x = right;
     }
 
     fn half_dial(&mut self, ratio: Option<f32>, ink: MarkInk) {
@@ -449,13 +410,7 @@ impl Pen<'_> {
         self.x = right;
     }
 
-    fn draw_quota(
-        &mut self,
-        windows: &[AiStyleWindow],
-        first: &AiStyleWindow,
-        look: Look,
-        has_reset: bool,
-    ) {
+    fn draw_quota(&mut self, windows: &[AiStyleWindow], first: &AiStyleWindow, look: Look) {
         let ink = MarkInk::Level(first.color);
         match look {
             Look::Rings if windows.len() == 1 => {
@@ -528,48 +483,6 @@ impl Pen<'_> {
                     self.x += 11.0;
                     let width = self.percent_width(&window.percent, 12.0);
                     self.stack(&window.percent, width, &window.label, 12.0);
-                }
-            }
-            Look::Capsules => {
-                self.lead();
-                let min = if windows.len() == 1 { 84.0 } else { 50.0 };
-                for (index, window) in windows.iter().take(2).enumerate() {
-                    if index > 0 {
-                        self.x += 5.0;
-                    }
-                    self.capsule(window, min);
-                }
-            }
-            Look::Reset => {
-                self.lead();
-                let width = self.percent_width(&first.percent, 12.0);
-                self.stack(&first.percent, width, &first.label, 12.0);
-                if has_reset {
-                    self.x += 8.0;
-                    let text_left = self.x + 20.0;
-                    let text_right = text_left + self.reset_width(&first.reset);
-                    self.marks.push(ChipMark::Pill {
-                        left: self.x,
-                        right: text_right + 8.0,
-                        height: 20.0 * self.font * self.scale,
-                        ratio: None,
-                        ink: MarkInk::Secondary,
-                    });
-                    self.marks.push(ChipMark::Clock {
-                        cx: self.x + 12.0,
-                        radius: 4.5,
-                    });
-                    self.text(
-                        &first.reset,
-                        10.0,
-                        true,
-                        MarkAlign::Leading,
-                        text_left,
-                        text_right,
-                        0.0,
-                        MarkInk::Primary,
-                    );
-                    self.x = text_right + 8.0;
                 }
             }
             Look::Gauge => {
@@ -678,25 +591,6 @@ impl Pen<'_> {
                 self.over_segments(value, right, ratio, MarkInk::Brand, steps);
             }
             Look::Split => self.split_balance(value, compact),
-            Look::Badge => {
-                if !compact {
-                    let right = self.x + self.text_width(name, 10.0, true);
-                    self.text(
-                        name,
-                        10.0,
-                        true,
-                        MarkAlign::Leading,
-                        self.x,
-                        right,
-                        0.0,
-                        MarkInk::Secondary,
-                    );
-                    self.x = right + 7.0;
-                }
-                let right = self.x + width_of(self, 11.0) + 16.0;
-                let level = (value != MISSING).then(|| ratio.unwrap_or(1.0));
-                self.reading_pill(value, right, level, MarkInk::Brand);
-            }
             _ => {
                 let size = if compact { 12.0 } else { 14.0 };
                 let width = width_of(self, size);
@@ -779,40 +673,6 @@ impl Pen<'_> {
             .map(|window| width(self, window))
             .fold(0.0, f32::max)
     }
-
-    fn capsule(&mut self, window: &AiStyleWindow, min: f32) {
-        let label = self.text_width(&window.label, 9.0, true);
-        let value = self.percent_width(&window.percent, 11.0);
-        let right = self.x + (label + value + 20.0).max(min);
-        self.marks.push(ChipMark::Pill {
-            left: self.x,
-            right,
-            height: 22.0 * self.font * self.scale,
-            ratio: window.ratio,
-            ink: MarkInk::Level(window.color),
-        });
-        self.text(
-            &window.label,
-            9.0,
-            true,
-            MarkAlign::Leading,
-            self.x + 8.0,
-            self.x + 8.0 + label,
-            0.0,
-            MarkInk::Primary,
-        );
-        self.text(
-            &window.percent,
-            11.0,
-            true,
-            MarkAlign::Trailing,
-            right - 8.0 - value,
-            right - 8.0,
-            0.0,
-            MarkInk::Primary,
-        );
-        self.x = right;
-    }
 }
 
 /// Splits `$12.50` or `12.50 CNY` into its currency and amount. A value that is not one
@@ -864,7 +724,7 @@ pub(crate) fn write_cache_key(
     match &view.data {
         AiStyleData::Quota(windows) => {
             let shown = match look {
-                Look::Rings | Look::Columns | Look::Capsules => 2,
+                Look::Rings | Look::Columns => 2,
                 _ => 1,
             };
             for (index, window) in windows.iter().take(shown).enumerate() {
@@ -876,7 +736,7 @@ pub(crate) fn write_cache_key(
                     permille(window.ratio),
                     window.color
                 );
-                if index == 0 && (show_reset || look == Look::Reset) {
+                if index == 0 && show_reset {
                     let _ = write!(out, ":{}", window.reset);
                 }
             }
@@ -1035,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_chips_keep_whole_amounts_and_the_reset_countdown() {
+    fn compact_chips_keep_whole_amounts() {
         let amount = balance("aiusage_ollama", "Ollama", "$6.20", Some(0.3));
         let amount = AiStyleView::from_spec(&amount).unwrap();
         for &look in &AiWidgetFamily::CreditBalance.appearances()[1..] {
@@ -1056,16 +916,6 @@ mod tests {
             }
             assert!(texts(&fitted).concat().contains("$6.20"), "{look:?}");
         }
-        let quota = AiStyleView::from_spec(&quota("aiusage_claude", &[Some(0.4); 2])).unwrap();
-        let natural = layout(&quota, Look::Reset, true, None, &measure).width;
-        let fitted = layout(
-            &quota,
-            Look::Reset,
-            true,
-            Some((natural * 0.82, 40.0)),
-            &measure,
-        );
-        assert!(texts(&fitted).contains(&"2h 14m"));
     }
 
     /// Shapes and texts of a layout without their colours, sizes and places.
@@ -1171,7 +1021,7 @@ mod tests {
         let plain = balance("aiusage_openrouter", "OpenRouter", "$5.00", None);
         let plain = AiStyleView::from_spec(&plain).unwrap();
         assert_eq!(plain.effective_look(Look::Segments), Look::Headline);
-        assert_eq!(plain.effective_look(Look::Badge), Look::Badge);
+        assert_eq!(plain.effective_look(Look::Original), Look::Original);
     }
 
     #[test]
@@ -1206,10 +1056,6 @@ mod tests {
         assert_ne!(
             key(&base, Look::Rings, true),
             key(&ticked, Look::Rings, true)
-        );
-        assert_ne!(
-            key(&base, Look::Reset, false),
-            key(&ticked, Look::Reset, false)
         );
         let other_week = quota("aiusage_claude", &[Some(0.42), Some(0.9)]);
         assert_eq!(

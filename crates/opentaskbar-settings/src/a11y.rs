@@ -864,7 +864,7 @@ mod tests {
             ("right", MediaChipStyle::CompactControls),
             ("left", MediaChipStyle::CoverControls),
             ("up", MediaChipStyle::Original),
-            ("end", MediaChipStyle::AmbientCapsule),
+            ("end", MediaChipStyle::CoverRing),
         ] {
             cx.simulate_keystrokes(key);
             redraw(cx);

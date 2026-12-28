@@ -1,8 +1,8 @@
-//! Direct2D rendering for the six opt-in Weather widget appearances.
+//! Direct2D rendering for the five opt-in Weather widget appearances.
 //!
 //! [`WeatherAppearance::Original`] stays untouched in `paint.rs`. This module
-//! renders only the six redesigned appearances (`Classic`, `Range`, `Pill`,
-//! `Metrics`, `Hourly`, `Compact`) using cached DirectComposition surfaces with
+//! renders the retained redesigned appearances (`Classic`, `Range`, `Metrics`,
+//! `Hourly`, `Compact`) using cached DirectComposition surfaces with
 //! zero per-frame animations and zero extra telemetry queries.
 #![allow(
     clippy::borrow_as_ptr,
@@ -13,7 +13,7 @@
 use opentaskbar_core::settings::WeatherAppearance;
 use opentaskbar_ui::weather_style::{
     CLASSIC_GAP, WeatherChipStyleData, classic_lines, compact_sub_label, metrics_sub_label,
-    pill_parts, secondary_text,
+    secondary_text,
 };
 use opentaskbar_widgets::telemetry::WeatherKind;
 use windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush;
@@ -142,7 +142,7 @@ unsafe fn draw_wind_icon(
     Ok(())
 }
 
-/// Paints one of the six opt-in Weather appearances onto `dc`.
+/// Paints one of the five opt-in Weather appearances onto `dc`.
 pub(crate) unsafe fn paint_weather_styled_chip(
     dc: &ID2D1RenderTarget,
     style: &WeatherChipStyleData,
@@ -161,7 +161,6 @@ pub(crate) unsafe fn paint_weather_styled_chip(
     fmt_15_b_l: &IDWriteTextFormat,
     fmt_13_b_l: &IDWriteTextFormat,
     fmt_11_b_l: &IDWriteTextFormat,
-    fmt_11_l: &IDWriteTextFormat,
     fmt_10_b_l: &IDWriteTextFormat,
     fmt_10_l: &IDWriteTextFormat,
     fmt_10_b_c: &IDWriteTextFormat,
@@ -359,126 +358,6 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                     fmt_9_l,
                     rect(box_l, meta_t, box_r, (meta_t + 11.5).min(height_dips - 1.0)),
                     s_brush,
-                );
-            }
-        }
-        WeatherAppearance::Pill => {
-            let pill_h = (if mini { 22.0_f32 } else { 28.0_f32 })
-                .min(height_dips - 4.0)
-                .max(18.0);
-            let pill_t = cy - pill_h * 0.5;
-            let pill_l = if mini { 4.0 } else { 6.0 };
-            let pill_r = (width_dips - pill_l).max(pill_l + 32.0);
-            let pill_rad = pill_h * 0.5;
-            let inner_gap = if mini { 4.0 } else { 7.0 };
-
-            unsafe {
-                let bg_b = dc.CreateSolidColorBrush(
-                    &tone.rgba(accent.0, accent.1, accent.2, soft_alpha),
-                    None,
-                )?;
-                let bd_b = dc.CreateSolidColorBrush(
-                    &tone.rim(accent.0, accent.1, accent.2, border_alpha),
-                    None,
-                )?;
-                let rr = D2D1_ROUNDED_RECT {
-                    rect: rect(pill_l, pill_t, pill_r, pill_t + pill_h),
-                    radiusX: pill_rad,
-                    radiusY: pill_rad,
-                };
-                dc.FillRoundedRectangle(&rr, &bg_b);
-                dc.DrawRoundedRectangle(&rr, &bd_b, 1.0, None);
-            }
-
-            let mut x = pill_l + if mini { 6.0 } else { 9.0 };
-            let g_sz = if mini { 12.5 } else { 16.0 };
-            draw_glyph(
-                glyph,
-                rect(x, cy - g_sz * 0.5, x + g_sz, cy + g_sz * 0.5),
-                g_sz,
-                accent,
-                0.98,
-            )?;
-            x += g_sz + inner_gap;
-
-            let temp_fmt = if mini { fmt_10_b_l } else { fmt_13_b_l };
-            let temp_w = measure_text_w(temp, temp_fmt).max(if mini { 22.0 } else { 28.0 });
-            draw_text(
-                temp,
-                temp_fmt,
-                rect(
-                    x,
-                    pill_t,
-                    (x + temp_w + 2.0).min(pill_r - 6.0),
-                    pill_t + pill_h,
-                ),
-                p_brush,
-            );
-            x += temp_w + inner_gap;
-
-            let (cond, tag) = pill_parts(place, condition, style);
-            let tag_pad_x = 6.0;
-            let max_tag_w = (if mini { 54.0 } else { 84.0 }) + tag_pad_x * 2.0;
-            let tag_w = if tag.is_empty() {
-                0.0
-            } else {
-                let avail_for_tag = if cond.is_empty() {
-                    (pill_r - x - 8.0).max(0.0)
-                } else {
-                    (pill_r - x - inner_gap - 30.0).max(0.0)
-                };
-                (measure_text_w(&tag, fmt_10_b_c) + tag_pad_x * 2.0)
-                    .min(max_tag_w)
-                    .min(avail_for_tag)
-            };
-            let cond_r = if tag_w > 12.0 {
-                (pill_r - tag_w - inner_gap - 6.0).max(x)
-            } else {
-                (pill_r - 8.0).max(x)
-            };
-            if !cond.is_empty() && cond_r > x + 8.0 {
-                let cond_fmt = if mini { fmt_9_l } else { fmt_11_l };
-                draw_text(
-                    &cond,
-                    cond_fmt,
-                    rect(x, pill_t, cond_r, pill_t + pill_h),
-                    p_brush,
-                );
-            }
-            if tag_w > 12.0 {
-                let tag_h = (pill_h - 8.0).max(14.0);
-                let tag_t = cy - tag_h * 0.5;
-                let tag_r = pill_r - 6.0;
-                let tag_l = (tag_r - tag_w).max(x + 2.0);
-                unsafe {
-                    let tag_bg = dc.CreateSolidColorBrush(
-                        &if is_dark {
-                            tone.rgba(0x00, 0x00, 0x00, 0.28)
-                        } else {
-                            tone.rgba(0x00, 0x00, 0x00, 0.08)
-                        },
-                        None,
-                    )?;
-                    dc.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: rect(tag_l, tag_t, tag_r, tag_t + tag_h),
-                            radiusX: tag_h * 0.5,
-                            radiusY: tag_h * 0.5,
-                        },
-                        &tag_bg,
-                    );
-                }
-                let text_inset = tag_pad_x * 0.5;
-                draw_text(
-                    &tag,
-                    fmt_10_b_c,
-                    rect(
-                        tag_l + text_inset,
-                        tag_t,
-                        (tag_r - text_inset).max(tag_l + text_inset + 4.0),
-                        tag_t + tag_h,
-                    ),
-                    p_brush,
                 );
             }
         }

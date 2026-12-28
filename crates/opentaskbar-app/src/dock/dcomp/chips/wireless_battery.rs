@@ -65,7 +65,6 @@ pub(crate) struct StateTones {
     pub tone: Rgb,
     pub text: Rgb,
     pub icon: Rgb,
-    pub soft_alpha: f32,
     pub item_alpha: f32,
 }
 
@@ -84,14 +83,13 @@ pub(crate) fn danger_solid_rgb(is_dark: bool) -> Rgb {
 pub(crate) fn state_tones(
     state: WirelessChipState,
     pal: &design::Palette,
-    is_dark: bool,
+    _is_dark: bool,
 ) -> StateTones {
     match state {
         WirelessChipState::Normal => StateTones {
             tone: pal.accent,
             text: pal.text_primary,
             icon: pal.text_primary,
-            soft_alpha: if is_dark { 0.14 } else { 0.11 },
             item_alpha: 1.0,
         },
         WirelessChipState::Charging => {
@@ -100,7 +98,6 @@ pub(crate) fn state_tones(
                 tone: em,
                 text: em,
                 icon: pal.text_primary,
-                soft_alpha: if is_dark { 0.16 } else { 0.13 },
                 item_alpha: 1.0,
             }
         }
@@ -110,7 +107,6 @@ pub(crate) fn state_tones(
                 tone: pal.warning,
                 text: wt,
                 icon: wt,
-                soft_alpha: if is_dark { 0.14 } else { 0.13 },
                 item_alpha: 1.0,
             }
         }
@@ -120,7 +116,6 @@ pub(crate) fn state_tones(
                 tone: pal.danger,
                 text: dt,
                 icon: dt,
-                soft_alpha: if is_dark { 0.16 } else { 0.11 },
                 item_alpha: 1.0,
             }
         }
@@ -128,14 +123,12 @@ pub(crate) fn state_tones(
             tone: pal.text_secondary,
             text: pal.text_secondary,
             icon: pal.text_secondary,
-            soft_alpha: 0.12,
             item_alpha: 0.80,
         },
         WirelessChipState::Disconnected => StateTones {
             tone: pal.text_secondary,
             text: pal.text_secondary,
             icon: pal.text_secondary,
-            soft_alpha: 0.0,
             item_alpha: 0.66,
         },
     }
@@ -640,7 +633,7 @@ unsafe fn draw_overflow_pill(
     Ok(())
 }
 
-/// Paints the Wireless & Bluetooth Batteries dock chip across all 6 appearances.
+/// Paints the Wireless & Bluetooth Batteries dock chip across all 3 appearances.
 /// `Classic` delegates directly to the exact pre-redesign rendering rules.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::type_complexity)]
@@ -660,7 +653,6 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
     fmt_11_b_l: &IDWriteTextFormat,
     fmt_10_b_l: &IDWriteTextFormat,
     fmt_10_b_c: &IDWriteTextFormat,
-    fmt_10_l: &IDWriteTextFormat,
     fmt_9_l: &IDWriteTextFormat,
     draw_glyph: &dyn Fn(&str, D2D_RECT_F, f32, Rgb, f32) -> Result<()>,
     draw_vdiv: &dyn Fn(f32, f32),
@@ -795,14 +787,8 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
     let (shown, overflow, overflow_alert) = bluetooth_visible_selection(resolved, tier, devices);
     if shown.is_empty() {
         let bt_path = wireless_device_svg_path(BluetoothDeviceKind::Generic, false);
-        let show_no_dev = resolved == WirelessBatteryAppearance::SingleFocus
-            && tier != WirelessBatterySizeTier::ExtraSmall;
-        let label = if show_no_dev {
-            opentaskbar_core::i18n::t("WirelessBatteryEmptyState")
-        } else {
-            "–"
-        };
-        let label_fmt = if show_no_dev { fmt_10_l } else { fmt_11_b_l };
+        let label = "–";
+        let label_fmt = fmt_11_b_l;
         let text_w = measure_text_w(label, label_fmt).min((width_dips - 28.0).max(10.0));
         let ico_sz = 13.5_f32;
         let gap = 5.0_f32;
@@ -1141,178 +1127,6 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
         }
 
         // --------------------------------------------------------------
-        // 4. SINGLE FOCUS (Tek Odak)
-        // --------------------------------------------------------------
-        (WirelessBatteryAppearance::SingleFocus, _) => {
-            let &(dev_idx, raw_l, raw_w) = &spans[0];
-            let dev = &devices[dev_idx];
-            let tones = state_tones(dev.state, pal, is_dark);
-            let alpha = tones.item_alpha * switch_alpha;
-            let tl = raw_l * x_scale;
-            let tw = raw_w * x_scale;
-            let mut x = tl + 2.0;
-
-            unsafe {
-                if dev.state == WirelessChipState::Critical {
-                    let cbg = danger_solid_rgb(is_dark);
-                    let cb =
-                        dc.CreateSolidColorBrush(&color_rgba(cbg.0, cbg.1, cbg.2, alpha), None)?;
-                    let bh = (height_dips * 0.46).clamp(14.0, 20.0);
-                    dc.FillRoundedRectangle(
-                        &rrect(x, cy - bh * 0.5, x + 2.6, cy + bh * 0.5, 1.3),
-                        &cb,
-                    );
-                    x += 6.0;
-                }
-                // Tinted rounded icon well.
-                let well_sz = if tier == WirelessBatterySizeTier::Medium {
-                    25.0
-                } else {
-                    23.0
-                };
-                let well_t = cy - well_sz * 0.5;
-                let well_bg = dc.CreateSolidColorBrush(
-                    &color_rgba(
-                        tones.tone.0,
-                        tones.tone.1,
-                        tones.tone.2,
-                        tones.soft_alpha * alpha,
-                    ),
-                    None,
-                )?;
-                let well_bd = dc.CreateSolidColorBrush(
-                    &color_rgba(tones.tone.0, tones.tone.1, tones.tone.2, 0.28 * alpha),
-                    None,
-                )?;
-                let well_rr = rrect(x, well_t, x + well_sz, well_t + well_sz, 7.0);
-                dc.FillRoundedRectangle(&raw const well_rr, &well_bg);
-                dc.DrawRoundedRectangle(&raw const well_rr, &well_bd, 1.0, None);
-                let ico_col = if dev.state == WirelessChipState::Normal {
-                    tones.tone
-                } else {
-                    tones.text
-                };
-                let ico_sz = 13.0_f32;
-                let path = wireless_device_svg_path(dev.kind, dev.is_earbuds);
-                design::brand_paths::draw_path_data_stroke_24(
-                    &engine.d2d_factory,
-                    dc,
-                    path,
-                    rect(
-                        x + (well_sz - ico_sz) * 0.5,
-                        cy - ico_sz * 0.5,
-                        x + (well_sz + ico_sz) * 0.5,
-                        cy + ico_sz * 0.5,
-                    ),
-                    ico_col,
-                    alpha,
-                    Some(&engine.round_stroke),
-                    1.85,
-                )?;
-                x += well_sz + 7.0;
-
-                // Right-aligned badge + percent.
-                let pct_str = format_chip_pct(dev);
-                let pct_w = measure_text_w(&pct_str, fmt_11_b_l) + 2.0;
-                let has_badge = dev.state.has_side_badge();
-                let badge_w = if has_badge { 12.5 } else { 0.0 };
-                let right_r = tl + tw - 4.0;
-                let pct_l = (right_r - pct_w).max(x + 36.0);
-                let right_start = pct_l - badge_w;
-
-                let tb = dc.CreateSolidColorBrush(
-                    &color_rgba(tones.text.0, tones.text.1, tones.text.2, alpha),
-                    None,
-                )?;
-                if has_badge {
-                    draw_state_badge(
-                        engine,
-                        dc,
-                        dev.state,
-                        right_start + 5.0,
-                        cy,
-                        9.5,
-                        pal,
-                        is_dark,
-                        alpha,
-                    )?;
-                }
-                draw_text(
-                    &pct_str,
-                    fmt_11_b_l,
-                    rect(pct_l, 0.0, right_r, height_dips),
-                    &tb,
-                );
-
-                // Middle column: device name (hidden at 32 px ExtraSmall) + 4 px bar.
-                let mid_r = (right_start - 7.0).max(x + 28.0);
-                let bar_w = (mid_r - x).max(24.0);
-                let bar_h = 4.0_f32;
-                let bar_y = if tier == WirelessBatterySizeTier::ExtraSmall {
-                    cy - bar_h * 0.5
-                } else {
-                    let nb = dc.CreateSolidColorBrush(
-                        &color_rgba(
-                            pal.text_secondary.0,
-                            pal.text_secondary.1,
-                            pal.text_secondary.2,
-                            0.95 * alpha,
-                        ),
-                        None,
-                    )?;
-                    draw_text(
-                        &dev.name,
-                        fmt_10_b_l,
-                        rect(x, cy - 12.0, mid_r, cy + 1.0),
-                        &nb,
-                    );
-                    cy + 4.0
-                };
-                let ratio = ratio_for(0, dev);
-                dc.FillRoundedRectangle(&rrect(x, bar_y, x + bar_w, bar_y + bar_h, 2.0), tr_brush);
-                let fill_w = (bar_w * ratio).clamp(0.0, bar_w);
-                if fill_w >= 1.5 {
-                    let fb = dc.CreateSolidColorBrush(
-                        &color_rgba(
-                            tones.tone.0,
-                            tones.tone.1,
-                            tones.tone.2,
-                            if dev.state == WirelessChipState::Sleeping {
-                                0.72
-                            } else {
-                                0.96
-                            } * alpha,
-                        ),
-                        None,
-                    )?;
-                    if dev.state == WirelessChipState::Sleeping {
-                        let mut dx = x;
-                        while dx < x + fill_w {
-                            let seg_r = (dx + 3.0).min(x + fill_w);
-                            dc.FillRoundedRectangle(
-                                &rrect(dx, bar_y, seg_r, bar_y + bar_h, 1.0),
-                                &fb,
-                            );
-                            dx += 5.5;
-                        }
-                    } else {
-                        dc.FillRoundedRectangle(
-                            &rrect(x, bar_y, x + fill_w.max(bar_h), bar_y + bar_h, 2.0),
-                            &fb,
-                        );
-                        if dev.state == WirelessChipState::Charging
-                            && let Some(t) = charge_sheen
-                        {
-                            draw_horizontal_charge_sheen(
-                                dc, x, bar_y, fill_w, bar_h, t, is_dark, alpha,
-                            )?;
-                        }
-                    }
-                }
-            }
-        }
-
-        // --------------------------------------------------------------
         // 5. COMPACT COLUMNS (Sıkı Sütunlar)
         // --------------------------------------------------------------
         (WirelessBatteryAppearance::CompactColumns, _) => {
@@ -1454,210 +1268,6 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
             }
         }
 
-        // --------------------------------------------------------------
-        // 6. FILLED CAPSULE (Dolgulu Kapsül): Correction #2: shine BEHIND text!
-        // --------------------------------------------------------------
-        (WirelessBatteryAppearance::FilledCapsule, _) => {
-            let pill_h = if tier == WirelessBatterySizeTier::Medium {
-                28.0
-            } else {
-                24.0
-            };
-            let pill_r = 7.0_f32;
-            let ico_sz = 12.5_f32;
-            for (slot, &(dev_idx, raw_l, raw_w)) in spans.iter().enumerate() {
-                let dev = &devices[dev_idx];
-                let tones = state_tones(dev.state, pal, is_dark);
-                let alpha = tones.item_alpha * switch_alpha;
-                let pl = raw_l * x_scale;
-                let pw = raw_w * x_scale;
-                let pt = cy - pill_h * 0.5;
-                let pr = pl + pw;
-                let pb = pt + pill_h;
-                let ratio = ratio_for(slot, dev);
-                let fill_w = (pw * ratio).clamp(0.0, pw);
-
-                unsafe {
-                    // 1. Pill background shell.
-                    if dev.state != WirelessChipState::Disconnected {
-                        let bg_rgb = if is_dark {
-                            (0x22, 0x22, 0x28)
-                        } else {
-                            (0xf4, 0xf4, 0xf5)
-                        };
-                        let bg_b = dc.CreateSolidColorBrush(
-                            &color_rgba(bg_rgb.0, bg_rgb.1, bg_rgb.2, 0.96 * alpha),
-                            None,
-                        )?;
-                        dc.FillRoundedRectangle(&rrect(pl, pt, pr, pb, pill_r), &bg_b);
-                    }
-
-                    // 2. Horizontal chamber fill + 2 px bottom accent line + 3. Charging sheen
-                    //    ALL clipped inside the pill AND painted BEFORE the foreground text!
-                    let clip_geom = engine
-                        .d2d_factory
-                        .CreateRoundedRectangleGeometry(&rrect(pl, pt, pr, pb, pill_r))?;
-                    let layer_params = windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
-                        contentBounds: rect(pl, pt, pr, pb),
-                        geometricMask: std::mem::ManuallyDrop::new(Some(clip_geom.into())),
-                        maskAntialiasMode:
-                            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                        maskTransform: Matrix3x2::identity(),
-                        opacity: 1.0,
-                        opacityBrush: std::mem::ManuallyDrop::new(None),
-                        layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
-                    };
-                    let _layer = DrawingLayer::push(dc, layer_params);
-
-                    if fill_w >= 1.0 && dev.state != WirelessChipState::Disconnected {
-                        let chamber_a = if is_dark { 0.24 } else { 0.18 } * alpha;
-                        let chamber_b = dc.CreateSolidColorBrush(
-                            &color_rgba(tones.tone.0, tones.tone.1, tones.tone.2, chamber_a),
-                            None,
-                        )?;
-                        if dev.state == WirelessChipState::Sleeping {
-                            // Subtle diagonal stripe hatch for sleeping chamber.
-                            let stripe_b = dc.CreateSolidColorBrush(
-                                &color_rgba(tones.tone.0, tones.tone.1, tones.tone.2, 0.15 * alpha),
-                                None,
-                            )?;
-                            let mut sx = pl - pill_h;
-                            while sx < pl + fill_w {
-                                dc.DrawLine(
-                                    Vector2 { X: sx, Y: pb },
-                                    Vector2 {
-                                        X: sx + pill_h,
-                                        Y: pt,
-                                    },
-                                    &stripe_b,
-                                    3.2,
-                                    None,
-                                );
-                                sx += 7.0;
-                            }
-                        } else {
-                            dc.FillRectangle(&rect(pl, pt, pl + fill_w, pb), &chamber_b);
-                        }
-                        // 2 px solid bottom hairline fill.
-                        let line_b = dc.CreateSolidColorBrush(
-                            &color_rgba(tones.tone.0, tones.tone.1, tones.tone.2, 0.98 * alpha),
-                            None,
-                        )?;
-                        dc.FillRectangle(&rect(pl, pb - 2.0, pl + fill_w, pb), &line_b);
-
-                        // Correction #2: charging shine stays strictly BEHIND the icon & percent!
-                        if dev.state == WirelessChipState::Charging
-                            && let Some(t) = charge_sheen
-                        {
-                            draw_horizontal_charge_sheen(
-                                dc, pl, pt, fill_w, pill_h, t, is_dark, alpha,
-                            )?;
-                        }
-                    }
-
-                    // Solid 3 px left bar on critical.
-                    if dev.state == WirelessChipState::Critical {
-                        let cbg = danger_solid_rgb(is_dark);
-                        let cb = dc
-                            .CreateSolidColorBrush(&color_rgba(cbg.0, cbg.1, cbg.2, alpha), None)?;
-                        dc.FillRectangle(&rect(pl, pt, pl + 3.0, pb), &cb);
-                    }
-                    drop(_layer);
-
-                    // Pill border (dashed sleeping, dotted disconnected, danger critical).
-                    let bd_col = match dev.state {
-                        WirelessChipState::Critical => color_rgba(
-                            pal.danger.0,
-                            pal.danger.1,
-                            pal.danger.2,
-                            if is_dark { 0.56 } else { 0.46 } * alpha,
-                        ),
-                        WirelessChipState::Disconnected => color_rgba(
-                            pal.border_rgb.0,
-                            pal.border_rgb.1,
-                            pal.border_rgb.2,
-                            0.85 * alpha,
-                        ),
-                        _ => color_rgba(tones.tone.0, tones.tone.1, tones.tone.2, 0.34 * alpha),
-                    };
-                    let bd_b = dc.CreateSolidColorBrush(&raw const bd_col, None)?;
-                    let sleep_dashes = [3.5_f32, 2.5];
-                    let disc_dashes = [1.5_f32, 2.2];
-                    let bd_style = match dev.state {
-                        WirelessChipState::Sleeping => {
-                            make_stroke(engine, false, Some(&sleep_dashes))
-                        }
-                        WirelessChipState::Disconnected => {
-                            make_stroke(engine, false, Some(&disc_dashes))
-                        }
-                        _ => None,
-                    };
-                    dc.DrawRoundedRectangle(
-                        &rrect(
-                            pl + 0.5,
-                            pt + 0.5,
-                            pr - 0.5,
-                            pb - 0.5,
-                            (pill_r - 0.5).max(1.0),
-                        ),
-                        &bd_b,
-                        1.0,
-                        bd_style.as_ref(),
-                    );
-
-                    // 4. Foreground content (ALWAYS painted AFTER chamber fill & shine!).
-                    let pct_str = format_chip_pct(dev);
-                    let has_badge = dev.state.has_side_badge();
-                    let text_w = measure_text_w(&pct_str, fmt_11_b_l);
-                    let badge_sz = 9.0_f32;
-                    let content_w =
-                        ico_sz + 4.0 + text_w + if has_badge { 4.0 + badge_sz } else { 0.0 };
-                    let left_inset = if dev.state == WirelessChipState::Critical {
-                        3.0
-                    } else {
-                        0.0
-                    };
-                    let mut cx_cur = (pl + left_inset + (pw - left_inset - content_w) * 0.5)
-                        .max(pl + left_inset + 4.0);
-                    let path = wireless_device_svg_path(dev.kind, dev.is_earbuds);
-                    design::brand_paths::draw_path_data_stroke_24(
-                        &engine.d2d_factory,
-                        dc,
-                        path,
-                        rect(
-                            cx_cur,
-                            cy - ico_sz * 0.5,
-                            cx_cur + ico_sz,
-                            cy + ico_sz * 0.5,
-                        ),
-                        tones.icon,
-                        alpha,
-                        Some(&engine.round_stroke),
-                        1.85,
-                    )?;
-                    cx_cur += ico_sz + 4.0;
-                    let tb = dc.CreateSolidColorBrush(
-                        &color_rgba(tones.text.0, tones.text.1, tones.text.2, alpha),
-                        None,
-                    )?;
-                    draw_text(&pct_str, fmt_11_b_l, rect(cx_cur, pt, pr - 2.0, pb), &tb);
-                    cx_cur += text_w + 4.0;
-                    if has_badge {
-                        draw_state_badge(
-                            engine,
-                            dc,
-                            dev.state,
-                            (cx_cur + badge_sz * 0.5).min(pr - 5.5),
-                            cy,
-                            badge_sz,
-                            pal,
-                            is_dark,
-                            alpha,
-                        )?;
-                    }
-                }
-            }
-        }
         (WirelessBatteryAppearance::Classic | WirelessBatteryAppearance::Unknown, _) => {}
     }
 

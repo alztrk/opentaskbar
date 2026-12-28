@@ -57,7 +57,7 @@ fn fit_speed(text: &str, room: f32, measure: impl Fn(&str, &str) -> f32) -> (&st
     (number, unit)
 }
 
-/// Renders one of the 6 Network Speed appearances into `dc`.
+/// Renders one of the retained Network Speed appearances into `dc`.
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) unsafe fn paint_net_speed_chip<FG, FV, FM, FT>(
     dc: &ID2D1RenderTarget,
@@ -66,7 +66,6 @@ pub(crate) unsafe fn paint_net_speed_chip<FG, FV, FM, FT>(
     up: &str,
     down_ratio: f32,
     up_ratio: f32,
-    down_dominant: bool,
     show_icon: bool,
     compact: bool,
     width_dips: f32,
@@ -79,7 +78,6 @@ pub(crate) unsafe fn paint_net_speed_chip<FG, FV, FM, FT>(
     tr_brush: &ID2D1SolidColorBrush,
     fmt_11_b_l: &IDWriteTextFormat,
     fmt_11_b_r: &IDWriteTextFormat,
-    fmt_10_b_l: &IDWriteTextFormat,
     fmt_10_l: &IDWriteTextFormat,
     fmt_9_l: &IDWriteTextFormat,
     draw_glyph: &FG,
@@ -339,241 +337,6 @@ where
                     s_brush,
                 );
             }
-        }
-
-        NetSpeedAppearance::FilledCapsule => {
-            let gap = 5.0_f32;
-            let pill_w = ((avail_w - gap) * 0.5).max(24.0);
-            let pill_h = (height_dips - 12.0).clamp(18.0, 26.0);
-            let pill_y = cy - pill_h * 0.5;
-            let pill_r = 6.0_f32;
-
-            let bg_c = if is_dark {
-                tone.rgba(0xff, 0xff, 0xff, 0.05)
-            } else {
-                tone.rgba(0x00, 0x00, 0x00, 0.04)
-            };
-            let bg_b = unsafe { dc.CreateSolidColorBrush(&bg_c, None)? };
-
-            let pills = [
-                (content_x, ARROW_DOWN_GLYPH, down_col, down, down_ratio),
-                (
-                    content_x + pill_w + gap,
-                    ARROW_UP_GLYPH,
-                    up_col,
-                    up,
-                    up_ratio,
-                ),
-            ];
-            for (px_left, glyph, col, text, ratio) in pills {
-                let outer = rrect(px_left, pill_y, px_left + pill_w, pill_y + pill_h, pill_r);
-                let fill_alpha = if is_dark { 0.22 } else { 0.16 };
-                let border_alpha = if is_dark { 0.48 } else { 0.42 };
-                unsafe {
-                    dc.FillRoundedRectangle(&outer, &bg_b);
-                    let fill_w = (pill_w * ratio.clamp(0.0, 1.0)).min(pill_w);
-                    if fill_w >= 2.0 {
-                        let fill_b = dc.CreateSolidColorBrush(
-                            &tone.rgba(col.0, col.1, col.2, fill_alpha),
-                            None,
-                        )?;
-                        let fill_rr = rrect(
-                            px_left,
-                            pill_y,
-                            px_left + fill_w,
-                            pill_y + pill_h,
-                            pill_r.min(fill_w * 0.5),
-                        );
-                        dc.FillRoundedRectangle(&fill_rr, &fill_b);
-                    }
-                    let border_b = dc.CreateSolidColorBrush(
-                        &tone.rim(col.0, col.1, col.2, border_alpha),
-                        None,
-                    )?;
-                    dc.DrawRoundedRectangle(&outer, &border_b, 1.0, None);
-                }
-                let inner_l = px_left + 6.0;
-                let room = pill_w - 6.0 - 11.0 - 4.0;
-                let (number, unit) = fit_speed(text, room - SLACK, |number, unit| {
-                    measure_text_w(format!("{number} {unit}").trim_end(), fmt_10_b_l)
-                });
-                draw_glyph(
-                    glyph,
-                    rect(inner_l, pill_y, inner_l + 9.5, pill_y + pill_h),
-                    9.0,
-                    col,
-                    0.98,
-                )?;
-                draw_text(
-                    format!("{number} {unit}").trim_end(),
-                    fmt_10_b_l,
-                    rect(
-                        inner_l + 11.0,
-                        pill_y,
-                        px_left + pill_w - 4.0,
-                        pill_y + pill_h,
-                    ),
-                    p_brush,
-                );
-            }
-        }
-
-        NetSpeedAppearance::SingleFocus => {
-            let (
-                primary_glyph,
-                primary_label,
-                primary_text,
-                primary_col,
-                primary_ratio,
-                sec_glyph,
-                sec_text,
-                sec_col,
-            ) = if down_dominant {
-                (
-                    ARROW_DOWN_GLYPH,
-                    loc::t("SpeedTestDownload"),
-                    down,
-                    down_col,
-                    down_ratio,
-                    ARROW_UP_GLYPH,
-                    up,
-                    up_col,
-                )
-            } else {
-                (
-                    ARROW_UP_GLYPH,
-                    loc::t("SpeedTestUpload"),
-                    up,
-                    up_col,
-                    up_ratio,
-                    ARROW_DOWN_GLYPH,
-                    down,
-                    down_col,
-                )
-            };
-
-            let (sec_num, _) = split_speed(sec_text);
-            let badge_w = (measure_text_w(sec_num, fmt_10_b_l) + 21.0).clamp(34.0, 50.0);
-            let badge_h = 20.0_f32.min(height_dips - 8.0).max(16.0);
-            let badge_x = (right_edge - badge_w).max(content_x + 48.0);
-            let badge_y = cy - badge_h * 0.5;
-
-            let main_w = (badge_x - 7.0 - content_x).max(36.0);
-            let bar_h = 3.0_f32;
-            let bar_y = (cy + 6.5).min(height_dips - 5.5);
-            let top_y = (cy - 11.5).max(3.0);
-            let top_bot = (bar_y - 2.0).max(top_y + 10.0);
-
-            let val_w = measure_text_w(primary_text, fmt_11_b_l) + SLACK;
-            let val_x = (content_x + main_w - val_w).max(content_x + 12.0);
-            // A direction whose name does not fit whole is an arrow, never half a word.
-            if measure_text_w(primary_label, fmt_9_l) + SLACK <= val_x - 4.0 - content_x {
-                draw_text(
-                    primary_label,
-                    fmt_9_l,
-                    rect(content_x, top_y + 1.0, val_x - 4.0, top_bot),
-                    s_brush,
-                );
-            } else {
-                draw_glyph(
-                    primary_glyph,
-                    rect(content_x, top_y, content_x + 11.0, top_bot),
-                    10.0,
-                    primary_col,
-                    0.98,
-                )?;
-            }
-            let primary_brush = unsafe {
-                dc.CreateSolidColorBrush(
-                    &tone.rgba(primary_col.0, primary_col.1, primary_col.2, 0.98),
-                    None,
-                )?
-            };
-            draw_text(
-                primary_text,
-                fmt_11_b_l,
-                rect(val_x, top_y - 1.0, content_x + main_w, top_bot + 1.0),
-                &primary_brush,
-            );
-            unsafe {
-                draw_bar(
-                    dc,
-                    content_x,
-                    bar_y,
-                    main_w,
-                    bar_h,
-                    1.5,
-                    primary_ratio,
-                    1.5,
-                    tr_brush,
-                    primary_col,
-                    0.96,
-                )?;
-            }
-
-            // Secondary direction pill badge
-            let badge_rr = rrect(
-                badge_x,
-                badge_y,
-                badge_x + badge_w,
-                badge_y + badge_h,
-                badge_h * 0.5,
-            );
-            unsafe {
-                let badge_bg = dc.CreateSolidColorBrush(
-                    &tone.rgba(
-                        sec_col.0,
-                        sec_col.1,
-                        sec_col.2,
-                        if is_dark { 0.16 } else { 0.12 },
-                    ),
-                    None,
-                )?;
-                let badge_border = dc.CreateSolidColorBrush(
-                    &tone.rim(
-                        sec_col.0,
-                        sec_col.1,
-                        sec_col.2,
-                        if is_dark { 0.36 } else { 0.32 },
-                    ),
-                    None,
-                )?;
-                dc.FillRoundedRectangle(&badge_rr, &badge_bg);
-                dc.DrawRoundedRectangle(&badge_rr, &badge_border, 1.0, None);
-            }
-            let badge_text_col = if is_dark {
-                if down_dominant {
-                    (0xb7, 0xd9, 0xff)
-                } else {
-                    (0xb8, 0xf2, 0xd0)
-                }
-            } else {
-                sec_col
-            };
-            let badge_text_brush = unsafe {
-                dc.CreateSolidColorBrush(
-                    &tone.rgba(badge_text_col.0, badge_text_col.1, badge_text_col.2, 0.98),
-                    None,
-                )?
-            };
-            draw_glyph(
-                sec_glyph,
-                rect(badge_x + 5.0, badge_y, badge_x + 14.0, badge_y + badge_h),
-                8.5,
-                sec_col,
-                0.98,
-            )?;
-            draw_text(
-                sec_num,
-                fmt_10_b_l,
-                rect(
-                    badge_x + 15.0,
-                    badge_y,
-                    badge_x + badge_w - 4.0,
-                    badge_y + badge_h,
-                ),
-                &badge_text_brush,
-            );
         }
     }
 

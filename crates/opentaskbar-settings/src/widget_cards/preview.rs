@@ -455,7 +455,6 @@ enum PreviewKey {
     /// Dock chip ID, so each location of a widget keeps its own miniature.
     ChipLook(String, opentaskbar_core::settings::ChipLook),
     ClockAppearance(opentaskbar_core::settings::ClockAppearance),
-    PowerModeAppearance(opentaskbar_core::settings::PowerModeAppearance),
     WirelessBatteryAppearance(opentaskbar_core::settings::WirelessBatteryAppearance),
 }
 
@@ -570,11 +569,6 @@ impl WidgetPreviews {
                 s.clock_appearance = *choice;
                 ("clock", &*settings_override.insert(s))
             }
-            PreviewKey::PowerModeAppearance(choice) => {
-                let mut s = preset("powermode");
-                s.power_mode_appearance = *choice;
-                ("powermode", &*settings_override.insert(s))
-            }
             PreviewKey::WirelessBatteryAppearance(_) => (
                 "bluetoothbattery",
                 &*settings_override.insert(preset("bluetoothbattery")),
@@ -607,19 +601,7 @@ impl WidgetPreviews {
                 // wider looks either.
                 *show_icon = settings.net_speed_show_icon;
             }
-            (
-                PreviewKey::OpenCodeAppearance(choice),
-                WidgetChipSpec::AiOpenCode {
-                    show_reset,
-                    compact,
-                    ..
-                },
-            ) => {
-                // The reset time is what one of the looks is about.
-                *show_reset = matches!(
-                    choice,
-                    opentaskbar_core::settings::OpenCodeAppearance::Reset
-                );
+            (PreviewKey::OpenCodeAppearance(_), WidgetChipSpec::AiOpenCode { compact, .. }) => {
                 *compact = false;
             }
             (
@@ -648,8 +630,7 @@ impl WidgetPreviews {
             | PreviewKey::OpenCodeAppearance(_)
             | PreviewKey::AiAppearance(_, _)
             | PreviewKey::ChipLook(_, _)
-            | PreviewKey::ClockAppearance(_)
-            | PreviewKey::PowerModeAppearance(_) => profile.cell / self.fit,
+            | PreviewKey::ClockAppearance(_) => profile.cell / self.fit,
         };
         let base = runtime.widget_width_dips_for_density(id, settings, 1.0);
         let mut width = if let PreviewKey::Widget(_, _) = key {
@@ -746,9 +727,7 @@ impl WidgetPreviews {
             | PreviewKey::WirelessBatteryAppearance(_) => APPEARANCE_CHIP_FIT,
             PreviewKey::OpenCodeAppearance(_) => OPENCODE_CHIP_FIT,
             PreviewKey::AiAppearance(_, _) | PreviewKey::ChipLook(_, _) => APPEARANCE_CHIP_FIT,
-            PreviewKey::ClockAppearance(_) | PreviewKey::PowerModeAppearance(_) => {
-                (34.0 / height.max(1.0)).min(self.fit).min(0.84)
-            }
+            PreviewKey::ClockAppearance(_) => (34.0 / height.max(1.0)).min(self.fit).min(0.84),
         }
     }
 }
@@ -888,13 +867,6 @@ impl SettingsView {
         choice: opentaskbar_core::settings::ClockAppearance,
     ) -> AnyElement {
         self.render_preview_entry(PreviewKey::ClockAppearance(choice))
-    }
-
-    pub(crate) fn render_power_mode_appearance_preview(
-        &self,
-        choice: opentaskbar_core::settings::PowerModeAppearance,
-    ) -> AnyElement {
-        self.render_preview_entry(PreviewKey::PowerModeAppearance(choice))
     }
 
     fn render_preview_entry(&self, key: PreviewKey) -> AnyElement {
@@ -1191,8 +1163,8 @@ pub fn appearance_samples_with_battery(
 ) -> Vec<AppearanceSample> {
     use opentaskbar_core::settings::{
         AiWidgetFamily, AiWidgetStyle, ChipLookFamily, ClockAppearance, MediaChipStyle,
-        NetSpeedAppearance, OpenCodeAppearance, PowerModeAppearance, StorageAppearance,
-        SystemStatsAppearance, WeatherAppearance, WirelessBatteryAppearance,
+        NetSpeedAppearance, OpenCodeAppearance, StorageAppearance, SystemStatsAppearance,
+        WeatherAppearance, WirelessBatteryAppearance,
     };
     let cards = WidgetPreviews::new(settings, dark, 0, 1.0, Arc::default());
     let runtime = preview_runtime(settings);
@@ -1538,14 +1510,12 @@ fn chip_look_sample(
             ) => ChipLookData::Awake {
                 active: true,
                 value: widgets::awake::duration_label(AWAKE_SAMPLE_MINUTES),
-                status: loc::t(loc::Key::WidgetDetailOn).to_owned(),
                 detail: loc::t(loc::Key::ChipLookDisplayOn).to_owned(),
                 until: Some(widgets::clock_after(
                     16 * 3600,
                     AWAKE_SAMPLE_MINUTES * 60,
                     settings.clock_24_hour,
                 )),
-                share: Some(750),
                 tone: opentaskbar_ui::chip_marks::MarkTone::Warn,
             },
             Some(sample) => sample,
@@ -1817,7 +1787,6 @@ fn with_preview_fixtures(
             up_history,
             down_ratio,
             up_ratio,
-            down_dominant,
             ..
         } if net_preview_needs_fixture(
             &runtime.net,
@@ -1841,7 +1810,6 @@ fn with_preview_fixtures(
             *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.34];
             *down_ratio = 0.76;
             *up_ratio = 0.34;
-            *down_dominant = true;
         }
         WidgetChipSpec::AiDual { rows, .. } => {
             for (index, (_, used, color, reset)) in rows.iter_mut().enumerate() {
@@ -2666,7 +2634,6 @@ mod tests {
                     ref down,
                     ref up,
                     show_icon: true,
-                    down_dominant: true,
                     ..
                 } if appearance == choice && down.ends_with("MB/s") && up.ends_with("MB/s")
             ));
@@ -3026,8 +2993,8 @@ mod tests {
                     ChipLookData::Repo { sync, commit, .. } => {
                         assert!(sync.is_some() && commit.is_some(), "{id}");
                     }
-                    ChipLookData::Service { badge, fill, .. } => {
-                        assert!(badge.is_some() && fill.is_some(), "{id}");
+                    ChipLookData::Service { fill, .. } => {
+                        assert!(fill.is_some(), "{id}");
                     }
                     ChipLookData::Traffic {
                         change,
@@ -3051,10 +3018,7 @@ mod tests {
                         let pair = matches!(id, "social_instagram" | "social_x");
                         assert_eq!(following.is_some(), pair, "{id}");
                     }
-                    ChipLookData::Items {
-                        state, count, done, ..
-                    } => {
-                        assert_eq!(done.is_some(), id == "todo", "{id}");
+                    ChipLookData::Items { state, count, .. } => {
                         assert_eq!(*state, opentaskbar_ui::chip_look::ItemState::Filled, "{id}");
                         assert_eq!(count.as_deref(), Some("3"), "{id}");
                     }
@@ -3311,10 +3275,8 @@ mod tests {
     }
 
     #[test]
-    fn clock_and_power_mode_preview_cache_tracks_appearance_theme_and_scale() {
-        use opentaskbar_core::settings::{
-            ClockAppearance, PowerModeAppearance, PowerModeLabelMode,
-        };
+    fn clock_and_power_mode_preview_cache_tracks_visible_settings() {
+        use opentaskbar_core::settings::{ClockAppearance, PowerModeLabelMode};
         let mut settings = DockSettings::default();
         let cache = WidgetPreviews {
             original: settings.clone(),
@@ -3351,26 +3313,6 @@ mod tests {
         }
         settings.clock_appearance = ClockAppearance::Original;
 
-        for choice in PowerModeAppearance::ALL {
-            settings.power_mode_appearance = choice;
-            assert_eq!(
-                cache.matches(&settings, true, 7, 1.0),
-                choice == PowerModeAppearance::GaugeLabel
-            );
-            for dark in [false, true] {
-                let (spec, _) =
-                    preview_spec(&runtime, "powermode", &expanded_settings(&settings), dark);
-                assert!(matches!(
-                    spec,
-                    WidgetChipSpec::PowerMode {
-                        appearance,
-                        available: true,
-                        ..
-                    } if appearance == choice
-                ));
-            }
-        }
-        settings.power_mode_appearance = PowerModeAppearance::GaugeLabel;
         settings.power_mode_label_mode = PowerModeLabelMode::Full;
         assert!(!cache.matches(&settings, true, 7, 1.0));
         settings.power_mode_label_mode = PowerModeLabelMode::Short;
@@ -3538,12 +3480,10 @@ mod tests {
 
     #[test]
     fn appearance_cards_ignore_part_layout_but_live_preview_keeps_it() {
-        use opentaskbar_core::settings::{
-            ChipPartLayout, ClockAppearance, NetSpeedAppearance, PowerModeAppearance,
-        };
+        use opentaskbar_core::settings::{ChipPartLayout, ClockAppearance, NetSpeedAppearance};
         use opentaskbar_ui::chip_look::ChipLookData;
         let mut settings = DockSettings::default();
-        for id in ["clock", "powermode", "netspeed"] {
+        for id in ["clock", "netspeed"] {
             settings.set_chip_part_layout(id, Some(ChipPartLayout::default()));
         }
         let runtime = preview_runtime(&settings);
@@ -3558,15 +3498,6 @@ mod tests {
             assert!(
                 matches!(build(PreviewKey::NetSpeedAppearance(choice)),WidgetChipSpec::NetSpeed{appearance,..} if appearance==choice)
             );
-        }
-        for choice in PowerModeAppearance::ALL {
-            assert!(!matches!(
-                build(PreviewKey::PowerModeAppearance(choice)),
-                WidgetChipSpec::Styled {
-                    data: ChipLookData::Composed(_),
-                    ..
-                }
-            ));
         }
         assert!(matches!(
             build(widget_preview_key("clock", &settings)),

@@ -23,7 +23,7 @@ pub struct WeatherHourlyChipPoint {
 }
 
 /// Optional styled payload attached to [`WidgetChipSpec::Weather`] when an opt-in
-/// appearance (`Classic`, `Range`, `Pill`, `Metrics`, `Hourly`, `Compact`) is active.
+/// appearance (`Classic`, `Range`, `Metrics`, `Hourly`, `Compact`) is active.
 ///
 /// `None` on `WidgetChipSpec::Weather` always means [`WeatherAppearance::Original`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,51 +164,6 @@ pub fn classic_lines(
     )
 }
 
-/// Condition text and optional trailing tag for [`WeatherAppearance::Pill`].
-#[must_use]
-pub fn pill_parts(place: &str, condition: &str, style: &WeatherChipStyleData) -> (String, String) {
-    match style.detail.resolved() {
-        WeatherDetailMode::Minimal => (String::new(), String::new()),
-        WeatherDetailMode::FeelsLike => {
-            let cond = style
-                .feels_like
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(format_feels_short)
-                .unwrap_or_else(|| condition.trim().to_owned());
-            let tag = if style.mini {
-                String::new()
-            } else {
-                place.trim().to_owned()
-            };
-            (cond, tag)
-        }
-        WeatherDetailMode::PrecipWind => {
-            let cond = style
-                .precip_prob
-                .map(format_precip_percent)
-                .unwrap_or_else(|| condition.trim().to_owned());
-            let tag = if style.mini {
-                String::new()
-            } else {
-                style
-                    .wind
-                    .clone()
-                    .unwrap_or_else(|| place.trim().to_owned())
-            };
-            (cond, tag)
-        }
-        WeatherDetailMode::City | WeatherDetailMode::Unknown => (
-            condition.trim().to_owned(),
-            if style.mini {
-                String::new()
-            } else {
-                place.trim().to_owned()
-            },
-        ),
-    }
-}
-
 /// Left sub-label under temperature for [`WeatherAppearance::Metrics`].
 #[must_use]
 pub fn metrics_sub_label(place: &str, style: &WeatherChipStyleData) -> String {
@@ -258,8 +213,6 @@ pub fn weather_styled_base_width(appearance: WeatherAppearance, mini: bool) -> f
         (WeatherAppearance::Classic, true) => 92.0,
         (WeatherAppearance::Range, false) => 164.0,
         (WeatherAppearance::Range, true) => 122.0,
-        (WeatherAppearance::Pill, false) => 152.0,
-        (WeatherAppearance::Pill, true) => 104.0,
         (WeatherAppearance::Metrics, false) => 160.0,
         (WeatherAppearance::Metrics, true) => 120.0,
         (WeatherAppearance::Hourly, false) => 176.0,
@@ -346,30 +299,6 @@ pub fn weather_styled_width_dips(
                 };
                 let box_w = lo_hi_w.max(meta_w).max(if mini { 66.0 } else { 96.0 });
                 pad_x * 2.0 + icon_sz + gap + temp_w + gap + box_w + 4.0
-            }
-            WeatherAppearance::Pill => {
-                let shell_pad = if mini { 14.0 } else { 20.0 };
-                let inner_gap = if mini { 4.5 } else { 7.0 };
-                let temp_sz = scaled_size(if mini { 10.0 } else { 13.0 });
-                let temp_w = measure(temp, temp_sz, true).max(if mini { 24.0 } else { 30.0 });
-                let (cond, tag) = pill_parts(place, condition, style);
-                let cond_w = if cond.is_empty() {
-                    0.0
-                } else {
-                    inner_gap
-                        + measure(&cond, scaled_size(if mini { 9.0 } else { 11.0 }), false)
-                            .min(if mini { 62.0 } else { 96.0 })
-                };
-                let tag_w = if tag.is_empty() {
-                    0.0
-                } else {
-                    inner_gap
-                        + 12.0
-                        + measure(&tag, scaled_size(if mini { 8.0 } else { 10.0 }), true)
-                            .min(if mini { 54.0 } else { 84.0 })
-                };
-                let outer_pad = if mini { 8.0 } else { 10.0 };
-                outer_pad + shell_pad + icon_sz + inner_gap + temp_w + cond_w + tag_w + 4.0
             }
             WeatherAppearance::Metrics => {
                 let temp_sz = scaled_size(if mini { 10.5 } else { 13.5 });
@@ -507,12 +436,11 @@ mod tests {
     }
 
     #[test]
-    fn all_six_appearances_produce_positive_widths_in_full_and_mini() {
+    fn all_retained_appearances_produce_positive_widths_in_full_and_mini() {
         let measure = |text: &str, size: f32, _: bool| text.chars().count() as f32 * size * 0.55;
         for appearance in [
             WeatherAppearance::Classic,
             WeatherAppearance::Range,
-            WeatherAppearance::Pill,
             WeatherAppearance::Metrics,
             WeatherAppearance::Hourly,
             WeatherAppearance::Compact,
@@ -537,7 +465,6 @@ mod tests {
         for appearance in [
             WeatherAppearance::Classic,
             WeatherAppearance::Range,
-            WeatherAppearance::Pill,
             WeatherAppearance::Metrics,
             WeatherAppearance::Hourly,
             WeatherAppearance::Compact,
@@ -577,7 +504,7 @@ mod tests {
     #[test]
     fn precip_zero_differs_from_unknown_across_all_label_helpers() {
         let mut zero = sample_style(
-            WeatherAppearance::Pill,
+            WeatherAppearance::Metrics,
             WeatherDetailMode::PrecipWind,
             false,
         );
@@ -599,9 +526,6 @@ mod tests {
                 .1
                 .contains(&zero_pct)
         );
-
-        assert_eq!(pill_parts("Istanbul", "Clear", &zero).0, zero_pct);
-        assert_eq!(pill_parts("Istanbul", "Clear", &unknown).0, "Clear");
 
         assert!(metrics_sub_label("Istanbul", &zero).contains(&zero_pct));
         assert_eq!(metrics_sub_label("Istanbul", &unknown), "Istanbul");
@@ -642,7 +566,6 @@ mod tests {
         for appearance in [
             WeatherAppearance::Classic,
             WeatherAppearance::Range,
-            WeatherAppearance::Pill,
             WeatherAppearance::Metrics,
             WeatherAppearance::Hourly,
             WeatherAppearance::Compact,
@@ -693,7 +616,7 @@ mod tests {
             false,
         )));
         let mut precip_zero = sample_style(
-            WeatherAppearance::Pill,
+            WeatherAppearance::Metrics,
             WeatherDetailMode::PrecipWind,
             false,
         );
@@ -710,7 +633,7 @@ mod tests {
         assert_ne!(
             key_for(Some(mini)),
             key_for(Some(sample_style(
-                WeatherAppearance::Pill,
+                WeatherAppearance::Metrics,
                 WeatherDetailMode::PrecipWind,
                 false,
             )))

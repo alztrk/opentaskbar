@@ -8,9 +8,7 @@
 
 use std::rc::Rc;
 
-use opentaskbar_core::settings::{
-    AiWidgetFamily, AiWidgetStyle, ChipLookFamily, ClockAppearance, PowerModeAppearance,
-};
+use opentaskbar_core::settings::{AiWidgetFamily, AiWidgetStyle, ChipLookFamily, ClockAppearance};
 use plainui::accessibility::{
     AccessibilityInfo, SemanticRole, wrap_accessible, wrap_accessible_with_actions,
 };
@@ -432,7 +430,7 @@ impl SettingsView {
     }
 
     /// Appearance picker for the Date & Time (`clock`) widget:
-    /// `Original` (default) + the six opt-in appearances from `clock.html`.
+    /// `Original` (default) plus the five retained opt-in appearances.
     pub(crate) fn clock_appearance_picker(
         &self,
         t: &UiTheme,
@@ -718,49 +716,6 @@ impl SettingsView {
             cx,
         ));
         rows
-    }
-
-    /// Appearance picker for the Power Mode (`powermode`) widget:
-    /// six approved appearances from `power.html`.
-    pub(crate) fn power_mode_appearance_picker(
-        &self,
-        t: &UiTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let active = self.settings.power_mode_appearance.resolved();
-        let active_index = PowerModeAppearance::ALL
-            .iter()
-            .position(|&c| c == active)
-            .unwrap_or(0);
-        let options: Vec<AppearanceOption> = PowerModeAppearance::ALL
-            .into_iter()
-            .map(|choice| AppearanceOption {
-                key: choice.label_key(),
-                title: loc::t(choice.label_key()).to_owned(),
-                description: loc::t(choice.desc_key()).to_owned(),
-                preview: self.render_power_mode_appearance_preview(choice),
-            })
-            .collect();
-        let on_select = Rc::new(cx.listener(|this, index: &usize, _, cx| {
-            let Some(&next) = PowerModeAppearance::ALL.get(*index) else {
-                return;
-            };
-            if this.settings.power_mode_appearance != next {
-                this.settings.power_mode_appearance = next;
-                this.auto_save(cx);
-                cx.notify();
-            }
-        }));
-        self.render_appearance_picker(
-            loc::t("PowerModeAppearance").to_owned(),
-            "\u{E790}",
-            options,
-            active_index,
-            false,
-            on_select,
-            t,
-            cx,
-        )
     }
 }
 

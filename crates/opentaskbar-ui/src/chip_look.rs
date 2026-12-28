@@ -38,7 +38,6 @@ const GLYPH_COUNTDOWN: char = '\u{EA8F}';
 const GLYPH_FOCUS: char = '\u{E7C8}';
 const GLYPH_KEYBOARD: char = '\u{E765}';
 const GLYPH_AWAKE: char = '\u{EC32}';
-const GLYPH_CHARGING: char = '\u{E945}';
 const GLYPH_CHEVRON: char = '\u{E70D}';
 const GLYPH_UP: char = '\u{E74A}';
 const GLYPH_DOWN: char = '\u{E74B}';
@@ -56,7 +55,6 @@ const SWITCH_RESERVE: f32 = 45.0;
 /// Knob of the small switches in the Quick Settings chip.
 const SWITCH_KNOB: f32 = 4.0;
 /// Cells of the drawn battery.
-const BATTERY_CELLS: u8 = 5;
 /// Longest row of focus sessions, one step each.
 const SESSION_STEPS_MAX: u8 = 8;
 
@@ -304,8 +302,6 @@ pub enum ChipLookData {
         caption: String,
         share: Option<u16>,
         tone: MarkTone,
-        /// The level is a charge, which its capsule shows as the cells of a battery.
-        battery: bool,
     },
     /// Quick Settings: Wi-Fi, Bluetooth and Night light.
     Controls {
@@ -322,13 +318,9 @@ pub enum ChipLookData {
         active: bool,
         /// Time left while active, otherwise the widget's name.
         value: String,
-        /// Localized on or off.
-        status: String,
         detail: String,
         /// Localized time at which a timed session ends.
         until: Option<String>,
-        /// Share of a timed session that is left, in thousandths.
-        share: Option<u16>,
         tone: MarkTone,
     },
     /// Names of the region, window and full screen capture modes.
@@ -385,8 +377,6 @@ pub enum ChipLookData {
         period: String,
         /// Growth over the period from [`trend_points`]; empty when it is not reported.
         trend: Vec<u16>,
-        /// The [`next_milestone`] and the part of it already reached.
-        goal: (String, u16),
         stale: bool,
     },
     Repo {
@@ -411,14 +401,12 @@ pub enum ChipLookData {
         value: String,
         /// What `value` counts.
         caption: String,
-        /// Detail beside the value; `None` when the service reports none.
-        badge: Option<String>,
         /// Both lines of the two-line look.
         lines: [String; 2],
         tone: MarkTone,
         /// Something needs attention: bounced emails, urgent issues or an unhealthy project.
         attention: bool,
-        /// Part of the chip its capsule fills; `None` leaves it empty.
+        /// Known share used by a progress mark; `None` leaves it unfilled.
         fill: Option<u16>,
         stale: bool,
     },
@@ -482,10 +470,6 @@ pub enum ChipLookData {
         count: Option<String>,
         /// Localized count, or the state in words.
         summary: String,
-        /// Types of the shelved files.
-        tags: Vec<String>,
-        /// Finished tasks out of all of them, in words and as a share.
-        done: Option<(String, u16)>,
     },
     /// Chip of a user-created widget.
     Custom {
@@ -736,28 +720,19 @@ impl Pen<'_> {
                 caption,
                 share,
                 tone,
-                battery,
             } => {
                 let (share, ink) = (share.map(ratio), MarkInk::Tone(*tone));
-                if *battery && look == Look::Capsule {
-                    self.draw_cells(*glyph, value, share, ink, detail);
-                } else {
-                    self.draw_level(*glyph, (value, caption), share, ink, look, detail);
-                }
+                self.draw_level(*glyph, (value, caption), share, ink, look, detail);
             }
             ChipLookData::Layout { code, name } => self.draw_keyboard(code, name, look, detail),
             ChipLookData::Awake {
-                active,
                 value,
-                status,
                 detail: caption,
                 until,
-                share,
                 tone,
+                ..
             } => self.draw_awake(
-                // A session without an end is always whole.
-                active.then(|| share.map_or(1.0, ratio)),
-                (value, status, caption, until.as_deref()),
+                (value, caption, until.as_deref()),
                 MarkInk::Tone(*tone),
                 look,
                 detail,
@@ -865,9 +840,6 @@ impl Pen<'_> {
                 let known = movement != QuoteMove::Unknown;
                 match look {
                     Look::Stacked => return self.captioned_time(symbol, price),
-                    Look::Badge if known && self.text_width(price, 10.0, true) <= NAME_MAX => {
-                        return self.badge(price, ink);
-                    }
                     Look::Trend if trend.len() > 1 => {
                         self.time(price, 12.0);
                         self.x += 7.0;
@@ -933,10 +905,6 @@ impl Pen<'_> {
                 self.x += 6.0;
                 self.time(price, if look == Look::Minimal { 14.0 } else { 13.0 });
                 match (look, change) {
-                    (Look::Badge, Some(change)) => {
-                        self.x += 8.0;
-                        self.badge(change, ink);
-                    }
                     (Look::Trend, _) if trend.len() > 1 => {
                         self.x += 9.0;
                         self.trend(trend, 44.0, tone(QuoteMove::along(trend)));
@@ -992,9 +960,6 @@ impl Pen<'_> {
         look: Look,
         detail: Detail,
     ) {
-        if look == Look::Capsule {
-            self.body(share, ink);
-        }
         let full = detail == Detail::Full;
         if look == Look::Icon || (value.is_empty() && !full) {
             return self.lone_glyph(glyph, ink, detail);
@@ -1003,20 +968,9 @@ impl Pen<'_> {
             let width = self.percent_width(value, 10.5);
             return self.value_only(value, 10.5, width);
         }
-        if look == Look::Capsule && glyph == GLYPH_SUN {
-            // The fill grows from the value towards the sun, like a slider.
-            let width = self.percent_width(value, 13.0);
-            self.value_only(value, 13.0, width);
-            self.x += if full { 22.0 } else { 8.0 };
-            self.glyph(glyph, ink);
-            self.x -= 6.0;
-            return;
-        }
         if look == Look::Ring {
             self.ring(share, ink);
-        } else if (full && look != Look::Bar)
-            || matches!(look, Look::Capsule | Look::Minimal | Look::Badge)
-        {
+        } else if (full && look != Look::Bar) || look == Look::Minimal {
             self.glyph(glyph, ink);
         }
         match look {
@@ -1052,7 +1006,6 @@ impl Pen<'_> {
                 return;
             }
             Look::Stacked => return self.detailed(value, caption, 12.5),
-            Look::Badge if !full && !value.is_empty() => return self.badge(value, ink),
             _ => {}
         }
         if value.is_empty() {
@@ -1061,64 +1014,6 @@ impl Pen<'_> {
         } else {
             let width = self.percent_width(value, 13.0);
             self.value_only(value, 13.0, width);
-        }
-        if look == Look::Badge && full && !caption.is_empty() {
-            self.x += 8.0;
-            self.badge(caption, ink);
-        }
-    }
-
-    /// Charge as the cells of a battery, so it can be counted without its colour.
-    fn draw_cells(
-        &mut self,
-        glyph: char,
-        value: &str,
-        share: Option<f32>,
-        ink: MarkInk,
-        detail: Detail,
-    ) {
-        const CELL: f32 = 5.0;
-        const GAP: f32 = 2.0;
-        if detail == Detail::Tiny {
-            let width = self.percent_width(value, 10.5);
-            return self.value_only(value, 10.5, width);
-        }
-        let height = 20.0 * self.scale;
-        let cells = f32::from(BATTERY_CELLS);
-        let right = self.x + cells * CELL + (cells - 1.0) * GAP + 7.0;
-        self.marks.push(ChipMark::Pill {
-            left: self.x,
-            right,
-            height,
-            ratio: None,
-            ink,
-        });
-        let lit = share.map_or(0, |share| (share * cells).ceil() as u8);
-        for cell in 0..BATTERY_CELLS {
-            self.marks.push(ChipMark::Column {
-                left: self.x + 3.5 + f32::from(cell) * (CELL + GAP),
-                width: CELL,
-                height: (height - 6.0).max(6.0),
-                ratio: (cell < lit).then_some(1.0),
-                ink,
-            });
-        }
-        self.marks.push(ChipMark::Column {
-            left: right + 1.5,
-            width: 2.5,
-            height: height * 0.42,
-            ratio: Some(1.0),
-            ink: MarkInk::Tone(MarkTone::Muted),
-        });
-        self.x = right + 10.0;
-        let size = if detail == Detail::Full { 13.0 } else { 12.0 };
-        let width = self.percent_width(value, size);
-        self.value_only(value, size, width);
-        if glyph == GLYPH_CHARGING && detail == Detail::Full {
-            // A full battery on power looks like one off it without this.
-            self.x += 6.0;
-            self.glyph(glyph, ink);
-            self.x -= 6.0;
         }
     }
 
@@ -1169,15 +1064,11 @@ impl Pen<'_> {
 
     fn draw_awake(
         &mut self,
-        left: Option<f32>,
-        (value, status, caption, until): (&str, &str, &str, Option<&str>),
+        (value, caption, until): (&str, &str, Option<&str>),
         ink: MarkInk,
         look: Look,
         detail: Detail,
     ) {
-        if look == Look::Capsule {
-            self.body(left, ink);
-        }
         if look == Look::Icon {
             return self.lone_glyph(GLYPH_AWAKE, ink, detail);
         }
@@ -1185,24 +1076,13 @@ impl Pen<'_> {
             return self.tiny(value);
         }
         let full = detail == Detail::Full;
-        if look == Look::Badge && !full {
-            return self.badge(value, ink);
-        }
         if look == Look::Stripe {
             self.stripe(true, ink);
         } else if look != Look::Stacked || full {
             self.glyph(GLYPH_AWAKE, ink);
         }
-        match look {
-            Look::Stacked => return self.detailed(value, caption, 12.0),
-            Look::Badge if full => {
-                self.badge(status, ink);
-                if left.is_none() {
-                    return;
-                }
-                self.x += 8.0;
-            }
-            _ => {}
+        if look == Look::Stacked {
+            return self.detailed(value, caption, 12.0);
         }
         let width = self.time_width(value, 12.5).min(NAME_MAX);
         self.value_only(value, 12.5, width);
@@ -1659,15 +1539,6 @@ impl Pen<'_> {
                 let right = self.x + self.time_width(left, 12.0).max(48.0);
                 self.over_bar(left, right, share, ink);
             }
-            Look::Capsule => {
-                self.body(share, ink);
-                let width = self.percent_width(percent, 13.0);
-                self.value_only(percent, 13.0, width);
-                if full {
-                    self.x += 6.0;
-                    self.caption(unit);
-                }
-            }
             _ => {
                 let width = self.percent_width(percent, 14.0);
                 self.value_only(percent, 14.0, width);
@@ -1710,10 +1581,6 @@ impl Pen<'_> {
             Detail::Lean => {
                 match look {
                     Look::City => self.dial(minute, sky),
-                    Look::UtcBadge => {
-                        let width = self.time_width(time, 12.0);
-                        return self.stack(time, width, utc, 12.0);
-                    }
                     Look::Stacked => self.glyph(glyph, sky),
                     _ => {
                         if look == Look::DayNight {
@@ -1733,11 +1600,6 @@ impl Pen<'_> {
                 self.time(time, 13.0);
                 self.x += 7.0;
                 self.caption(city);
-            }
-            Look::UtcBadge => {
-                self.time(time, 13.0);
-                self.x += 8.0;
-                self.badge(utc, MarkInk::Tone(MarkTone::Accent));
             }
             Look::Stacked => {
                 self.glyph(glyph, sky);
@@ -1783,7 +1645,7 @@ impl Pen<'_> {
         look: Look,
         detail: Detail,
     ) {
-        let main = if matches!(look, Look::Remaining | Look::Capsule) {
+        let main = if look == Look::Remaining {
             countdown
         } else {
             time
@@ -1797,7 +1659,6 @@ impl Pen<'_> {
                         let right = self.x + self.time_width(time, 12.0).max(38.0);
                         return self.over_bar(time, right, share, ink);
                     }
-                    Look::Capsule => self.body(share, ink),
                     Look::Minimal => return self.time(time, 12.0),
                     _ => {}
                 }
@@ -1844,13 +1705,6 @@ impl Pen<'_> {
                 );
                 self.bar(self.x, right, 9.0, 3.0, share, ink);
                 self.x = right;
-            }
-            Look::Capsule => {
-                self.body(share, ink);
-                self.glyph(GLYPH_MOON, ink);
-                self.value_only(name, 12.0, name_width);
-                self.x += 7.0;
-                self.caption(countdown);
             }
             _ => {
                 self.value_only(name, 12.0, name_width);
@@ -1900,10 +1754,6 @@ impl Pen<'_> {
                 .map_or(0.0, |total| pen.time_width(total, size))
                 .max(pen.time_width(time, size))
         };
-        if look == Look::Capsule {
-            // A stopwatch has no end to fill towards: it fills once a minute.
-            self.body(share, ink);
-        }
         if detail == Detail::Tiny {
             let width = width(self, 10.5);
             return self.value_only(time, 10.5, width);
@@ -1920,24 +1770,6 @@ impl Pen<'_> {
             Look::Dot if stopwatch => {
                 self.ring(share, ink);
                 self.time(whole_seconds(time).0, size + 1.0);
-            }
-            Look::Capsule => {
-                self.glyph(glyph, ink);
-                self.value_only(time, size, time_width);
-            }
-            Look::Badge if !full => {
-                self.dot(ink);
-                self.value_only(time, size, time_width);
-            }
-            Look::Badge if matches!(kind, TimerKind::Focus | TimerKind::Break) => {
-                self.badge(label, ink);
-                self.x += 8.0;
-                self.value_only(time, size, time_width);
-            }
-            Look::Badge => {
-                self.value_only(time, size, time_width);
-                self.x += 8.0;
-                self.badge(label, ink);
             }
             Look::Stacked if !full => {
                 self.glyph(glyph, ink);
@@ -2155,7 +1987,6 @@ mod tests {
             caption: caption.into(),
             share,
             tone: MarkTone::Good,
-            battery: false,
         };
         let battery = |value: &str, caption: &str, share, glyph| ChipLookData::Level {
             glyph,
@@ -2163,7 +1994,6 @@ mod tests {
             caption: caption.into(),
             share,
             tone: MarkTone::Good,
-            battery: true,
         };
         samples.extend([
             (
@@ -2172,7 +2002,7 @@ mod tests {
             ),
             (
                 Family::Battery,
-                battery("100%", "Charging", Some(1000), GLYPH_CHARGING),
+                battery("100%", "Charging", Some(1000), '\u{E945}'),
             ),
             (
                 Family::Battery,
@@ -2245,10 +2075,8 @@ mod tests {
         ChipLookData::Awake {
             active,
             value: if active { "1h 30m" } else { "Awake" }.into(),
-            status: if active { "On" } else { "Off" }.into(),
             detail: "Display on".into(),
             until: active.then(|| "16:45".into()),
-            share: active.then_some(620),
             tone: MarkTone::Warn,
         }
     }
@@ -2670,38 +2498,6 @@ mod tests {
     }
 
     #[test]
-    fn a_battery_is_counted_in_cells() {
-        let cells = |share| {
-            let data = ChipLookData::Level {
-                glyph: GLYPH_SUN,
-                value: "50%".into(),
-                caption: String::new(),
-                share,
-                tone: MarkTone::Good,
-                battery: true,
-            };
-            layout(&data, Look::Capsule, None, &measure)
-                .marks
-                .iter()
-                .filter(|mark| {
-                    matches!(
-                        mark,
-                        ChipMark::Column {
-                            ratio: Some(_),
-                            ink: MarkInk::Tone(MarkTone::Good),
-                            ..
-                        }
-                    )
-                })
-                .count()
-        };
-        assert_eq!(
-            [None, Some(0), Some(10), Some(500), Some(1000)].map(cells),
-            [0, 0, 1, 3, 5]
-        );
-    }
-
-    #[test]
     fn focus_steps_show_finished_and_running_sessions() {
         let steps = |kind, sessions| {
             let mut data = timer(kind, TimerState::Running, "18:45", Some(750));
@@ -2763,20 +2559,6 @@ mod tests {
         };
         let empty = timer(TimerKind::Countdown, TimerState::Ready, "00:00", None);
         let set = timer(TimerKind::Countdown, TimerState::Ready, "25:00", Some(1000));
-        for look in [Look::Ring, Look::Capsule] {
-            assert!(!filled(&empty, look) && filled(&set, look), "{look:?}");
-        }
-        // A stopwatch has no end: its capsule fills with the current minute.
-        let mut unknown = timer(TimerKind::Stopwatch, TimerState::Ready, "00:00.00", None);
-        if let ChipLookData::Timer { share, .. } = &mut unknown {
-            *share = None;
-        }
-        let running = timer(
-            TimerKind::Stopwatch,
-            TimerState::Running,
-            "04:18.42",
-            Some(307),
-        );
-        assert!(!filled(&unknown, Look::Capsule) && filled(&running, Look::Capsule));
+        assert!(!filled(&empty, Look::Ring) && filled(&set, Look::Ring));
     }
 }

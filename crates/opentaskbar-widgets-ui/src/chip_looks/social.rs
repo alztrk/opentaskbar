@@ -620,7 +620,7 @@ mod tests {
             ..DockSettings::default()
         };
         for id in ["social_twitch", "social_kick"] {
-            settings.set_chip_look(id, ChipLook::Badge);
+            settings.set_chip_look(id, ChipLook::Original);
         }
         let runtime = WidgetRuntime::with_settings(&settings);
         assert!(matches!(

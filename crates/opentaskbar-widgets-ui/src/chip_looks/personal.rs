@@ -20,7 +20,6 @@ const GLYPH_UNAVAILABLE: char = '\u{E783}';
 const FILE_TYPE_CHARS: usize = 6;
 /// Values of the settings previews, which never show the user's own items.
 const SAMPLE_COUNT: usize = 3;
-const SAMPLE_DONE: usize = 2;
 const SAMPLE_TYPES: [&str; 3] = ["PDF", "PNG", "ZIP"];
 const SAMPLE_LEVEL: f32 = 0.72;
 
@@ -44,7 +43,6 @@ struct Texts {
     counted: fn(usize) -> String,
     /// Text of a list that was read and is empty.
     empty: loc::Key,
-    tags: Vec<String>,
 }
 
 fn items(texts: Texts, reading: Reading) -> ChipLookData {
@@ -55,7 +53,6 @@ fn items(texts: Texts, reading: Reading) -> ChipLookData {
         title,
         counted,
         empty,
-        tags,
     } = texts;
     let (state, count, summary) = match reading {
         Reading::Count(0) => (ItemState::Empty, Some(0), loc::t(empty).to_owned()),
@@ -86,8 +83,6 @@ fn items(texts: Texts, reading: Reading) -> ChipLookData {
         title: title.filter(|_| state == ItemState::Filled).unwrap_or(name),
         count: count.map(|count| count.to_string()),
         summary,
-        tags,
-        done: None,
     }
 }
 
@@ -108,15 +103,14 @@ fn notes(name: loc::Key, title: Option<String>, sticky: bool, read: Reading) -> 
             } else {
                 loc::Key::QuickNotesEmpty
             },
-            tags: Vec::new(),
         },
         read,
     )
 }
 
 /// `progress` holds the finished and all tasks of the list.
-fn tasks(title: Option<String>, read: Reading, progress: Option<(usize, usize)>) -> ChipLookData {
-    let mut data = items(
+fn tasks(title: Option<String>, read: Reading) -> ChipLookData {
+    items(
         Texts {
             kind: ItemKind::Tasks,
             glyph: GLYPH_TASKS,
@@ -124,22 +118,15 @@ fn tasks(title: Option<String>, read: Reading, progress: Option<(usize, usize)>)
             title,
             counted: |count| loc::t(loc::Key::TodoRemainingCount.arg(&count.to_string())),
             empty: loc::Key::TodoAllClear,
-            tags: Vec::new(),
         },
         read,
-    );
-    if let ChipLookData::Items { done, .. } = &mut data {
-        *done = progress.filter(|&(_, all)| all > 0).map(|(ready, all)| {
-            let share = permille(ready as f32 / all as f32);
-            (format!("{ready}/{all}"), share)
-        });
-    }
-    data
+    )
 }
 
 /// The number of files is the main text, over or beside their types.
 fn files(types: Vec<String>, read: Reading) -> ChipLookData {
     let counted = |count: usize| loc::t("FileDropCount".count(count as i64));
+    let types_summary = types.join(" · ");
     let title = match read {
         Reading::Count(count) => Some(counted(count)),
         _ => None,
@@ -152,14 +139,13 @@ fn files(types: Vec<String>, read: Reading) -> ChipLookData {
             title,
             counted,
             empty: loc::Key::ChipLookShelfEmpty,
-            tags: types,
         },
         read,
     );
-    if let ChipLookData::Items { summary, tags, .. } = &mut data
-        && !tags.is_empty()
+    if let ChipLookData::Items { summary, .. } = &mut data
+        && !types_summary.is_empty()
     {
-        *summary = tags.join(" · ");
+        *summary = types_summary;
     }
     data
 }
@@ -173,7 +159,6 @@ fn clips(kind: Option<String>, read: Reading) -> ChipLookData {
             title: kind,
             counted: local_widgets::localized_clipboard_count,
             empty: loc::Key::DetailClipboardNoHistory,
-            tags: Vec::new(),
         },
         read,
     )
@@ -194,7 +179,6 @@ fn mail(provider: telemetry::EmailProvider, read: Reading) -> ChipLookData {
             title: None,
             counted,
             empty: loc::Key::WidgetEmail,
-            tags: Vec::new(),
         },
         read,
     );
@@ -281,14 +265,11 @@ impl WidgetRuntime {
                 )
             }
             (ChipLookFamily::Tasks, WidgetChipSpec::Todo { active_task, .. }) => {
-                let mut progress = None;
                 let read = stored(&*self.local_widget_store.lock().ok()?, |data| {
                     let all = data.tasks();
-                    let left = all.iter().filter(|task| !task.completed).count();
-                    progress = Some((all.len() - left, all.len()));
-                    left
+                    all.iter().filter(|task| !task.completed).count()
                 });
-                tasks(Some(active_task.clone()), read, progress)
+                tasks(Some(active_task.clone()), read)
             }
             (ChipLookFamily::Files, WidgetChipSpec::FileDrop { types_summary, .. }) => {
                 let read = stored(&*self.local_widget_store.lock().ok()?, |data| {
@@ -390,11 +371,7 @@ pub(super) fn fill_sample(spec: &mut WidgetChipSpec, id: &str, settings: &DockSe
             *active_task = item();
             *remaining_label = loc::t(loc::Key::TodoRemainingCount.arg(&SAMPLE_COUNT.to_string()));
             *has_remaining = true;
-            tasks(
-                Some(item()),
-                some,
-                Some((SAMPLE_DONE, SAMPLE_DONE + SAMPLE_COUNT)),
-            )
+            tasks(Some(item()), some)
         }
         (
             ChipLookFamily::Files,
@@ -461,16 +438,15 @@ mod tests {
     use opentaskbar_core::local_widget_data::ClipboardEntryContent;
 
     /// Kind-independent parts of a list look.
-    fn read(data: ChipLookData) -> (ItemState, String, Option<String>, String, Vec<String>) {
+    fn read(data: ChipLookData) -> (ItemState, String, Option<String>, String) {
         match data {
             ChipLookData::Items {
                 state,
                 title,
                 count,
                 summary,
-                tags,
                 ..
-            } => (state, title, count, summary, tags),
+            } => (state, title, count, summary),
             other => panic!("{other:?}"),
         }
     }
@@ -480,7 +456,7 @@ mod tests {
         let choice = if id.starts_with("custom:") {
             ChipLook::Stripe
         } else {
-            ChipLook::Badge
+            ChipLook::Stacked
         };
         settings.set_chip_look(id, choice);
         match runtime.chip_spec(id, &settings, true) {
@@ -501,11 +477,11 @@ mod tests {
         assert_eq!(empty.1, loc::t(loc::Key::WidgetQuickNotes));
         assert_eq!(empty.3, loc::t(loc::Key::QuickNotesEmpty));
         for missing in [Reading::Loading, Reading::Unavailable] {
-            let missing = read(tasks(Some("Old task".into()), missing, None));
+            let missing = read(tasks(Some("Old task".into()), missing));
             assert_eq!((missing.0, missing.2), (ItemState::Unknown, None));
             assert_eq!(missing.1, loc::t(loc::Key::WidgetTodo), "no stale title");
         }
-        let done = read(tasks(None, Reading::Count(0), Some((0, 0))));
+        let done = read(tasks(None, Reading::Count(0)));
         assert_eq!(done.3, loc::t(loc::Key::TodoAllClear));
         let paused = read(clips(None, Reading::Blocked("Paused".into())));
         assert_eq!((paused.0, paused.2), (ItemState::Blocked, None));
@@ -542,7 +518,7 @@ mod tests {
                 .personal_look_data("email", ChipLookFamily::Mail, &settings, base)
                 .expect("mail look");
             assert!(!format!("{data:?}").contains("private"), "{data:?}");
-            let (state, _, count, _, _) = read(data);
+            let (state, _, count, _) = read(data);
             (state, count)
         };
         assert_eq!(
@@ -596,7 +572,7 @@ mod tests {
         );
         let runtime = WidgetRuntime::with_settings(&settings);
         let mut hidden = settings.clone();
-        hidden.set_chip_look("quicknotes", ChipLook::Badge);
+        hidden.set_chip_look("quicknotes", ChipLook::Stacked);
         let mut spec = runtime.chip_spec("quicknotes", &hidden, true);
         fill_sample(&mut spec, "quicknotes", &hidden);
         let WidgetChipSpec::Styled { data, .. } = spec else {

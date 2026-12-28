@@ -1066,7 +1066,7 @@ mod custom_widget_action_tests {
         use opentaskbar_core::settings::ChipLook;
         let mut settings = DockSettings::default();
         settings.set_chip_look("custom:foobar", ChipLook::Stripe);
-        settings.set_chip_look("email", ChipLook::Badge);
+        settings.set_chip_look("email", ChipLook::Original);
         let expected = settings.clone();
         settings.set_chip_look("custom:foo", ChipLook::Ring);
         purge_custom_widget(&mut settings, "custom:foo");

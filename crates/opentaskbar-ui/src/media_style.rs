@@ -71,7 +71,6 @@ pub fn media_chip_width_dips(
         MediaChipStyle::WideTitle => (76.0 + (tw + 48.0).min(260.0)).round(),
         MediaChipStyle::ProgressStrip => (78.0 + tw * 0.88).round(),
         MediaChipStyle::CoverRing => (100.0 + tw * 0.85).round(),
-        MediaChipStyle::AmbientCapsule => (116.0 + (tw - 16.0).max(88.0) * 0.88).round(),
     }
 }
 
@@ -111,8 +110,7 @@ pub fn media_style_layout(
         match style {
             MediaChipStyle::Original
             | MediaChipStyle::CoverControls
-            | MediaChipStyle::CompactControls
-            | MediaChipStyle::AmbientCapsule => &[
+            | MediaChipStyle::CompactControls => &[
                 (0, MediaButtonAction::Prev, false),
                 (1, MediaButtonAction::PlayPause, true),
                 (2, MediaButtonAction::Next, false),
@@ -307,7 +305,6 @@ mod tests {
             MediaChipStyle::WideTitle,
             MediaChipStyle::ProgressStrip,
             MediaChipStyle::CoverRing,
-            MediaChipStyle::AmbientCapsule,
         ] {
             let narrow = media_chip_width_dips(style, MediaTitleWidth::Narrow, true);
             let standard = media_chip_width_dips(style, MediaTitleWidth::Standard, true);

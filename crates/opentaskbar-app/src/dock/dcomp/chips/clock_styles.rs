@@ -1,9 +1,9 @@
 //! Opt-in dock chip appearances for the Date & Time (`clock`) widget.
 //!
 //! `ClockAppearance::Original` stays on the pre-existing painter in `paint.rs`
-//! with zero behavioral change. This module handles the six opt-in appearances:
-//! `StackedClassic`, `BesideSplit`, `CalendarLeaf`, `AnalogDial`, `DayProgress`,
-//! and `TimezoneCapsule`. All rendering uses cached Direct2D/DirectWrite
+//! with zero behavioral change. This module handles the five opt-in appearances:
+//! `StackedClassic`, `BesideSplit`, `CalendarLeaf`, `AnalogDial`, and `DayProgress`.
+//! All rendering uses cached Direct2D/DirectWrite
 //! primitives with zero extra OS queries or continuous animations.
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 
@@ -17,22 +17,20 @@ fn stable_digits(time: &str) -> String {
         .collect()
 }
 
-/// Day-phase accent color and night flag derived solely from `hour` (`0..=23`).
-fn clock_day_phase(hour: u8, system_colors: Option<(Rgb, Rgb)>) -> (Rgb, bool) {
-    let is_night = !(6..21).contains(&hour);
+/// Day-phase accent color derived solely from `hour` (`0..=23`).
+fn clock_day_phase(hour: u8, system_colors: Option<(Rgb, Rgb)>) -> Rgb {
     if let Some((ink, _)) = system_colors {
-        return (ink, is_night);
+        return ink;
     }
-    let rgb = match hour {
+    match hour {
         6..=10 => (0x2a, 0xb5, 0x8a),  // Dawn emerald
         11..=17 => (0x16, 0x84, 0xf2), // Daytime blue
         18..=20 => (0xe5, 0xa9, 0x3c), // Dusk amber
         _ => (0x8b, 0x75, 0xf6),       // Night violet
-    };
-    (rgb, is_night)
+    }
 }
 
-/// Minimum content width for the six opt-in clock appearances; returns `None` for
+/// Minimum content width for the five opt-in clock appearances; returns `None` for
 /// `ClockAppearance::Original` so the existing painter's measurement runs unchanged.
 pub(super) fn dock_clock_style_min_width(
     renderer: &DcompEngine,
@@ -47,7 +45,6 @@ pub(super) fn dock_clock_style_min_width(
         minute,
         weekday_full,
         year,
-        tz_label,
         numeric_date,
         font,
         ..
@@ -121,10 +118,6 @@ pub(super) fn dock_clock_style_min_width(
                 + 10.0;
             (22.0 + time_w.max(date_w) + 8.0 + pct_w).max(114.0)
         }
-        ClockAppearance::TimezoneCapsule => {
-            let tz_w = measure(tz_label, 10.0, true).unwrap_or(34.0) + 24.0;
-            (22.0 + time_w.max(date_w) + 8.0 + tz_w).max(132.0)
-        }
     };
     Some(width.ceil())
 }
@@ -143,7 +136,6 @@ pub(super) struct ClockStylePaint<'a> {
     pub month_short: &'a str,
     pub weekday_full: &'a str,
     pub year: i32,
-    pub tz_label: &'a str,
     pub numeric_date: bool,
     pub font: Option<&'a str>,
     pub width_dips: f32,
@@ -160,7 +152,7 @@ fn second_hand_degrees(second: u8, lag_degrees: f32) -> f32 {
     f32::from(second % 60) * 6.0 - lag_degrees
 }
 
-/// Paints one of the six opt-in Clock appearances into `dc`.
+/// Paints one of the five opt-in Clock appearances into `dc`.
 pub(super) unsafe fn paint_clock_style(
     renderer: &DcompEngine,
     dc: &ID2D1RenderTarget,
@@ -172,7 +164,7 @@ pub(super) unsafe fn paint_clock_style(
     let w = args.width_dips;
     let h = args.height_dips;
     let cy = h * 0.5;
-    let (phase_rgb, is_night) = clock_day_phase(args.hour, args.system_colors);
+    let phase_rgb = clock_day_phase(args.hour, args.system_colors);
     let accent_rgb = args.system_colors.map_or(args.pal.accent, |(ink, _)| ink);
 
     let fmt_time_l = renderer.cached_text_format_for_family(
@@ -683,85 +675,6 @@ pub(super) unsafe fn paint_clock_style(
                         &phase_brush,
                     );
                 }
-            }
-
-            // 6. Timezone offset: time/date + sun/moon glyph & UTC offset
-            ClockAppearance::TimezoneCapsule => {
-                let tz_text_w = measure_w(args.tz_label, &fmt_badge_c);
-                let offset_w = (10.0 + 4.0 + tz_text_w + 12.0).max(46.0);
-                let text_w = time_w.max(if args.date.is_empty() {
-                    0.0
-                } else {
-                    measure_w(args.date, &fmt_date_l)
-                });
-                let total = text_w + 8.0 + offset_w;
-                let start_x = ((w - total) * 0.5).max(9.0);
-                let offset_l = (start_x + text_w + 8.0).min(w - offset_w - 6.0);
-                let label_t = cy - 10.0;
-
-                draw_time_date_col(start_x, (offset_l - 4.0).max(start_x + 8.0), args.date);
-
-                let phase_brush = dc.CreateSolidColorBrush(
-                    &color_rgba(phase_rgb.0, phase_rgb.1, phase_rgb.2, 0.96),
-                    None,
-                )?;
-
-                // Keep the day/night and UTC cues without drawing a second surface
-                // inside the user's chip background.
-                let gcx = offset_l + 10.0;
-                let gcy = cy;
-                if is_night {
-                    let _ = draw_chip_crescent(
-                        &renderer.d2d_factory,
-                        dc,
-                        gcx,
-                        gcy,
-                        4.2,
-                        phase_rgb,
-                        0.96,
-                    );
-                } else {
-                    dc.DrawEllipse(
-                        &D2D1_ELLIPSE {
-                            point: Vector2 { X: gcx, Y: gcy },
-                            radiusX: 2.3,
-                            radiusY: 2.3,
-                        },
-                        &phase_brush,
-                        1.2,
-                        None,
-                    );
-                    for deg in (0..360).step_by(45) {
-                        let a = (deg as f32).to_radians();
-                        dc.DrawLine(
-                            Vector2 {
-                                X: gcx + a.cos() * 3.4,
-                                Y: gcy + a.sin() * 3.4,
-                            },
-                            Vector2 {
-                                X: gcx + a.cos() * 4.7,
-                                Y: gcy + a.sin() * 4.7,
-                            },
-                            &phase_brush,
-                            1.0,
-                            None,
-                        );
-                    }
-                }
-
-                let tz_l = offset_l + 16.5;
-                let fmt_tz_l = renderer.cached_text_format_for_family(
-                    design::fonts::scaled_size(9.8),
-                    true,
-                    1,
-                    args.font,
-                )?;
-                draw_text(
-                    args.tz_label,
-                    &fmt_tz_l,
-                    rect(tz_l, label_t, offset_l + offset_w - 4.0, label_t + 20.0),
-                    s_brush,
-                );
             }
         }
     }

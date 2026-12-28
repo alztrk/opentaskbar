@@ -1295,7 +1295,6 @@ mod tests {
                 "powermode",
                 WidgetChipSpec::PowerMode {
                     mode: opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced,
-                    appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
                     color_emphasis: false,
                     label: "Balanced".into(),
                     source_label: "Plugged in".into(),

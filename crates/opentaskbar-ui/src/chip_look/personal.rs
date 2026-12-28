@@ -1,9 +1,6 @@
 //! Looks of the notes, task, file, clipboard and email widgets, and of user-created ones.
 
 use super::*;
-use crate::chip_marks::percent_text;
-
-const MUTED: MarkInk = MarkInk::Tone(MarkTone::Muted);
 /// Shown in place of a count or value that is not known.
 const UNKNOWN: &str = "–";
 /// Size of a widget icon and of one inside a progress ring.
@@ -54,8 +51,6 @@ impl Pen<'_> {
             title,
             count,
             summary,
-            tags,
-            done,
         } = data
         else {
             return;
@@ -72,13 +67,6 @@ impl Pen<'_> {
             (None, ItemState::Blocked) => summary,
             (None, _) => UNKNOWN,
         };
-        // Finished tasks keep a tint of their own colour.
-        let tinted = lit || (state == ItemState::Empty && kind == ItemKind::Tasks);
-        let done = done.as_ref().filter(|_| lit);
-        if look == Look::Capsule && tinted {
-            // Tasks fill their capsule as they get done; the other lists have no end.
-            self.body(Some(done.map_or(1.0, |(_, share)| ratio(*share))), ink);
-        }
         if detail == Detail::Tiny {
             return self.tiny(short);
         }
@@ -87,23 +75,13 @@ impl Pen<'_> {
         if let (Look::Stripe, ItemKind::Mail, true, Some(unread)) = (look, kind, lit, items) {
             return self.tally(*glyph, unread, ink);
         }
-        let tile = look == Look::Badge && lit && tags.is_empty();
         match look {
             Look::Stripe => self.item_stripes(count.as_deref().filter(|_| lit), ink),
-            _ if tile => {
-                self.count_tile(short, ink);
-                if !full {
-                    self.glyph(*glyph, ink);
-                    self.x -= 6.0;
-                    return;
-                }
-            }
             Look::Stacked if !full => return self.detailed(summary, title, 12.0),
             _ => self.glyph(*glyph, ink),
         }
         if !full {
             return match look {
-                Look::Badge => self.badge(short, ink),
                 Look::Labels => self.main_value(summary, 12.0),
                 _ => self.main_value(short, 12.0),
             };
@@ -114,28 +92,6 @@ impl Pen<'_> {
             Look::Stacked => self.detailed(summary, title, 12.5),
             // Without items the state is the message.
             _ if !lit => self.main_value(summary, 12.0),
-            // The type on top of the shelf, and how many files are under it.
-            Look::Capsule if let (Some(tag), Some(files @ 2..)) = (tags.first(), items) => {
-                self.main_value(tag, 12.5);
-                self.x += 7.0;
-                self.caption(&format!("+{}", files - 1));
-            }
-            // No title: the capsule tells how much there is and not what it is.
-            Look::Capsule => {
-                self.main_value(summary, 12.5);
-                if let Some((done, _)) = done {
-                    self.x += 7.0;
-                    self.caption(done);
-                }
-            }
-            Look::Badge if !tags.is_empty() => {
-                self.main_value(title, 12.5);
-                self.x += 3.0;
-                for tag in tags {
-                    self.x += 4.0;
-                    self.badge(tag, ink);
-                }
-            }
             _ => {
                 self.main_value(title, 12.5);
                 if look == Look::Labels {
@@ -144,30 +100,6 @@ impl Pen<'_> {
                 }
             }
         }
-    }
-
-    /// Number of items in a tile that takes the place of the widget's icon.
-    fn count_tile(&mut self, count: &str, ink: MarkInk) {
-        let side = 22.0 * self.font * self.scale;
-        let width = (self.text_width(count, 12.0, true) + 10.0).max(side);
-        self.marks.push(ChipMark::Pill {
-            left: self.x - 2.0,
-            right: self.x - 2.0 + width,
-            height: side,
-            ratio: Some(1.0),
-            ink,
-        });
-        self.text(
-            count,
-            12.0,
-            true,
-            MarkAlign::Center,
-            self.x + 1.0,
-            self.x - 5.0 + width,
-            0.0,
-            MarkInk::Primary,
-        );
-        self.x += width + 6.0;
     }
 
     /// Unread emails counted out in stripes, with a number only for those past the last one.
@@ -224,20 +156,6 @@ impl Pen<'_> {
             ("", _) => UNKNOWN,
             (value, _) => value,
         };
-        if look == Look::Capsule {
-            if share.is_some() {
-                self.body(share, ink);
-            } else if full {
-                // A neutral chamber: the chip reports no level, so none is suggested.
-                self.marks.push(ChipMark::Pill {
-                    left: self.x - 6.0,
-                    right: self.x,
-                    height: self.graphic.min(26.0),
-                    ratio: None,
-                    ink: MUTED,
-                });
-            }
-        }
         if detail == Detail::Tiny {
             return self.tiny(shown);
         }
@@ -317,24 +235,9 @@ impl Pen<'_> {
                 self.x = right;
                 self.label(label);
             }
-            (Look::Capsule, Some(level)) => {
-                self.main_value(shown, 13.0);
-                self.label(label);
-                // The number tells an empty level from a missing one without the fill.
-                let percent = percent_text(level);
-                if percent != shown {
-                    self.label(&percent);
-                }
-            }
             _ => {
                 self.main_value(shown, 13.0);
                 self.label(label);
-            }
-        }
-        if look == Look::Capsule && share.is_none() {
-            let end = self.x + 6.0;
-            if let Some(ChipMark::Pill { right, .. }) = self.marks.first_mut() {
-                *right = end;
             }
         }
     }
@@ -358,7 +261,6 @@ pub(super) mod tests {
         kind: ItemKind,
         state: ItemState,
         (title, count, summary): (&str, Option<&str>, &str),
-        tags: &[&str],
     ) -> ChipLookData {
         ChipLookData::Items {
             kind,
@@ -367,9 +269,6 @@ pub(super) mod tests {
             title: title.into(),
             count: count.map(Into::into),
             summary: summary.into(),
-            done: (kind == ItemKind::Tasks && state == ItemState::Filled)
-                .then(|| ("2/5".into(), 400)),
-            tags: tags.iter().map(|&tag| tag.into()).collect(),
         }
     }
 
@@ -388,29 +287,29 @@ pub(super) mod tests {
         use ItemState::{Blocked, Empty, Filled, Unknown};
         let long = "A note title that is far longer than any chip";
         let mut samples = Vec::new();
-        for (family, kind, tags) in [
-            (Family::Notes, Kind::Notes, &[][..]),
-            (Family::Tasks, Kind::Tasks, &[]),
-            (Family::Files, Kind::Files, &["PDF", "PNG", "XLSX"]),
-            (Family::Clips, Kind::Clips, &[]),
-            (Family::Mail, Kind::Mail, &[]),
+        for (family, kind) in [
+            (Family::Notes, Kind::Notes),
+            (Family::Tasks, Kind::Tasks),
+            (Family::Files, Kind::Files),
+            (Family::Clips, Kind::Clips),
+            (Family::Mail, Kind::Mail),
         ] {
             samples.extend([
                 (
                     family,
-                    items(kind, Filled, (long, Some("128"), "128 items"), tags),
+                    items(kind, Filled, (long, Some("128"), "128 items")),
                 ),
                 (
                     family,
-                    items(kind, Empty, ("Widget", Some("0"), "Nothing here"), &[]),
+                    items(kind, Empty, ("Widget", Some("0"), "Nothing here")),
                 ),
                 (
                     family,
-                    items(kind, Unknown, ("Widget", None, "Unavailable"), &[]),
+                    items(kind, Unknown, ("Widget", None, "Unavailable")),
                 ),
                 (
                     family,
-                    items(kind, Blocked, ("Widget", None, "Sign in first"), &[]),
+                    items(kind, Blocked, ("Widget", None, "Sign in first")),
                 ),
             ]);
         }
@@ -435,10 +334,10 @@ pub(super) mod tests {
             (Family::Mail, ItemKind::Mail),
         ] {
             let states = [
-                items(kind, ItemState::Filled, ("Item", Some("5"), "5 items"), &[]),
-                items(kind, ItemState::Empty, ("Name", Some("0"), "Empty"), &[]),
-                items(kind, ItemState::Unknown, ("Name", None, "Unavailable"), &[]),
-                items(kind, ItemState::Blocked, ("Name", None, "Sign in"), &[]),
+                items(kind, ItemState::Filled, ("Item", Some("5"), "5 items")),
+                items(kind, ItemState::Empty, ("Name", Some("0"), "Empty")),
+                items(kind, ItemState::Unknown, ("Name", None, "Unavailable")),
+                items(kind, ItemState::Blocked, ("Name", None, "Sign in")),
             ];
             for &look in &family.looks()[1..] {
                 for size in [None, Some((60.0, 40.0)), Some((44.0, 40.0))] {
@@ -460,44 +359,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn file_types_are_separate_badges() {
-        let data = items(
-            ItemKind::Files,
-            ItemState::Filled,
-            ("3 items", Some("3"), "PDF · PNG"),
-            &["PDF", "PNG"],
-        );
-        let chip = drawn(&data, Look::Badge, None);
-        assert_eq!(texts(&chip), ["3 items", "PDF", "PNG"]);
-        let pills = |mark: &&ChipMark| matches!(mark, ChipMark::Pill { .. });
-        assert_eq!(chip.marks.iter().filter(pills).count(), 2);
-    }
-
-    #[test]
-    fn the_capsule_never_names_an_item() {
-        for kind in [
-            ItemKind::Notes,
-            ItemKind::Tasks,
-            ItemKind::Files,
-            ItemKind::Mail,
-        ] {
-            let data = items(
-                kind,
-                ItemState::Filled,
-                ("Secret", Some("5"), "5 items"),
-                &[],
-            );
-            for size in [None, Some((90.0, 40.0)), Some((52.0, 40.0))] {
-                let chip = drawn(&data, Look::Capsule, size);
-                assert!(!texts(&chip).contains(&"Secret"), "{kind:?} {size:?}");
-            }
-        }
-    }
-
-    #[test]
     fn stripes_count_the_items_and_tasks_fill_as_they_get_done() {
         let stripes = |count: Option<&str>, state| {
-            let data = items(ItemKind::Notes, state, ("Item", count, "Items"), &[]);
+            let data = items(ItemKind::Notes, state, ("Item", count, "Items"));
             let chip = drawn(&data, Look::Stripe, None);
             let lit = |mark: &&ChipMark| matches!(mark, ChipMark::Column { ratio: Some(_), .. });
             chip.marks.iter().filter(lit).count()
@@ -506,43 +370,18 @@ pub(super) mod tests {
         assert_eq!(stripes(Some("128"), ItemState::Filled), ITEM_STRIPES_MAX);
         assert_eq!(stripes(Some("0"), ItemState::Empty), 0);
         assert_eq!(stripes(None, ItemState::Unknown), 0);
-        let level = |state| {
-            let data = items(ItemKind::Tasks, state, ("Item", Some("3"), "3 left"), &[]);
-            drawn(&data, Look::Capsule, None)
-                .marks
-                .iter()
-                .find_map(|mark| match mark {
-                    ChipMark::Body { ratio, .. } => *ratio,
-                    _ => None,
-                })
-        };
-        assert_eq!(level(ItemState::Filled), Some(0.4));
-        assert_eq!(level(ItemState::Empty), Some(1.0));
     }
 
     #[test]
     fn a_custom_level_is_drawn_only_when_it_is_reported() {
-        let level = |mark: &ChipMark| {
-            matches!(
-                mark,
-                ChipMark::Arc { .. } | ChipMark::Bar { .. } | ChipMark::Body { .. }
-            )
-        };
-        for look in [Look::Labels, Look::Ring, Look::Capsule, Look::Stripe] {
+        let level = |mark: &ChipMark| matches!(mark, ChipMark::Arc { .. } | ChipMark::Bar { .. });
+        for look in [Look::Labels, Look::Ring, Look::Stripe] {
             let marks = |share| drawn(&custom("12", "Queue", share), look, None).marks;
             assert!(!marks(None).iter().any(level), "{look:?}");
             assert!(marks(Some(0)).iter().any(level), "{look:?}");
             assert_ne!(marks(None), marks(Some(0)), "{look:?}");
             assert_ne!(marks(Some(0)), marks(Some(1000)), "{look:?}");
         }
-        // The capsule also spells its level, so high contrast keeps the difference.
-        let capsule = |share| drawn(&custom("12", "Queue", share), Look::Capsule, None);
-        assert!(!texts(&capsule(None)).iter().any(|text| text.contains('%')));
-        assert!(
-            texts(&capsule(Some(0)))
-                .iter()
-                .any(|text| text.contains('%'))
-        );
     }
 
     #[test]

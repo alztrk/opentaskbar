@@ -1335,7 +1335,6 @@ impl WidgetRuntime {
                     .copied()
                     .or_else(|| self.net.tx_bps.map(|v| (v as f32 / peak).clamp(0.0, 1.0)))
                     .unwrap_or(0.0);
-                let down_dominant = self.net.rx_bps.unwrap_or(0) >= self.net.tx_bps.unwrap_or(0);
                 WidgetChipSpec::NetSpeed {
                     down,
                     up,
@@ -1346,7 +1345,6 @@ impl WidgetRuntime {
                     show_icon: settings.net_speed_show_icon,
                     down_ratio,
                     up_ratio,
-                    down_dominant,
                 }
             }
             "battery" => {
@@ -1501,7 +1499,6 @@ impl WidgetRuntime {
                 .map(|mut ctrl| ctrl.chip_spec_for(settings))
                 .unwrap_or_else(|_| WidgetChipSpec::PowerMode {
                     mode: opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced,
-                    appearance: settings.power_mode_appearance.resolved(),
                     color_emphasis: settings.power_mode_color_emphasis,
                     label: "–".into(),
                     source_label: "".into(),
@@ -1867,7 +1864,7 @@ impl WidgetRuntime {
     }
 
     /// Builds the grouped, filtered wireless device rows shared by the dock chip,
-    /// width calculator, and hover tooltips across all 6 appearances.
+    /// width calculator, and hover tooltips across all 3 appearances.
     pub fn bluetooth_chip_devices(
         &self,
         settings: &DockSettings,

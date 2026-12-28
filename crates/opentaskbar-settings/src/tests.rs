@@ -4203,7 +4203,6 @@ fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::T
     let keys = [
         "WirelessBatteryClassic",
         "WirelessBatteryRingPercent",
-        "WirelessBatterySingleFocus",
         "WirelessBatteryCompactColumns",
     ];
     let handles: Vec<FocusHandle> = cx.update(|_, app| {
@@ -4219,7 +4218,7 @@ fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::T
     });
     let after = cx.update(|_, app| host.read(app).after.clone());
 
-    // Accessibility tree exposes one required-selection RadioGroup with four RadioButtons.
+    // Accessibility tree exposes one required-selection RadioGroup with three RadioButtons.
     let tree = cx.update(|window, _| accessibility_tree(window.window_handle().window_id()));
     let groups: Vec<_> = tree
         .iter()
@@ -4231,7 +4230,7 @@ fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::T
         .iter()
         .filter(|n| n.info.role == SemanticRole::RadioButton)
         .collect();
-    assert_eq!(radios.len(), 4);
+    assert_eq!(radios.len(), 3);
     assert_eq!(
         radios
             .iter()
@@ -4240,7 +4239,7 @@ fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::T
         1
     );
 
-    // Roving tabindex: Tab from the selected card skips all 5 unselected cards.
+    // Roving tabindex: Tab from the selected card leaves the radio group.
     cx.update(|window, app| window.focus(&handles[0], app));
     cx.run_until_parked();
     cx.update(gpui::Window::focus_next);
@@ -4290,7 +4289,7 @@ fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::T
             .wireless_battery_appearance),
         Look::CompactColumns
     );
-    assert!(cx.update(|window, _| handles[3].is_focused(window)));
+    assert!(cx.update(|window, _| handles[2].is_focused(window)));
 
     cx.simulate_keystrokes("end");
     cx.run_until_parked();
@@ -4303,7 +4302,7 @@ fn wireless_appearance_picker_roving_tabindex_keyboard_and_a11y(cx: &mut gpui::T
             .wireless_battery_appearance),
         Look::CompactColumns
     );
-    assert!(cx.update(|window, _| handles[3].is_focused(window)));
+    assert!(cx.update(|window, _| handles[2].is_focused(window)));
 
     cx.simulate_keystrokes("home");
     cx.run_until_parked();

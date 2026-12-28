@@ -1412,9 +1412,6 @@ pub(crate) fn clock_width_dips_for(
         ClockAppearance::DayProgress => {
             (22.0 + time_w.max(date_w) + 8.0 + 34.0).clamp(120.0, 186.0)
         }
-        ClockAppearance::TimezoneCapsule => {
-            (22.0 + time_w.max(date_w) + 8.0 + 54.0).clamp(138.0, 210.0)
-        }
     }
 }
 
@@ -1578,20 +1575,6 @@ pub fn netspeed_width_dips_for(
                 90.0
             } else {
                 102.0
-            }
-        }
-        Look::FilledCapsule => {
-            if compact {
-                148.0
-            } else {
-                168.0
-            }
-        }
-        Look::SingleFocus => {
-            if compact {
-                134.0
-            } else {
-                150.0
             }
         }
     };

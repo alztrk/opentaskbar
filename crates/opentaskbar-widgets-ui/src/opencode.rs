@@ -129,20 +129,6 @@ pub const fn opencode_width_dips(
                 136.0
             }
         }
-        OpenCodeAppearance::Capsules => {
-            if compact {
-                if show_reset { 144.0 } else { 114.0 }
-            } else {
-                234.0
-            }
-        }
-        OpenCodeAppearance::Reset => {
-            if compact {
-                172.0
-            } else {
-                252.0
-            }
-        }
     }
 }
 

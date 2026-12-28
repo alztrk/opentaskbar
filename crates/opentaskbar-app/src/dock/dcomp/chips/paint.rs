@@ -3163,14 +3163,12 @@ impl DcompEngine {
                 }
                 WidgetChipSpec::PowerMode {
                     mode,
-                    appearance,
                     color_emphasis,
                     label,
-                    source_label,
                     available,
+                    ..
                 } => {
-                    use opentaskbar_core::settings::PowerModeAppearance;
-                    if appearance.resolved() != PowerModeAppearance::GaugeLabel || *color_emphasis {
+                    if *color_emphasis {
                         let fit = Squeeze::new(
                             width_dips,
                             height_dips,
@@ -3178,10 +3176,8 @@ impl DcompEngine {
                         );
                         let style_args = super::power_mode_styles::PowerModeStylePaint {
                             mode: *mode,
-                            appearance: *appearance,
                             color_emphasis: *color_emphasis,
                             label: label.as_ref(),
-                            source_label: source_label.as_ref(),
                             available: *available,
                             width_dips: fit.width,
                             height_dips: fit.height,
@@ -3368,7 +3364,6 @@ impl DcompEngine {
                             month_short,
                             weekday_full,
                             year: *year,
-                            tz_label,
                             numeric_date: *numeric_date,
                             font: font.as_deref(),
                             width_dips,
@@ -3699,7 +3694,6 @@ impl DcompEngine {
                                 &fmt_15_b_l,
                                 &fmt_13_b_l,
                                 &fmt_11_b_l,
-                                &fmt_11_l,
                                 &fmt_10_b_l,
                                 &fmt_10_l,
                                 &fmt_10_b_c,
@@ -4005,7 +3999,6 @@ impl DcompEngine {
                             histories,
                             fit.width,
                             fit.height,
-                            card_style.radius(height_dips) / fit.scale,
                             is_dark,
                             tone,
                             &pal,
@@ -4089,7 +4082,6 @@ impl DcompEngine {
                     show_icon,
                     down_ratio,
                     up_ratio,
-                    down_dominant,
                 } => {
                     draw_card(border_rgb)?;
                     if appearance.resolved().is_original() {
@@ -4265,7 +4257,6 @@ impl DcompEngine {
                             up,
                             *down_ratio,
                             *up_ratio,
-                            *down_dominant,
                             *show_icon,
                             *compact,
                             fit.width,
@@ -4278,7 +4269,6 @@ impl DcompEngine {
                             &tr_brush,
                             &fmt_11_b_l,
                             &fmt_11_b_r,
-                            &fmt_10_b_l,
                             &fmt_10_l,
                             &fmt_9_l,
                             &draw_glyph,
@@ -4704,7 +4694,6 @@ impl DcompEngine {
                         &fmt_11_b_l,
                         &fmt_10_b_l,
                         &fmt_10_b_c,
-                        &fmt_10_l,
                         &fmt_9_l,
                         &draw_glyph,
                         &|x, h| draw_vdiv_at(x, h, fit),
@@ -4718,7 +4707,7 @@ impl DcompEngine {
                     entries,
                     all_entries,
                     alert_colors,
-                    show_all_drives,
+                    show_all_drives: _,
                 } => {
                     draw_card(border_rgb)?;
                     if !appearance.is_original() {
@@ -4738,20 +4727,15 @@ impl DcompEngine {
                             entries,
                             all_entries,
                             *alert_colors,
-                            *show_all_drives,
                             fit.width,
                             fit.height,
-                            card_style.radius(height_dips) / fit.scale,
                             is_dark,
                             tone,
                             &pal,
                             &p_brush,
                             &s_brush,
                             &tr_brush,
-                            &fmt_11_b_l,
                             &fmt_11_b_c,
-                            &fmt_10_l,
-                            &draw_glyph,
                             &measure_text_w,
                             &draw_text,
                         ))?;
@@ -7371,7 +7355,7 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
                         engine.preview_pixels(width, height, &mut |dc| paint(dc))
                     },
                 )
-                .expect("power mode pill render"),
+                .expect("power mode gauge render"),
         )
     };
 
@@ -7380,7 +7364,6 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "efficiency",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Efficiency,
-                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
                 color_emphasis: false,
                 label: "Efficiency".into(),
                 source_label: "On battery".into(),
@@ -7391,7 +7374,6 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "balanced",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Balanced,
-                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
                 color_emphasis: false,
                 label: "Balanced".into(),
                 source_label: "Plugged in".into(),
@@ -7402,7 +7384,6 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "performance",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Performance,
-                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
                 color_emphasis: false,
                 label: "Performance".into(),
                 source_label: "Plugged in".into(),
@@ -8216,23 +8197,19 @@ fn high_contrast_ai_looks_use_only_the_system_pair() {
 
 #[test]
 fn high_contrast_power_mode_uses_only_the_system_pair() {
-    use opentaskbar_core::settings::PowerModeAppearance;
     use opentaskbar_ui::chip_spec::PowerModeChipLevel;
 
     let engine = DcompEngine::for_previews().expect("headless preview");
-    for appearance in PowerModeAppearance::ALL {
-        for color_emphasis in [false, true] {
-            let spec = WidgetChipSpec::PowerMode {
-                mode: PowerModeChipLevel::Balanced,
-                appearance,
-                color_emphasis,
-                label: "Balanced".into(),
-                source_label: "Plugged in".into(),
-                available: true,
-            };
-            let context = format!("{appearance:?} emphasis={color_emphasis}");
-            assert_only_system_pair(&engine, &spec, &context);
-        }
+    for color_emphasis in [false, true] {
+        let spec = WidgetChipSpec::PowerMode {
+            mode: PowerModeChipLevel::Balanced,
+            color_emphasis,
+            label: "Balanced".into(),
+            source_label: "Plugged in".into(),
+            available: true,
+        };
+        let context = format!("emphasis={color_emphasis}");
+        assert_only_system_pair(&engine, &spec, &context);
     }
 }
 
@@ -8240,14 +8217,13 @@ fn high_contrast_power_mode_uses_only_the_system_pair() {
 /// exactly as before, so what is clicked stays where it is drawn.
 #[test]
 fn expanded_details_follow_an_unchanged_chip() {
-    use opentaskbar_core::settings::{ChipLook, PowerModeAppearance};
+    use opentaskbar_core::settings::ChipLook;
     use opentaskbar_ui::chip_look::{ChipLookData, ChipTail};
     use opentaskbar_ui::chip_spec::PowerModeChipLevel;
 
     let engine = DcompEngine::for_previews().expect("headless preview");
     let chip = WidgetChipSpec::PowerMode {
         mode: PowerModeChipLevel::Balanced,
-        appearance: PowerModeAppearance::ALL[0],
         color_emphasis: false,
         label: "Balanced".into(),
         source_label: "Plugged in".into(),
@@ -8414,7 +8390,7 @@ fn arranged(
 #[test]
 fn arranged_chips_ease_between_their_resting_states() {
     use crate::widgets::CaffeineMood;
-    use opentaskbar_core::settings::{ChipPart, PowerModeAppearance};
+    use opentaskbar_core::settings::ChipPart;
     use opentaskbar_ui::chip_spec::{
         AwakeChipCrossfade, AwakeVisualState, PowerModeChipLevel, PowerModeChipTransition,
     };
@@ -8429,7 +8405,6 @@ fn arranged_chips_ease_between_their_resting_states() {
     let power = |mode, label: &str, available| {
         let chip = WidgetChipSpec::PowerMode {
             mode,
-            appearance: PowerModeAppearance::GaugeLabel,
             color_emphasis: false,
             label: label.into(),
             source_label: "Plugged in".into(),
@@ -8619,14 +8594,7 @@ fn high_contrast_resource_looks_use_only_the_system_pair() {
             render_sized_with_system_colors(&engine, spec, width, &data, true, TEST_CONTRAST_PAIR);
         assert_image_only_system_pair(&image, context);
     };
-    for appearance in [
-        NetSpeedAppearance::Stacked,
-        NetSpeedAppearance::Horizontal,
-        NetSpeedAppearance::DirectionBars,
-        NetSpeedAppearance::CompactColumns,
-        NetSpeedAppearance::FilledCapsule,
-        NetSpeedAppearance::SingleFocus,
-    ] {
+    for appearance in NetSpeedAppearance::ALL.into_iter().skip(1) {
         let spec = WidgetChipSpec::NetSpeed {
             down: "12.4 MB/s".into(),
             up: "820 KB/s".into(),
@@ -8637,17 +8605,10 @@ fn high_contrast_resource_looks_use_only_the_system_pair() {
             show_icon: true,
             down_ratio: 0.7,
             up_ratio: 0.3,
-            down_dominant: true,
         };
         check(&spec, 180.0, &format!("network {appearance:?}"));
     }
-    for appearance in [
-        OpenCodeAppearance::Focus,
-        OpenCodeAppearance::Rings,
-        OpenCodeAppearance::Columns,
-        OpenCodeAppearance::Capsules,
-        OpenCodeAppearance::Reset,
-    ] {
+    for appearance in OpenCodeAppearance::ALL.into_iter().skip(1) {
         let column = |label: &str, used: f32, color| {
             (
                 label.to_owned(),
@@ -8670,14 +8631,7 @@ fn high_contrast_resource_looks_use_only_the_system_pair() {
         };
         check(&spec, 216.0, &format!("OpenCode {appearance:?}"));
     }
-    for appearance in [
-        SystemStatsAppearance::Columns,
-        SystemStatsAppearance::Sparklines,
-        SystemStatsAppearance::Rings,
-        SystemStatsAppearance::InlineCompact,
-        SystemStatsAppearance::StackedBars,
-        SystemStatsAppearance::DominantCapsule,
-    ] {
+    for appearance in SystemStatsAppearance::ALL.into_iter().skip(1) {
         let column = |label, ratio: f32| SystemStatColumn {
             label,
             value_text: format!("{:.0}%", ratio * 100.0),
@@ -8699,14 +8653,7 @@ fn high_contrast_resource_looks_use_only_the_system_pair() {
         };
         check(&spec, 230.0, &format!("stats {appearance:?}"));
     }
-    for appearance in [
-        StorageAppearance::DriveBar,
-        StorageAppearance::RingGauge,
-        StorageAppearance::CompactBadge,
-        StorageAppearance::SplitRatio,
-        StorageAppearance::MultiStrip,
-        StorageAppearance::FillCapsule,
-    ] {
+    for appearance in StorageAppearance::ALL.into_iter().skip(1) {
         let entry = |letter: &str, used_ratio, focused| StorageChipEntry {
             letter: letter.into(),
             metric_text: "118 GB free".into(),
@@ -9162,75 +9109,8 @@ fn island_clock_ignores_the_dock_appearance() {
             (width, image)
         };
         let original = page(ClockAppearance::Original);
-        for appearance in [
-            ClockAppearance::CalendarLeaf,
-            ClockAppearance::AnalogDial,
-            ClockAppearance::DayProgress,
-            ClockAppearance::TimezoneCapsule,
-        ] {
+        for appearance in ClockAppearance::OPT_IN {
             assert!(page(appearance) == original, "{appearance:?} {layout:?}");
-        }
-    }
-}
-
-#[test]
-fn high_contrast_timezone_clock_keeps_system_inks_and_hover_feedback() {
-    use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
-
-    let _guard = design::theme::theme_test_guard();
-    let engine = DcompEngine::for_previews().expect("headless preview");
-    let spec = WidgetChipSpec::Clock {
-        layout: ClockDateLayout::Beside,
-        appearance: ClockAppearance::TimezoneCapsule,
-        sky_time: crate::dock::dynamic_island::SkyTime::default(),
-        time: "14:35".into(),
-        date: "26 Dec".into(),
-        weekday: "Sat".into(),
-        hour: 14,
-        minute: 35,
-        second: None,
-        day: 26,
-        month_short: "Dec".into(),
-        weekday_full: "Saturday".into(),
-        year: 2026,
-        tz_label: "UTC+3".into(),
-        numeric_date: false,
-        font: None,
-    };
-    let width = engine
-        .dock_clock_min_width(&spec)
-        .expect("timezone clock width");
-    for dark in [true, false] {
-        for dpi in [1.0_f32, 1.5, 2.0] {
-            let render = |interaction| {
-                let _colors = TestSystemColors::set(Some(TEST_CONTRAST_PAIR));
-                engine
-                    .paint_widget_chip_surface(
-                        &spec,
-                        width,
-                        40.0,
-                        dpi,
-                        dark,
-                        interaction,
-                        None,
-                        1.0,
-                        ChipChrome::FrostedPill,
-                        &ChipPaintData::Live,
-                        |engine, width, height, paint| {
-                            engine.preview_pixels(width, height, &mut |dc| paint(dc))
-                        },
-                    )
-                    .expect("high-contrast timezone clock render")
-            };
-            let idle = render(WidgetInteraction::Idle);
-            let hovered = render(WidgetInteraction::Hovered(None));
-            assert_image_only_system_pair(&idle, "timezone clock idle");
-            assert_image_only_system_pair(&hovered, "timezone clock hovered");
-            assert_ne!(
-                idle.as_raw(),
-                hovered.as_raw(),
-                "hover feedback disappeared at dark={dark}, dpi={dpi}"
-            );
         }
     }
 }
@@ -9496,7 +9376,6 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         } else {
             trend_points([0.0, 8.0, 21.0, 34.0, 61.0, 88.0, 97.0, 142.0])
         },
-        goal: ("20K".into(), 920),
         stale,
     };
     let repo = |branch: &str, sync: Option<&str>, clean: bool| ChipLookData::Repo {
@@ -9513,12 +9392,11 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         },
         stale: false,
     };
-    let service = |icon, value: &str, badge: Option<&str>, attention, fill| ChipLookData::Service {
+    let service = |icon, value: &str, detail: &str, attention, fill, stale| ChipLookData::Service {
         icon,
         value: value.into(),
         caption: "Last 7 days".into(),
-        badge: badge.map(Into::into),
-        lines: [value.into(), "Delivered · 99%".into()],
+        lines: [value.into(), detail.into()],
         tone: if attention {
             MarkTone::Warn
         } else {
@@ -9526,7 +9404,7 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         },
         attention,
         fill,
-        stale: badge.is_none(),
+        stale,
     };
     let traffic = |icon, count: &str, percent: Option<f64>, days: &[f64]| ChipLookData::Traffic {
         icon,
@@ -9576,13 +9454,6 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             title: title.into(),
             count: count.map(Into::into),
             summary: summary.into(),
-            tags: if kind == ItemKind::Files && count.is_some_and(|count| count != "0") {
-                ["PDF", "PNG", "ZIP"].map(Into::into).into()
-            } else {
-                Vec::new()
-            },
-            done: (kind == ItemKind::Tasks && state == ItemState::Filled)
-                .then(|| ("2/5".into(), 400)),
         };
     let custom = |value: &str, share, icon| ChipLookData::Custom {
         label: "Disk usage".into(),
@@ -9854,12 +9725,26 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
         (
             "delivery",
             Family::Delivery,
-            service(IslandDevIcon::Resend, "124", Some("99%"), true, Some(992)),
+            service(
+                IslandDevIcon::Resend,
+                "124",
+                "Delivered · 99%",
+                true,
+                Some(992),
+                false,
+            ),
         ),
         (
             "delivery-none",
             Family::Delivery,
-            service(IslandDevIcon::Resend, "0", None, false, None),
+            service(
+                IslandDevIcon::Resend,
+                "0",
+                "Last 7 days",
+                false,
+                None,
+                false,
+            ),
         ),
         (
             "issues",
@@ -9867,9 +9752,10 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             service(
                 IslandDevIcon::Linear,
                 "25",
-                Some("In progress · 18"),
+                "In progress · 18",
                 true,
                 Some(720),
+                false,
             ),
         ),
         (
@@ -9878,9 +9764,10 @@ fn chip_looks_render_for_every_widget_in_both_themes_and_high_contrast() {
             service(
                 IslandDevIcon::Supabase,
                 "41.8K",
-                Some("Healthy"),
+                "Healthy",
                 false,
                 Some(1000),
+                false,
             ),
         ),
         (

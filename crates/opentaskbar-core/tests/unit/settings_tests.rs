@@ -3379,7 +3379,7 @@ fn opencode_settings_roundtrip_defaults_aliases_and_validation() {
         "OpenCodeCompact": true
     }"#;
     let parsed: DockSettings = serde_json::from_str(raw).expect("parse opencode settings");
-    assert_eq!(parsed.opencode_appearance, OpenCodeAppearance::Capsules);
+    assert_eq!(parsed.opencode_appearance, OpenCodeAppearance::Bars);
     assert_eq!(parsed.opencode_focus_period, OpenCodeFocusPeriod::Monthly);
     assert_eq!(parsed.opencode_warning_threshold, 80);
     assert!(!parsed.opencode_show_reset);
@@ -3449,14 +3449,14 @@ fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
     );
     assert_eq!(
         ScreenTimeChipStyle::parse("focus-capsule"),
-        Some(ScreenTimeChipStyle::FocusCapsule)
+        Some(ScreenTimeChipStyle::GoalRing)
     );
     assert_eq!(
         ScreenTimeDurationFormat::from_str_sanitized("bogus"),
         ScreenTimeDurationFormat::Short
     );
 
-    settings.set_screen_time_chip_style(ScreenTimeChipStyle::FocusCapsule);
+    settings.set_screen_time_chip_style(ScreenTimeChipStyle::GoalRing);
     assert_eq!(
         settings.screen_time_chip_style(),
         ScreenTimeChipStyle::GoalRing
@@ -3611,7 +3611,7 @@ fn resource_widget_appearances_default_original_preserve_legacy_json_and_round_t
         stats_appearance: SystemStatsAppearance::Sparklines,
         stats_alert_colors: false,
         stats_temperature_unit: Some(TemperatureUnit::Fahrenheit),
-        storage_appearance: StorageAppearance::FillCapsule,
+        storage_appearance: StorageAppearance::MultiStrip,
         storage_drive_filter: "C".to_owned(),
         storage_metric: StorageMetric::Used,
         storage_capacity_unit: StorageCapacityUnit::GbOnly,
@@ -3626,7 +3626,7 @@ fn resource_widget_appearances_default_original_preserve_legacy_json_and_round_t
         reloaded.stats_temperature_unit,
         Some(TemperatureUnit::Fahrenheit)
     );
-    assert_eq!(reloaded.storage_appearance, StorageAppearance::FillCapsule);
+    assert_eq!(reloaded.storage_appearance, StorageAppearance::MultiStrip);
     assert_eq!(reloaded.storage_drive_filter, "C");
     assert_eq!(reloaded.storage_metric, StorageMetric::Used);
     assert_eq!(reloaded.storage_capacity_unit, StorageCapacityUnit::GbOnly);
@@ -3748,7 +3748,7 @@ fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
     assert_eq!(aliased.clock_appearance, ClockAppearance::DayProgress);
     assert_eq!(
         aliased.power_mode_appearance,
-        PowerModeAppearance::AccentCapsule
+        PowerModeAppearance::GaugeLabel
     );
     assert_eq!(aliased.power_mode_label_mode, PowerModeLabelMode::Plan);
     assert!(aliased.power_mode_color_emphasis);
@@ -3758,7 +3758,7 @@ fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
     assert_eq!(round_tripped.clock_appearance, ClockAppearance::DayProgress);
     assert_eq!(
         round_tripped.power_mode_appearance,
-        PowerModeAppearance::AccentCapsule
+        PowerModeAppearance::GaugeLabel
     );
     assert_eq!(
         round_tripped.power_mode_label_mode,
@@ -3802,10 +3802,9 @@ fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
         ClockAppearance::Original
     );
 
-    // Every approved option (Clock: Original + 6 opt-in, Power Mode: GaugeLabel + 5 opt-in)
-    // round-trips cleanly through JSON.
-    assert_eq!(ClockAppearance::ALL.len(), 7);
-    assert_eq!(ClockAppearance::OPT_IN.len(), 6);
+    // Every retained option round-trips cleanly through JSON.
+    assert_eq!(ClockAppearance::ALL.len(), 6);
+    assert_eq!(ClockAppearance::OPT_IN.len(), 5);
     assert_eq!(PowerModeAppearance::ALL.len(), 1);
     for choice in ClockAppearance::ALL {
         let json = serde_json::to_string(&choice).expect("serialize clock appearance");
@@ -4077,14 +4076,17 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
         let default_look = ChipLookFamily::default_look_for_widget(id);
         let count = match id {
             "worldclock" | "screenshot" | "quicksettings" => 1,
-            "keyboard" | "quicknotes" | "stickynotes" | "filedrop" | "email" => 4,
             "dev_github_overview"
-            | "dev_supabase"
-            | "social_twitch"
-            | "social_kick"
+            | "quicknotes"
+            | "stickynotes"
             | "todo"
-            | "clipboardhistory" => 5,
-            _ => 6,
+            | "filedrop"
+            | "email" => 3,
+            "stopwatch" | "countdown" | "focus" | "brightness" | "keyboard" | "awake"
+            | "dev_resend" | "dev_linear" | "dev_supabase" | "social_twitch" | "social_kick"
+            | "clipboardhistory" => 4,
+            "twitch" | "kick" => 6,
+            _ => 5,
         };
         assert_eq!((looks.len(), looks[0]), (count, default_look), "{id}");
         let titles: std::collections::HashSet<_> =
@@ -4119,8 +4121,8 @@ fn chip_looks_are_opt_in_and_independent_per_widget() {
     settings.set_chip_look("dev_plausible", ChipLook::Trend);
     settings.set_chip_look("social_youtube", ChipLook::Split);
     settings.set_chip_look("social_x", ChipLook::Minimal);
-    settings.set_chip_look("clipboardhistory", ChipLook::Capsule);
-    settings.set_chip_look("custom:usd-try", ChipLook::Badge);
+    settings.set_chip_look("clipboardhistory", ChipLook::Original);
+    settings.set_chip_look("custom:usd-try", ChipLook::Original);
     settings.set_chip_look("custom:../secret", ChipLook::Ring);
     settings.set_chip_look("custom:", ChipLook::Ring);
     assert!(settings.chip_looks.is_empty());
@@ -4149,19 +4151,19 @@ fn stream_and_follower_looks_are_stored_under_the_canonical_id() {
 }
 
 #[test]
-fn every_email_chip_shares_one_look_without_an_address_or_position() {
+fn email_chips_share_one_look_without_an_address_or_position() {
     let mut settings = DockSettings::default();
     for id in ["email", "Email", "email:0", "EMAIL:3"] {
-        settings.set_chip_look(id, ChipLook::Badge);
+        settings.set_chip_look(id, ChipLook::Stacked);
         assert_eq!(settings.chip_looks.keys().collect::<Vec<_>>(), ["Email"]);
         for chip in ["email", "email:0", "email:7"] {
-            assert_eq!(settings.chip_look(chip), ChipLook::Badge, "{id} {chip}");
+            assert_eq!(settings.chip_look(chip), ChipLook::Stacked, "{id} {chip}");
         }
-        assert_eq!(settings.widget_chip_look("email:1"), ChipLook::Badge);
+        assert_eq!(settings.widget_chip_look("email:1"), ChipLook::Stacked);
         settings.set_chip_look(id, ChipLook::Original);
         assert!(settings.chip_looks.is_empty(), "{id}");
     }
-    settings.set_chip_look("email:user@example.com", ChipLook::Badge);
+    settings.set_chip_look("email:user@example.com", ChipLook::Minimal);
     assert!(settings.chip_looks.is_empty(), "an address is never a key");
 }
 
@@ -4259,8 +4261,8 @@ fn every_pair_and_symbol_can_keep_a_look_of_its_own() {
         ("crypto", "crypto:BTC", "crypto:ETH"),
         ("stockmarket", "stockmarket:MSFT", "stockmarket:NVDA"),
     ] {
-        settings.set_chip_look(widget, ChipLook::Badge);
-        assert_eq!(settings.chip_look(extra), ChipLook::Badge, "{widget}");
+        settings.set_chip_look(widget, ChipLook::Original);
+        assert_eq!(settings.chip_look(extra), ChipLook::Original, "{widget}");
         settings.set_chip_look(extra, ChipLook::Trend);
         settings.set_chip_look(primary, ChipLook::Minimal);
         assert_eq!(settings.chip_look(widget), ChipLook::Minimal, "{widget}");
@@ -4269,8 +4271,8 @@ fn every_pair_and_symbol_can_keep_a_look_of_its_own() {
             settings.chip_look(&extra.to_ascii_uppercase()),
             ChipLook::Trend
         );
-        assert_eq!(settings.widget_chip_look(extra), ChipLook::Badge);
-        assert_eq!(settings.chip_looks.len(), 3, "{widget}");
+        assert_eq!(settings.widget_chip_look(extra), ChipLook::Original);
+        assert_eq!(settings.chip_looks.len(), 2, "{widget}");
         let saved = serde_json::to_string(&settings).expect("serialize");
         assert_eq!(
             serde_json::from_str::<DockSettings>(&saved).expect("load"),
@@ -4298,7 +4300,7 @@ fn repositories_and_accounts_keep_their_look_when_the_list_changes() {
     settings.set_github_activity_extra_usernames(vec!["octo-cat".into(), "hubot".into()]);
     let configured = settings.clone();
 
-    settings.set_chip_look("gitstatus", ChipLook::Badge);
+    settings.set_chip_look("gitstatus", ChipLook::Original);
     settings.set_chip_look("gitstatus:1", ChipLook::Commit);
     settings.set_chip_look("GitStatus:3", ChipLook::Stripe);
     settings.set_chip_look("gitstatus@primary", ChipLook::Minimal);
@@ -4314,7 +4316,7 @@ fn repositories_and_accounts_keep_their_look_when_the_list_changes() {
         [
             ChipLook::Minimal,
             ChipLook::Commit,
-            ChipLook::Badge,
+            ChipLook::Original,
             ChipLook::Stripe
         ]
     );
@@ -4366,7 +4368,7 @@ fn legacy_markets_chips_have_no_looks_and_keep_their_settings() {
         "currency:EUR",
         "crypto@x",
     ] {
-        settings.set_chip_look(id, ChipLook::Badge);
+        settings.set_chip_look(id, ChipLook::Original);
         assert!(settings.chip_look(id).is_original(), "{id}");
     }
     assert_eq!(settings, before);
@@ -4400,14 +4402,14 @@ fn malformed_or_unsupported_chip_looks_fall_back_to_the_original_chip() {
 fn every_ai_provider_offers_only_layouts_its_data_can_fill() {
     use std::collections::HashSet;
     for (id, count) in [
-        ("aiusage_claude", 5),
-        ("aiusage_codex", 5),
-        ("aiusage_copilot", 5),
-        ("aiusage_cursor", 5),
-        ("aiusage_openrouter", 5),
-        ("aiusage_ollama", 5),
-        ("aiusage_deepseek", 3),
-        ("aiusage_kimi", 3),
+        ("aiusage_claude", 4),
+        ("aiusage_codex", 4),
+        ("aiusage_copilot", 4),
+        ("aiusage_cursor", 4),
+        ("aiusage_openrouter", 4),
+        ("aiusage_ollama", 4),
+        ("aiusage_deepseek", 2),
+        ("aiusage_kimi", 2),
     ] {
         let family = AiWidgetFamily::for_widget(id).expect(id);
         let looks = family.appearances();
@@ -4493,7 +4495,7 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
         "stickynotes",
         "todo",
     ] {
-        assert_eq!(first.chip_look(id), ChipLook::Badge, "{id}");
+        assert_eq!(first.chip_look(id), ChipLook::Original, "{id}");
     }
     assert_eq!(first.chip_look("quicksettings"), ChipLook::Original);
     assert!(!first.chip_looks.contains_key("QuickSettings"));
@@ -4534,7 +4536,7 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
 
     // WP-1 & WP-2 additional pruning migrations (WorldClock, QuickSettings, Screenshot,
     // NetSpeed FilledCapsule, WirelessBattery FilledCapsule, OpenCode Capsules,
-    // Weather Pill, AI Capsules, and tint-only ChipLook::Capsule families).
+    // Weather Pill, AI Capsules, and tint-only ChipLook::Original families).
     let wp12_raw = r#"{
         "NetSpeedAppearance": "FilledCapsule",
         "WirelessBatteryAppearance": "FilledCapsule",
@@ -4573,11 +4575,11 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
     assert_eq!(wp12.weather_appearance, WeatherAppearance::Original);
     assert_eq!(
         wp12.ai_widget_style("aiusage_claude").appearance,
-        AiChipAppearance::Focus
+        AiChipAppearance::Original
     );
     assert_eq!(
         wp12.ai_widget_style("aiusage_codex").appearance,
-        AiChipAppearance::Focus
+        AiChipAppearance::Original
     );
     assert_eq!(
         wp12.ai_widget_style("aiusage_copilot").appearance,
@@ -4587,7 +4589,11 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
         wp12.ai_widget_style("aiusage_cursor").appearance,
         AiChipAppearance::Original
     );
-    assert!(!wp12.chip_looks.contains_key("WorldClock"));
+    assert_eq!(
+        wp12.chip_looks.get("WorldClock"),
+        Some(&ChipLook::Original),
+        "the legacy UtcBadge alias maps to the retained Original look"
+    );
     assert!(!wp12.chip_looks.contains_key("WorldClock@Tokyo"));
     assert!(!wp12.chip_looks.contains_key("WorldClock@London"));
     assert!(!wp12.chip_looks.contains_key("WorldClock@Paris"));
@@ -4601,11 +4607,11 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
         "filedrop",
         "email",
     ] {
-        assert_eq!(wp12.chip_look(id), ChipLook::Badge, "{id}");
+        assert_eq!(wp12.chip_look(id), ChipLook::Original, "{id}");
     }
     // Progress-bearing Capsule looks remain intact.
-    assert_eq!(wp12.chip_look("dev_resend"), ChipLook::Capsule);
-    assert_eq!(wp12.chip_look("todo"), ChipLook::Capsule);
+    assert_eq!(wp12.chip_look("dev_resend"), ChipLook::Original);
+    assert_eq!(wp12.chip_look("todo"), ChipLook::Original);
     let wp12_resaved = serde_json::to_vec(&wp12).expect("resave wp12");
     let wp12_reloaded = parse_settings_json(&wp12_resaved).expect("reload wp12");
     assert_eq!(wp12_reloaded, wp12);

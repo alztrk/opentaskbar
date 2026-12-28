@@ -852,18 +852,36 @@ pub fn expand_ai_usage_lists(
 }
 
 fn migrate_screen_time_style(extra: &mut Map<String, Value>) {
-    let Some(style) = extra
+    let Some(raw) = extra
         .get(DockSettings::SCREEN_TIME_STYLE_SETTING)
         .and_then(Value::as_str)
-        .and_then(ScreenTimeChipStyle::parse)
     else {
         return;
     };
-    let resolved = style.resolved();
-    if resolved != style {
+    let Some(style) = ScreenTimeChipStyle::parse(raw) else {
+        return;
+    };
+    let canonical = style.resolved().as_str();
+    if raw != canonical {
         extra.insert(
             DockSettings::SCREEN_TIME_STYLE_SETTING.to_owned(),
-            Value::String(resolved.as_str().to_owned()),
+            Value::String(canonical.to_owned()),
+        );
+    }
+}
+
+fn migrate_media_chip_style(extra: &mut Map<String, Value>) {
+    let Some(raw) = extra
+        .get(DockSettings::MEDIA_CHIP_STYLE_SETTING)
+        .and_then(Value::as_str)
+    else {
+        return;
+    };
+    let canonical = MediaChipStyle::from_raw(raw).as_str();
+    if raw != canonical {
+        extra.insert(
+            DockSettings::MEDIA_CHIP_STYLE_SETTING.to_owned(),
+            Value::String(canonical.to_owned()),
         );
     }
 }
@@ -908,44 +926,26 @@ impl DockSettings {
     /// loads and `.otbackup` imports because both route through `parse_settings_json`.
     fn migrate_pruned_widget_appearances(&mut self) {
         migrate_screen_time_style(&mut self.extra);
+        migrate_media_chip_style(&mut self.extra);
         for profile in &mut self.profiles {
             migrate_screen_time_style(&mut profile.extra);
+            migrate_media_chip_style(&mut profile.extra);
         }
 
-        if self.storage_appearance == StorageAppearance::CompactBadge {
-            self.storage_appearance = StorageAppearance::DriveBar;
-        }
-        if matches!(
-            self.power_mode_appearance,
-            PowerModeAppearance::AccentCapsule
-                | PowerModeAppearance::SegmentedTier
-                | PowerModeAppearance::IconOnly
-                | PowerModeAppearance::StepBars
-                | PowerModeAppearance::DualStack
-        ) {
-            self.power_mode_appearance = PowerModeAppearance::GaugeLabel;
-        }
         if matches!(
             self.wireless_battery_appearance,
             WirelessBatteryAppearance::Ring
         ) {
             self.wireless_battery_appearance = WirelessBatteryAppearance::RingPercent;
         }
-        if self.wireless_battery_appearance == WirelessBatteryAppearance::FilledCapsule {
-            self.wireless_battery_appearance = WirelessBatteryAppearance::CompactColumns;
-        }
-        if matches!(
-            self.net_speed_appearance,
-            NetSpeedAppearance::SingleFocus | NetSpeedAppearance::FilledCapsule
-        ) {
-            self.net_speed_appearance = NetSpeedAppearance::DirectionBars;
-        }
-        if self.opencode_appearance == OpenCodeAppearance::Capsules {
-            self.opencode_appearance = OpenCodeAppearance::Bars;
-        }
-        if self.weather_appearance == WeatherAppearance::Pill {
-            self.weather_appearance = WeatherAppearance::Original;
-        }
+        self.clock_appearance = self.clock_appearance.resolved();
+        self.power_mode_appearance = self.power_mode_appearance.resolved();
+        self.net_speed_appearance = self.net_speed_appearance.resolved();
+        self.opencode_appearance = self.opencode_appearance.resolved();
+        self.weather_appearance = self.weather_appearance.resolved();
+        self.stats_appearance = self.stats_appearance.resolved();
+        self.storage_appearance = self.storage_appearance.resolved();
+        self.wireless_battery_appearance = self.wireless_battery_appearance.resolved();
 
         for id in [
             "AiUsageDeepSeek",
@@ -959,16 +959,9 @@ impl DockSettings {
                 style.appearance = AiChipAppearance::Headline;
             }
         }
-        for id in ["AiUsageClaude", "AiUsageCodex"] {
-            if let Some(style) = self.ai_widget_styles.get_mut(id)
-                && style.appearance == AiChipAppearance::Capsules
-            {
-                style.appearance = AiChipAppearance::Focus;
-            }
-        }
-        for id in ["AiUsageCopilot", "AiUsageCursor"] {
-            if let Some(style) = self.ai_widget_styles.get_mut(id)
-                && style.appearance == AiChipAppearance::Capsules
+        for (id, style) in &mut self.ai_widget_styles {
+            if let Some(family) = AiWidgetFamily::for_widget(id)
+                && !family.appearances().contains(&style.appearance)
             {
                 style.appearance = AiChipAppearance::Original;
             }
@@ -978,55 +971,18 @@ impl DockSettings {
             return;
         }
         let mut remove_keys = Vec::new();
-        for (stored_key, look) in &mut self.chip_looks {
+        for (stored_key, look) in &self.chip_looks {
             let base = stored_key
                 .split_once(':')
                 .or_else(|| stored_key.split_once('@'))
                 .map_or(stored_key.as_str(), |(prefix, _)| prefix);
-            match (base, *look) {
-                (
-                    "Email" | "ClipboardHistory" | "FileDrop" | "QuickNotes" | "StickyNotes"
-                    | "Todo",
-                    ChipLook::Stripe,
-                ) => {
-                    *look = ChipLook::Badge;
-                }
-                (
-                    "DevSupabase" | "QuickNotes" | "StickyNotes" | "FileDrop" | "Email",
-                    ChipLook::Capsule,
-                ) => {
-                    *look = ChipLook::Badge;
-                }
-                (
-                    "WorldClock",
-                    ChipLook::City
-                    | ChipLook::UtcBadge
-                    | ChipLook::Stacked
-                    | ChipLook::DayNight
-                    | ChipLook::Minimal,
-                ) => {
-                    remove_keys.push(stored_key.clone());
-                }
-                (
-                    "QuickSettings",
-                    ChipLook::Active
-                    | ChipLook::Dot
-                    | ChipLook::Count
-                    | ChipLook::Joined
-                    | ChipLook::Labels,
-                ) => {
-                    remove_keys.push(stored_key.clone());
-                }
-                ("Screenshot", ChipLook::Labels | ChipLook::Single | ChipLook::Split) => {
-                    remove_keys.push(stored_key.clone());
-                }
-                ("DevGitHubOverview", ChipLook::Minimal) => {
-                    remove_keys.push(stored_key.clone());
-                }
-                ("SocialKick" | "SocialTwitch", ChipLook::Original) => {
-                    remove_keys.push(stored_key.clone());
-                }
-                _ => {}
+            let available = if base == "custom" {
+                ChipLookFamily::Custom.looks()
+            } else {
+                ChipLookFamily::looks_for_key(base)
+            };
+            if !available.contains(look) {
+                remove_keys.push(stored_key.clone());
             }
         }
         for key in remove_keys {

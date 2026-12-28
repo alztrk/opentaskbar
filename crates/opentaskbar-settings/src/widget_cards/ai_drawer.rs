@@ -1008,12 +1008,8 @@ impl SettingsView {
         if let Some(family) = AiWidgetFamily::for_widget(wid) {
             rows.push(self.ai_appearance_picker(wid, family, t, cx));
             let style = self.settings.ai_widget_style(wid);
-            // Original always shows its reset text and Reset Timer is built around it.
-            if AiWidgetFamily::reports_reset(wid)
-                && !matches!(
-                    style.appearance,
-                    AiChipAppearance::Original | AiChipAppearance::Reset
-                )
+            // Original always shows its reset text.
+            if AiWidgetFamily::reports_reset(wid) && style.appearance != AiChipAppearance::Original
             {
                 let toggle = self.bool_switch(
                     format!("sw-ai-show-reset-{wid}"),

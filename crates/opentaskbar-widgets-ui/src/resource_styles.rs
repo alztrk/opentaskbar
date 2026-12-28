@@ -80,10 +80,6 @@ pub fn stats_width_dips_for_appearance(
             (28.0 + meters * 48.0 + (meters - 1.0).max(0.0) * 8.0 + temp_extra).max(84.0)
         }
         SystemStatsAppearance::StackedBars => 144.0,
-        SystemStatsAppearance::DominantCapsule => {
-            let others = (meters - 1.0).max(0.0);
-            (86.0 + others * 48.0 + if has_temp_chip { 34.0 } else { 0.0 }).max(138.0)
-        }
     }
 }
 
@@ -122,13 +118,11 @@ pub fn storage_width_dips_for_appearance(
             let visible = shown_drive_count.clamp(1, 2) as f32;
             (visible * 96.0 + 16.0).max(114.0)
         }
-        StorageAppearance::CompactBadge => (30.0 + shown * 84.0).max(118.0),
         StorageAppearance::SplitRatio => {
             let visible = shown_drive_count.clamp(1, 2) as f32;
             (visible * 108.0 + 16.0).max(126.0)
         }
         StorageAppearance::MultiStrip => (all * 56.0 + 18.0).max(90.0),
-        StorageAppearance::FillCapsule => 154.0,
     }
 }
 

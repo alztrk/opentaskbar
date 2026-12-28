@@ -439,10 +439,9 @@ pub enum WidgetChipSpec {
         remaining: Option<String>,
         keep_display: bool,
     },
-    /// Power mode pill: configurable appearance, active mode, label, and power source.
+    /// Power mode gauge: active mode, label, and power source.
     PowerMode {
         mode: PowerModeChipLevel,
-        appearance: opentaskbar_core::settings::PowerModeAppearance,
         color_emphasis: bool,
         label: std::sync::Arc<str>,
         source_label: std::sync::Arc<str>,
@@ -537,7 +536,7 @@ pub enum WidgetChipSpec {
         text: String,
     },
     /// Calm monochrome System Stats columns (`CPU | RAM | GPU | GPU °C`) with 2px bottom hairline bars,
-    /// plus six opt-in visual appearances.
+    /// plus five opt-in visual appearances.
     SystemStats {
         columns: Vec<SystemStatColumn>,
         appearance: opentaskbar_core::settings::SystemStatsAppearance,
@@ -549,7 +548,7 @@ pub enum WidgetChipSpec {
         /// Recent normalized `[0.0..=1.0]` samples per utilization meter (populated only for `Sparklines`).
         histories: Vec<Vec<f32>>,
     },
-    /// Network speed chip with 6 selectable visual appearances.
+    /// Network speed chip with five selectable visual appearances.
     NetSpeed {
         down: String,
         up: String,
@@ -557,7 +556,7 @@ pub enum WidgetChipSpec {
         up_history: Vec<f32>,
         /// Graph-free compact view, independent of the density scale.
         compact: bool,
-        /// Selected visual appearance (stacked, horizontal, direction bars, compact columns, filled capsule, single focus).
+        /// Selected visual appearance (stacked, horizontal, direction bars, or compact columns).
         appearance: opentaskbar_core::settings::NetSpeedAppearance,
         /// Whether to render the leading connection icon.
         show_icon: bool,
@@ -565,8 +564,6 @@ pub enum WidgetChipSpec {
         down_ratio: f32,
         /// Relative upload activity ratio (`0.0..=1.0`) derived from existing history.
         up_ratio: f32,
-        /// True when download speed is greater than or equal to upload speed.
-        down_dominant: bool,
     },
     /// `BatteryWidget.cs`: full-card horizontal liquid fill gradient + shadowed white `%` + bolt
     BatteryLiquid {
@@ -575,13 +572,13 @@ pub enum WidgetChipSpec {
         charging: bool,
         wave_phase: f32,
     },
-    /// Wireless & Bluetooth Batteries chip across all 6 appearances and 4 taskbar sizes.
+    /// Wireless & Bluetooth Batteries chip across all 3 appearances and 4 taskbar sizes.
     Bluetooth {
         appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
         tier: WirelessBatterySizeTier,
         devices: Vec<BluetoothChipDevice>,
     },
-    /// `StorageWidget.cs`: `"C: 213 / 476 GB | D: 1.2 / 1.8 TB"`, plus six opt-in visual appearances.
+    /// `StorageWidget.cs`: `"C: 213 / 476 GB | D: 1.2 / 1.8 TB"`, plus four opt-in visual appearances.
     Storage {
         drives: Vec<(String, String)>,
         appearance: opentaskbar_core::settings::StorageAppearance,
@@ -1066,9 +1063,7 @@ impl WidgetChipSpec {
                     }
                 }
                 ScreenTimeChipStyle::TimeOnly => {}
-                ScreenTimeChipStyle::GoalRing
-                | ScreenTimeChipStyle::FocusCapsule
-                | ScreenTimeChipStyle::Remaining => {
+                ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::Remaining => {
                     let _ = write!(out, "|{secondary}|{}", (*goal_ratio_permille).min(1001));
                 }
                 ScreenTimeChipStyle::SegmentedBar => {
@@ -1093,7 +1088,6 @@ impl WidgetChipSpec {
             show_icon,
             down_ratio,
             up_ratio,
-            down_dominant,
         } = self
         {
             use opentaskbar_core::settings::NetSpeedAppearance as Look;
@@ -1118,22 +1112,13 @@ impl WidgetChipSpec {
                     let _ = write!(out, "{},", (v.clamp(0.0, 1.0) * 100.0).round() as u32);
                 }
             }
-            if matches!(
-                resolved,
-                Look::DirectionBars
-                    | Look::CompactColumns
-                    | Look::FilledCapsule
-                    | Look::SingleFocus
-            ) {
+            if matches!(resolved, Look::DirectionBars | Look::CompactColumns) {
                 let _ = write!(
                     out,
                     "|r={}:{}",
                     (down_ratio.clamp(0.0, 1.0) * 100.0).round() as u32,
                     (up_ratio.clamp(0.0, 1.0) * 100.0).round() as u32,
                 );
-            }
-            if resolved == Look::SingleFocus {
-                let _ = write!(out, "|dom={}", u8::from(*down_dominant));
             }
             return;
         }
@@ -1206,7 +1191,7 @@ impl WidgetChipSpec {
                 return;
             }
             let limit = match resolved {
-                OpenCodeAppearance::Focus | OpenCodeAppearance::Reset => 1,
+                OpenCodeAppearance::Focus => 1,
                 _ if *compact => 1,
                 _ => 3,
             };
@@ -1218,28 +1203,13 @@ impl WidgetChipSpec {
                     let _ = write!(out, ":{reset}");
                 }
             }
-            if !*compact {
-                match resolved {
-                    OpenCodeAppearance::Focus => {
-                        let extra = columns
-                            .iter()
-                            .skip(1)
-                            .filter(|(_, _, used, _, _)| used.is_some())
-                            .count();
-                        let _ = write!(out, "|+{extra}");
-                    }
-                    OpenCodeAppearance::Reset => {
-                        for (lbl, pct, _, col, _) in columns
-                            .iter()
-                            .skip(1)
-                            .filter(|(_, _, used, _, _)| used.is_some())
-                            .take(2)
-                        {
-                            let _ = write!(out, "|o={lbl}:{pct}:{col:?}");
-                        }
-                    }
-                    _ => {}
-                }
+            if !*compact && resolved == OpenCodeAppearance::Focus {
+                let extra = columns
+                    .iter()
+                    .skip(1)
+                    .filter(|(_, _, used, _, _)| used.is_some())
+                    .count();
+                let _ = write!(out, "|+{extra}");
             }
             return;
         }
@@ -2259,45 +2229,9 @@ impl WidgetChipSpec {
                 let text_w = measure(&txt, 12.0, true, false)?;
                 Some(audio_chip_width(text_w))
             }
-            Self::PowerMode {
-                appearance,
-                label,
-                source_label,
-                ..
-            } => {
-                use opentaskbar_core::settings::PowerModeAppearance as Look;
+            Self::PowerMode { label, .. } => {
                 let text_w = measure(label, 12.0, true, false)?;
-                let opt_text_w = text_w.clamp(0.0, 140.0);
-                let width = match appearance.resolved() {
-                    Look::GaugeLabel | Look::Unknown => power_mode_chip_width(text_w),
-                    Look::IconOnly => 36.0,
-                    Look::StepBars => (POWER_MODE_CHIP_PAD
-                        + opt_text_w
-                        + POWER_MODE_STEP_BARS_GAP
-                        + 21.0
-                        + POWER_MODE_CHIP_PAD)
-                        .max(86.0),
-                    Look::SegmentedTier => {
-                        let tier_w = measure("3/3", 10.0, false, false).unwrap_or(18.0);
-                        (POWER_MODE_CHIP_PAD + opt_text_w + 8.0 + tier_w + POWER_MODE_CHIP_PAD)
-                            .max(110.0)
-                    }
-                    Look::DualStack => {
-                        let sub_w = measure(source_label, 10.0, false, false)
-                            .unwrap_or(0.0)
-                            .clamp(0.0, 140.0);
-                        (9.0 + 22.0 + 7.5 + opt_text_w.max(sub_w) + POWER_MODE_CHIP_PAD).max(98.0)
-                    }
-                    Look::AccentCapsule => (POWER_MODE_CHIP_PAD
-                        + 15.0
-                        + 6.0
-                        + opt_text_w
-                        + 8.0
-                        + 21.0
-                        + POWER_MODE_CHIP_PAD)
-                        .max(118.0),
-                };
-                Some(width)
+                Some(power_mode_chip_width(text_w))
             }
             _ => None,
         }
@@ -2717,7 +2651,7 @@ pub fn screen_time_chip_width_for_style(
                 + primary_w
                 + SCREEN_TIME_PILL_PAD
         }
-        ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
+        ScreenTimeChipStyle::GoalRing => {
             SCREEN_TIME_PILL_PAD
                 + SCREEN_TIME_RING_SIZE
                 + SCREEN_TIME_PILL_GAP
@@ -2743,9 +2677,6 @@ pub fn screen_time_chip_width_for_style(
 pub const POWER_MODE_CHIP_PAD: f32 = 11.0;
 pub const POWER_MODE_CHIP_GAUGE: f32 = 16.0;
 pub const POWER_MODE_CHIP_GAP: f32 = 6.5;
-/// Room between the profile name and the tall bars of the step bars look.
-pub const POWER_MODE_STEP_BARS_GAP: f32 = 9.0;
-
 #[must_use]
 pub fn power_mode_chip_width(text_w: f32) -> f32 {
     (POWER_MODE_CHIP_PAD
@@ -3010,7 +2941,7 @@ pub enum WirelessChipState {
 }
 
 impl WirelessChipState {
-    /// Priority rank used by `WirelessBatteryAppearance::SingleFocus` (lowest wins).
+    /// Attention-first ordering for compact device summaries.
     #[must_use]
     pub const fn focus_priority(self) -> u8 {
         match self {
@@ -3029,7 +2960,7 @@ impl WirelessChipState {
     }
 }
 
-/// Taskbar shelf size tier driving `RingPercent` and `SingleFocus` fallbacks
+/// Taskbar shelf size tier driving `RingPercent` fallbacks
 /// at 32 / 40 / 48 / 58 px taskbar profiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WirelessBatterySizeTier {
@@ -3074,6 +3005,22 @@ pub struct BluetoothChipDevice {
     pub coarse: bool,
 }
 
+/// Returns device indices in attention-first order, with lower charge first within a state.
+#[must_use]
+pub fn bluetooth_priority_order(devices: &[BluetoothChipDevice]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..devices.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = &devices[a];
+        let db = &devices[b];
+        da.state
+            .focus_priority()
+            .cmp(&db.state.focus_priority())
+            .then_with(|| da.percent.cmp(&db.percent))
+            .then_with(|| a.cmp(&b))
+    });
+    order
+}
+
 impl BluetoothChipDevice {
     /// Convenience constructor preserving legacy tuple fields for tests and previews.
     #[must_use]
@@ -3110,23 +3057,6 @@ pub struct WirelessChipMotionState {
     pub charge_sheen: Option<f32>,
 }
 
-/// Returns the indices into `devices` sorted by `SingleFocus` priority
-/// (Critical > Low > Charging > Normal > Sleeping > Disconnected, tie-break lowest percent).
-#[must_use]
-pub fn bluetooth_priority_order(devices: &[BluetoothChipDevice]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..devices.len()).collect();
-    order.sort_by(|&a, &b| {
-        let da = &devices[a];
-        let db = &devices[b];
-        da.state
-            .focus_priority()
-            .cmp(&db.state.focus_priority())
-            .then_with(|| da.percent.cmp(&db.percent))
-            .then_with(|| a.cmp(&b))
-    });
-    order
-}
-
 /// Returns `(shown_indices, overflow_count, overflow_alert_state)` for a given
 /// appearance and taskbar size tier.
 #[must_use]
@@ -3152,16 +3082,6 @@ pub fn bluetooth_visible_selection(
             let alert = overflow_alert_for(devices, rest);
             (shown, rest.len(), alert)
         }
-        WirelessBatteryAppearance::SingleFocus => {
-            let order = bluetooth_priority_order(devices);
-            if order.is_empty() {
-                return (Vec::new(), 0, None);
-            }
-            let shown = vec![order[0]];
-            let rest = &order[1..];
-            let alert = overflow_alert_for(devices, rest);
-            (shown, rest.len(), alert)
-        }
         WirelessBatteryAppearance::Ring => take_with_overflow(devices, 6),
         WirelessBatteryAppearance::RingPercent => {
             let max_tiles = if tier == WirelessBatterySizeTier::ExtraSmall {
@@ -3172,7 +3092,6 @@ pub fn bluetooth_visible_selection(
             take_with_overflow(devices, max_tiles)
         }
         WirelessBatteryAppearance::CompactColumns => take_with_overflow(devices, 6),
-        WirelessBatteryAppearance::FilledCapsule => take_with_overflow(devices, 4),
     }
 }
 
@@ -3207,7 +3126,7 @@ fn overflow_alert_for(
 
 /// Computes tile `(left, width)` spans in pre-`fit` DIP coordinates for
 /// [`bluetooth_chip_width_dips`] and hover hit-testing so painter and tooltips
-/// stay 100% aligned across all 6 appearances and all 4 taskbar sizes.
+/// stay 100% aligned across all 3 appearances and all 4 taskbar sizes.
 #[must_use]
 pub fn bluetooth_chip_layout_dips(
     appearance: opentaskbar_core::settings::WirelessBatteryAppearance,
@@ -3219,15 +3138,7 @@ pub fn bluetooth_chip_layout_dips(
     let (shown, overflow, _) = bluetooth_visible_selection(resolved, tier, devices);
 
     if shown.is_empty() {
-        let empty_w = match resolved {
-            WirelessBatteryAppearance::SingleFocus
-                if tier != WirelessBatterySizeTier::ExtraSmall =>
-            {
-                104.0
-            }
-            _ => 72.0,
-        };
-        return (empty_w, Vec::new(), None);
+        return (72.0, Vec::new(), None);
     }
 
     let more_w = if overflow > 0 { 26.0 } else { 0.0 };
@@ -3313,32 +3224,6 @@ pub fn bluetooth_chip_layout_dips(
             let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
             (total, spans, more_x)
         }
-        (WirelessBatteryAppearance::SingleFocus, _) => {
-            let dev_idx = shown[0];
-            let dev = &devices[dev_idx];
-            let pad_x = 6.0_f32;
-            let crit_extra = if dev.state == WirelessChipState::Critical {
-                6.0
-            } else {
-                0.0
-            };
-            let badge_extra = if dev.state.has_side_badge() {
-                13.0
-            } else {
-                0.0
-            };
-            let core_w = match tier {
-                WirelessBatterySizeTier::ExtraSmall => 104.0 + crit_extra + badge_extra,
-                WirelessBatterySizeTier::Small => 142.0 + crit_extra + badge_extra,
-                WirelessBatterySizeTier::Compact => 152.0 + crit_extra + badge_extra,
-                WirelessBatterySizeTier::Medium => 164.0 + crit_extra + badge_extra,
-            };
-            let spans = vec![(dev_idx, pad_x, core_w)];
-            let x = pad_x + core_w;
-            let more_x = (overflow > 0).then_some(x + more_gap);
-            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
-            (total, spans, more_x)
-        }
         (WirelessBatteryAppearance::CompactColumns, _) => {
             let pad_x = 6.0_f32;
             let tile_w = match tier {
@@ -3351,44 +3236,6 @@ pub fn bluetooth_chip_layout_dips(
                 if slot > 0 {
                     x += 3.0;
                 }
-                spans.push((dev_idx, x, tile_w));
-                x += tile_w;
-            }
-            let more_x = (overflow > 0).then_some(x + more_gap);
-            let total = x + if overflow > 0 { more_gap + more_w } else { 0.0 } + pad_x;
-            (total, spans, more_x)
-        }
-        (WirelessBatteryAppearance::FilledCapsule, _) => {
-            let pad_x = 5.0_f32;
-            let gap = 4.0_f32;
-            let mut x = pad_x;
-            let mut spans = Vec::with_capacity(shown.len());
-            for (slot, dev_idx) in shown.into_iter().enumerate() {
-                if slot > 0 {
-                    x += gap;
-                }
-                let dev = &devices[dev_idx];
-                let base = if tier == WirelessBatterySizeTier::Medium {
-                    62.0
-                } else {
-                    56.0
-                };
-                let badge_w = if dev.state.has_side_badge() {
-                    12.0
-                } else {
-                    0.0
-                };
-                let tilde_w = if dev.state == WirelessChipState::Sleeping || dev.coarse {
-                    6.0
-                } else {
-                    0.0
-                };
-                let crit_w = if dev.state == WirelessChipState::Critical {
-                    3.0
-                } else {
-                    0.0
-                };
-                let tile_w = base + badge_w + tilde_w + crit_w;
                 spans.push((dev_idx, x, tile_w));
                 x += tile_w;
             }
@@ -3748,7 +3595,6 @@ mod count_chip_layout_tests {
             show_icon: false,
             down_ratio: 0.25,
             up_ratio: 0.10,
-            down_dominant: true,
         };
         let mut orig_b = orig_a.clone();
         if let WidgetChipSpec::NetSpeed { show_icon, .. } = &mut orig_b {
@@ -3785,19 +3631,16 @@ mod count_chip_layout_tests {
             show_icon: true,
             down_ratio: 0.25,
             up_ratio: 0.10,
-            down_dominant: true,
         };
         let mut net_b = net_a.clone();
         if let WidgetChipSpec::NetSpeed {
             down_history,
             down_ratio,
-            down_dominant,
             ..
         } = &mut net_b
         {
             *down_history = vec![0.9, 0.8, 0.7];
             *down_ratio = 0.99;
-            *down_dominant = false;
         }
         let (mut ka, mut kb) = (String::new(), String::new());
         net_a.write_cache_key(&mut ka);
@@ -4079,10 +3922,6 @@ mod count_chip_layout_tests {
             ),
         ];
 
-        // Priority order for SingleFocus puts Critical > Low > Charging > Normal > Sleeping.
-        let order = bluetooth_priority_order(&devs);
-        assert_eq!(order, vec![3, 1, 2, 0, 4]);
-
         // Classic matches legacy width (max 3 tiles: 3 * 74 + 14 = 236).
         assert_eq!(
             bluetooth_chip_width_dips(
@@ -4110,16 +3949,6 @@ mod count_chip_layout_tests {
         );
         assert_eq!(shown_32.len(), 5);
         assert_eq!(over_32, 0);
-
-        // SingleFocus picks the critical controller as hero and exposes +4 overflow.
-        let (shown_f, over_f, alert_f) = bluetooth_visible_selection(
-            WirelessBatteryAppearance::SingleFocus,
-            WirelessBatterySizeTier::Compact,
-            &devs,
-        );
-        assert_eq!(shown_f, vec![3]);
-        assert_eq!(over_f, 4);
-        assert_eq!(alert_f, Some(WirelessChipState::Low));
 
         // Hit-testing maps positions across every appearance.
         for ap in WirelessBatteryAppearance::ALL {

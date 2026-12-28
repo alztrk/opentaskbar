@@ -394,7 +394,7 @@ impl DcompEngine {
                     p_brush,
                 );
             }
-            ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
+            ScreenTimeChipStyle::GoalRing => {
                 let text_w = measure_w(total, &fmt_12_b_l);
                 let sub_w = measure_w(secondary, &fmt_10_l);
                 let natural_w = screen_time_chip_width_for_style(style, 0, text_w, sub_w);
@@ -788,7 +788,10 @@ mod tests {
         };
 
         for is_dark in [true, false] {
-            let legacy = render(ScreenTimeChipStyle::FocusCapsule, is_dark);
+            let legacy = render(
+                ScreenTimeChipStyle::parse("focus-capsule").expect("legacy Screen Time style"),
+                is_dark,
+            );
             let ring = render(ScreenTimeChipStyle::GoalRing, is_dark);
             assert_eq!(legacy.dimensions(), ring.dimensions());
             assert_eq!(legacy.as_raw(), ring.as_raw());

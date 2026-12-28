@@ -6,14 +6,13 @@ use serde::{Deserialize, Serialize};
 ///
 /// [`Self::Original`] is the default so existing users keep their exact current
 /// drawing, dimensions, and `WeatherCompactMode` behavior unchanged. The five
-/// redesigned appearances in [`Self::ALL`] are opt-in; [`Self::Pill`] is a
-/// retired legacy value that settings normalization migrates to
-/// [`Self::Original`] and never appears in the picker.
+/// redesigned appearances in [`Self::ALL`] are opt-in; the retired legacy
+/// `"pill"` value resolves to [`Self::Original`] and never appears in the picker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WeatherAppearance {
     /// Original OpenTaskbar weather chip (tinted icon well, temp, place/condition, Hi/Lo).
     #[default]
-    #[serde(alias = "original", alias = "default")]
+    #[serde(alias = "original", alias = "default", alias = "Pill", alias = "pill")]
     Original,
     /// Condition in large type over the temperature and place.
     #[serde(alias = "classic")]
@@ -21,9 +20,6 @@ pub enum WeatherAppearance {
     /// Daily low-to-high temperature range bar with current position dot.
     #[serde(alias = "range")]
     Range,
-    /// Retired legacy appearance; migrated to [`Self::Original`] on load.
-    #[serde(alias = "pill")]
-    Pill,
     /// Temperature + secondary label beside a stacked humidity and wind column.
     #[serde(alias = "metrics")]
     Metrics,
@@ -68,7 +64,6 @@ impl WeatherAppearance {
             Self::Original | Self::Unknown => "original",
             Self::Classic => "classic",
             Self::Range => "range",
-            Self::Pill => "pill",
             Self::Metrics => "metrics",
             Self::Hourly => "hourly",
             Self::Compact => "compact",
@@ -81,7 +76,7 @@ impl WeatherAppearance {
             "original" | "default" => Some(Self::Original),
             "classic" => Some(Self::Classic),
             "range" => Some(Self::Range),
-            "pill" => Some(Self::Pill),
+            "pill" => Some(Self::Original),
             "metrics" => Some(Self::Metrics),
             "hourly" => Some(Self::Hourly),
             "compact" => Some(Self::Compact),
@@ -95,7 +90,6 @@ impl WeatherAppearance {
             Self::Original | Self::Unknown => "WeatherAppearanceOriginal",
             Self::Classic => "WeatherAppearanceClassic",
             Self::Range => "WeatherAppearanceRange",
-            Self::Pill => "WeatherAppearancePill",
             Self::Metrics => "WeatherAppearanceMetrics",
             Self::Hourly => "WeatherAppearanceHourly",
             Self::Compact => "WeatherAppearanceCompact",
@@ -108,7 +102,6 @@ impl WeatherAppearance {
             Self::Original | Self::Unknown => "WeatherAppearanceOriginalDesc",
             Self::Classic => "WeatherAppearanceClassicDesc",
             Self::Range => "WeatherAppearanceRangeDesc",
-            Self::Pill => "WeatherAppearancePillDesc",
             Self::Metrics => "WeatherAppearanceMetricsDesc",
             Self::Hourly => "WeatherAppearanceHourlyDesc",
             Self::Compact => "WeatherAppearanceCompactDesc",

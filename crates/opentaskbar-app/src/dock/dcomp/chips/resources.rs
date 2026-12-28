@@ -278,39 +278,7 @@ unsafe fn draw_inline_dot(
     Ok(())
 }
 
-/// Draws a translucent fill-from-left capsule wash clipped to the card rounded rect.
-unsafe fn draw_capsule_fill(
-    dc: &ID2D1RenderTarget,
-    width_dips: f32,
-    height_dips: f32,
-    radius: f32,
-    ratio: f32,
-    color: Rgb,
-    is_dark: bool,
-    ink: super::ChipTone,
-) -> Result<()> {
-    let fill_w = (width_dips * ratio.clamp(0.0, 1.0)).max(0.0);
-    if fill_w <= 1.0 {
-        return Ok(());
-    }
-    let clip_rc = rect(0.5, 0.5, fill_w.min(width_dips - 0.5), height_dips - 0.5);
-    let alpha = if is_dark { 0.26 } else { 0.18 };
-    // SAFETY: `dc` is a valid Direct2D render target; `PushAxisAlignedClip` is paired with `PopAxisAlignedClip`.
-    let fill_b =
-        unsafe { dc.CreateSolidColorBrush(&ink.rgba(color.0, color.1, color.2, alpha), None)? };
-    // SAFETY: `dc` and `fill_b` are live COM objects; clip push and pop are balanced.
-    unsafe {
-        dc.PushAxisAlignedClip(&clip_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        dc.FillRoundedRectangle(
-            &rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, radius),
-            &fill_b,
-        );
-        dc.PopAxisAlignedClip();
-    }
-    Ok(())
-}
-
-/// Renders one of the six opt-in System Resources appearances.
+/// Renders one of the five opt-in System Resources appearances.
 pub(super) unsafe fn paint_system_stats_style(
     engine: &DcompEngine,
     dc: &ID2D1RenderTarget,
@@ -322,7 +290,6 @@ pub(super) unsafe fn paint_system_stats_style(
     histories: &[Vec<f32>],
     width_dips: f32,
     height_dips: f32,
-    card_radius: f32,
     is_dark: bool,
     ink: super::ChipTone,
     pal: &design::Palette,
@@ -688,78 +655,13 @@ pub(super) unsafe fn paint_system_stats_style(
                 );
             }
         }
-        SystemStatsAppearance::DominantCapsule => {
-            let (dom_idx, dom) = columns
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.ratio.total_cmp(&b.ratio))
-                .unwrap_or((0, &columns[0]));
-            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-            unsafe {
-                draw_capsule_fill(
-                    dc,
-                    width_dips,
-                    height_dips,
-                    card_radius,
-                    dom.ratio,
-                    dom.bar_color,
-                    is_dark,
-                    ink,
-                )?;
-            }
-            let dom_lbl_w = measure_text_w(dom.label, &tag_fmt) + 3.0;
-            draw_text(
-                dom.label,
-                &tag_fmt,
-                rect(pad_x, 0.0, pad_x + dom_lbl_w, height_dips),
-                p_brush,
-            );
-            let dom_val_x = pad_x + dom_lbl_w + 2.0;
-            let dom_val_w = measure_text_w(&dom.value_text, fmt_11_b_l) + 3.0;
-            draw_text(
-                &dom.value_text,
-                fmt_11_b_l,
-                rect(
-                    dom_val_x,
-                    0.0,
-                    (dom_val_x + dom_val_w).min(width_dips - pad_x),
-                    height_dips,
-                ),
-                p_brush,
-            );
-
-            let mut right_parts = Vec::new();
-            for (i, col) in columns.iter().enumerate() {
-                if i != dom_idx {
-                    right_parts.push(format!("{} {}", col.label, col.value_text));
-                }
-            }
-            if let Some(temp) = temp_text
-                && width_dips >= 150.0
-            {
-                right_parts.push(temp.to_owned());
-            }
-            if !right_parts.is_empty() {
-                let right_text = right_parts.join("  ");
-                let right_fmt = engine.cached_text_format(opt_in_text_size(9.5), false, 2)?;
-                let left_end = dom_val_x + dom_val_w + 6.0;
-                if left_end + 16.0 < width_dips - pad_x {
-                    draw_text(
-                        &right_text,
-                        &right_fmt,
-                        rect(left_end, 0.0, width_dips - pad_x, height_dips),
-                        s_brush,
-                    );
-                }
-            }
-        }
         SystemStatsAppearance::Original | SystemStatsAppearance::Unknown => {}
     }
 
     Ok(())
 }
 
-/// Renders one of the six opt-in Storage appearances.
+/// Renders one of the four opt-in Storage appearances.
 pub(super) unsafe fn paint_storage_style(
     engine: &DcompEngine,
     dc: &ID2D1RenderTarget,
@@ -767,20 +669,15 @@ pub(super) unsafe fn paint_storage_style(
     entries: &[StorageChipEntry],
     all_entries: &[StorageChipEntry],
     alert_colors: bool,
-    show_all_drives: bool,
     width_dips: f32,
     height_dips: f32,
-    card_radius: f32,
     is_dark: bool,
     ink: super::ChipTone,
     pal: &design::Palette,
     p_brush: &ID2D1SolidColorBrush,
     s_brush: &ID2D1SolidColorBrush,
     tr_brush: &ID2D1SolidColorBrush,
-    fmt_11_b_l: &IDWriteTextFormat,
     fmt_11_b_c: &IDWriteTextFormat,
-    fmt_10_l: &IDWriteTextFormat,
-    draw_glyph: &impl Fn(&str, D2D_RECT_F, f32, Rgb, f32) -> Result<()>,
     measure_text_w: &impl Fn(&str, &IDWriteTextFormat) -> f32,
     draw_text: &impl Fn(&str, &IDWriteTextFormat, D2D_RECT_F, &ID2D1SolidColorBrush),
 ) -> Result<()> {
@@ -917,52 +814,6 @@ pub(super) unsafe fn paint_storage_style(
                 draw_text(text, &val_l_fmt, rect(tx, cy - 1.5, tr, cy + 11.5), p_brush);
             }
         }
-        StorageAppearance::CompactBadge => {
-            let primary = &source[0];
-            let primary_tone = tone_for(primary.used_ratio);
-            let mut x = pad_x;
-            draw_glyph(
-                "\u{EDA2}",
-                rect(x, cy - 7.0, x + 14.0, cy + 7.0),
-                12.5,
-                primary_tone,
-                0.96,
-            )?;
-            x += 18.0;
-            let max_x = width_dips - pad_x;
-            let shown = if mini { 1 } else { source.len().min(3) };
-            for (i, entry) in source.iter().take(shown).enumerate() {
-                if x >= max_x - 24.0 {
-                    break;
-                }
-                if i > 0 {
-                    // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-                    unsafe { draw_inline_dot(dc, x + 2.0, cy, is_dark, ink)? };
-                    x += 8.0;
-                }
-                let lbl_w = measure_text_w(&entry.letter, fmt_10_l) + 2.0;
-                draw_text(
-                    &entry.letter,
-                    fmt_10_l,
-                    rect(x, 0.0, (x + lbl_w).min(max_x), height_dips),
-                    s_brush,
-                );
-                x += lbl_w + 1.5;
-                let text = if mini || shown > 1 {
-                    &entry.compact_text
-                } else {
-                    &entry.metric_text
-                };
-                let val_w = measure_text_w(text, fmt_11_b_l) + 2.0;
-                draw_text(
-                    text,
-                    fmt_11_b_l,
-                    rect(x, 0.0, (x + val_w).min(max_x), height_dips),
-                    p_brush,
-                );
-                x += val_w + 4.0;
-            }
-        }
         StorageAppearance::SplitRatio => {
             let shown = if mini { 1 } else { source.len().min(2) };
             let gap = 8.0_f32;
@@ -1071,73 +922,6 @@ pub(super) unsafe fn paint_storage_style(
                     if entry.focused { p_brush } else { s_brush },
                 );
             }
-        }
-        StorageAppearance::FillCapsule => {
-            let primary = &source[0];
-            let tone = tone_for(primary.used_ratio);
-            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-            unsafe {
-                draw_capsule_fill(
-                    dc,
-                    width_dips,
-                    height_dips,
-                    card_radius,
-                    primary.used_ratio,
-                    tone,
-                    is_dark,
-                    ink,
-                )?;
-            }
-            let mut x = pad_x;
-            draw_glyph(
-                "\u{EDA2}",
-                rect(x, cy - 7.0, x + 14.0, cy + 7.0),
-                12.5,
-                tone,
-                0.96,
-            )?;
-            x += 17.0;
-            let lbl_w = measure_text_w(&primary.letter, fmt_10_l) + 2.0;
-            draw_text(
-                &primary.letter,
-                fmt_10_l,
-                rect(x, 0.0, x + lbl_w, height_dips),
-                s_brush,
-            );
-            x += lbl_w + 2.0;
-
-            let right_note = if show_all_drives && !mini {
-                opentaskbar_core::i18n::t_fmt("StorageDriveCount", &[&source.len().to_string()])
-            } else {
-                crate::widgets::format_percent((primary.used_ratio * 100.0).round() as u32)
-            };
-            let right_fmt = engine.cached_text_format(opt_in_text_size(9.5), true, 2)?;
-            let right_w = measure_text_w(&right_note, &right_fmt) + 4.0;
-            let right_l = (width_dips - pad_x - right_w).max(x + 20.0);
-            let main_text = if mini {
-                &primary.compact_text
-            } else {
-                &primary.metric_text
-            };
-            draw_text(
-                main_text,
-                fmt_11_b_l,
-                rect(x, 0.0, right_l - 4.0, height_dips),
-                p_brush,
-            );
-            // SAFETY: `dc` is a valid Direct2D render target inside an active draw session.
-            let tone_b =
-                unsafe { dc.CreateSolidColorBrush(&ink.rgba(tone.0, tone.1, tone.2, 0.96), None)? };
-            draw_text(
-                &right_note,
-                &right_fmt,
-                rect(right_l, 0.0, width_dips - pad_x, height_dips),
-                if show_all_drives && !mini {
-                    s_brush
-                } else {
-                    &tone_b
-                },
-            );
         }
         StorageAppearance::Original | StorageAppearance::Unknown => {}
     }

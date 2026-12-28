@@ -555,7 +555,6 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "FocusDailySessions" => "SettingDescFocusDailySessions",
         "StorageDiskHealth" => "SettingDescStorageDiskHealth",
         "StorageLiveThroughput" => "SettingDescStorageLiveThroughput",
-        "PowerModeAppearance" => "SettingDescPowerModeAppearance",
         "PowerModeLabelMode" => "SettingDescPowerModeLabelMode",
         "PowerModeColorEmphasis" => "SettingDescPowerModeColorEmphasis",
         "WorldClockWatchlist" => "WorldClockWatchlistDesc",

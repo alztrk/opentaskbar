@@ -43,12 +43,6 @@ impl SettingsView {
                 loc::t("OpenCodeAppearanceColumns"),
                 loc::t("OpenCodeAppearanceColumnsDesc"),
             ),
-            (
-                OpenCodeAppearance::Reset,
-                "OpenCodeAppearanceReset",
-                loc::t("OpenCodeAppearanceReset"),
-                loc::t("OpenCodeAppearanceResetDesc"),
-            ),
         ];
         let active = self.settings.opencode_appearance.resolved();
         let handles = options.each_ref().map(|(choice, key, _, _)| {

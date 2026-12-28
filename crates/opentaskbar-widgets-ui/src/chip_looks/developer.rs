@@ -143,7 +143,6 @@ fn pulls_look(title: String, pulls: Option<u64>, issues: Option<u64>, stale: boo
 
 /// `series` holds the stars gained since the start of the month, day by day.
 fn stars_look(stars: u64, growth: u64, series: &[u64], stale: bool) -> ChipLookData {
-    let goal = next_milestone(stars);
     ChipLookData::Stars {
         stars: format::compact_count(stars),
         growth: if growth > 0 {
@@ -154,10 +153,6 @@ fn stars_look(stars: u64, growth: u64, series: &[u64], stale: bool) -> ChipLookD
         growing: growth > 0,
         period: loc::t(loc::Key::DeveloperMonth).to_owned(),
         trend: trend_points(series.iter().map(|&gained| gained as f64)),
-        goal: (
-            format::compact_count(goal),
-            permille((stars as f64 / goal as f64) as f32),
-        ),
         stale,
     }
 }
@@ -181,7 +176,6 @@ fn delivery_look(sent: u64, delivered: u64, bounced: bool, stale: bool) -> ChipL
         lines: [value.clone(), detail],
         value,
         caption: period,
-        badge: rate,
         tone: if bounced {
             MarkTone::Warn
         } else {
@@ -210,7 +204,6 @@ fn issues_look(assigned: u64, started: u64, urgent: bool, stale: bool) -> ChipLo
             loc::Key::DeveloperOpen
         })
         .to_owned(),
-        badge: Some(progress),
         tone: MarkTone::Accent,
         attention: urgent,
         fill: share(started, assigned),
@@ -229,7 +222,7 @@ fn project_look(
     let healthy = provider_status == "ACTIVE_HEALTHY";
     let state = project_status(provider_status);
     let detail = region.map_or_else(|| state.clone(), |region| format!("{state} · {region}"));
-    let (value, caption, badge) = match requests {
+    let (value, caption) = match requests {
         Some(requests) => (
             format::compact_count(requests),
             format!(
@@ -237,15 +230,13 @@ fn project_look(
                 loc::t(loc::Key::DeveloperRequests),
                 loc::t(loc::Key::AnalyticsRange24h)
             ),
-            Some(state),
         ),
-        None => (state, name.to_owned(), region.map(str::to_owned)),
+        None => (state, name.to_owned()),
     };
     ChipLookData::Service {
         icon: IslandDevIcon::Supabase,
         value,
         caption,
-        badge,
         lines: [name.to_owned(), detail],
         tone: if healthy {
             MarkTone::Good
@@ -532,31 +523,20 @@ mod tests {
                     growth,
                     growing,
                     trend,
-                    goal,
                     stale,
                     ..
-                } => (stars, (growth, growing, trend), goal, stale),
+                } => (stars, (growth, growing, trend), stale),
                 other => panic!("{other:?}"),
             };
         let count = format::compact_count;
         assert_eq!(
             read(&overview(1_240, 34), None),
-            (
-                count(1_240),
-                ("+34".to_owned(), true, vec![0, 1000]),
-                (count(2_000), 620),
-                false
-            )
+            (count(1_240), ("+34".to_owned(), true, vec![0, 1000]), false)
         );
         // No growth in the period is a zero, not the growth of a longer one.
         assert_eq!(
             read(&overview(0, 0), Some(Error::Unavailable)),
-            (
-                count(0),
-                (count(0), false, vec![500, 500]),
-                (count(10), 0),
-                true
-            )
+            (count(0), (count(0), false, vec![500, 500]), true)
         );
     }
 
@@ -600,12 +580,11 @@ mod tests {
         let read = |data| match data {
             ChipLookData::Service {
                 value,
-                badge,
                 lines,
                 attention,
                 fill,
                 ..
-            } => (value, badge, lines, attention, fill),
+            } => (value, lines, attention, fill),
             other => panic!("{other:?}"),
         };
         let count = format::compact_count;
@@ -615,20 +594,18 @@ mod tests {
             statuses: [("bounced".to_owned(), bounced)].into(),
             domains: None,
         };
-        let (value, badge, _, attention, fill) = read(account_look(
+        let (value, lines, attention, fill) = read(account_look(
             Widget::Resend,
             Some(&resend(200, 150, 2)),
             None,
         ));
-        assert_eq!((value, badge), (count(200), Some(format_percent(75))));
+        assert_eq!(value, count(200));
+        assert!(lines[1].contains(&format_percent(75)));
         assert_eq!((attention, fill), (true, Some(750)));
         // No emails is a real zero without a delivery rate.
-        let (value, badge, lines, attention, fill) =
+        let (value, lines, attention, fill) =
             read(account_look(Widget::Resend, Some(&resend(0, 0, 0)), None));
-        assert_eq!(
-            (value, badge, attention, fill),
-            (count(0), None, false, None)
-        );
+        assert_eq!((value, attention, fill), (count(0), false, None));
         assert_eq!(lines[1], loc::t(loc::Key::DeveloperWeek));
 
         let linear = |assigned, started, high_priority| Data::Linear {
@@ -638,13 +615,12 @@ mod tests {
             high_priority,
             issues: Vec::new(),
         };
-        let (value, _, _, attention, fill) =
+        let (value, _, attention, fill) =
             read(account_look(Widget::Linear, Some(&linear(12, 3, 1)), None));
         assert_eq!((value, attention, fill), (count(12), true, Some(250)));
-        let (value, badge, _, attention, fill) =
+        let (value, _, attention, fill) =
             read(account_look(Widget::Linear, Some(&linear(0, 0, 0)), None));
         assert_eq!((value, attention, fill), (count(0), false, None));
-        assert!(badge.is_some_and(|text| text.ends_with(&count(0))));
     }
 
     #[test]
@@ -659,22 +635,19 @@ mod tests {
         let read = |data: &Data| match account_look(Widget::Supabase, Some(data), None) {
             ChipLookData::Service {
                 value,
-                badge,
                 lines,
                 attention,
                 fill,
                 ..
-            } => (value, badge, lines, attention, fill),
+            } => (value, lines, attention, fill),
             other => panic!("{other:?}"),
         };
         let healthy = loc::t(loc::Key::DeveloperHealthy).to_owned();
-        let some = |text: &str| Some(text.to_owned());
         let shop = "shop".to_owned();
         assert_eq!(
             read(&project("ACTIVE_HEALTHY", Some(0), Some("eu-west-1"))),
             (
                 format::compact_count(0),
-                Some(healthy.clone()),
                 [shop.clone(), format!("{healthy} · eu-west-1")],
                 false,
                 Some(1000)
@@ -689,16 +662,12 @@ mod tests {
             read(&project("INACTIVE", None, None)),
             (
                 "INACTIVE".to_owned(),
-                None,
                 [shop, "INACTIVE".to_owned()],
                 true,
                 None
             )
         );
-        assert_eq!(
-            read(&project("INACTIVE", Some(9), None)).1,
-            some("INACTIVE")
-        );
+        assert_eq!(read(&project("INACTIVE", Some(9), None)).1[1], "INACTIVE");
     }
 
     #[test]

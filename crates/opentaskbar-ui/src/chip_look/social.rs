@@ -158,9 +158,6 @@ impl Pen<'_> {
             return self.towards_goal(count, goal, MarkInk::Brand, detail);
         }
         if detail == Detail::Lean {
-            if look == Look::Badge {
-                return self.badge(count, MarkInk::Brand);
-            }
             return self.time(count, 12.0);
         }
         match (look, following) {
@@ -180,11 +177,6 @@ impl Pen<'_> {
                 });
                 self.x += 9.0;
                 self.detailed(following, following_label, 12.5);
-            }
-            (Look::Badge, _) => {
-                self.main_value(name, 12.5);
-                self.x += 8.0;
-                self.badge(count, MarkInk::Brand);
             }
             _ => {
                 self.time(count, 13.0);

@@ -8,8 +8,6 @@ const UNKNOWN_COUNT: &str = "–";
 /// Longest repository name in front of a branch, so the branch stays visible.
 const REPOSITORY_MAX: f32 = 72.0;
 const BRANCH_MAX: f32 = 100.0;
-/// Longest branch in front of both state badges.
-const BADGED_BRANCH_MAX: f32 = 84.0;
 /// Shortest branch name worth drawing beside its icon.
 const BRANCH_MIN: f32 = 24.0;
 
@@ -55,12 +53,10 @@ impl Pen<'_> {
                 growing,
                 period,
                 trend,
-                goal,
                 ..
             } => {
                 let texts = (stars.as_str(), growth.as_str(), period.as_str());
-                let goal = (goal.0.as_str(), ratio(goal.1));
-                self.draw_stars(texts, *growing, trend, goal, look, detail);
+                self.draw_stars(texts, *growing, trend, look, detail);
             }
             ChipLookData::Repo { .. } => self.draw_repo(data, look, detail),
             ChipLookData::Service { .. } => self.draw_service(data, look, detail),
@@ -100,24 +96,6 @@ impl Pen<'_> {
             ink,
         });
         self.x += size;
-    }
-
-    /// Icon and count in a pill.
-    fn icon_badge(&mut self, icon: IslandDevIcon, text: &str, ink: MarkInk) {
-        let width = self.time_width(text, 11.0);
-        let left = self.x;
-        self.marks.push(ChipMark::Pill {
-            left,
-            right: left + width + 32.0,
-            height: 22.0 * self.font * self.scale,
-            ratio: Some(1.0),
-            ink,
-        });
-        self.x += 8.0;
-        self.small_icon(icon, 11.0, 0.0, MarkInk::Primary);
-        self.x += 5.0;
-        self.value_only(text, 11.0, width);
-        self.x = left + width + 32.0;
     }
 
     /// Icon and count on the line at `dy`.
@@ -163,7 +141,6 @@ impl Pen<'_> {
         match detail {
             Detail::Tiny => return self.tiny(total.unwrap_or(&pulls)),
             Detail::Lean => match look {
-                Look::Badge => return self.icon_badge(IslandDevIcon::PullRequest, &pulls, GOOD),
                 Look::Stacked => {
                     return self.both_counts(&pulls, &issues, (11.0, 0.0), MarkInk::Primary);
                 }
@@ -182,11 +159,6 @@ impl Pen<'_> {
             Detail::Full => {}
         }
         match look {
-            Look::Badge => {
-                self.icon_badge(IslandDevIcon::PullRequest, &pulls, GOOD);
-                self.x += 5.0;
-                self.icon_badge(IslandDevIcon::Issue, &issues, ACCENT);
-            }
             Look::Count => {
                 self.icon(IslandDevIcon::GitHub, MarkInk::Secondary);
                 if let Some(total) = total {
@@ -285,11 +257,6 @@ impl Pen<'_> {
     ) {
         let ink = if active { GOOD } else { MUTED };
         let value = if look == Look::Streak { streak } else { count };
-        let busy = days.iter().filter(|day| **day > 0).count();
-        if look == Look::Capsule {
-            let share = busy as f32 / DAY_COLUMNS as f32;
-            self.body((busy > 0).then_some(share), GOOD);
-        }
         if detail == Detail::Tiny {
             return self.tiny(value);
         }
@@ -327,12 +294,6 @@ impl Pen<'_> {
             Look::Stacked => {
                 self.detailed(&format!("{count} · {label}"), streak, 12.0);
             }
-            Look::Capsule => {
-                self.time(count, 13.0);
-                self.x += 7.0;
-                // Spells the fill out, so it does not depend on its colour.
-                self.caption(&format!("{busy}/{DAY_COLUMNS}"));
-            }
             _ => self.time(count, 14.0),
         }
     }
@@ -342,14 +303,10 @@ impl Pen<'_> {
         (stars, growth, period): (&str, &str, &str),
         growing: bool,
         trend: &[u16],
-        (goal, reached): (&str, f32),
         look: Look,
         detail: Detail,
     ) {
         let ink = if growing { GOOD } else { MUTED };
-        if look == Look::Capsule {
-            self.body(Some(reached), WARN);
-        }
         if detail == Detail::Tiny {
             return self.tiny(stars);
         }
@@ -360,14 +317,6 @@ impl Pen<'_> {
         self.icon(IslandDevIcon::Star, WARN);
         let size = if full { 13.0 } else { 12.0 };
         match look {
-            Look::Badge if full => {
-                // What is new comes first, the total is the footnote.
-                let width = self.time_width(growth, 14.0);
-                self.run(growth, 14.0, true, width, ink);
-                self.x += 8.0;
-                self.badge(stars, WARN);
-            }
-            Look::Badge => self.badge(stars, WARN),
             Look::Stacked => self.detailed(stars, &format!("{growth} · {period}"), 12.5),
             Look::Stripe => {
                 self.time(stars, size);
@@ -377,13 +326,6 @@ impl Pen<'_> {
                 } else {
                     let width = self.time_width(growth, 11.0);
                     self.run(growth, 11.0, true, width, ink);
-                }
-            }
-            Look::Capsule => {
-                self.time(stars, size);
-                if full {
-                    self.x += 6.0;
-                    self.caption(&format!("/ {goal}"));
                 }
             }
             _ => self.time(stars, if full { 14.0 } else { size }),
@@ -396,7 +338,6 @@ impl Pen<'_> {
             branch,
             sync,
             changes,
-            clean,
             commit,
             tone,
             ..
@@ -425,7 +366,6 @@ impl Pen<'_> {
                 (chip - self.x - self.trailing - 1.0).max(BRANCH_MIN)
             });
             let caption = match look {
-                Look::Badge => sync.as_deref().or(changes.as_deref()),
                 Look::Commit => commit.as_deref(),
                 Look::Stacked => Some(name.as_str()),
                 Look::Stripe => changes.as_deref(),
@@ -476,26 +416,14 @@ impl Pen<'_> {
         if look == Look::Stacked && branch.is_some() {
             return self.detailed(heading, name, 12.0);
         }
-        let longest = match look {
-            Look::Badge => BADGED_BRANCH_MAX,
-            Look::Stripe => BRANCH_MAX,
-            _ => NAME_MAX,
+        let longest = if look == Look::Stripe {
+            BRANCH_MAX
+        } else {
+            NAME_MAX
         };
         let width = self.text_width(heading, 12.5, true).min(longest);
         self.value_only(heading, 12.5, width);
         match look {
-            Look::Badge => {
-                if let Some(sync) = sync {
-                    self.x += 7.0;
-                    let behind = *tone == MarkTone::Warn;
-                    self.badge(sync, if behind { WARN } else { ACCENT });
-                }
-                if let Some(changes) = changes {
-                    self.x += if sync.is_some() { 5.0 } else { 7.0 };
-                    let dirty = *clean == Some(false);
-                    self.badge(changes, if dirty { WARN } else { GOOD });
-                }
-            }
             Look::Commit => {
                 if let Some(commit) = commit {
                     self.x += 8.0;
@@ -604,7 +532,6 @@ pub(super) mod tests {
             } else {
                 vec![0, 300, 1000]
             },
-            goal: ("20K".into(), 920),
             stale,
         }
     }
@@ -738,19 +665,13 @@ pub(super) mod tests {
                 .filter(|mark| {
                     matches!(
                         mark,
-                        ChipMark::Body { ratio: Some(_), .. }
-                            | ChipMark::Bar { ratio: Some(_), .. }
-                            | ChipMark::Dot { .. }
+                        ChipMark::Bar { ratio: Some(_), .. } | ChipMark::Dot { .. }
                     )
                 })
                 .count()
         };
         let quiet = contributions("0", [0; DAY_COLUMNS]);
         let busy = contributions("6", [4; DAY_COLUMNS]);
-        assert_eq!(
-            (lit(&quiet, Look::Capsule), lit(&busy, Look::Capsule)),
-            (0, 1)
-        );
         // One link for every active day of the last week.
         let mixed = contributions("6", [4, 4, 4, 0, 1, 0, 2, 3, 0, 1]);
         assert_eq!(
@@ -764,25 +685,6 @@ pub(super) mod tests {
             [&nothing_open, &unknown, &open].map(|data| lit(data, Look::Stripe)),
             [0, 0, 2]
         );
-    }
-
-    #[test]
-    fn the_level_of_days_and_stars_is_spelled_beside_its_fill() {
-        let body = |data: &ChipLookData| {
-            let chip = layout(data, Look::Capsule, None, &measure);
-            let level = chip.marks.iter().find_map(|mark| match mark {
-                ChipMark::Body { ratio, .. } => *ratio,
-                _ => None,
-            });
-            let texts = texts(&chip).join(" ");
-            (level, texts)
-        };
-        let (level, shown) = body(&contributions("6", [1, 0, 2, 0, 3, 4, 1, 0, 2, 4]));
-        assert_eq!(level, Some(0.7));
-        assert!(shown.contains("7/10"), "{shown}");
-        let (level, shown) = body(&stars("0", false));
-        assert_eq!(level, Some(0.92));
-        assert!(shown.contains("/ 20K"), "{shown}");
     }
 
     #[test]

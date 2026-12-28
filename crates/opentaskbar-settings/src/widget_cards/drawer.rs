@@ -98,12 +98,6 @@ impl SettingsView {
                 loc::t("WirelessBatteryRingPercentDescription"),
             ),
             (
-                Look::SingleFocus,
-                "WirelessBatterySingleFocus",
-                loc::t("WirelessBatterySingleFocus"),
-                loc::t("WirelessBatterySingleFocusDescription"),
-            ),
-            (
                 Look::CompactColumns,
                 "WirelessBatteryCompactColumns",
                 loc::t("WirelessBatteryCompactColumns"),
@@ -268,8 +262,17 @@ impl SettingsView {
                         "space" | "enter" => index,
                         "left" => (index + count - 1) % count,
                         "right" => (index + 1) % count,
-                        "up" => (index + count - 2) % count,
-                        "down" => (index + 2) % count,
+                        "up" | "down" => {
+                            let rows = count.div_ceil(2);
+                            let row = index / 2;
+                            let column = index % 2;
+                            let target_row = if event.keystroke.key == "up" {
+                                (row + rows - 1) % rows
+                            } else {
+                                (row + 1) % rows
+                            };
+                            (target_row * 2 + column).min(count - 1)
+                        }
                         "home" => 0,
                         "end" => count - 1,
                         _ => return,
@@ -2386,9 +2389,6 @@ impl SettingsView {
             }
             "powermode" => {
                 let mut rows = Vec::new();
-                if opentaskbar_core::settings::PowerModeAppearance::ALL.len() > 1 {
-                    rows.push(self.power_mode_appearance_picker(t, cx));
-                }
                 rows.push(self.setting_row(
                     Some("PowerModeLabelMode"),
                     t,

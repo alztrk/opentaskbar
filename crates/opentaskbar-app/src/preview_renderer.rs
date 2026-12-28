@@ -741,14 +741,7 @@ mod tests {
         }
         for dark in [true, false] {
             let theme = if dark { "dark" } else { "light" };
-            for look in [
-                Look::Classic,
-                Look::Ring,
-                Look::RingPercent,
-                Look::SingleFocus,
-                Look::CompactColumns,
-                Look::FilledCapsule,
-            ] {
+            for look in Look::ALL {
                 for shelf in [32, 40, 48, 58] {
                     if shelf != 48 && look != Look::RingPercent {
                         continue;
@@ -1051,7 +1044,7 @@ mod tests {
         install();
         let renderer = DockChipPreviewRenderer::new();
         // Original looks of the others keep the shorter readouts they always had.
-        let every_look = ["powermode", "aiusage_opencode", "screentime"];
+        let every_look = ["aiusage_opencode", "screentime"];
         let restyled = [
             "netspeed",
             "stats",
@@ -1081,7 +1074,7 @@ mod tests {
             assert!(distance < 0.2, "{widget} {}: {distance:.2}", look.look);
             checked += 1;
         }
-        assert!(checked > 30, "only {checked} looks checked");
+        assert!(checked >= 29, "only {checked} looks checked");
     }
 
     /// Writes every look of every picker as PNGs for a visual review.
@@ -1928,10 +1921,6 @@ mod tests {
                 (
                     "stacked-bars",
                     opentaskbar_core::settings::SystemStatsAppearance::StackedBars,
-                ),
-                (
-                    "dominant-capsule",
-                    opentaskbar_core::settings::SystemStatsAppearance::DominantCapsule,
                 ),
             ] {
                 let mut appearance_settings = settings.clone();

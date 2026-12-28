@@ -6762,7 +6762,7 @@ fn only_the_exempt_flyouts_keep_a_surface_atmosphere() {
 fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
     use opentaskbar_core::settings::{
         ClockAppearance, MediaChipStyle, NetSpeedAppearance, OpenCodeAppearance,
-        PowerModeAppearance, ScreenTimeChipStyle, StorageAppearance, SystemStatsAppearance,
+        ScreenTimeChipStyle, StorageAppearance, SystemStatsAppearance,
     };
 
     let settings: DockSettings = serde_json::from_str(
@@ -6827,11 +6827,10 @@ fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
         }
     ));
 
-    // 4. Power Mode: GaugeLabel appearance and color_emphasis == false.
+    // 4. Power Mode: the retained gauge and color_emphasis == false.
     assert!(matches!(
         runtime.chip_spec("powermode", &settings, true),
         WidgetChipSpec::PowerMode {
-            appearance: PowerModeAppearance::GaugeLabel,
             color_emphasis: false,
             ..
         }

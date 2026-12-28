@@ -23,19 +23,16 @@ pub enum MediaChipStyle {
     ProgressStrip,
     /// Circular cover inside a static progress ring, title/artist, and Play/Pause + Next.
     CoverRing,
-    /// Progress-filled ambient capsule with cover, title, elapsed + percent, and 3 controls.
-    AmbientCapsule,
 }
 
 impl MediaChipStyle {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Original,
         Self::CoverControls,
         Self::CompactControls,
         Self::WideTitle,
         Self::ProgressStrip,
         Self::CoverRing,
-        Self::AmbientCapsule,
     ];
 
     #[must_use]
@@ -47,7 +44,6 @@ impl MediaChipStyle {
             Self::WideTitle => "wide-title",
             Self::ProgressStrip => "progress-strip",
             Self::CoverRing => "cover-ring",
-            Self::AmbientCapsule => "ambient-capsule",
         }
     }
 
@@ -59,7 +55,7 @@ impl MediaChipStyle {
             "wide-title" | "wide_title" => Self::WideTitle,
             "progress-strip" | "progress_strip" => Self::ProgressStrip,
             "cover-ring" | "cover_ring" => Self::CoverRing,
-            "ambient-capsule" | "ambient_capsule" => Self::AmbientCapsule,
+            "ambient-capsule" | "ambient_capsule" | "ambientcapsule" => Self::ProgressStrip,
             _ => Self::Original,
         }
     }
@@ -73,7 +69,6 @@ impl MediaChipStyle {
             Self::WideTitle => "MediaStyleWideTitle",
             Self::ProgressStrip => "MediaStyleProgressStrip",
             Self::CoverRing => "MediaStyleCoverRing",
-            Self::AmbientCapsule => "MediaStyleAmbientCapsule",
         }
     }
 
@@ -86,7 +81,6 @@ impl MediaChipStyle {
             Self::WideTitle => "MediaStyleWideTitleDescription",
             Self::ProgressStrip => "MediaStyleProgressStripDescription",
             Self::CoverRing => "MediaStyleCoverRingDescription",
-            Self::AmbientCapsule => "MediaStyleAmbientCapsuleDescription",
         }
     }
 }

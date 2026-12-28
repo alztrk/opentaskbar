@@ -129,7 +129,7 @@ impl DcompEngine {
             }
         } else {
             unsafe {
-                self.paint_media_text(dc, p, &layout, progress);
+                self.paint_media_text(dc, p, &layout);
             }
         }
 
@@ -150,16 +150,12 @@ impl DcompEngine {
         progress: f32,
         bottom_strip_top: Option<f32>,
     ) -> Result<()> {
-        let style = p.hint.style;
         let strength = (p.hint.color_intensity as f32 / 100.0).clamp(0.0, 1.0);
-        let draw_wash = style != MediaChipStyle::AmbientCapsule
-            && !p.hint.adaptive_backdrop_active
-            && p.hint.adaptive_bg_enabled
-            && strength > 0.0;
-        let draw_capsule_fill = style == MediaChipStyle::AmbientCapsule;
+        let draw_wash =
+            !p.hint.adaptive_backdrop_active && p.hint.adaptive_bg_enabled && strength > 0.0;
         let draw_bottom_strip = bottom_strip_top.is_some();
 
-        if !draw_wash && !draw_capsule_fill && !draw_bottom_strip {
+        if !draw_wash && !draw_bottom_strip {
             return Ok(());
         }
 
@@ -207,23 +203,6 @@ impl DcompEngine {
                     ],
                 )?;
                 dc.FillRectangle(&card_rect, &wash);
-            }
-
-            if draw_capsule_fill {
-                let fill_w = (p.width_dips * progress).clamp(0.0, p.width_dips);
-                if fill_w > 0.5 {
-                    let fill_alpha = if p.hint.adaptive_bg_enabled && strength > 0.0 {
-                        0.14 + 0.22 * strength
-                    } else {
-                        0.22
-                    };
-                    let fill_b = dc.CreateSolidColorBrush(
-                        &p.tone
-                            .rgba(progress_rgb.0, progress_rgb.1, progress_rgb.2, fill_alpha),
-                        None,
-                    )?;
-                    dc.FillRectangle(&rect(0.0, 0.0, fill_w, p.height_dips), &fill_b);
-                }
             }
 
             if let Some(strip_top) = bottom_strip_top {
@@ -497,7 +476,6 @@ impl DcompEngine {
         dc: &ID2D1RenderTarget,
         p: &MediaStylePaintParams<'_>,
         layout: &MediaStyleLayout,
-        progress: f32,
     ) {
         if p.hint.style == MediaChipStyle::CompactControls
             || layout.text_right <= layout.text_left + 8.0
@@ -536,21 +514,7 @@ impl DcompEngine {
                         dc, p, layout, content_h, mid, p.title, &secondary, p.fmt_9_l,
                     );
                 }
-                MediaChipStyle::AmbientCapsule => {
-                    let pct = crate::widgets::format_percent((progress * 100.0).round() as u32);
-                    let secondary = if !p.position_text.is_empty() && !p.duration_text.is_empty() {
-                        format!("{} \u{B7} {pct}", p.position_text)
-                    } else if !p.position_text.is_empty() {
-                        p.position_text.to_owned()
-                    } else if !p.artist.is_empty() {
-                        p.artist.to_owned()
-                    } else {
-                        pct
-                    };
-                    self.paint_two_line_media_text(
-                        dc, p, layout, content_h, mid, p.title, &secondary, p.fmt_9_l,
-                    );
-                }
+
                 MediaChipStyle::CoverControls | MediaChipStyle::CoverRing => {
                     self.paint_two_line_media_text(
                         dc, p, layout, content_h, mid, p.title, p.artist, p.fmt_10_l,

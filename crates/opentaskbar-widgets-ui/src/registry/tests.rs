@@ -130,7 +130,6 @@ fn island_clock_keeps_the_original_width_for_every_dock_appearance() {
         ClockAppearance::CalendarLeaf,
         ClockAppearance::AnalogDial,
         ClockAppearance::DayProgress,
-        ClockAppearance::TimezoneCapsule,
     ] {
         s.clock_appearance = appearance;
         assert_ne!(clock_width_dips(&s), original, "{appearance:?}");
@@ -360,7 +359,7 @@ fn netspeed_compact_uses_one_decision_for_switch_and_density() {
 }
 
 #[test]
-fn netspeed_width_dips_for_covers_original_and_all_six_appearances() {
+fn netspeed_width_dips_covers_original_and_all_retained_appearances() {
     use opentaskbar_core::settings::NetSpeedAppearance as Look;
     // Original preserves exact pre-redesign widths (156 full / 88 compact) regardless of icon toggle.
     assert_eq!(netspeed_width_dips_for(Look::Original, false, false), 156.0);
@@ -378,11 +377,11 @@ fn netspeed_width_dips_for_covers_original_and_all_six_appearances() {
     }
     let mut settings = DockSettings::default();
     assert_eq!(netspeed_width_dips_for_settings(&settings), 156.0);
-    settings.net_speed_appearance = Look::FilledCapsule;
+    settings.net_speed_appearance = Look::DirectionBars;
     settings.net_speed_show_icon = false;
     assert_eq!(
         netspeed_width_dips_for_settings(&settings),
-        netspeed_width_dips_for(Look::FilledCapsule, false, false)
+        netspeed_width_dips_for(Look::DirectionBars, false, false)
     );
 }
 

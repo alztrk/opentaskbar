@@ -13,9 +13,7 @@ pub(super) fn style_title_and_desc(style: ScreenTimeChipStyle) -> (&'static str,
     match style {
         ScreenTimeChipStyle::AppStack => ("ScreenTimeStyleAppStack", "ScreenTimeStyleAppStackDesc"),
         ScreenTimeChipStyle::TimeOnly => ("ScreenTimeStyleTimeOnly", "ScreenTimeStyleTimeOnlyDesc"),
-        ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
-            ("ScreenTimeStyleGoalRing", "ScreenTimeStyleGoalRingDesc")
-        }
+        ScreenTimeChipStyle::GoalRing => ("ScreenTimeStyleGoalRing", "ScreenTimeStyleGoalRingDesc"),
         ScreenTimeChipStyle::SegmentedBar => (
             "ScreenTimeStyleSegmentedBar",
             "ScreenTimeStyleSegmentedBarDesc",
@@ -463,7 +461,9 @@ mod tests {
             assert!(!desc.is_empty() && desc != desc_key, "{desc_key}");
         }
         assert_eq!(
-            style_title_and_desc(ScreenTimeChipStyle::FocusCapsule),
+            style_title_and_desc(
+                ScreenTimeChipStyle::parse("focus-capsule").expect("legacy Screen Time style")
+            ),
             style_title_and_desc(ScreenTimeChipStyle::GoalRing)
         );
         assert_eq!(

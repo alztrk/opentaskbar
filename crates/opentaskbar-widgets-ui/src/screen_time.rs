@@ -299,9 +299,7 @@ fn chip_from_values(
         ScreenTimeChipStyle::AppStack
         | ScreenTimeChipStyle::TimeOnly
         | ScreenTimeChipStyle::IconsOnly => Arc::from(""),
-        ScreenTimeChipStyle::GoalRing | ScreenTimeChipStyle::FocusCapsule => {
-            format_percent(goal_pct).into()
-        }
+        ScreenTimeChipStyle::GoalRing => format_percent(goal_pct).into(),
         ScreenTimeChipStyle::SegmentedBar => top_apps
             .first()
             .map(|app| app.display_name.clone())
@@ -904,7 +902,8 @@ mod tests {
                 false,
             )
         };
-        let legacy = spec(ScreenTimeChipStyle::FocusCapsule);
+        let legacy =
+            spec(ScreenTimeChipStyle::parse("focus-capsule").expect("legacy Screen Time style"));
         let ring = spec(ScreenTimeChipStyle::GoalRing);
         let WidgetChipSpec::ScreenTime {
             style: legacy_style,

@@ -1,5 +1,4 @@
-//! Direct2D chip painter for the 6 OpenCode usage appearances (`Bars`, `Focus`,
-//! `Rings`, `Columns`, `Capsules`, `Reset`).
+//! Direct2D chip painter for the retained OpenCode usage appearances.
 //!
 //! All layouts render onto static cached DComp surfaces with zero continuous animations
 //! and zero extra telemetry queries.
@@ -39,19 +38,6 @@ pub(crate) fn opencode_extra_period_count(columns: &[OpenCodeChipColumn]) -> usi
         .count()
 }
 
-/// Non-primary periods that carry a reading (up to 2) for the `Reset` summary rows.
-#[must_use]
-pub(crate) fn opencode_reset_extra_columns(
-    columns: &[OpenCodeChipColumn],
-) -> Vec<&OpenCodeChipColumn> {
-    columns
-        .iter()
-        .skip(1)
-        .filter(|(_, _, used, _, _)| used.is_some())
-        .take(2)
-        .collect()
-}
-
 /// Compact ring center text when a 4-character percentage like `"100%"` / `"%100"`
 /// does not fit inside the ring stroke even at the smaller font size.
 #[must_use]
@@ -65,7 +51,7 @@ pub(crate) fn opencode_ring_inner_text(text: &str, fits_full: bool) -> &str {
 }
 
 impl DcompEngine {
-    /// Paints any of the 6 OpenCode usage appearances inside the chip body.
+    /// Paints a retained OpenCode usage appearance inside the chip body.
     #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn paint_opencode_chip(
         &self,
@@ -122,8 +108,6 @@ impl DcompEngine {
         let fmt_12_b_r = self.cached_text_format(design::fonts::scaled_size(12.0), true, 2)?;
         let fmt_11_b_r = self.cached_text_format(design::fonts::scaled_size(11.0), true, 2)?;
         let fmt_10_b_l = self.cached_text_format(design::fonts::scaled_size(10.0), true, 1)?;
-        let fmt_10_b_r = self.cached_text_format(design::fonts::scaled_size(10.0), true, 2)?;
-        let fmt_10_l = self.cached_text_format(design::fonts::scaled_size(10.0), false, 1)?;
         let fmt_9_b_c = self.cached_text_format(design::fonts::scaled_size(9.0), true, 0)?;
         let fmt_9_l = self.cached_text_format(design::fonts::scaled_size(9.0), false, 1)?;
         let fmt_8_b_c = self.cached_text_format(design::fonts::scaled_size(8.0), true, 0)?;
@@ -563,261 +547,6 @@ impl DcompEngine {
                     );
                 }
             }
-
-            OpenCodeAppearance::Capsules => {
-                let cap_gap = 5.0_f32;
-                let cap_w =
-                    opencode_slot_width(width_dips, start_x, right_pad, visible.len(), cap_gap);
-                let cap_h = (height_dips - 14.0).clamp(20.0, 24.0);
-                let cap_t = cy - cap_h * 0.5;
-                let cap_b = cap_t + cap_h;
-                let radius = 6.0_f32;
-                let base_bg = unsafe {
-                    dc.CreateSolidColorBrush(
-                        &if is_dark {
-                            tone.rgba(0xff, 0xff, 0xff, 0.06)
-                        } else {
-                            tone.rgba(0x18, 0x18, 0x1b, 0.06)
-                        },
-                        None,
-                    )?
-                };
-                for (ci, (lbl, pct_txt, used, bar_col, reset_txt)) in visible.iter().enumerate() {
-                    let cl = start_x + ci as f32 * (cap_w + cap_gap);
-                    let cr = cl + cap_w;
-                    let rr = rrect(cl, cap_t, cr, cap_b, radius);
-                    unsafe {
-                        dc.FillRoundedRectangle(&rr, &base_bg);
-                    }
-                    if let Some(u) = used {
-                        let frac = u.clamp(0.0, 1.0);
-                        if frac > 0.005 {
-                            let fill_alpha = if is_dark { 0.28 } else { 0.22 };
-                            let fill_brush = unsafe {
-                                dc.CreateSolidColorBrush(
-                                    &tone.rgba(bar_col.0, bar_col.1, bar_col.2, fill_alpha),
-                                    None,
-                                )?
-                            };
-                            let clip = rect(cl, cap_t, cl + cap_w * frac, cap_b);
-                            unsafe {
-                                dc.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                                dc.FillRoundedRectangle(&rr, &fill_brush);
-                                dc.PopAxisAlignedClip();
-                            }
-                        }
-                    }
-                    let stroke_brush = unsafe {
-                        dc.CreateSolidColorBrush(
-                            &tone.rim(
-                                bar_col.0,
-                                bar_col.1,
-                                bar_col.2,
-                                if is_dark { 0.34 } else { 0.30 },
-                            ),
-                            None,
-                        )?
-                    };
-                    unsafe {
-                        dc.DrawRoundedRectangle(&rr, &stroke_brush, 1.0, None);
-                    }
-                    let right_text = if compact && show_reset {
-                        format!("{pct_txt} · {reset_txt}")
-                    } else {
-                        pct_txt.clone()
-                    };
-                    let pct_w = self.measure_chip_text(&right_text, &fmt_10_b_r, height_dips) + 2.0;
-                    let inner_l = cl + 4.5;
-                    let inner_r = cr - 4.5;
-                    let pct_l = (inner_r - pct_w).max(inner_l + 12.0).min(inner_r);
-                    draw_text(
-                        lbl,
-                        &fmt_10_l,
-                        rect(inner_l, cap_t, (pct_l - 2.0).max(inner_l), cap_b),
-                        s_brush,
-                        true,
-                    );
-                    draw_text(
-                        &right_text,
-                        &fmt_10_b_r,
-                        rect(pct_l, cap_t, inner_r, cap_b),
-                        p_brush,
-                        true,
-                    );
-                }
-            }
-
-            OpenCodeAppearance::Reset => {
-                let Some((lbl, pct_txt, _, bar_col, reset_txt)) = columns.first() else {
-                    return Ok(());
-                };
-                let pct_w = self
-                    .measure_chip_text(pct_txt, &fmt_12_b_l, height_dips)
-                    .max(28.0);
-                let tone_brush = unsafe {
-                    dc.CreateSolidColorBrush(
-                        &tone.rgba(bar_col.0, bar_col.1, bar_col.2, 0.98),
-                        None,
-                    )?
-                };
-                draw_text(
-                    pct_txt,
-                    &fmt_12_b_l,
-                    rect(start_x, cy - 12.0, start_x + pct_w + 4.0, cy + 1.0),
-                    &tone_brush,
-                    false,
-                );
-                draw_text(
-                    lbl,
-                    &fmt_9_l,
-                    rect(start_x, cy + 1.0, start_x + pct_w + 4.0, cy + 12.0),
-                    s_brush,
-                    false,
-                );
-
-                let pill_l = start_x + pct_w + 8.0;
-                let others = if compact {
-                    Vec::new()
-                } else {
-                    opencode_reset_extra_columns(columns)
-                };
-                let has_others = !others.is_empty();
-                let others_text_w = others
-                    .iter()
-                    .map(|(o_lbl, o_pct, _, _, _)| {
-                        self.measure_chip_text(&format!("{o_lbl} {o_pct}"), &fmt_9_l, height_dips)
-                    })
-                    .fold(0.0_f32, f32::max);
-                let others_w = if has_others {
-                    (others_text_w + 18.0).clamp(54.0, 74.0)
-                } else {
-                    0.0
-                };
-                let pill_r = (width_dips - right_pad - others_w).max(pill_l + 44.0);
-                let pill_h = 20.0_f32;
-                let pill_t = cy - pill_h * 0.5;
-                let pill_bg = unsafe {
-                    dc.CreateSolidColorBrush(
-                        &if is_dark {
-                            tone.rgba(0xff, 0xff, 0xff, 0.07)
-                        } else {
-                            tone.rgba(0x18, 0x18, 0x1b, 0.07)
-                        },
-                        None,
-                    )?
-                };
-                let pill_border = unsafe {
-                    dc.CreateSolidColorBrush(
-                        &if is_dark {
-                            tone.rim(0xff, 0xff, 0xff, 0.12)
-                        } else {
-                            tone.rim(0x18, 0x18, 0x1b, 0.14)
-                        },
-                        None,
-                    )?
-                };
-                let pill_rr = rrect(pill_l, pill_t, pill_r, pill_t + pill_h, pill_h * 0.5);
-                unsafe {
-                    dc.FillRoundedRectangle(&pill_rr, &pill_bg);
-                    dc.DrawRoundedRectangle(&pill_rr, &pill_border, 1.0, None);
-                }
-
-                // Miniature crisp vector clock inside the reset pill.
-                let clock_cx = pill_l + 10.5;
-                let clock_r = 4.2_f32;
-                unsafe {
-                    dc.DrawEllipse(
-                        &D2D1_ELLIPSE {
-                            point: Vector2 { X: clock_cx, Y: cy },
-                            radiusX: clock_r,
-                            radiusY: clock_r,
-                        },
-                        p_brush,
-                        1.15,
-                        None,
-                    );
-                    dc.DrawLine(
-                        Vector2 {
-                            X: clock_cx,
-                            Y: cy - 2.4,
-                        },
-                        Vector2 {
-                            X: clock_cx,
-                            Y: cy + 0.2,
-                        },
-                        p_brush,
-                        1.15,
-                        Some(&self.round_stroke),
-                    );
-                    dc.DrawLine(
-                        Vector2 {
-                            X: clock_cx,
-                            Y: cy + 0.2,
-                        },
-                        Vector2 {
-                            X: clock_cx + 1.9,
-                            Y: cy + 1.3,
-                        },
-                        p_brush,
-                        1.15,
-                        Some(&self.round_stroke),
-                    );
-                }
-                let timer_txt = if show_reset { reset_txt } else { lbl };
-                draw_text(
-                    timer_txt,
-                    &fmt_10_b_l,
-                    rect(clock_cx + 6.5, pill_t, pill_r - 6.0, pill_t + pill_h),
-                    p_brush,
-                    true,
-                );
-
-                if has_others {
-                    let sep_x = pill_r + 4.5;
-                    unsafe {
-                        dc.FillRectangle(&rect(sep_x, cy - 9.0, sep_x + 1.0, cy + 9.0), div_brush);
-                    }
-                    let dots_l = sep_x + 4.5;
-                    let dots_r = (width_dips - right_pad).max(dots_l + 20.0);
-                    let single_other = others.len() == 1;
-                    for (idx, (o_lbl, o_pct, _, o_col, _)) in others.into_iter().enumerate() {
-                        let row_cy = if single_other {
-                            cy
-                        } else if idx == 0 {
-                            cy - 5.5
-                        } else {
-                            cy + 5.5
-                        };
-                        let dot_brush = unsafe {
-                            dc.CreateSolidColorBrush(
-                                &tone.rgba(o_col.0, o_col.1, o_col.2, 0.98),
-                                None,
-                            )?
-                        };
-                        unsafe {
-                            dc.FillEllipse(
-                                &D2D1_ELLIPSE {
-                                    point: Vector2 {
-                                        X: dots_l + 2.5,
-                                        Y: row_cy,
-                                    },
-                                    radiusX: 2.5,
-                                    radiusY: 2.5,
-                                },
-                                &dot_brush,
-                            );
-                        }
-                        let row_txt = format!("{o_lbl} {o_pct}");
-                        draw_text(
-                            &row_txt,
-                            &fmt_9_l,
-                            rect(dots_l + 7.5, row_cy - 5.5, dots_r, row_cy + 5.5),
-                            s_brush,
-                            true,
-                        );
-                    }
-                }
-            }
         }
         Ok(())
     }
@@ -937,22 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_reset_skips_missing_periods_and_ring_trims_100_percent() {
-        let col = |lbl: &str, used: Option<f32>| -> OpenCodeChipColumn {
-            (lbl.into(), "100%".into(), used, (0, 0, 0), "1h".into())
-        };
-        let cols = [
-            col("5h", Some(1.0)),
-            col("7d", None),
-            col("30d", Some(0.31)),
-        ];
-        let extras = opencode_reset_extra_columns(&cols);
-        assert_eq!(extras.len(), 1);
-        assert_eq!(extras[0].0, "30d");
-
-        let all_missing = [col("5h", Some(0.5)), col("7d", None), col("30d", None)];
-        assert_eq!(opencode_reset_extra_columns(&all_missing).len(), 0);
-
+    fn opencode_ring_trims_100_percent() {
         assert_eq!(opencode_ring_inner_text("100%", true), "100%");
         assert_eq!(opencode_ring_inner_text("100%", false), "100");
         assert_eq!(opencode_ring_inner_text("%100", false), "100");

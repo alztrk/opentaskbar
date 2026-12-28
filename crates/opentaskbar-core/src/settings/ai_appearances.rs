@@ -44,28 +44,10 @@ impl AiWidgetFamily {
     pub const fn appearances(self) -> &'static [AiChipAppearance] {
         use AiChipAppearance as Look;
         match self {
-            Self::DualQuota => &[
-                Look::Original,
-                Look::Focus,
-                Look::Rings,
-                Look::Columns,
-                Look::Reset,
-            ],
-            Self::CycleQuota => &[
-                Look::Original,
-                Look::Rings,
-                Look::Gauge,
-                Look::Segments,
-                Look::Reset,
-            ],
-            Self::CreditBalance => &[
-                Look::Original,
-                Look::Headline,
-                Look::Badge,
-                Look::Rings,
-                Look::Segments,
-            ],
-            Self::Balance => &[Look::Original, Look::Headline, Look::Badge],
+            Self::DualQuota => &[Look::Original, Look::Focus, Look::Rings, Look::Columns],
+            Self::CycleQuota => &[Look::Original, Look::Rings, Look::Gauge, Look::Segments],
+            Self::CreditBalance => &[Look::Original, Look::Headline, Look::Rings, Look::Segments],
+            Self::Balance => &[Look::Original, Look::Headline],
         }
     }
 
@@ -86,6 +68,19 @@ impl AiWidgetFamily {
 pub enum AiChipAppearance {
     /// Existing layout of the provider.
     #[default]
+    #[serde(
+        alias = "Capsules",
+        alias = "capsules",
+        alias = "filled-capsule",
+        alias = "filled_capsule",
+        alias = "filledcapsule",
+        alias = "Reset",
+        alias = "reset",
+        alias = "reset-timer",
+        alias = "reset_timer",
+        alias = "Badge",
+        alias = "badge"
+    )]
     Original,
     /// Priority window with a large percentage and one bar.
     Focus,
@@ -93,10 +88,6 @@ pub enum AiChipAppearance {
     Rings,
     /// One vertical column per window.
     Columns,
-    /// Capsules filled to the quota level.
-    Capsules,
-    /// Percentage beside a reset countdown pill.
-    Reset,
     /// Half dial.
     Gauge,
     /// Ten-step meter.
@@ -105,8 +96,6 @@ pub enum AiChipAppearance {
     Headline,
     /// Currency in a tile, large whole amount and small decimals.
     Split,
-    /// Provider name with a tinted balance badge.
-    Badge,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -129,16 +118,10 @@ impl AiChipAppearance {
             }
             Self::Rings => ("AiStyleLogoRing", "AiStyleLogoRingDesc"),
             Self::Columns => ("OpenCodeAppearanceColumns", "OpenCodeAppearanceColumnsDesc"),
-            Self::Capsules => (
-                "OpenCodeAppearanceCapsules",
-                "OpenCodeAppearanceCapsulesDesc",
-            ),
-            Self::Reset => ("OpenCodeAppearanceReset", "OpenCodeAppearanceResetDesc"),
             Self::Gauge => ("AiStyleGauge", "AiStyleGaugeDesc"),
             Self::Segments => ("AiStyleSegments", "AiStyleSegmentsDesc"),
             Self::Headline => ("AiStyleHeadline", "AiStyleHeadlineDesc"),
             Self::Split => ("AiStyleSplit", "AiStyleSplitDesc"),
-            Self::Badge => ("AiStyleBadge", "AiStyleBadgeDesc"),
         }
     }
 }

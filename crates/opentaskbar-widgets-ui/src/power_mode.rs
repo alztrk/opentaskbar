@@ -442,8 +442,8 @@ impl PowerModeController {
         self.chip_spec_for(&opentaskbar_core::settings::DockSettings::default())
     }
 
-    /// Builds the dock pill [`WidgetChipSpec`] honoring opt-in appearance, label mode,
-    /// and color emphasis settings without extra OS queries.
+    /// Builds the dock gauge [`WidgetChipSpec`] honoring label mode and color emphasis
+    /// without extra OS queries.
     pub fn chip_spec_for(
         &mut self,
         settings: &opentaskbar_core::settings::DockSettings,
@@ -477,7 +477,6 @@ impl PowerModeController {
         };
         WidgetChipSpec::PowerMode {
             mode: chip_level_for(mode),
-            appearance: settings.power_mode_appearance.resolved(),
             color_emphasis: settings.power_mode_color_emphasis,
             label,
             source_label: self.cache.source_label_arc.clone(),
@@ -1199,34 +1198,32 @@ mod tests {
     }
 
     #[test]
-    fn chip_spec_for_honors_appearance_label_mode_and_emphasis_without_extra_queries() {
-        use opentaskbar_core::settings::{DockSettings, PowerModeAppearance, PowerModeLabelMode};
+    fn chip_spec_for_honors_label_mode_and_emphasis_without_extra_queries() {
+        use opentaskbar_core::settings::{DockSettings, PowerModeLabelMode};
         let backend = MockPowerBackend::laptop();
         let mut ctrl = PowerModeController::new(backend.clone());
 
-        let mut settings = DockSettings::default();
-        for appearance in PowerModeAppearance::ALL {
-            settings.power_mode_appearance = appearance;
-            settings.power_mode_color_emphasis = true;
-            for label_mode in [
-                PowerModeLabelMode::Short,
-                PowerModeLabelMode::Full,
-                PowerModeLabelMode::Plan,
-            ] {
-                settings.power_mode_label_mode = label_mode;
-                let spec = ctrl.chip_spec_for(&settings);
-                assert!(matches!(
-                    spec,
-                    WidgetChipSpec::PowerMode {
-                        appearance: actual,
-                        color_emphasis: true,
-                        ref label,
-                        ref source_label,
-                        available: true,
-                        ..
-                    } if actual == appearance && !label.is_empty() && !source_label.is_empty()
-                ));
-            }
+        let mut settings = DockSettings {
+            power_mode_color_emphasis: true,
+            ..DockSettings::default()
+        };
+        for label_mode in [
+            PowerModeLabelMode::Short,
+            PowerModeLabelMode::Full,
+            PowerModeLabelMode::Plan,
+        ] {
+            settings.power_mode_label_mode = label_mode;
+            let spec = ctrl.chip_spec_for(&settings);
+            assert!(matches!(
+                spec,
+                WidgetChipSpec::PowerMode {
+                    color_emphasis: true,
+                    ref label,
+                    ref source_label,
+                    available: true,
+                    ..
+                } if !label.is_empty() && !source_label.is_empty()
+            ));
         }
         assert_eq!(
             backend
@@ -1237,8 +1234,8 @@ mod tests {
     }
 
     #[test]
-    fn long_power_plan_name_truncates_and_keeps_opt_in_widths_bounded() {
-        use opentaskbar_core::settings::{DockSettings, PowerModeAppearance, PowerModeLabelMode};
+    fn long_power_plan_name_is_truncated_and_measured_as_a_gauge() {
+        use opentaskbar_core::settings::{DockSettings, PowerModeLabelMode};
         let backend = MockPowerBackend::laptop();
         {
             let mut snap = backend.state.lock().expect("lock");
@@ -1247,28 +1244,27 @@ mod tests {
             }
         }
         let mut ctrl = PowerModeController::new(backend);
-        let mut settings = DockSettings {
+        let settings = DockSettings {
             power_mode_label_mode: PowerModeLabelMode::Plan,
             ..Default::default()
         };
 
-        for appearance in PowerModeAppearance::ALL {
-            settings.power_mode_appearance = appearance;
-            let spec = ctrl.chip_spec_for(&settings);
-            if let WidgetChipSpec::PowerMode { ref label, .. } = spec {
-                assert!(label.chars().count() <= 24);
-            } else {
-                panic!("expected PowerMode spec");
+        let spec = ctrl.chip_spec_for(&settings);
+        let label_chars = match &spec {
+            WidgetChipSpec::PowerMode { label, .. } => {
+                let count = label.chars().count();
+                assert!(count <= 24);
+                count
             }
-            let width = spec
-                .count_chip_width_with(|text, size, _, _| Some(text.chars().count() as f32 * size))
-                .expect("power mode chip width");
-            if appearance != PowerModeAppearance::GaugeLabel {
-                assert!(
-                    width <= 230.0,
-                    "opt-in appearance {appearance:?} width {width} should stay bounded"
-                );
-            }
-        }
+            _ => panic!("expected PowerMode spec"),
+        };
+        let width = spec
+            .count_chip_width_with(|text, size, _, _| Some(text.chars().count() as f32 * size))
+            .expect("power mode chip width");
+        assert_eq!(
+            width,
+            opentaskbar_ui::chip_spec::power_mode_chip_width(label_chars as f32 * 12.0),
+            "the retained gauge width must use the truncated plan label"
+        );
     }
 }

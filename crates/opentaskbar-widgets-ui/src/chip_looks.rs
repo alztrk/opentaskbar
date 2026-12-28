@@ -38,7 +38,6 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
             caption: text(loc::Key::WidgetDetailNoBattery),
             share: None,
             tone: MarkTone::Muted,
-            battery: true,
         },
         WidgetChipSpec::BatteryLiquid {
             percent, charging, ..
@@ -56,7 +55,6 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
                 caption: text(caption),
                 share: share(*percent),
                 tone,
-                battery: true,
             }
         }
         WidgetChipSpec::Audio { volume, muted } => {
@@ -78,7 +76,6 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
                 caption: String::new(),
                 share: share(level),
                 tone,
-                battery: false,
             }
         }
         WidgetChipSpec::Brightness {
@@ -108,7 +105,6 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
             } else {
                 MarkTone::Muted
             },
-            battery: false,
         },
         WidgetChipSpec::QuickSettings { pills, order } => ChipLookData::Controls {
             on: pills.each_ref().map(|(_, on)| *on),
@@ -137,18 +133,12 @@ pub fn control_look_data(base: &WidgetChipSpec) -> Option<ChipLookData> {
                     Some(remaining) if active => remaining.clone(),
                     _ => label,
                 },
-                status: text(if active {
-                    loc::Key::WidgetDetailOn
-                } else {
-                    loc::Key::WidgetDetailOff
-                }),
                 detail: text(match (active, keep_display) {
                     (false, _) => loc::Key::WidgetDetailOff,
                     (true, true) => loc::Key::ChipLookDisplayOn,
                     (true, false) => loc::Key::AwakeSystemOnly,
                 }),
                 until: None,
-                share: None,
                 tone: match mood {
                     CaffeineMood::Off => MarkTone::Muted,
                     CaffeineMood::ActiveTimed => MarkTone::Warn,
@@ -596,18 +586,10 @@ impl WidgetRuntime {
                 if let ChipLookData::Awake {
                     active: true,
                     until,
-                    share,
                     ..
                 } = &mut data
                 {
                     let session = self.awake.snapshot(settings, std::time::Instant::now());
-                    // Whole minutes, so the fill moves no more often than the text does.
-                    *share = session.remaining_secs.zip(session.preset_minutes).and_then(
-                        |(left, minutes)| {
-                            let left = left.div_ceil(60) as f32;
-                            (minutes > 0).then(|| permille(left / minutes as f32))
-                        },
-                    );
                     *until = session.remaining_secs.map(|left| {
                         let now = opentaskbar_widgets::screen_time::local_now().1;
                         clock_after(now, left, settings.clock_24_hour)
@@ -902,7 +884,7 @@ mod tests {
         );
 
         // Other looks do not copy the history, and a hidden change stays hidden.
-        settings.set_chip_look("currency", ChipLook::Badge);
+        settings.set_chip_look("currency", ChipLook::Minimal);
         settings.set_currency_show_change(false);
         let (_, price, change, movement, trend, _) = read("currency", &settings);
         assert!(price.is_some() && change.is_none() && trend.is_empty());
@@ -1019,7 +1001,6 @@ mod tests {
             ChipLookData::Awake {
                 active: false,
                 until: None,
-                share: None,
                 ..
             }
         ));
@@ -1102,7 +1083,7 @@ mod tests {
                 session.long_break_minutes = 15;
                 (session.sessions_target, session.sessions_completed) = (4, 5);
             });
-            match styled(&runtime, "focus", ChipLook::Capsule) {
+            match styled(&runtime, "focus", ChipLook::Ring) {
                 ChipLookData::Timer {
                     kind,
                     state,
@@ -1138,7 +1119,7 @@ mod tests {
             ..DockSettings::default()
         };
         // WorldClock keeps only Original (Flip Clock), so pruned looks stay on Original.
-        settings.set_chip_look("worldclock@london", ChipLook::UtcBadge);
+        settings.set_chip_look("worldclock@london", ChipLook::Original);
         let runtime = WidgetRuntime::with_settings(&settings);
         assert!(matches!(
             runtime.chip_spec("worldclock", &settings, true),

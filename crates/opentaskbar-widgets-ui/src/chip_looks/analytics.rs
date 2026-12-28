@@ -222,7 +222,7 @@ mod tests {
         let mut settings = DockSettings::default();
         for (id, look) in [
             ("dev_datafast", ChipLook::Trend),
-            ("dev_dub", ChipLook::Badge),
+            ("dev_dub", ChipLook::Dot),
         ] {
             settings.set_chip_look(id, look);
         }

@@ -272,6 +272,16 @@ pub enum NetSpeedAppearance {
     /// Download and upload values over one bar that grows from the middle to both sides.
     #[serde(
         alias = "bars",
+        alias = "FilledCapsule",
+        alias = "capsule",
+        alias = "filled-capsule",
+        alias = "filled_capsule",
+        alias = "filledcapsule",
+        alias = "SingleFocus",
+        alias = "focus",
+        alias = "single-focus",
+        alias = "single_focus",
+        alias = "singlefocus",
         alias = "direction-bars",
         alias = "direction_bars",
         alias = "directionbars"
@@ -285,22 +295,6 @@ pub enum NetSpeedAppearance {
         alias = "compactcolumns"
     )]
     CompactColumns,
-    /// Dual capsules filled horizontally in proportion to throughput.
-    #[serde(
-        alias = "capsule",
-        alias = "filled-capsule",
-        alias = "filled_capsule",
-        alias = "filledcapsule"
-    )]
-    FilledCapsule,
-    /// Dominant direction focus with progress bar and secondary speed badge.
-    #[serde(
-        alias = "focus",
-        alias = "single-focus",
-        alias = "single_focus",
-        alias = "singlefocus"
-    )]
-    SingleFocus,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -339,8 +333,6 @@ impl NetSpeedAppearance {
             Self::Horizontal => "horizontal",
             Self::DirectionBars => "bars",
             Self::CompactColumns => "columns",
-            Self::FilledCapsule => "capsule",
-            Self::SingleFocus => "focus",
         }
     }
 
@@ -350,16 +342,12 @@ impl NetSpeedAppearance {
             "original" | "default" | "classic" => Some(Self::Original),
             "stacked" => Some(Self::Stacked),
             "horizontal" => Some(Self::Horizontal),
-            "bars" | "direction-bars" | "direction_bars" | "directionbars" => {
-                Some(Self::DirectionBars)
-            }
+            "bars" | "direction-bars" | "direction_bars" | "directionbars" | "focus"
+            | "single-focus" | "single_focus" | "singlefocus" | "capsule" | "filled-capsule"
+            | "filled_capsule" | "filledcapsule" => Some(Self::DirectionBars),
             "columns" | "compact-columns" | "compact_columns" | "compactcolumns" => {
                 Some(Self::CompactColumns)
             }
-            "capsule" | "filled-capsule" | "filled_capsule" | "filledcapsule" => {
-                Some(Self::FilledCapsule)
-            }
-            "focus" | "single-focus" | "single_focus" | "singlefocus" => Some(Self::SingleFocus),
             _ => None,
         }
     }
@@ -372,8 +360,6 @@ impl NetSpeedAppearance {
             Self::Horizontal => "NetSpeedAppearanceHorizontal",
             Self::DirectionBars => "NetSpeedAppearanceDirectionBars",
             Self::CompactColumns => "NetSpeedAppearanceCompactColumns",
-            Self::FilledCapsule => "NetSpeedAppearanceFilledCapsule",
-            Self::SingleFocus => "NetSpeedAppearanceSingleFocus",
         }
     }
 
@@ -385,8 +371,6 @@ impl NetSpeedAppearance {
             Self::Horizontal => "NetSpeedAppearanceHorizontalDesc",
             Self::DirectionBars => "NetSpeedAppearanceDirectionBarsDesc",
             Self::CompactColumns => "NetSpeedAppearanceCompactColumnsDesc",
-            Self::FilledCapsule => "NetSpeedAppearanceFilledCapsuleDesc",
-            Self::SingleFocus => "NetSpeedAppearanceSingleFocusDesc",
         }
     }
 }
@@ -459,11 +443,14 @@ pub enum SystemStatsAppearance {
     #[serde(alias = "inline-compact", alias = "inline_compact")]
     InlineCompact,
     /// Stacked horizontal thin progress bars with label and right-aligned value.
-    #[serde(alias = "stacked-bars", alias = "stacked_bars")]
+    #[serde(
+        alias = "stacked-bars",
+        alias = "stacked_bars",
+        alias = "DominantCapsule",
+        alias = "dominant-capsule",
+        alias = "dominant_capsule"
+    )]
     StackedBars,
-    /// Capsule filled proportionally to the highest-load meter.
-    #[serde(alias = "dominant-capsule", alias = "dominant_capsule")]
-    DominantCapsule,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -471,14 +458,13 @@ pub enum SystemStatsAppearance {
 
 impl SystemStatsAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Original,
         Self::Columns,
         Self::Sparklines,
         Self::Rings,
         Self::InlineCompact,
         Self::StackedBars,
-        Self::DominantCapsule,
     ];
 
     /// Resolves `Unknown` to [`Self::Original`].
@@ -505,7 +491,6 @@ impl SystemStatsAppearance {
             Self::Rings => "StatsAppearanceRings",
             Self::InlineCompact => "StatsAppearanceInlineCompact",
             Self::StackedBars => "StatsAppearanceStackedBars",
-            Self::DominantCapsule => "StatsAppearanceDominantCapsule",
         }
     }
 
@@ -518,7 +503,6 @@ impl SystemStatsAppearance {
             Self::Rings => "StatsAppearanceRingsDesc",
             Self::InlineCompact => "StatsAppearanceInlineCompactDesc",
             Self::StackedBars => "StatsAppearanceStackedBarsDesc",
-            Self::DominantCapsule => "StatsAppearanceDominantCapsuleDesc",
         }
     }
 }
@@ -534,23 +518,26 @@ pub enum StorageAppearance {
     #[serde(alias = "original", alias = "classic", alias = "default")]
     Original,
     /// Drive letter badge, selected capacity metric and bottom progress bar.
-    #[serde(alias = "drive-bar", alias = "drive_bar")]
+    #[serde(
+        alias = "drive-bar",
+        alias = "drive_bar",
+        alias = "CompactBadge",
+        alias = "compact-badge",
+        alias = "compact_badge",
+        alias = "FillCapsule",
+        alias = "fill-capsule",
+        alias = "fill_capsule"
+    )]
     DriveBar,
     /// Circular usage ring paired with drive letter and capacity readout.
     #[serde(alias = "ring-gauge", alias = "ring_gauge")]
     RingGauge,
-    /// Drive icon with compact single-line capacity text.
-    #[serde(alias = "compact-badge", alias = "compact_badge")]
-    CompactBadge,
     /// Vertical tone bar with two-line drive/usage and capacity pair layout.
     #[serde(alias = "split-ratio", alias = "split_ratio")]
     SplitRatio,
     /// Vertical usage strips for multiple fixed drives side by side.
     #[serde(alias = "multi-strip", alias = "multi_strip")]
     MultiStrip,
-    /// Capsule filled proportionally to the primary drive's used percentage.
-    #[serde(alias = "fill-capsule", alias = "fill_capsule")]
-    FillCapsule,
     /// Unrecognised value written by another build; behaves as [`Self::Original`].
     #[serde(other)]
     Unknown,
@@ -558,13 +545,12 @@ pub enum StorageAppearance {
 
 impl StorageAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Original,
         Self::DriveBar,
         Self::RingGauge,
         Self::SplitRatio,
         Self::MultiStrip,
-        Self::FillCapsule,
     ];
 
     /// Resolves `Unknown` to [`Self::Original`].
@@ -588,10 +574,8 @@ impl StorageAppearance {
             Self::Original | Self::Unknown => "StorageAppearanceOriginal",
             Self::DriveBar => "StorageAppearanceDriveBar",
             Self::RingGauge => "StorageAppearanceRingGauge",
-            Self::CompactBadge => "StorageAppearanceCompactBadge",
             Self::SplitRatio => "StorageAppearanceSplitRatio",
             Self::MultiStrip => "StorageAppearanceMultiStrip",
-            Self::FillCapsule => "StorageAppearanceFillCapsule",
         }
     }
 
@@ -601,10 +585,8 @@ impl StorageAppearance {
             Self::Original | Self::Unknown => "StorageAppearanceOriginalDesc",
             Self::DriveBar => "StorageAppearanceDriveBarDesc",
             Self::RingGauge => "StorageAppearanceRingGaugeDesc",
-            Self::CompactBadge => "StorageAppearanceCompactBadgeDesc",
             Self::SplitRatio => "StorageAppearanceSplitRatioDesc",
             Self::MultiStrip => "StorageAppearanceMultiStripDesc",
-            Self::FillCapsule => "StorageAppearanceFillCapsuleDesc",
         }
     }
 }
@@ -700,30 +682,24 @@ pub enum WirelessBatteryAppearance {
     /// Circular battery ring with percent below (inline at 40 px, ring-only at 32 px).
     #[serde(alias = "ring-pct", alias = "ring_percent", alias = "ringpercent")]
     RingPercent,
-    /// Priority single-device focus capsule with name, bar, percent and overflow counter.
-    #[serde(
-        alias = "focus",
-        alias = "single-focus",
-        alias = "single_focus",
-        alias = "singlefocus"
-    )]
-    SingleFocus,
     /// Device icon paired with a compact vertical battery column.
     #[serde(
         alias = "columns",
+        alias = "SingleFocus",
+        alias = "focus",
+        alias = "single-focus",
+        alias = "single_focus",
+        alias = "singlefocus",
+        alias = "FilledCapsule",
+        alias = "pill",
+        alias = "filled-capsule",
+        alias = "filled_capsule",
+        alias = "filledcapsule",
         alias = "compact-columns",
         alias = "compact_columns",
         alias = "compactcolumns"
     )]
     CompactColumns,
-    /// Capsule chamber filled horizontally to the charge level.
-    #[serde(
-        alias = "pill",
-        alias = "filled-capsule",
-        alias = "filled_capsule",
-        alias = "filledcapsule"
-    )]
-    FilledCapsule,
     /// Unrecognised value written by another build; behaves as [`Self::Classic`].
     #[serde(other)]
     Unknown,
@@ -731,12 +707,7 @@ pub enum WirelessBatteryAppearance {
 
 impl WirelessBatteryAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 4] = [
-        Self::Classic,
-        Self::RingPercent,
-        Self::SingleFocus,
-        Self::CompactColumns,
-    ];
+    pub const ALL: [Self; 3] = [Self::Classic, Self::RingPercent, Self::CompactColumns];
 
     /// Resolves `Unknown` to [`Self::Classic`].
     #[must_use]
@@ -753,9 +724,7 @@ impl WirelessBatteryAppearance {
             Self::Classic | Self::Unknown => "classic",
             Self::Ring => "ring",
             Self::RingPercent => "ring-pct",
-            Self::SingleFocus => "focus",
             Self::CompactColumns => "columns",
-            Self::FilledCapsule => "pill",
         }
     }
 
@@ -765,12 +734,11 @@ impl WirelessBatteryAppearance {
             "classic" | "default" => Some(Self::Classic),
             "ring" => Some(Self::Ring),
             "ring-pct" | "ring_percent" | "ringpercent" => Some(Self::RingPercent),
-            "focus" | "single-focus" | "single_focus" | "singlefocus" => Some(Self::SingleFocus),
             "columns" | "compact-columns" | "compact_columns" | "compactcolumns" => {
                 Some(Self::CompactColumns)
             }
             "pill" | "filled-capsule" | "filled_capsule" | "filledcapsule" => {
-                Some(Self::FilledCapsule)
+                Some(Self::CompactColumns)
             }
             _ => None,
         }
@@ -782,9 +750,7 @@ impl WirelessBatteryAppearance {
             Self::Classic | Self::Unknown => "WirelessBatteryClassic",
             Self::Ring => "WirelessBatteryRing",
             Self::RingPercent => "WirelessBatteryRingPercent",
-            Self::SingleFocus => "WirelessBatterySingleFocus",
             Self::CompactColumns => "WirelessBatteryCompactColumns",
-            Self::FilledCapsule => "WirelessBatteryFilledCapsule",
         }
     }
 
@@ -794,9 +760,7 @@ impl WirelessBatteryAppearance {
             Self::Classic | Self::Unknown => "WirelessBatteryClassicDescription",
             Self::Ring => "WirelessBatteryRingDescription",
             Self::RingPercent => "WirelessBatteryRingPercentDescription",
-            Self::SingleFocus => "WirelessBatterySingleFocusDescription",
             Self::CompactColumns => "WirelessBatteryCompactColumnsDescription",
-            Self::FilledCapsule => "WirelessBatteryFilledCapsuleDescription",
         }
     }
 }
@@ -852,13 +816,16 @@ pub enum ScreenTimeChipStyle {
     /// Clock icon + total duration only.
     TimeOnly,
     /// Circular daily goal progress ring + total duration + goal percentage.
+    #[serde(
+        alias = "focus-capsule",
+        alias = "focus_capsule",
+        alias = "focuscapsule"
+    )]
     GoalRing,
     /// Total duration + top app label above a 3-segment proportional usage bar.
     SegmentedBar,
     /// Target icon + remaining or over-goal duration + thin bottom progress bar.
     Remaining,
-    /// Legacy fill-to-level surface. Existing settings resolve to [`Self::GoalRing`].
-    FocusCapsule,
     /// Up to 3 overlapping top-app icons only, with no duration text.
     IconsOnly,
 }
@@ -874,13 +841,10 @@ impl ScreenTimeChipStyle {
         Self::IconsOnly,
     ];
 
-    /// Resolves the retired filled-surface variant to its equivalent goal view.
+    /// Resolves any legacy appearance sentinel to its active replacement.
     #[must_use]
     pub const fn resolved(self) -> Self {
-        match self {
-            Self::FocusCapsule => Self::GoalRing,
-            other => other,
-        }
+        self
     }
 
     #[must_use]
@@ -891,7 +855,6 @@ impl ScreenTimeChipStyle {
             Self::GoalRing => "goal-ring",
             Self::SegmentedBar => "segmented-bar",
             Self::Remaining => "remaining",
-            Self::FocusCapsule => "focus-capsule",
             Self::IconsOnly => "icons-only",
         }
     }
@@ -904,7 +867,7 @@ impl ScreenTimeChipStyle {
             "goal-ring" | "goal_ring" | "goalring" => Some(Self::GoalRing),
             "segmented-bar" | "segmented_bar" | "segmentedbar" => Some(Self::SegmentedBar),
             "remaining" => Some(Self::Remaining),
-            "focus-capsule" | "focus_capsule" | "focuscapsule" => Some(Self::FocusCapsule),
+            "focus-capsule" | "focus_capsule" | "focuscapsule" => Some(Self::GoalRing),
             "icons-only" | "icons_only" | "iconsonly" => Some(Self::IconsOnly),
             _ => None,
         }
@@ -1172,7 +1135,21 @@ pub enum AiUsageRing {
 pub enum OpenCodeAppearance {
     /// Three periods with percentages and hairline progress bars (existing default layout).
     #[default]
-    #[serde(alias = "bars", alias = "classic", alias = "default")]
+    #[serde(
+        alias = "bars",
+        alias = "classic",
+        alias = "default",
+        alias = "Capsules",
+        alias = "capsules",
+        alias = "filled-capsule",
+        alias = "filled_capsule",
+        alias = "filledcapsule",
+        alias = "Reset",
+        alias = "reset",
+        alias = "reset-timer",
+        alias = "reset_timer",
+        alias = "resettimer"
+    )]
     Bars,
     /// Single highest/priority period with a prominent bar, reset time and overflow badge.
     #[serde(
@@ -1193,22 +1170,6 @@ pub enum OpenCodeAppearance {
         alias = "compactcolumns"
     )]
     Columns,
-    /// Period capsule chambers filled horizontally to each usage level.
-    #[serde(
-        alias = "capsules",
-        alias = "filled-capsule",
-        alias = "filled_capsule",
-        alias = "filledcapsule"
-    )]
-    Capsules,
-    /// Priority quota percentage paired with a reset-countdown pill and secondary dots.
-    #[serde(
-        alias = "reset",
-        alias = "reset-timer",
-        alias = "reset_timer",
-        alias = "resettimer"
-    )]
-    Reset,
     /// Unrecognised value written by another build; behaves as [`Self::Bars`].
     #[serde(other)]
     Unknown,
@@ -1216,13 +1177,7 @@ pub enum OpenCodeAppearance {
 
 impl OpenCodeAppearance {
     /// Ordered user-selectable appearances shown in the Settings drawer picker.
-    pub const ALL: [Self; 5] = [
-        Self::Bars,
-        Self::Focus,
-        Self::Rings,
-        Self::Columns,
-        Self::Reset,
-    ];
+    pub const ALL: [Self; 4] = [Self::Bars, Self::Focus, Self::Rings, Self::Columns];
 
     /// Resolves `Unknown` to [`Self::Bars`].
     #[must_use]
@@ -1240,8 +1195,6 @@ impl OpenCodeAppearance {
             Self::Focus => "focus",
             Self::Rings => "rings",
             Self::Columns => "columns",
-            Self::Capsules => "capsules",
-            Self::Reset => "reset",
         }
     }
 
@@ -1254,10 +1207,8 @@ impl OpenCodeAppearance {
             "columns" | "compact-columns" | "compact_columns" | "compactcolumns" => {
                 Some(Self::Columns)
             }
-            "capsules" | "filled-capsule" | "filled_capsule" | "filledcapsule" => {
-                Some(Self::Capsules)
-            }
-            "reset" | "reset-timer" | "reset_timer" | "resettimer" => Some(Self::Reset),
+            "capsules" | "filled-capsule" | "filled_capsule" | "filledcapsule" | "reset"
+            | "reset-timer" | "reset_timer" | "resettimer" => Some(Self::Bars),
             _ => None,
         }
     }
@@ -1269,8 +1220,6 @@ impl OpenCodeAppearance {
             Self::Focus => "OpenCodeAppearanceFocus",
             Self::Rings => "OpenCodeAppearanceRings",
             Self::Columns => "OpenCodeAppearanceColumns",
-            Self::Capsules => "OpenCodeAppearanceCapsules",
-            Self::Reset => "OpenCodeAppearanceReset",
         }
     }
 
@@ -1281,8 +1230,6 @@ impl OpenCodeAppearance {
             Self::Focus => "OpenCodeAppearanceFocusDesc",
             Self::Rings => "OpenCodeAppearanceRingsDesc",
             Self::Columns => "OpenCodeAppearanceColumnsDesc",
-            Self::Capsules => "OpenCodeAppearanceCapsulesDesc",
-            Self::Reset => "OpenCodeAppearanceResetDesc",
         }
     }
 }
