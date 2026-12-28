@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 
 use crate::repo_root;
 
+fn has_allow_dead_code(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("//") {
+        return false;
+    }
+    (trimmed.contains("#[allow(") || trimmed.contains("#![allow(")) && trimmed.contains("dead_code")
+}
+
 fn has_plain_println(line: &str) -> bool {
     let mut offset = 0;
     while let Some(index) = line[offset..].find("println!(") {
@@ -76,6 +84,12 @@ fn check_source_rules(sources: &[(PathBuf, String)], errors: &mut Vec<String>) {
             let trimmed = line.trim();
             if trimmed.starts_with("//") {
                 continue;
+            }
+            if has_allow_dead_code(trimmed) {
+                errors.push(format!(
+                    "{display}:{}: do not add allow(dead_code); remove unused code or gate it with #[cfg(...)]",
+                    index + 1
+                ));
             }
             if has_plain_println(trimmed) && !trimmed.contains("cargo:") {
                 errors.push(format!(
@@ -343,11 +357,15 @@ const PARITY_BASELINE_LIFECYCLE: &[(&str, usize)] = &[
     // 32 (was 33): the signed-manifest work made `MAX_PAYLOAD_BYTES` shared with
     // the manifest size bound, so its `not(feature = "store")` gate was removed.
     // No updater transport code became reachable in Store builds.
-    ("crates/opentaskbar-platform/src/update.rs", 32),
+    // 31 (was 32): removed unused `escape_batch` wrapper behind `not(feature = "store")`.
+    ("crates/opentaskbar-platform/src/update.rs", 31),
     ("crates/opentaskbar-settings/src/pages/preferences.rs", 1),
     ("crates/opentaskbar-app/src/uninstall_cleanup.rs", 1),
     ("crates/opentaskbar-shell/build.rs", 3),
-    ("crates/opentaskbar-shell/src/watchdog.rs", 10),
+    // 17 (was 10): `DaclScope` variants, match arms, and `DEDICATED_DANGEROUS_RIGHTS`
+    // now carry explicit `feature = "store"` / `not(feature = "store")` gates instead
+    // of allow(dead_code).
+    ("crates/opentaskbar-shell/src/watchdog.rs", 17),
 ];
 const PARITY_BASELINE_PENDING: &[(&str, usize)] = &[
     ("crates/opentaskbar-app/src/dock/run.rs", 2),
@@ -853,5 +871,14 @@ mod tests {
                 .iter()
                 .any(|error| error.contains("new `store` cfg divergence"))
         );
+    }
+
+    #[test]
+    fn allow_dead_code_rule_flags_attributes_and_ignores_comments() {
+        assert!(has_allow_dead_code("#[allow(dead_code)]"));
+        assert!(has_allow_dead_code("#![allow(dead_code)]"));
+        assert!(has_allow_dead_code("#[allow(unused_imports, dead_code)]"));
+        assert!(!has_allow_dead_code("// #[allow(dead_code)]"));
+        assert!(!has_allow_dead_code("#[allow(clippy::too_many_arguments)]"));
     }
 }
