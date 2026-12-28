@@ -1058,6 +1058,11 @@ pub fn island_slider_thumb_x(ratio: f32, width: f32, radius: f32) -> f32 {
     } else {
         0.0
     };
+    let radius = if radius.is_finite() {
+        radius.max(0.0)
+    } else {
+        0.0
+    };
     if width <= radius * 2.0 {
         return width * 0.5;
     }
@@ -1073,6 +1078,11 @@ pub fn island_slider_thumb_x(ratio: f32, width: f32, radius: f32) -> f32 {
 pub fn island_slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
     let width = if width.is_finite() {
         width.max(0.0)
+    } else {
+        0.0
+    };
+    let radius = if radius.is_finite() {
+        radius.max(0.0)
     } else {
         0.0
     };

@@ -1327,6 +1327,9 @@ fn thumb_geometry_matches_fill_and_clamps_at_both_ends() {
     let tiny = thumb_geometry(0.3, 4.0, radius);
     assert!((tiny.center - 2.0).abs() < 1e-6);
     assert!(tiny.radius <= 2.0);
+    let invalid_radius = thumb_geometry(0.5, 100.0, f32::NAN);
+    assert!((invalid_radius.center - 50.0).abs() < 1e-6);
+    assert_eq!(invalid_radius.radius, 0.0);
     // Hit-testing is the inverse of the paint geometry (same inset).
     assert_eq!(slider_ratio_at(left.center, width, radius), 0.0);
     assert_eq!(slider_ratio_at(right.center, width, radius), 1.0);

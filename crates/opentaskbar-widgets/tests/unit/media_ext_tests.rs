@@ -1147,6 +1147,10 @@ fn slider_paint_and_hit_test_round_trip_over_the_same_range() {
     // Degenerate bars keep the thumb centred instead of producing NaN.
     assert!((island_slider_thumb_x(0.7, 8.0, 5.5) - 4.0).abs() < 1e-6);
     assert!(island_slider_thumb_x(f32::NAN, f32::NAN, 5.5).is_finite());
+    assert!((island_slider_thumb_x(0.5, 100.0, f32::NAN) - 50.0).abs() < 1e-6);
+    assert!((island_slider_thumb_x(0.0, 100.0, -5.0) - 0.0).abs() < 1e-6);
+    assert!((island_slider_ratio_at(50.0, 100.0, f32::NAN) - 0.5).abs() < 1e-6);
+    assert!((island_slider_ratio_at(0.0, 100.0, -5.0) - 0.0).abs() < 1e-6);
 }
 
 #[test]

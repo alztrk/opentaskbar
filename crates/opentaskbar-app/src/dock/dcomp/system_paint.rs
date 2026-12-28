@@ -2057,19 +2057,15 @@ unsafe fn paint_pill(
 
 /// Thin track with a filled portion and a round thumb (volume, compact opacity).
 unsafe fn paint_thumb_slider(ink: &Ink<'_>, track: Rect, ratio: f32, color: Rgb) -> Result<()> {
-    let ratio = if ratio.is_finite() {
-        ratio.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
     let rtl = opentaskbar_ui::direction::direction().is_rtl();
     let cy = (track.1 + track.3) * 0.5;
     let radius = 7.0;
-    let usable = (track.2 - track.0 - radius * 2.0).max(1.0);
+    let thumb_offset =
+        opentaskbar_widgets::media_ext::island_slider_thumb_x(ratio, track.2 - track.0, radius);
     let thumb_x = if rtl {
-        track.2 - radius - usable * ratio
+        track.2 - thumb_offset
     } else {
-        track.0 + radius + usable * ratio
+        track.0 + thumb_offset
     };
     let (fl, fr) = if rtl {
         (thumb_x, track.2)

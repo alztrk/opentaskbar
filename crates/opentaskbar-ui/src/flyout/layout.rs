@@ -544,20 +544,9 @@ pub fn thumb_geometry(ratio: f32, width: f32, radius: f32) -> ThumbGeometry {
     } else {
         0.0
     };
-    let ratio = if ratio.is_finite() {
-        ratio.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    if width <= radius * 2.0 {
-        return ThumbGeometry {
-            center: width * 0.5,
-            radius: radius.min(width * 0.5),
-        };
-    }
     ThumbGeometry {
-        center: (width * ratio).clamp(radius, width - radius),
-        radius,
+        center: opentaskbar_widgets::media_ext::island_slider_thumb_x(ratio, width, radius),
+        radius: radius.min(width * 0.5),
     }
 }
 
