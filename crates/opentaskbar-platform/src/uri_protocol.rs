@@ -351,7 +351,6 @@ mod imp {
     }
 }
 
-#[cfg_attr(feature = "store", allow(unused_imports))]
 pub use imp::{is_registered, is_supported, register, unregister};
 
 #[cfg(test)]

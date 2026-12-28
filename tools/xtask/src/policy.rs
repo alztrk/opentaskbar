@@ -350,7 +350,9 @@ fn relative_slash(root: &Path, path: &Path) -> String {
 /// the baseline deliberately in the same change).
 const PARITY_BASELINE_LIFECYCLE: &[(&str, usize)] = &[
     ("crates/opentaskbar-app/build.rs", 3),
-    ("crates/opentaskbar-platform/src/uri_protocol.rs", 4),
+    // 3 (was 4): removed redundant `cfg_attr(feature = "store", allow(unused_imports))`
+    // on the `imp` re-export.
+    ("crates/opentaskbar-platform/src/uri_protocol.rs", 3),
     // The updater transport module is compiled only for the direct distribution
     // channel. Store builds retain their existing update-watcher exclusion.
     // 32 (was 33): the signed-manifest work made `MAX_PAYLOAD_BYTES` shared with

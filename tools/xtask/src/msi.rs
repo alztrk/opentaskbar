@@ -102,7 +102,7 @@ fn run_captured(program: &Path, args: &[String], what: &str) -> Result<String, S
     Ok(captured)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 fn single_language_template(template: &str) -> Option<String> {
     let (arch, languages) = template.split_once(';')?;
     let base = languages.split(',').next()?.trim();

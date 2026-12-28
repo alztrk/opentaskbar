@@ -585,27 +585,6 @@ fn process_name_slice(path: &str) -> &str {
         .trim_end_matches(".EXE")
 }
 
-pub fn process_name_from_path(path: &str) -> String {
-    process_name_slice(path).to_owned()
-}
-
-/// Full image path of process `pid`, when this user may query it.
-pub fn process_image_path(pid: u32) -> Option<String> {
-    let mut path = [0u16; 260];
-    let mut len = path.len() as u32;
-    // SAFETY: the handle, if any, is closed before returning; `path` holds `len` units.
-    let queried = unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return None;
-        }
-        let queried = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &raw mut len) != 0;
-        CloseHandle(process);
-        queried
-    };
-    (queried && len > 0).then(|| String::from_utf16_lossy(&path[..len as usize]))
-}
-
 /// Every queryable real process, merged by executable name, with its memory and
 /// cumulative CPU time.
 pub fn sample_processes() -> Vec<TopProcess> {
