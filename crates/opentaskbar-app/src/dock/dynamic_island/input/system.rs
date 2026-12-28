@@ -52,6 +52,29 @@ pub(crate) fn slider_ratio(kind: SystemSlider, percent: u8) -> f32 {
     }
 }
 
+/// Whether a button-space action index belongs to one of the card's sliders.
+pub(crate) fn is_system_slider_action(
+    action: Option<usize>,
+    button_count: usize,
+    slider_count: usize,
+) -> bool {
+    action
+        .and_then(|index| index.checked_sub(button_count))
+        .is_some_and(|slider_index| slider_index < slider_count)
+}
+
+/// Slider wheel/drag input must not fall through to page navigation.
+pub(crate) fn quick_settings_wheel_blocked_by_slider(
+    quick_settings_home: bool,
+    slider_dragging: bool,
+    action: Option<usize>,
+    button_count: usize,
+    slider_count: usize,
+) -> bool {
+    quick_settings_home
+        && (slider_dragging || is_system_slider_action(action, button_count, slider_count))
+}
+
 fn preview_audio_devices(input: bool) -> Vec<(String, String)> {
     let fixtures = if input {
         &widgets::preview_fixtures::PREVIEW_AUDIO_INPUT_DEVICES

@@ -341,6 +341,29 @@ impl DynamicIslandWindow {
         if delta == 0 {
             return;
         }
+        let quick_settings_home = self.island.expanded
+            && self.quick_settings_view == widgets::island_system::QuickSettingsView::Home
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "quicksettings");
+        let (button_count, slider_count) = self.detail_layout.as_ref().map_or((0, 0), |layout| {
+            (
+                layout.buttons.len(),
+                layout
+                    .system
+                    .as_ref()
+                    .map_or(0, |system| system.sliders.len()),
+            )
+        });
+        if super::system::quick_settings_wheel_blocked_by_slider(
+            quick_settings_home,
+            self.slider_drag.is_some(),
+            self.hovered_action,
+            button_count,
+            slider_count,
+        ) {
+            return;
+        }
         if horizontal {
             self.wheel_page(if delta > 0 { 1 } else { -1 });
             return;
@@ -349,22 +372,7 @@ impl DynamicIslandWindow {
             self.wheel_page(if delta > 0 { -1 } else { 1 });
             return;
         }
-        let quick_slider_hovered = self.hovered_action.is_some_and(|index| {
-            self.detail_layout.as_ref().is_some_and(|layout| {
-                let slider_count = layout
-                    .system
-                    .as_ref()
-                    .map_or(0, |system| system.sliders.len());
-                index >= layout.buttons.len() && index < layout.buttons.len() + slider_count
-            })
-        });
-        if self.island.expanded
-            && self
-                .current_widget_id()
-                .is_some_and(|id| registry::canonical_widget_id(id) == "quicksettings")
-            && self.slider_drag.is_none()
-            && !quick_slider_hovered
-        {
+        if quick_settings_home {
             self.move_quick_settings_page(if delta < 0 { 1 } else { -1 });
             return;
         }

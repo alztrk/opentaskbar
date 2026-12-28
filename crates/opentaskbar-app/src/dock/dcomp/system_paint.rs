@@ -682,35 +682,40 @@ impl DcompEngine {
                             ink.outline(rect, 12.0, pal.border_rgb, 0.8)?;
                         }
                         let ink_c = if tile.on { pal.selected_fg } else { fg };
-                        let (glyph_left, glyph_right) = opentaskbar_ui::direction::mirror_span(
-                            dir,
-                            rect.0,
-                            rect.2,
-                            rect.0 + 8.0,
-                            rect.0 + 24.0,
-                        );
+                        let center_x = (rect.0 + rect.2) * 0.5;
                         ink.glyph(
                             tile.glyph,
-                            (glyph_left, rect.1, glyph_right, rect.3),
-                            15.0,
+                            (
+                                center_x - 10.0,
+                                rect.1 + 7.0,
+                                center_x + 10.0,
+                                rect.1 + 27.0,
+                            ),
+                            17.0,
                             ink_c,
                             0.95,
                         )?;
-                        let (text_left, text_right) = opentaskbar_ui::direction::mirror_span(
-                            dir,
-                            rect.0,
-                            rect.2,
-                            rect.0 + 30.0,
-                            rect.2 - 3.0,
-                        );
                         ink.text(
                             tile.label,
                             10.0,
                             true,
-                            1,
-                            (text_left, rect.1, text_right, rect.3),
+                            0,
+                            (rect.0 + 4.0, rect.1 + 28.0, rect.2 - 4.0, rect.1 + 48.0),
                             ink_c,
                             0.98,
+                        )?;
+                        ink.text(
+                            if tile.on {
+                                loc::t(loc::Key::QuickOn)
+                            } else {
+                                loc::t(loc::Key::QuickOff)
+                            },
+                            9.0,
+                            false,
+                            0,
+                            (rect.0 + 4.0, rect.1 + 47.0, rect.2 - 4.0, rect.3 - 4.0),
+                            if tile.on { pal.selected_fg } else { muted },
+                            0.9,
                         )
                     };
                     let draw_detail_control =
@@ -1104,36 +1109,41 @@ impl DcompEngine {
                                 }
                             }
                             let divider = if dir.is_rtl() { more.2 } else { more.0 };
-                            ink.vline(divider, more.1 + 8.0, more.3 - 8.0, ink_c, 0.28)?;
-                            let (glyph_left, glyph_right) = opentaskbar_ui::direction::mirror_span(
-                                dir,
-                                main.0,
-                                main.2,
-                                main.0 + 8.0,
-                                main.0 + 24.0,
-                            );
+                            ink.vline(divider, more.1 + 10.0, more.3 - 10.0, ink_c, 0.28)?;
+                            let center_x = (main.0 + main.2) * 0.5;
                             ink.glyph(
                                 tile.glyph,
-                                (glyph_left, main.1, glyph_right, main.3),
-                                15.0,
+                                (
+                                    center_x - 10.0,
+                                    main.1 + 7.0,
+                                    center_x + 10.0,
+                                    main.1 + 27.0,
+                                ),
+                                17.0,
                                 ink_c,
                                 0.95,
                             )?;
-                            let (text_left, text_right) = opentaskbar_ui::direction::mirror_span(
-                                dir,
-                                main.0,
-                                main.2,
-                                main.0 + 30.0,
-                                main.2 - 3.0,
-                            );
                             ink.text(
                                 tile.label,
                                 10.0,
                                 true,
-                                1,
-                                (text_left, main.1, text_right, main.3),
+                                0,
+                                (main.0 + 2.0, main.1 + 28.0, main.2 - 2.0, main.1 + 48.0),
                                 ink_c,
                                 0.98,
+                            )?;
+                            ink.text(
+                                if tile.on {
+                                    loc::t(loc::Key::QuickOn)
+                                } else {
+                                    loc::t(loc::Key::QuickOff)
+                                },
+                                9.0,
+                                false,
+                                0,
+                                (main.0 + 2.0, main.1 + 47.0, main.2 - 2.0, main.3 - 4.0),
+                                if tile.on { pal.selected_fg } else { muted },
+                                0.9,
                             )?;
                             ink.glyph(
                                 opentaskbar_ui::direction::glyph(glyph::CHEVRON_RIGHT),
@@ -1167,6 +1177,17 @@ impl DcompEngine {
                             }
                         }
                         if quick.power_mode_supported {
+                            if let Some(&header) = sys.section_headers.first() {
+                                ink.text(
+                                    loc::t(loc::Key::WidgetPowerMode),
+                                    12.0,
+                                    true,
+                                    1,
+                                    header,
+                                    muted,
+                                    0.96,
+                                )?;
+                            }
                             let modes = [
                                 (
                                     opentaskbar_platform::power_mode::PowerMode::BestEfficiency,
@@ -1186,21 +1207,56 @@ impl DcompEngine {
                                     continue;
                                 };
                                 let selected = mode == quick.power_mode;
-                                ink.button(
-                                    rect,
-                                    8.0,
-                                    selected,
-                                    hovered(index + 3),
-                                    pressed(index + 3),
-                                )?;
-                                if !selected {
-                                    ink.outline(rect, 8.0, pal.border_rgb, 0.8)?;
+                                if index == 0
+                                    && let Some(last) = sys.values.get(2)
+                                {
+                                    let group =
+                                        (rect.0.min(last.0), rect.1, rect.2.max(last.2), rect.3);
+                                    ink.fill(group, 10.0, ink.theme_ink(), soft)?;
+                                    ink.outline(group, 10.0, pal.border_rgb, 0.8)?;
                                 }
+                                if selected {
+                                    ink.fill(
+                                        (rect.0 + 2.0, rect.1 + 2.0, rect.2 - 2.0, rect.3 - 2.0),
+                                        8.0,
+                                        pal.selected_fill,
+                                        if pressed(index + 3) { 0.78 } else { 1.0 },
+                                    )?;
+                                } else if hovered(index + 3) || pressed(index + 3) {
+                                    ink.fill(
+                                        (rect.0 + 2.0, rect.1 + 2.0, rect.2 - 2.0, rect.3 - 2.0),
+                                        8.0,
+                                        ink.theme_ink(),
+                                        if pressed(index + 3) { 0.12 } else { 0.06 },
+                                    )?;
+                                }
+                                if index > 0 {
+                                    let previous = sys.values[index - 1];
+                                    let divider = if previous.2 <= rect.0 {
+                                        previous.2
+                                    } else {
+                                        rect.2
+                                    };
+                                    ink.vline(
+                                        divider,
+                                        rect.1 + 9.0,
+                                        rect.3 - 9.0,
+                                        pal.border_rgb,
+                                        0.5,
+                                    )?;
+                                }
+                                let font_size = if ink.measure(label, 12.0, selected)
+                                    > rect.2 - rect.0 - 12.0
+                                {
+                                    11.0
+                                } else {
+                                    12.0
+                                };
                                 ink.text(
                                     label,
-                                    12.0,
+                                    font_size,
                                     selected,
-                                    1,
+                                    0,
                                     rect,
                                     if selected { pal.selected_fg } else { fg },
                                     0.98,
@@ -1213,10 +1269,22 @@ impl DcompEngine {
                         for (index, rect) in sys.page_dots.iter().copied().enumerate() {
                             let action_index = dot_start + index;
                             let active = index == quick.page.index();
+                            let center_x = (rect.0 + rect.2) * 0.5;
+                            let center_y = (rect.1 + rect.3) * 0.5;
                             let dot = if active {
-                                (rect.0 + 6.0, rect.1, rect.2 - 6.0, rect.3)
+                                (
+                                    center_x - 3.0,
+                                    center_y - 9.0,
+                                    center_x + 3.0,
+                                    center_y + 9.0,
+                                )
                             } else {
-                                (rect.0 + 6.0, rect.1 + 6.0, rect.2 - 6.0, rect.3 - 6.0)
+                                (
+                                    center_x - 3.0,
+                                    center_y - 3.0,
+                                    center_x + 3.0,
+                                    center_y + 3.0,
+                                )
                             };
                             ink.fill(
                                 dot,
@@ -2096,7 +2164,7 @@ unsafe fn paint_pill_slider(ink: &Ink<'_>, track: Rect, ratio: f32, g: &str) -> 
         0.0
     };
     let dir = opentaskbar_ui::direction::direction();
-    let radius = 10.0;
+    let radius = ((track.3 - track.1) * 0.36).clamp(10.0, 18.0);
     let (gl, gr) = opentaskbar_ui::direction::mirror_span(
         dir,
         track.0,

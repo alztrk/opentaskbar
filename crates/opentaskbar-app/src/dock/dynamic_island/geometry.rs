@@ -3113,7 +3113,7 @@ fn quick_grid_tiles(left: f32, right: f32, top: f32) -> [DipRect; 3] {
     let width = ((right - left - gap * 2.0) / 3.0).max(1.0);
     std::array::from_fn(|index| {
         let l = left + index as f32 * (width + gap);
-        (l, top, l + width, top + 44.0)
+        (l, top, l + width, top + 70.0)
     })
 }
 
@@ -3433,18 +3433,22 @@ pub(crate) fn island_system_detail_layout(
                     crate::widgets::island_system::QuickSettingsView::Home => {}
                 }
             } else {
-                let page_right = (r - 24.0).max(l + 120.0);
+                let page_dot_size = 24.0;
+                let page_dot_gap = 8.0;
+                let page_dot_center_x = r - 12.0;
+                let page_right =
+                    (page_dot_center_x - page_dot_size * 0.5 - page_dot_gap).max(l + 120.0);
                 let tiles = quick_grid_tiles(l, page_right, y);
                 system.tiles.extend(tiles);
-                let page_dot_x = (r - 12.0).max(page_right + 4.0);
+                let page_dot_center_y = (y + panel.3) * 0.5;
                 system.page_dots = (0..3)
                     .map(|index| {
-                        let center_y = y + 8.0 + index as f32 * 18.0;
+                        let center_y = page_dot_center_y + (index as f32 - 1.0) * 28.0;
                         (
-                            page_dot_x - 9.0,
-                            center_y - 8.0,
-                            page_dot_x + 9.0,
-                            center_y + 8.0,
+                            page_dot_center_x - page_dot_size * 0.5,
+                            center_y - page_dot_size * 0.5,
+                            page_dot_center_x + page_dot_size * 0.5,
+                            center_y + page_dot_size * 0.5,
                         )
                     })
                     .collect();
@@ -3482,31 +3486,36 @@ pub(crate) fn island_system_detail_layout(
                 if quick.page == crate::widgets::island_system::QuickSettingsPage::System
                     && quick.power_mode_supported
                 {
-                    let mode_right = page_right;
-                    let mode_width = ((mode_right - l - 8.0) / 3.0).max(1.0);
+                    system.section_headers.push((l, y, page_right, y + 18.0));
+                    let mode_top = y + 24.0;
+                    let mode_width = ((page_right - l) / 3.0).max(1.0);
                     for index in 0..3 {
-                        let left = l + index as f32 * (mode_width + 4.0);
+                        let left = l + index as f32 * mode_width;
                         let (left, right) = opentaskbar_ui::direction::mirror_span(
                             opentaskbar_ui::direction::direction(),
                             l,
-                            mode_right,
+                            page_right,
                             left,
-                            left + mode_width,
+                            if index == 2 {
+                                page_right
+                            } else {
+                                left + mode_width
+                            },
                         );
-                        let rect = (left, y, right, y + 34.0);
+                        let rect = (left, mode_top, right, mode_top + 42.0);
                         system.values.push(rect);
                         buttons.push(rect);
                     }
-                    y += 42.0;
+                    y = mode_top + 42.0;
                 } else if quick.page != crate::widgets::island_system::QuickSettingsPage::System {
                     y += 2.0;
                     let mut push_slider = |kind| {
                         system.sliders.push(IslandSliderLayout {
                             kind,
                             label: (l, y, page_right, y + 18.0),
-                            track: (l, y + 22.0, page_right, y + 48.0),
+                            track: (l, y + 22.0, page_right, y + 72.0),
                         });
-                        y += 58.0;
+                        y += 86.0;
                     };
                     match quick.page {
                         crate::widgets::island_system::QuickSettingsPage::Connectivity => {

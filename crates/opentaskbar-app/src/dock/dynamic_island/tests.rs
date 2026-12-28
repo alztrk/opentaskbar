@@ -1163,9 +1163,73 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     assert!((quick_layout.buttons[0].2 - quick_layout.buttons[1].0).abs() < 0.01);
     assert!((quick_layout.buttons[2].2 - quick_layout.buttons[3].0).abs() < 0.01);
     let quick_sys = quick_layout.system.as_ref().unwrap();
+    assert_eq!(quick_sys.tiles.len(), 3);
+    assert!(
+        quick_sys
+            .tiles
+            .iter()
+            .all(|tile| (tile.3 - tile.1 - 70.0).abs() < 0.01)
+    );
     assert_eq!(quick_sys.sliders.len(), 2);
     assert_eq!(quick_sys.sliders[0].kind, SystemSlider::Volume);
     assert_eq!(quick_sys.sliders[1].kind, SystemSlider::Brightness);
+    assert!(
+        quick_sys
+            .sliders
+            .iter()
+            .all(|slider| (slider.track.3 - slider.track.1 - 50.0).abs() < 0.01)
+    );
+    for (index, slider) in quick_sys.sliders.iter().enumerate() {
+        assert_eq!(
+            system_slider_action_index(
+                quick_layout.buttons.len(),
+                &quick_sys.sliders,
+                (slider.track.0 + slider.track.2) * 0.5,
+                (slider.track.1 + slider.track.3) * 0.5,
+            ),
+            Some(quick_layout.buttons.len() + index)
+        );
+    }
+    let slider_gap_y = quick_sys.sliders[0].track.3 + 20.0;
+    assert_eq!(
+        system_slider_action_index(
+            quick_layout.buttons.len(),
+            &quick_sys.sliders,
+            (quick_sys.sliders[0].track.0 + quick_sys.sliders[0].track.2) * 0.5,
+            slider_gap_y,
+        ),
+        None
+    );
+    assert_eq!(quick_sys.page_dots.len(), 3);
+    assert!(
+        quick_sys.page_dots.iter().all(|dot| {
+            (dot.2 - dot.0 - 24.0).abs() < 0.01 && (dot.3 - dot.1 - 24.0).abs() < 0.01
+        })
+    );
+    assert_eq!(
+        quick_layout.buttons[quick_layout.buttons.len() - quick_sys.page_dots.len()..],
+        quick_sys.page_dots
+    );
+    let dot_centers: Vec<f32> = quick_sys
+        .page_dots
+        .iter()
+        .map(|dot| (dot.1 + dot.3) * 0.5)
+        .collect();
+    assert!((dot_centers[1] - (quick_sys.tiles[0].1 + quick_layout.panel.3) * 0.5).abs() < 0.01);
+    assert!(
+        (dot_centers[1] - dot_centers[0] - 28.0).abs() < 0.01
+            && (dot_centers[2] - dot_centers[1] - 28.0).abs() < 0.01
+    );
+    for (index, dot) in quick_sys.page_dots.iter().enumerate() {
+        assert_eq!(
+            quick_layout.buttons.iter().position(|button| rect_contains(
+                *button,
+                (dot.0 + dot.2) * 0.5,
+                (dot.1 + dot.3) * 0.5
+            )),
+            Some(quick_layout.buttons.len() - quick_sys.page_dots.len() + index)
+        );
+    }
 
     let SystemCard::Quick(mut display_sound) = quick_card.clone() else {
         unreachable!();
@@ -1183,6 +1247,14 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     assert_eq!(display_sys.sliders.len(), 2);
     assert_eq!(display_sys.sliders[0].kind, SystemSlider::Microphone);
     assert_eq!(display_sys.sliders[1].kind, SystemSlider::Brightness);
+    assert_eq!(quick_layout.panel, display_layout.panel);
+    assert_eq!(quick_sys.page_dots, display_sys.page_dots);
+    assert!(
+        display_sys
+            .sliders
+            .iter()
+            .all(|slider| (slider.track.3 - slider.track.1 - 50.0).abs() < 0.01)
+    );
     assert!(display_sys.sliders[0].track.2 <= display_sys.page_dots[0].0);
 
     let SystemCard::Quick(mut system) = quick_card.clone() else {
@@ -1198,6 +1270,54 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     );
     assert_eq!(system_layout.buttons.len(), 6);
     assert_eq!(system_layout.system.as_ref().unwrap().sliders.len(), 0);
+
+    let SystemCard::Quick(mut supported_system) = quick_card.clone() else {
+        unreachable!();
+    };
+    supported_system.page = crate::widgets::island_system::QuickSettingsPage::System;
+    supported_system.power_mode_supported = true;
+    let supported_system_layout = island_system_detail_layout(
+        &SystemCard::Quick(supported_system),
+        360.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS + quick_card.expanded_height(),
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+    );
+    let supported_system_layout_data = supported_system_layout.system.as_ref().unwrap();
+    assert_eq!(supported_system_layout.buttons.len(), 9);
+    assert_eq!(supported_system_layout_data.tiles.len(), 3);
+    assert_eq!(supported_system_layout_data.values.len(), 3);
+    assert_eq!(supported_system_layout_data.section_headers.len(), 1);
+    assert!(
+        supported_system_layout_data
+            .values
+            .iter()
+            .all(|segment| (segment.3 - segment.1 - 42.0).abs() < 0.01)
+    );
+    let segment_width =
+        supported_system_layout_data.values[0].2 - supported_system_layout_data.values[0].0;
+    for pair in supported_system_layout_data.values.windows(2) {
+        let next_width = pair[1].2 - pair[1].0;
+        assert!((segment_width - next_width).abs() < 0.01);
+        assert!(
+            (pair[0].2 - pair[1].0).abs() < 0.01 || (pair[1].2 - pair[0].0).abs() < 0.01,
+            "power-mode segments must share an edge without gaps or overlap"
+        );
+    }
+    for (index, segment) in supported_system_layout_data.values.iter().enumerate() {
+        assert_eq!(
+            supported_system_layout.buttons.iter().position(|button| {
+                rect_contains(
+                    *button,
+                    (segment.0 + segment.2) * 0.5,
+                    (segment.1 + segment.3) * 0.5,
+                )
+            }),
+            Some(index + 3)
+        );
+    }
+    assert_eq!(supported_system_layout_data.page_dots, quick_sys.page_dots);
+    assert_eq!(supported_system_layout.panel, quick_layout.panel);
 
     let SystemCard::Quick(mut wifi_detail) = quick_card.clone() else {
         unreachable!();
@@ -1308,6 +1428,53 @@ fn system_slider_hover_uses_the_button_index_space() {
     // The gap between tracks and points outside every track hover nothing.
     assert_eq!(system_slider_action_index(3, &sliders, 40.0, 45.0), None);
     assert_eq!(system_slider_action_index(3, &sliders, 200.0, 26.0), None);
+}
+
+#[test]
+fn quick_settings_slider_actions_block_page_wheel_routing() {
+    use crate::dock::dynamic_island::input::quick_settings_wheel_blocked_by_slider;
+
+    assert!(!quick_settings_wheel_blocked_by_slider(
+        false,
+        true,
+        Some(6),
+        6,
+        2
+    ));
+    assert!(quick_settings_wheel_blocked_by_slider(
+        true, true, None, 6, 2
+    ));
+    assert!(!quick_settings_wheel_blocked_by_slider(
+        true, false, None, 6, 2
+    ));
+    assert!(!quick_settings_wheel_blocked_by_slider(
+        true,
+        false,
+        Some(5),
+        6,
+        2
+    ));
+    assert!(quick_settings_wheel_blocked_by_slider(
+        true,
+        false,
+        Some(6),
+        6,
+        2
+    ));
+    assert!(quick_settings_wheel_blocked_by_slider(
+        true,
+        false,
+        Some(7),
+        6,
+        2
+    ));
+    assert!(!quick_settings_wheel_blocked_by_slider(
+        true,
+        false,
+        Some(8),
+        6,
+        2
+    ));
 }
 
 #[test]

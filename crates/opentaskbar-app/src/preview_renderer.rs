@@ -106,6 +106,48 @@ impl DockChipPreviewRenderer {
             },
         )
     }
+
+    #[cfg(test)]
+    fn paint_quick_settings_page(
+        &self,
+        settings: &DockSettings,
+        page: crate::widgets::island_system::QuickSettingsPage,
+        width: f32,
+        scale: f32,
+        is_dark: bool,
+        system_colors: Option<(opentaskbar_design::Rgb, opentaskbar_design::Rgb)>,
+    ) -> Result<image::RgbaImage> {
+        use crate::dock::dynamic_island::island_system_detail_layout;
+        use crate::widgets::island_system::SystemCard;
+
+        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
+        crate::widgets::preview_fixtures::seed_preview_studio_runtime(
+            &mut runtime,
+            &preview_settings,
+        );
+        let Some((spec, card @ SystemCard::Quick(_))) =
+            runtime.island_system_detail_page("quicksettings", &preview_settings, page)
+        else {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        };
+        let height = (34.0 + card.expanded_height()).max(320.0);
+        let layout = island_system_detail_layout(&card, width, 34.0, height, 16.0);
+        engine.paint_island_system_preview_to(
+            &card,
+            &spec,
+            &layout,
+            crate::dock::dcomp::SystemSurfacePaintOptions {
+                dpi: scale,
+                is_dark,
+                system_colors,
+            },
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+    }
 }
 
 impl ChipPreviewRenderer for DockChipPreviewRenderer {
@@ -1954,5 +1996,132 @@ mod tests {
 
         std::fs::write(output_dir.join("manifest.tsv"), manifest)
             .expect("write Island gallery manifest");
+    }
+
+    #[test]
+    #[ignore = "Exports Quick Settings page review images when OPENTASKBAR_DUMP_QUICK_SETTINGS is set"]
+    fn dump_quick_settings_page_matrix() {
+        use crate::widgets::island_system::QuickSettingsPage;
+        use opentaskbar_design::tokens::{Rgba, TokenMap, TokenValue};
+        use std::fmt::Write as _;
+
+        let Some(output_dir) = std::env::var_os("OPENTASKBAR_DUMP_QUICK_SETTINGS") else {
+            return;
+        };
+        let output_dir = std::path::PathBuf::from(output_dir);
+        std::fs::create_dir_all(&output_dir).expect("create Quick Settings review directory");
+
+        let renderer = DockChipPreviewRenderer::new();
+        let settings = DockSettings::default();
+        let mut manifest = String::from("variant\ttheme\tlocale\tscale\tpage\tfile\tpixels\n");
+
+        let mut save_variant = |variant: &str,
+                                theme: &str,
+                                locale: &str,
+                                scale: f32,
+                                is_dark: bool,
+                                system_colors: Option<(
+            opentaskbar_design::Rgb,
+            opentaskbar_design::Rgb,
+        )>| {
+            let background = system_colors.map_or_else(
+                || crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark),
+                |(_, background)| background,
+            );
+            for page in QuickSettingsPage::ALL {
+                let page_name = match page {
+                    QuickSettingsPage::Connectivity => "connectivity",
+                    QuickSettingsPage::DisplaySound => "display-sound",
+                    QuickSettingsPage::System => "system",
+                };
+                let mut pixels = renderer
+                    .paint_quick_settings_page(
+                        &settings,
+                        page,
+                        420.0,
+                        scale,
+                        is_dark,
+                        system_colors,
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("render {variant} {locale} {page_name} at {scale}x: {error}")
+                    });
+                for pixel in pixels.pixels_mut() {
+                    pixel.0.swap(0, 2);
+                    let alpha = u16::from(pixel[3]);
+                    for (channel, bg) in [(0, background.0), (1, background.1), (2, background.2)] {
+                        pixel[channel] = ((u16::from(pixel[channel]) * alpha
+                            + u16::from(bg) * (255 - alpha))
+                            / 255) as u8;
+                    }
+                    pixel[3] = 255;
+                }
+                let scale_name = scale.to_string().replace('.', "_");
+                let filename = format!("{variant}-{theme}-{locale}-{scale_name}x-{page_name}.png");
+                pixels
+                    .save(output_dir.join(&filename))
+                    .expect("save Quick Settings page image");
+                let _ = writeln!(
+                    manifest,
+                    "{variant}\t{theme}\t{locale}\t{scale}\t{page_name}\t{filename}\t{}x{}",
+                    pixels.width(),
+                    pixels.height()
+                );
+            }
+        };
+
+        for (theme, is_dark) in [("dark", true), ("light", false)] {
+            let _locale = PreviewLocale::new("en-US");
+            crate::design::theme::sync_from_settings_isolated(&settings, is_dark);
+            for scale in [1.0, 1.5, 2.0] {
+                save_variant("base", theme, "en-US", scale, is_dark, None);
+            }
+        }
+
+        {
+            let _locale = PreviewLocale::new("tr-TR");
+            crate::design::theme::sync_from_settings_isolated(&settings, true);
+            save_variant("base", "dark", "tr-TR", 1.0, true, None);
+        }
+
+        {
+            let _locale = PreviewLocale::new("en-US");
+            crate::design::theme::sync_from_settings_isolated(&settings, true);
+            let high_contrast = ((255, 255, 0), (0, 0, 0));
+            for scale in [1.0, 1.5, 2.0] {
+                save_variant(
+                    "high-contrast",
+                    "dark",
+                    "en-US",
+                    scale,
+                    true,
+                    Some(high_contrast),
+                );
+            }
+
+            for (name, rgb) in [
+                ("accent-blue", (44, 129, 246)),
+                ("accent-magenta", (218, 59, 156)),
+                ("accent-amber", (238, 158, 32)),
+            ] {
+                let accent = Rgba::from_rgb(rgb.0, rgb.1, rgb.2);
+                let foreground = accent.best_foreground(None, 4.5);
+                let mut overrides = TokenMap::new();
+                for key in ["AccentBrush", "WidgetAccent", "WidgetBlue"] {
+                    overrides.insert(key.to_owned(), TokenValue::Solid(accent));
+                }
+                overrides.insert("AccentText".to_owned(), TokenValue::Solid(foreground));
+                overrides.insert(
+                    "WidgetSelectedForeground".to_owned(),
+                    TokenValue::Solid(foreground),
+                );
+                crate::design::theme::apply_token_overrides(overrides);
+                save_variant(name, "dark", "en-US", 1.0, true, None);
+                crate::design::theme::sync_from_settings_isolated(&settings, true);
+            }
+        }
+
+        std::fs::write(output_dir.join("manifest.tsv"), manifest)
+            .expect("write Quick Settings review manifest");
     }
 }
