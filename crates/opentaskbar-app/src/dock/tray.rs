@@ -1955,9 +1955,16 @@ fn request_window_foreground(
     set_foreground: impl FnOnce() -> bool,
 ) -> bool {
     if needs_show {
-        // ShowWindowAsync only acknowledges that restoration was requested.
-        show();
-    } else if already_foreground {
+        // ShowWindowAsync only acknowledges that restoration was requested,
+        // but a window that was asked to show counts as activated even when
+        // Windows refuses the foreground change: treating that as failure
+        // fell through to tray posts, Explorer forwarding and exe relaunch
+        // for a window that was already on screen.
+        let shown = show();
+        let _ = set_foreground();
+        return shown;
+    }
+    if already_foreground {
         return true;
     }
     set_foreground()
@@ -1993,9 +2000,12 @@ fn activate_or_relaunch(
     double_click: Option<bool>,
     source_flyout: Option<flyout::LiveUpdateHandle>,
 ) {
-    if let Some(double_click) = double_click
+    // Double-click posts immediately. Single click goes through the worker
+    // so a posted-but-ignored notification (apps that only react to
+    // WM_LBUTTONDBLCLK, e.g. LINE) can fall back to a double-click post.
+    if double_click == Some(true)
         && let Some(icon) = gesture_icon(app, &live_tray::snapshot())
-        && post_primary_at_cursor(&icon, double_click)
+        && post_primary_at_cursor(&icon, true)
     {
         return;
     }
@@ -2007,6 +2017,21 @@ fn activate_or_relaunch(
     dispatch_tray_activation(generation, None, move |generation, point| {
         activate_background_app(owner, app, generation, point, double_click, source_flyout);
     });
+}
+
+/// Last-resort activation: execute the exe instead of showing an error.
+/// Single-instance tray apps (LINE and similar) forward this to the running
+/// instance and open; multi-instance apps may open a new window, which is
+/// still preferable to a dead-end error dialog. Only used after window,
+/// tray-callback and Explorer-forward routes have all failed.
+fn launch_fallback(owner: usize, app: &BackgroundApp, generation: usize) {
+    if activation_is_current(generation)
+        && app.exe_path.trim().to_ascii_lowercase().ends_with(".exe")
+    {
+        launch_app_from_owner(owner, app.exe_path.clone());
+    } else if activation_is_current(generation) {
+        show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
+    }
 }
 
 fn activate_background_app(
@@ -2047,8 +2072,8 @@ fn activate_background_app(
         return;
     }
     if !verified_pid && !exact {
-        if double_click.is_none() && activation_is_current(generation) {
-            show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
+        if double_click.is_none() {
+            launch_fallback(owner, &app, generation);
         }
         return;
     }
@@ -2072,7 +2097,7 @@ fn activate_background_app(
     app.pid = pids.first().copied().unwrap_or(resolved_pid);
 
     let mut hidden_window = None;
-    let mut activate_visible_window = || {
+    let activate_visible_window = |hidden_window: &mut Option<(usize, u32)>| {
         for &pid in &pids {
             let Some(window) = tracker::find_app_window(pid) else {
                 continue;
@@ -2085,13 +2110,34 @@ fn activate_background_app(
                     return true;
                 }
             } else if hidden_window.is_none() {
-                hidden_window = Some((window, pid));
+                *hidden_window = Some((window, pid));
             }
         }
         false
     };
-    if double_click.is_none() && activate_visible_window() {
+    if double_click.is_none() && activate_visible_window(&mut hidden_window) {
         return;
+    }
+    // Open intent with only a hidden frame window (tray-resident apps such
+    // as WinAuth): restore it directly instead of posting tray clicks the
+    // app may ignore and then waiting on the slow Explorer forward / exe
+    // relaunch fallback. find_app_window only returns titled frame windows
+    // with a system menu as the hidden fallback, so this does not surface
+    // helper windows. Gesture clicks (double_click.is_some()) keep the
+    // tray-notification route so toggle-style apps still toggle.
+    if double_click.is_none()
+        && let Some((window, pid)) = hidden_window
+        && try_window_activation(owner, window, pid, &app.exe_path, generation)
+    {
+        // Give the app a moment to actually show; if it re-hides itself
+        // (some apps intercept the show), fall through to the tray route.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if !activation_is_current(generation) {
+            return;
+        }
+        if unsafe { IsWindowVisible(window as HWND) } != 0 {
+            return;
+        }
     }
     // The process is verified running with the matching image path. Normally,
     // activation must reuse that instance (#425/#428).
@@ -2116,9 +2162,11 @@ fn activate_background_app(
             matching_live_tray_icon(&by_path, &icons).cloned()
         })
         .filter(|icon| {
-            !icon.hidden
-                && icon.exe_path.eq_ignore_ascii_case(&app.exe_path)
-                && pids.contains(&icon.pid)
+            // Overflow (hidden) icons post to the same callback; excluding
+            // them forced the slow Explorer-forward route for apps whose
+            // icon lives in the overflow.
+            icon.exe_path.eq_ignore_ascii_case(&app.exe_path)
+                && (icon.pid == 0 || pids.contains(&icon.pid))
         });
     let use_double_click = double_click.unwrap_or(false);
     let multiple_icons = icons
@@ -2127,12 +2175,35 @@ fn activate_background_app(
         .take(2)
         .count()
         > 1;
-    if icon.is_some_and(|icon| {
-        activation_is_current(generation)
-            && live_tray::post_tray_primary_activation(&icon, point, use_double_click)
-                == TrayContextMenuResult::Posted
-    }) {
-        return;
+    if let Some(icon) = &icon
+        && activation_is_current(generation)
+        && live_tray::post_tray_primary_activation(icon, point, use_double_click)
+            == TrayContextMenuResult::Posted
+    {
+        if use_double_click {
+            return;
+        }
+        // A successful post does not mean the app reacted: some tray apps
+        // ignore WM_LBUTTONDOWN/UP and NIN_SELECT and only open on
+        // WM_LBUTTONDBLCLK. Give the app a moment to show a window, then
+        // escalate to a double-click post before giving up to the Explorer
+        // forward / launch fallback below.
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if !activation_is_current(generation) {
+            return;
+        }
+        let window_shown = pids.iter().any(|&pid| {
+            tracker::find_app_window(pid)
+                .is_some_and(|window| unsafe { IsWindowVisible(window as HWND) } != 0)
+        });
+        if window_shown {
+            return;
+        }
+        if live_tray::post_tray_primary_activation(icon, point, true)
+            == TrayContextMenuResult::Posted
+        {
+            return;
+        }
     }
     if !multiple_icons && activation_is_current(generation) {
         let forward = || {
@@ -2171,7 +2242,7 @@ fn activate_background_app(
         // Explorer can lack a clickable native icon while the Windows taskbar
         // is hidden. Try visible windows first, then any hidden frame window
         // owned by the tray process, without spawning a second instance.
-        if !multiple_icons && activate_visible_window() {
+        if !multiple_icons && activate_visible_window(&mut hidden_window) {
             return;
         }
         if let Some((window, pid)) = hidden_window
@@ -2180,7 +2251,7 @@ fn activate_background_app(
             return;
         }
         if gesture_is_current() {
-            show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
+            launch_fallback(owner, &app, generation);
         }
         return;
     }
@@ -2189,11 +2260,11 @@ fn activate_background_app(
     {
         return;
     }
-    // A verified running app may refuse or take time to restore. Starting a
-    // second instance is not a valid recovery from that failure.
-    if activation_is_current(generation) {
-        show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
-    }
+    // A verified running app may refuse or take time to restore, and some
+    // apps (registry-only rows with no observed callback) cannot be woken
+    // by any tray route. Executing the exe is the last resort: single-
+    // instance apps forward it to the running instance and open.
+    launch_fallback(owner, &app, generation);
 }
 
 pub(super) fn open_pinned_app(owner_hwnd: usize, pin_key: &str) {
@@ -2257,7 +2328,9 @@ fn open_pinned_app_worker(
     point: POINT,
     double_click: Option<bool>,
 ) {
-    if let Some(app) = match_pinned_app(&enumerate_background_apps(), pin_key).cloned() {
+    if let Some(app) =
+        match_pinned_app(&enumerate_background_apps_identity_only(), pin_key).cloned()
+    {
         activate_background_app(owner, app, generation, point, double_click, None);
         return;
     }
@@ -2467,6 +2540,32 @@ fn post_live_tray_context_menu(app: &BackgroundApp, click_point: POINT) -> TrayC
     live_tray::post_tray_context_menu(&live, click_point)
 }
 
+/// Icon rebuilt from the row's own stored registration (`tray_hwnd`,
+/// `tray_uid`, `callback_message`). Used when the live snapshot cannot be
+/// matched to the row (registration predates the spy, owner pid differs
+/// from the resolved process, ...): the right-click path already posts to
+/// these stored fields, and the primary click must not be stricter.
+/// `pid` stays 0 so validation checks the HWND owner's image path instead
+/// of demanding one specific pid. An unobserved protocol version defaults
+/// to NOTIFYICON_VERSION_4, the version current Windows tray apps use.
+fn stored_tray_icon(app: &BackgroundApp) -> Option<LiveTrayIcon> {
+    if app.tray_hwnd == 0 || app.callback_message == 0 {
+        return None;
+    }
+    Some(LiveTrayIcon {
+        hwnd: app.tray_hwnd,
+        uid: app.tray_uid.unwrap_or(0),
+        guid: app.tray_guid.clone(),
+        callback_message: app.callback_message,
+        version: Some(app.tray_version.unwrap_or(4)),
+        tooltip: app.tooltip.clone().unwrap_or_default(),
+        image: None,
+        hidden: false,
+        pid: 0,
+        exe_path: app.exe_path.clone(),
+    })
+}
+
 /// Only consult the previous Dock instance for a missing or incomplete callback.
 fn gesture_icon(app: &BackgroundApp, icons: &[LiveTrayIcon]) -> Option<LiveTrayIcon> {
     let live = matching_live_tray_icon(app, icons);
@@ -2494,6 +2593,7 @@ fn gesture_icon(app: &BackgroundApp, icons: &[LiveTrayIcon]) -> Option<LiveTrayI
         })
     })
     .or_else(|| live.cloned())
+    .or_else(|| stored_tray_icon(app))
 }
 
 /// Matches a flyout row to a live notification icon without selecting an
@@ -3966,8 +4066,9 @@ mod tray_fix_tests {
     }
 
     #[test]
-    fn accepted_restore_does_not_complete_failed_foreground_activation() {
-        assert!(!super::request_window_foreground(
+    fn accepted_restore_completes_activation_even_if_foreground_is_refused() {
+        assert!(super::request_window_foreground(
+
             true,
             false,
             || true,
