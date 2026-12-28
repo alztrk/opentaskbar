@@ -125,6 +125,54 @@ pub(super) fn trigger_button(
         .content(content)
 }
 
+/// Interaction semantics of a dropdown trigger. A selection picker exposes a
+/// ComboBox named after its setting row with the current selection as its
+/// value; an action menu exposes a Button named by its fixed trigger label.
+/// Callers choose the semantics explicitly; the optional visible label never
+/// decides them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropdownSemantics {
+    Selection,
+    ActionMenu,
+}
+
+impl DropdownSemantics {
+    pub(super) const fn is_action_menu(self) -> bool {
+        matches!(self, Self::ActionMenu)
+    }
+}
+
+/// Pure accessible-name/value mapping for one dropdown trigger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TriggerSemantics {
+    pub role: SemanticRole,
+    pub name: Option<SharedString>,
+    pub value_text: Option<SharedString>,
+    pub read_only: bool,
+}
+
+pub(super) fn trigger_semantics(
+    semantics: DropdownSemantics,
+    label: SharedString,
+    scoped_name: Option<SharedString>,
+) -> TriggerSemantics {
+    if semantics.is_action_menu() {
+        TriggerSemantics {
+            role: SemanticRole::Button,
+            name: Some(label),
+            value_text: None,
+            read_only: false,
+        }
+    } else {
+        TriggerSemantics {
+            role: SemanticRole::ComboBox,
+            name: Some(scoped_name.unwrap_or_else(|| label.clone())),
+            value_text: Some(label),
+            read_only: true,
+        }
+    }
+}
+
 pub(super) const fn trigger_accessibility(open: bool, is_action_menu: bool) -> AccessibilityConfig {
     let role = if is_action_menu {
         SemanticRole::Button
@@ -148,6 +196,32 @@ pub(super) fn accessible_trigger(
     on_toggle: DropdownSelectHandler,
     button: impl FnOnce() -> Button + 'static,
 ) -> crate::a11y::Labelled {
+    let semantics = if is_action_menu {
+        DropdownSemantics::ActionMenu
+    } else {
+        DropdownSemantics::Selection
+    };
+    accessible_trigger_with_semantics(
+        trigger_id,
+        open,
+        semantics,
+        enabled,
+        label,
+        on_toggle,
+        button,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn accessible_trigger_with_semantics(
+    trigger_id: SharedString,
+    open: bool,
+    semantics: DropdownSemantics,
+    enabled: bool,
+    label: SharedString,
+    on_toggle: DropdownSelectHandler,
+    button: impl FnOnce() -> Button + 'static,
+) -> crate::a11y::Labelled {
     use plainui::accessibility::{AccessibilityInfo, wrap_accessible_with_actions};
     use plainui::semantic_actions::{ActionError, SemanticAction};
     let trigger_key = trigger_id.to_string();
@@ -158,7 +232,9 @@ pub(super) fn accessible_trigger(
         let click = on_toggle.clone();
         let mut element = button()
             .disabled(!enabled)
-            .accessibility(trigger_accessibility(open, is_action_menu).hidden(true));
+            .accessibility(
+                trigger_accessibility(open, semantics.is_action_menu()).hidden(true),
+            );
         if enabled {
             element = element
                 .focus_handle(focus.clone())
@@ -168,16 +244,13 @@ pub(super) fn accessible_trigger(
                 });
         }
         let element = element.into_any_element();
-        let mut info = AccessibilityInfo::for_role(SemanticRole::Button);
-        info.merge_config(&trigger_accessibility(open, is_action_menu));
+        let trigger = trigger_semantics(semantics, label, scoped);
+        let mut info = AccessibilityInfo::for_role(trigger.role);
+        info.merge_config(&trigger_accessibility(open, semantics.is_action_menu()));
         info.disabled = !enabled;
-        if is_action_menu {
-            info.name = Some(label);
-        } else {
-            info.name = Some(scoped.unwrap_or_else(|| label.clone()));
-            info.value_text = Some(label);
-            info.read_only = true;
-        }
+        info.name = trigger.name;
+        info.value_text = trigger.value_text;
+        info.read_only = trigger.read_only;
         wrap_accessible_with_actions(
             element,
             info,
@@ -532,11 +605,20 @@ pub fn dropdown_with_state(
     options: Vec<DropdownOption>,
     on_toggle: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Div {
-    dropdown_labeled_with_state(id, theme, open, enabled, None, options, on_toggle)
+    dropdown_with_semantics(
+        id,
+        theme,
+        open,
+        enabled,
+        DropdownSemantics::Selection,
+        None,
+        options,
+        on_toggle,
+    )
 }
 
-/// Same dropdown, but with an explicit trigger label (used by compact `...` action menus
-/// where the trigger must not show the name of the first action).
+/// Same selection dropdown, but with an explicit trigger label (used where the
+/// current value needs a different visible summary from the matching option).
 pub fn dropdown_labeled(
     id: impl Into<SharedString>,
     theme: &UiTheme,
@@ -549,6 +631,10 @@ pub fn dropdown_labeled(
 }
 
 /// [`dropdown_labeled`] with an explicit enabled state.
+///
+/// Legacy convenience: a supplied trigger label marks an action menu. Prefer
+/// [`dropdown_with_semantics`] so a labeled selection control never changes
+/// its UI Automation role by accident.
 #[allow(clippy::too_many_arguments)]
 pub fn dropdown_labeled_with_state(
     id: impl Into<SharedString>,
@@ -559,9 +645,41 @@ pub fn dropdown_labeled_with_state(
     options: Vec<DropdownOption>,
     on_toggle: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Div {
+    let semantics = if trigger_label.is_some() {
+        DropdownSemantics::ActionMenu
+    } else {
+        DropdownSemantics::Selection
+    };
+    dropdown_with_semantics(
+        id,
+        theme,
+        open,
+        enabled,
+        semantics,
+        trigger_label,
+        options,
+        on_toggle,
+    )
+}
+
+/// Dropdown with explicitly chosen selection-vs-action-menu semantics and an
+/// optional fixed trigger label. Action menus expose a Button named by the
+/// trigger label; selection pickers always expose a ComboBox named by their
+/// setting row with the visible selection as the value.
+#[allow(clippy::too_many_arguments)]
+pub fn dropdown_with_semantics(
+    id: impl Into<SharedString>,
+    theme: &UiTheme,
+    open: bool,
+    enabled: bool,
+    semantics: DropdownSemantics,
+    trigger_label: Option<SharedString>,
+    options: Vec<DropdownOption>,
+    on_toggle: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
     let id: SharedString = id.into();
     let open = open && enabled;
-    let is_action_menu = trigger_label.is_some();
+    let is_action_menu = semantics.is_action_menu();
     let current_label = trigger_label.unwrap_or_else(|| {
         options
             .iter()
@@ -614,10 +732,10 @@ pub fn dropdown_labeled_with_state(
         close_menu(&toggle_id);
         inner_toggle(window, cx);
     });
-    let trigger = accessible_trigger(
+    let trigger = accessible_trigger_with_semantics(
         trigger_id,
         open,
-        is_action_menu,
+        semantics,
         enabled,
         current_label,
         on_toggle.clone(),
@@ -889,6 +1007,39 @@ mod tests {
         assert_eq!(trigger_content_min_width(2.0), CONTROL_RAIL_WIDTH - 26.0);
         assert_eq!(trigger_content_min_width(-1.0), CONTROL_RAIL_WIDTH - 22.0);
         assert_eq!(trigger_content_min_width(200.0), 0.0);
+    }
+
+    #[test]
+    fn trigger_semantics_distinguish_labeled_selection_from_action_menu() {
+        let selection = trigger_semantics(
+            DropdownSemantics::Selection,
+            SharedString::from("Standard"),
+            Some(SharedString::from("MediaTitleWidth")),
+        );
+        assert_eq!(selection.role, SemanticRole::ComboBox);
+        assert_eq!(selection.name.as_deref(), Some("MediaTitleWidth"));
+        assert_eq!(selection.value_text.as_deref(), Some("Standard"));
+        assert!(selection.read_only);
+
+        // Inside an unnamed row a selection keeps the visible value as its name.
+        let unlabeled = trigger_semantics(
+            DropdownSemantics::Selection,
+            SharedString::from("Standard"),
+            None,
+        );
+        assert_eq!(unlabeled.role, SemanticRole::ComboBox);
+        assert_eq!(unlabeled.name.as_deref(), Some("Standard"));
+        assert_eq!(unlabeled.value_text.as_deref(), Some("Standard"));
+
+        let action = trigger_semantics(
+            DropdownSemantics::ActionMenu,
+            SharedString::from("Add member"),
+            Some(SharedString::from("Some Row")),
+        );
+        assert_eq!(action.role, SemanticRole::Button);
+        assert_eq!(action.name.as_deref(), Some("Add member"));
+        assert_eq!(action.value_text, None);
+        assert!(!action.read_only);
     }
 
     #[test]

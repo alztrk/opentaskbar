@@ -102,20 +102,38 @@ impl SettingsView {
                 (!width_supported).then(|| loc::t("MediaTitleWidthDisabledReason")),
             ),
             |enabled, cx| {
+                // Labeled single-select: the visible value is the trigger text,
+                // but the control stays a ComboBox named by its setting row.
+                let dropdown_id = SharedString::from("dd-media-title-width");
+                let open = self.open_dropdown.as_deref() == Some(dropdown_id.as_ref());
+                let entity = cx.entity().downgrade();
+                let toggle_id = dropdown_id.clone();
+                let dropdown = crate::components::dropdown_with_semantics(
+                    dropdown_id,
+                    t,
+                    open,
+                    enabled,
+                    crate::components::DropdownSemantics::Selection,
+                    Some(SharedString::from(loc::t(current_width.locale_key()))),
+                    width_options,
+                    move |_win, app| {
+                        let _ = entity.update(app, |this, cx| {
+                            if this.open_dropdown.as_deref() == Some(toggle_id.as_ref()) {
+                                this.open_dropdown = None;
+                            } else {
+                                this.open_dropdown = Some(toggle_id.to_string());
+                            }
+                            cx.notify();
+                        });
+                    },
+                );
                 self.setting_row(
                     Some("MediaTitleWidth"),
                     t,
                     Some("\u{E8D2}"),
                     loc::t("MediaTitleWidth"),
                     Some(loc::t("MediaTitleWidthDescription").into()),
-                    self.make_dropdown_labeled_with_state(
-                        "dd-media-title-width",
-                        loc::t(current_width.locale_key()),
-                        t,
-                        enabled,
-                        width_options,
-                        cx,
-                    ),
+                    dropdown,
                     SettingRowLayout::Inline,
                 )
             },

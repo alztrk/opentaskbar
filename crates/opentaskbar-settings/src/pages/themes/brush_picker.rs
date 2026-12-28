@@ -428,7 +428,7 @@ impl SettingsView {
                 RAMP_STEPS,
                 move |f| Hsv::new(f64::from(f) * 359.0, 1.0, 1.0).to_rgba(255),
                 BrushComponent::Hue,
-                None,
+                Some(loc::t(loc::Key::ColorHue).into()),
                 self.switch_focus_handle(&gpui::ElementId::from("figma-hue-slider"), cx),
                 cx.entity().downgrade(),
             ))
@@ -875,6 +875,9 @@ impl SettingsView {
                             cx.stop_propagation();
                         }
                     }))
+                    .role(gpui::Role::TextInput)
+                    .aria_label(loc::t(loc::Key::ColorHEX))
+                    .aria_value(self.brush_hex.clone())
                     .child(
                         div()
                             .text_size(px(fonts::scaled_role_size(TypeRole::Metadata)))
@@ -950,9 +953,22 @@ impl SettingsView {
         let mut swatch_row = div().w_full().flex().items_center().justify_between();
         for (idx, (r, g, b)) in SWATCHES.into_iter().enumerate() {
             let sw = opentaskbar_design::tokens::Rgba::from_rgb(r, g, b);
-            swatch_row = swatch_row.child(
+            let name = format!(
+                "#{:02X}{:02X}{:02X}",
+                sw.r, sw.g, sw.b
+            );
+            let focus = self.switch_focus_handle(
+                &gpui::ElementId::from(SharedString::from(format!("figma-swatch-focus-{idx}"))),
+                cx,
+            );
+            let presets = swatch_row.child(
                 div()
                     .id(SharedString::from(format!("figma-swatch-{idx}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(name.clone())
+                    .aria_value(name)
+                    .track_focus(&focus)
+                    .tab_index(0)
                     .w(px(28.0))
                     .h(px(22.0))
                     .flex()
@@ -962,8 +978,15 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_brush_hsv(Hsv::from(sw), cx);
                     }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.set_brush_hsv(Hsv::from(sw), cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(brush_swatch(sw, 22.0)),
             );
+            swatch_row = presets;
         }
         modal = modal.child(swatch_row);
 

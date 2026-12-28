@@ -2690,6 +2690,7 @@
         "ColorRemove": "移除",
         "ColorAngle": "角度",
         "ColorHEX": "HEX",
+        "ColorHue": "色相",
         "SurfaceOpacity": "不透明度",
         "ThemeWindowsAppearance": "Windows 外觀",
         "ThemeSectionIcons": "圖示",

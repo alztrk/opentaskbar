@@ -2690,6 +2690,7 @@
     "ColorRemove": "Remove",
     "ColorAngle": "Angle",
     "ColorHEX": "HEX",
+    "ColorHue": "Hue",
     "SurfaceOpacity": "Opacity",
     "ThemeWindowsAppearance": "Windows appearance",
     "ThemeSectionIcons": "Icons",
