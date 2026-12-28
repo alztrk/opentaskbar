@@ -3,7 +3,8 @@ use crate::*;
 impl SettingsView {
     /// Modal "add one entry" button shared by the GitHub repository and extra
     /// username lists: prompt, normalize, duplicate/cap checks, then save.
-    /// Both lists report through `github_activity_repository_status`.
+    /// Each list owns its status field so validation never appears under the
+    /// other list or gets cleared by an unrelated editor action.
     #[allow(clippy::too_many_arguments)]
     fn github_activity_add_button(
         &self,
@@ -17,6 +18,7 @@ impl SettingsView {
         invalid_key: &'static str,
         get: fn(&DockSettings) -> Vec<String>,
         set: fn(&mut DockSettings, Vec<String>),
+        status: fn(&mut SettingsView) -> &mut Option<String>,
         at_cap: impl Fn(usize) -> bool + 'static,
     ) -> AnyElement {
         // The click listener is `Fn` (invoked per click) while the modal
@@ -39,33 +41,27 @@ impl SettingsView {
                     move || prompt::ask_name(owner, is_dark, title, hint, ""),
                     move |this, entered, cx| {
                         let Some(entered) = entered else { return };
-                        let Some(entry) = normalize(&entered) else {
-                            this.github_activity_repository_status =
-                                Some(loc::t(invalid_key).to_owned());
-                            cx.notify();
-                            return;
-                        };
                         let mut entries = get(&this.settings);
-                        if entries
-                            .iter()
-                            .any(|existing| existing.eq_ignore_ascii_case(&entry))
-                        {
-                            this.github_activity_repository_status = Some(
-                                loc::t(loc::Key::GitHubActivityRepositoryDuplicate).to_owned(),
-                            );
-                            cx.notify();
-                            return;
+                        match add_github_activity_entry(
+                            &entered,
+                            normalize,
+                            invalid_key,
+                            &entries,
+                            at_cap(entries.len()),
+                            "GitHubActivityRepositoryDuplicate",
+                            "GitHubActivityRepositoryLimit",
+                        ) {
+                            Ok(entry) => {
+                                entries.push(entry);
+                                set(&mut this.settings, entries);
+                                *status(this) = None;
+                                this.auto_save(cx);
+                            }
+                            Err(key) => {
+                                *status(this) = Some(loc::t(key).to_owned());
+                                cx.notify();
+                            }
                         }
-                        if at_cap(entries.len()) {
-                            this.github_activity_repository_status =
-                                Some(loc::t(loc::Key::GitHubActivityRepositoryLimit).to_owned());
-                            cx.notify();
-                            return;
-                        }
-                        entries.push(entry);
-                        set(&mut this.settings, entries);
-                        this.github_activity_repository_status = None;
-                        this.auto_save(cx);
                     },
                 );
             }),
@@ -74,6 +70,7 @@ impl SettingsView {
     }
 
     /// Danger-subtle clear button removing one GitHub list entry (case-insensitive).
+    #[allow(clippy::too_many_arguments)]
     fn github_activity_remove_button(
         &self,
         t: &UiTheme,
@@ -82,6 +79,7 @@ impl SettingsView {
         item: String,
         get: fn(&DockSettings) -> Vec<String>,
         set: fn(&mut DockSettings, Vec<String>),
+        status: fn(&mut SettingsView) -> &mut Option<String>,
     ) -> AnyElement {
         button(
             SharedString::from(id),
@@ -92,7 +90,7 @@ impl SettingsView {
                 let mut entries = get(&this.settings);
                 entries.retain(|value| !value.eq_ignore_ascii_case(&item));
                 set(&mut this.settings, entries);
-                this.github_activity_repository_status = None;
+                *status(this) = None;
                 this.auto_save(cx);
             }),
         )
@@ -245,6 +243,7 @@ impl SettingsView {
             "GitHubActivityInvalidRepository",
             DockSettings::github_activity_repositories,
             DockSettings::set_github_activity_repositories,
+            |view| &mut view.github_activity_repository_status,
             |len| len >= settings::MAX_GITHUB_ACTIVITY_REPOSITORIES,
         );
         let description = self
@@ -276,6 +275,7 @@ impl SettingsView {
                     repository.clone(),
                     DockSettings::github_activity_repositories,
                     DockSettings::set_github_activity_repositories,
+                    |view| &mut view.github_activity_repository_status,
                 )
             },
         ));
@@ -362,10 +362,11 @@ impl SettingsView {
             "GitHubActivityInvalidUsername",
             DockSettings::github_activity_extra_usernames,
             DockSettings::set_github_activity_extra_usernames,
+            |view| &mut view.github_activity_username_status,
             |len| len + 1 >= settings::MAX_GITHUB_ACTIVITY_INSTANCES,
         );
         let username_description = self
-            .github_activity_repository_status
+            .github_activity_username_status
             .clone()
             .unwrap_or_else(|| loc::t(loc::Key::GitHubActivityExtraAccountDescription).to_owned());
         rows.extend(self.list_editor_rows(
@@ -393,9 +394,121 @@ impl SettingsView {
                     username.clone(),
                     DockSettings::github_activity_extra_usernames,
                     DockSettings::set_github_activity_extra_usernames,
+                    |view| &mut view.github_activity_username_status,
                 )
             },
         ));
         rows
+    }
+}
+
+/// Runs the shared add-button flow for one list against its own status slot.
+/// Returns the normalized entry on success, or the localized error key for
+/// invalid input, a duplicate, or the list cap.
+#[allow(clippy::too_many_arguments)]
+fn add_github_activity_entry(
+    entered: &str,
+    normalize: fn(&str) -> Option<String>,
+    invalid_key: &'static str,
+    existing: &[String],
+    at_cap: bool,
+    duplicate_key: &'static str,
+    limit_key: &'static str,
+) -> Result<String, &'static str> {
+    let Some(entry) = normalize(entered) else {
+        return Err(invalid_key);
+    };
+    if existing
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(&entry))
+    {
+        return Err(duplicate_key);
+    }
+    if at_cap {
+        return Err(limit_key);
+    }
+    Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn repository_and_username_status_fields_are_independent(cx: &mut gpui::TestAppContext) {
+        let _window_guard = crate::window_chrome::settings_view_test_guard();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SettingsView::new_isolated_preview(
+                DockSettings::default(),
+                SettingsPage::Widgets,
+                gpui::size(gpui::px(1180.0), gpui::px(860.0)),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            view.github_activity_repository_status = Some("repository error".to_owned());
+            view.github_activity_username_status = Some("username error".to_owned());
+            // Clearing one list's status leaves the other list's message intact.
+            view.github_activity_repository_status = None;
+            assert_eq!(
+                view.github_activity_username_status.as_deref(),
+                Some("username error")
+            );
+        });
+    }
+
+    #[test]
+    fn add_entry_validation_reports_the_owning_list_error() {
+        let existing = vec!["owner/repo".to_owned()];
+        assert_eq!(
+            add_github_activity_entry(
+                "bad repo!",
+                settings::normalized_github_repository,
+                "GitHubActivityInvalidRepository",
+                &existing,
+                false,
+                "GitHubActivityRepositoryDuplicate",
+                "GitHubActivityRepositoryLimit",
+            ),
+            Err("GitHubActivityInvalidRepository")
+        );
+        assert_eq!(
+            add_github_activity_entry(
+                "OWNER/REPO",
+                settings::normalized_github_repository,
+                "GitHubActivityInvalidRepository",
+                &existing,
+                false,
+                "GitHubActivityRepositoryDuplicate",
+                "GitHubActivityRepositoryLimit",
+            ),
+            Err("GitHubActivityRepositoryDuplicate")
+        );
+        assert_eq!(
+            add_github_activity_entry(
+                "some-user",
+                settings::normalized_github_username,
+                "GitHubActivityInvalidUsername",
+                &[],
+                true,
+                "GitHubActivityRepositoryDuplicate",
+                "GitHubActivityRepositoryLimit",
+            ),
+            Err("GitHubActivityRepositoryLimit")
+        );
+        assert_eq!(
+            add_github_activity_entry(
+                "some-user",
+                settings::normalized_github_username,
+                "GitHubActivityInvalidUsername",
+                &[],
+                false,
+                "GitHubActivityRepositoryDuplicate",
+                "GitHubActivityRepositoryLimit",
+            ),
+            Ok("some-user".to_owned())
+        );
     }
 }

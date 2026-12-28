@@ -1210,6 +1210,7 @@
     "WidgetCategories": "Категории",
     "WidgetGeneralSettings": "Общие настройки",
     "WidgetGallerySearch": "Поиск виджетов и настроек",
+    "WidgetGalleryNoActive": "На доке пока не включено ни одного виджета.",
     "WidgetViewCards": "Карточки",
     "WidgetViewList": "Список",
     "WidgetStopwatch": "Секундомер",

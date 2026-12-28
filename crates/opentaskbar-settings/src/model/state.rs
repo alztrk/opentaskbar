@@ -485,6 +485,7 @@ impl SettingsView {
             github_activity_secret_focus,
             github_activity_key_status: None,
             github_activity_repository_status: None,
+            github_activity_username_status: None,
             insight_status: None,
             email_accounts,
             email_credentials_present,

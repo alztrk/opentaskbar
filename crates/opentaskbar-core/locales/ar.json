@@ -1210,6 +1210,7 @@
         "WidgetCategories": "الفئات",
         "WidgetGeneralSettings": "الإعدادات العامة",
         "WidgetGallerySearch": "البحث في الأدوات أو الإعدادات",
+        "WidgetGalleryNoActive": "لم يتم تمكين أي عناصر واجهة على الرصيف بعد.",
         "WidgetViewCards": "بطاقات",
         "WidgetViewList": "قائمة",
         "WidgetStopwatch": "ساعة الإيقاف",

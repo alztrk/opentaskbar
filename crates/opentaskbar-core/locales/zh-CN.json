@@ -1210,6 +1210,7 @@
     "WidgetCategories": "类别",
     "WidgetGeneralSettings": "常规设置",
     "WidgetGallerySearch": "搜索小组件或设置",
+    "WidgetGalleryNoActive": "停靠栏上尚未启用任何小部件。",
     "WidgetViewCards": "卡片",
     "WidgetViewList": "列表",
     "WidgetStopwatch": "秒表",

@@ -1210,6 +1210,7 @@
     "WidgetCategories": "Categorieën",
     "WidgetGeneralSettings": "Algemene instellingen",
     "WidgetGallerySearch": "Widgets of instellingen zoeken",
+    "WidgetGalleryNoActive": "Er zijn nog geen widgets geactiveerd op het dock.",
     "WidgetViewCards": "Kaarten",
     "WidgetViewList": "Lijst",
     "WidgetStopwatch": "Stopwatch",

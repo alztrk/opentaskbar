@@ -1210,6 +1210,7 @@
     "WidgetCategories": "カテゴリー",
     "WidgetGeneralSettings": "一般設定",
     "WidgetGallerySearch": "ウィジェットや設定を検索",
+    "WidgetGalleryNoActive": "ドックで有効になっているウィジェットはまだありません。",
     "WidgetViewCards": "カード",
     "WidgetViewList": "リスト",
     "WidgetStopwatch": "ストップウォッチ",

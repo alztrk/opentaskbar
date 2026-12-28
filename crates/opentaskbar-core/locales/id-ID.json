@@ -1210,6 +1210,7 @@
         "WidgetCategories": "Kategori",
         "WidgetGeneralSettings": "Pengaturan umum",
         "WidgetGallerySearch": "Cari widget atau pengaturan",
+        "WidgetGalleryNoActive": "Belum ada widget yang diaktifkan di dock.",
         "WidgetViewCards": "Kartu",
         "WidgetViewList": "Daftar",
         "WidgetStopwatch": "Stopwatch",

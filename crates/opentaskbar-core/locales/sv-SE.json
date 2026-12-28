@@ -1210,6 +1210,7 @@
         "WidgetCategories": "Kategorier",
         "WidgetGeneralSettings": "Allmänna inställningar",
         "WidgetGallerySearch": "Sök widgetar eller inställningar",
+        "WidgetGalleryNoActive": "Inga widgetar är aktiverade på dockan ännu.",
         "WidgetViewCards": "Kort",
         "WidgetViewList": "Lista",
         "WidgetStopwatch": "Tidtagarur",

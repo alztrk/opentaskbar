@@ -1210,6 +1210,7 @@
     "WidgetCategories": "Kategoriler",
     "WidgetGeneralSettings": "Genel ayarlar",
     "WidgetGallerySearch": "Widget veya ayar ara",
+    "WidgetGalleryNoActive": "Dockta henüz etkin bir widget yok.",
     "WidgetViewCards": "Kartlar",
     "WidgetViewList": "Liste",
     "WidgetStopwatch": "Kronometre",

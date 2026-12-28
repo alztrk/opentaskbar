@@ -1210,6 +1210,7 @@
     "WidgetCategories": "Catégories",
     "WidgetGeneralSettings": "Paramètres généraux",
     "WidgetGallerySearch": "Rechercher un widget ou un réglage",
+    "WidgetGalleryNoActive": "Aucun widget n'est encore activé sur le dock.",
     "WidgetViewCards": "Cartes",
     "WidgetViewList": "Liste",
     "WidgetStopwatch": "Chronomètre",

@@ -953,10 +953,7 @@ impl SettingsView {
         let mut swatch_row = div().w_full().flex().items_center().justify_between();
         for (idx, (r, g, b)) in SWATCHES.into_iter().enumerate() {
             let sw = opentaskbar_design::tokens::Rgba::from_rgb(r, g, b);
-            let name = format!(
-                "#{:02X}{:02X}{:02X}",
-                sw.r, sw.g, sw.b
-            );
+            let name = brush_preset_label(r, g, b);
             let focus = self.switch_focus_handle(
                 &gpui::ElementId::from(SharedString::from(format!("figma-swatch-focus-{idx}"))),
                 cx,
@@ -1132,6 +1129,11 @@ impl SettingsView {
 }
 
 /// PlainUI swatch for brush preview/quick colours; themed via the synced global theme.
+/// Accessible name/value of one quick-colour preset.
+fn brush_preset_label(r: u8, g: u8, b: u8) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
 fn brush_swatch(
     color: opentaskbar_design::tokens::Rgba,
     size: f32,
@@ -1345,9 +1347,15 @@ fn sv_field_hsv_at(
 #[cfg(test)]
 mod tests {
     use super::{
-        SV_FIELD_COLS, SV_FIELD_H, SV_FIELD_ROWS, SV_FIELD_W, SvFieldRect, sv_field_cell_at,
-        sv_field_hsv_at, sv_field_hue,
+        SV_FIELD_COLS, SV_FIELD_H, SV_FIELD_ROWS, SV_FIELD_W, SvFieldRect, brush_preset_label,
+        sv_field_cell_at, sv_field_hsv_at, sv_field_hue,
     };
+
+    #[test]
+    fn quick_colour_presets_have_stable_accessible_labels() {
+        assert_eq!(brush_preset_label(0x3B, 0x82, 0xF6), "#3B82F6");
+        assert_eq!(brush_preset_label(0xF4, 0xF4, 0xF5), "#F4F4F5");
+    }
     use crate::field_cell_hsv;
     use opentaskbar_design::brush::Hsv;
     use opentaskbar_design::tokens::Rgba;

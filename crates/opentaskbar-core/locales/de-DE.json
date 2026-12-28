@@ -1210,6 +1210,7 @@
     "WidgetCategories": "Kategorien",
     "WidgetGeneralSettings": "Allgemeine Einstellungen",
     "WidgetGallerySearch": "Widget oder Einstellung suchen",
+    "WidgetGalleryNoActive": "Auf dem Dock sind noch keine Widgets aktiviert.",
     "WidgetViewCards": "Karten",
     "WidgetViewList": "Liste",
     "WidgetStopwatch": "Stoppuhr",

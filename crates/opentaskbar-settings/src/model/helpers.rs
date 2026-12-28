@@ -1124,6 +1124,7 @@ pub struct SettingsView {
     pub github_activity_secret_focus: FocusHandle,
     pub github_activity_key_status: Option<String>,
     pub github_activity_repository_status: Option<String>,
+    pub github_activity_username_status: Option<String>,
     pub(crate) insight_status: Option<(&'static str, String)>,
     pub email_accounts: Vec<widgets::telemetry::EmailConnectedAccount>,
     pub email_credentials_present: bool,

@@ -1210,6 +1210,7 @@
     "WidgetCategories": "카테고리",
     "WidgetGeneralSettings": "일반 설정",
     "WidgetGallerySearch": "위젯 또는 설정 검색",
+    "WidgetGalleryNoActive": "아직 도크에 활성화된 위젯이 없습니다.",
     "WidgetViewCards": "카드",
     "WidgetViewList": "목록",
     "WidgetStopwatch": "스톱워치",
