@@ -248,29 +248,28 @@ impl Painter<'_> {
         if alpha <= 0.005 {
             return Ok(());
         }
-        let height = r.3 - r.1;
-        let radius = height * 0.5;
+        let Some(geometry) = design::switch::toggle_switch_geometry(r, on, 2.0) else {
+            return Ok(());
+        };
         // SAFETY: see `brush`.
         unsafe {
             if on {
                 self.fill(
                     r,
-                    radius,
+                    geometry.track_radius,
                     color_rgba(on_color.0, on_color.1, on_color.2, alpha),
                 )?;
             } else {
-                self.fill(r, radius, self.ink.wash(0.14 * alpha))?;
+                self.fill(r, geometry.track_radius, self.ink.wash(0.14 * alpha))?;
             }
-            let knob = radius - 2.0;
-            let cx = if on { r.2 - radius } else { r.0 + radius };
             let shadow = self.brush(color_rgba(0, 0, 0, 0.18 * alpha))?;
             let center = |dy: f32| D2D1_ELLIPSE {
                 point: Vector2 {
-                    X: cx,
-                    Y: r.1 + radius + dy,
+                    X: geometry.thumb_center_x,
+                    Y: geometry.thumb_center_y + dy,
                 },
-                radiusX: knob,
-                radiusY: knob,
+                radiusX: geometry.thumb_radius,
+                radiusY: geometry.thumb_radius,
             };
             self.dc.FillEllipse(&center(0.5), &shadow);
             let white = self.solid((0xff, 0xff, 0xff), alpha)?;

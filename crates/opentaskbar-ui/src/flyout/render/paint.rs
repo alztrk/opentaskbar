@@ -3767,7 +3767,17 @@ impl FlyoutState<'_> {
                         // Gallery `.radio` 44×23 DIP pill toggle switch.
                         let sw_h = sf(23.0);
                         let sw_t = yf + (row_h - sw_h) * 0.5;
-                        let sw_r = sw_h * 0.5;
+                        let switch_track = (sw_l, sw_t, sw_l + sw_w, sw_t + sw_h);
+                        let Some(switch_geometry) =
+                            opentaskbar_design::switch::toggle_switch_geometry(
+                                switch_track,
+                                *enabled,
+                                sf(4.0),
+                            )
+                        else {
+                            y += block_h;
+                            continue;
+                        };
                         let sw_hot =
                             hovered_id == Some(*toggle_id) || focused_id == Some(*toggle_id);
                         let track_fill = if *enabled {
@@ -3775,31 +3785,36 @@ impl FlyoutState<'_> {
                         } else {
                             d2d_rgba(pal.switch_off, 1.0)
                         };
-                        d2d.fill_rrect(sw_l, sw_t, sw_l + sw_w, sw_t + sw_h, sw_r, track_fill);
+                        d2d.fill_rrect(
+                            switch_track.0,
+                            switch_track.1,
+                            switch_track.2,
+                            switch_track.3,
+                            switch_geometry.track_radius,
+                            track_fill,
+                        );
                         if sw_hot {
                             d2d.stroke_rrect(
                                 sw_l,
                                 sw_t,
                                 sw_l + sw_w,
                                 sw_t + sw_h,
-                                sw_r,
+                                switch_geometry.track_radius,
                                 text_fg,
                                 1.2,
                             );
                         }
-                        let knob_r = sf(7.5);
-                        let knob_cx = if *enabled {
-                            sw_l + sw_w - sf(4.0) - knob_r
-                        } else {
-                            sw_l + sf(4.0) + knob_r
-                        };
-                        let knob_cy = sw_t + sw_h * 0.5;
                         let knob_col = if *enabled {
                             team_b_ctx.on_fill_fg(*tone_rgb)
                         } else {
                             team_b_ctx.on_fill_fg(pal.switch_off)
                         };
-                        d2d.fill_circle(knob_cx, knob_cy, knob_r, knob_col);
+                        d2d.fill_circle(
+                            switch_geometry.thumb_center_x,
+                            switch_geometry.thumb_center_y,
+                            switch_geometry.thumb_radius,
+                            knob_col,
+                        );
                         y += block_h;
                     }
                     FlyoutBlock::EmptyState {

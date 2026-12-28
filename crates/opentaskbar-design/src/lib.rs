@@ -45,6 +45,7 @@ pub mod progress;
 pub mod radius;
 pub mod shell_style;
 pub mod spatial_glass;
+pub mod switch;
 pub mod theme;
 pub mod theme_packs;
 pub mod tokens;
