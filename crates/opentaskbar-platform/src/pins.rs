@@ -269,7 +269,10 @@ fn resolve_shortcut(lnk_path: &str) -> ShortcutMeta {
             .and_then(|()| shortcut_target_from_buffer(&raw_target_buf));
         let target_exe = raw_target.or_else(|| {
             // SLGP_RAWPATH may return an unresolved target. Retry with Shell Link's
-            // normal path resolution before giving up on executable identity.
+            // default path retrieval before giving up on executable identity.
+            // IShellLinkW::Resolve is intentionally never called (and SLR_NO_UI
+            // does not apply to GetPath, where bit 1 means SLGP_SHORTPATH), so
+            // missing or offline targets cannot trigger a shell UI dialog.
             let mut resolved_target_buf = [0u16; 1024];
             link.GetPath(&mut resolved_target_buf, std::ptr::null_mut(), 0)
                 .ok()
@@ -326,6 +329,111 @@ fn resolve_shortcut(lnk_path: &str) -> ShortcutMeta {
             has_arguments: !arguments.trim().is_empty(),
         }
     }
+}
+
+fn has_extension(path: &str, extension: &str) -> bool {
+    Path::new(path.trim())
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+}
+
+/// Fast, pure check for whether a pin click should go through the tray-wake
+/// worker.
+///
+/// Direct `.exe` paths are filtered without I/O or COM. `.lnk` paths return
+/// `true` so shortcut resolution runs on the background worker rather than
+/// blocking the dock UI thread.
+pub fn can_attempt_tray_wake(launch_path: &str) -> bool {
+    let path = launch_path.trim();
+    if has_extension(path, "exe") {
+        return tray_wake_target_from_meta(Some(path), false, None).is_some();
+    }
+    has_extension(path, "lnk")
+}
+
+/// Executable whose tray-resident instance a pin click may wake, if any.
+///
+/// A plain `.exe` pin wakes itself unless it is a shell, browser, script host,
+/// or packaged app. A `.lnk` pin (the form native taskbar pins take) wakes its
+/// target only when the shortcut is a plain pointer to that executable:
+/// argument-carrying shortcuts (browser profiles and the like) and
+/// AUMID/packaged shortcuts keep their launch semantics and must not be
+/// collapsed into "wake whatever tray icon that exe owns".
+/// Cold launches still execute the original pin path, so shortcut working
+/// directory and icon semantics are preserved.
+///
+/// Shortcut resolution is memoized via `STRING_MEMO` and cleared by
+/// [`invalidate_identity_memos`]. UI threads should invoke this on a worker.
+pub fn tray_wake_target_exe(launch_path: &str) -> Option<String> {
+    let path = launch_path.trim();
+    if has_extension(path, "exe") {
+        return tray_wake_target_from_meta(Some(path), false, None);
+    }
+    if !has_extension(path, "lnk") {
+        return None;
+    }
+    let _com = super::com::ComApartment::sta()?;
+    memo_resolve(&STRING_MEMO, &format!("tray_wake:{path}"), || {
+        let meta = resolve_shortcut(path);
+        tray_wake_target_from_meta(
+            meta.target_exe.as_deref(),
+            meta.has_arguments,
+            meta.aumid.as_deref(),
+        )
+    })
+}
+
+fn is_tray_wake_excluded_exe(spec: &str) -> bool {
+    if is_frame_host_spec(spec) {
+        return true;
+    }
+    let file = spec.trim().rsplit(['\\', '/']).next().unwrap_or_default();
+    let lower = file.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        // Desktop shell host
+        "explorer.exe"
+            // Multi-instance / profile-based browsers (Chromium list mirrors dock/slots.rs)
+            | "chrome.exe"
+            | "vivaldi.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "opera.exe"
+            | "chromium.exe"
+            | "arc.exe"
+            | "thorium.exe"
+            | "firefox.exe"
+            | "librewolf.exe"
+            | "zen.exe"
+            | "waterfox.exe"
+            | "floorp.exe"
+            // Script, console, and terminal hosts (helper list mirrors dock/tray.rs)
+            | "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "wt.exe"
+            | "conhost.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+            | "mshta.exe"
+            | "rundll32.exe"
+    )
+}
+
+fn tray_wake_target_from_meta(
+    target_exe: Option<&str>,
+    has_arguments: bool,
+    aumid: Option<&str>,
+) -> Option<String> {
+    if has_arguments || aumid.is_some_and(|id| !id.trim().is_empty()) {
+        return None;
+    }
+    let target = target_exe?.trim();
+    (has_extension(target, "exe")
+        && !is_tray_wake_excluded_exe(target)
+        && !target.to_ascii_lowercase().contains(r"\windowsapps\"))
+    .then(|| target.to_owned())
 }
 
 fn explorer_arguments_aumid(arguments: &str) -> Option<&str> {
@@ -470,7 +578,14 @@ fn sibling_icon_for_exe_uncached(exe_path: &str) -> Option<String> {
         .then(|| sibling.to_string_lossy().into_owned())
 }
 
-/// Resolves app artwork in AppsFolder, branded sibling icon, shortcut, executable order.
+/// Resolves app artwork in AppsFolder, branded sibling icon, executable,
+/// shortcut order.
+///
+/// The executable outranks the shortcut: shell image extraction for a
+/// `.lnk` can return a plated tile (small glyph on a square background)
+/// even when the executable's own icon is a plain transparent glyph, and
+/// that tile is not always recognised as plated. The shortcut stays as a
+/// fallback for targets whose executable yields no icon.
 pub fn icon_candidates_for_app(
     aumid: Option<&str>,
     exe_path: &str,
@@ -510,7 +625,7 @@ pub fn icon_candidates_for_app(
     {
         specs.push(icon);
     }
-    for spec in shortcut_path.into_iter().chain([exe_path]).map(str::trim) {
+    for spec in [exe_path].into_iter().chain(shortcut_path).map(str::trim) {
         let normalized = apps_folder_id(spec).map(|id| format!("{APPS_FOLDER_PREFIX}{id}"));
         let spec = normalized.as_deref().unwrap_or(spec);
         if !spec.is_empty()

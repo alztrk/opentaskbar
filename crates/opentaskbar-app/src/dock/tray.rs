@@ -39,6 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_CONTEXTMENU, WM_USER, WS_EX_TOOLWINDOW,
 };
 
+use crate::design::{Rgb, tokens::Rgba};
 use crate::platform::explorer_tray::{self, ExplorerTrayTarget};
 use crate::platform::live_tray::{self, LiveTrayIcon, TrayContextMenuResult};
 use crate::platform::tray_host::{self, TrayIconInfo};
@@ -730,8 +731,23 @@ fn is_own_process(exe_path: &str) -> bool {
         || current_exe_lower().is_some_and(|current| exe_lower(exe_path) == current)
 }
 
+#[must_use]
+fn is_spawned_helper_host(exe_path: &str) -> bool {
+    matches!(
+        file_lower(exe_path).as_str(),
+        "powershell.exe"
+            | "pwsh.exe"
+            | "conhost.exe"
+            | "cmd.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+            | "mshta.exe"
+            | "rundll32.exe"
+    )
+}
+
 /// Returns `true` when a background-app candidate belongs to OpenTaskbar:
-/// the current process, any of its descendant processes, the current executable
+/// the current process, any of its spawned helper hosts, the current executable
 /// path, or a known OpenTaskbar binary name.
 #[must_use]
 fn is_own_process_entry(
@@ -741,7 +757,17 @@ fn is_own_process_entry(
     self_exe_lower: Option<&str>,
     parent_by_pid: &HashMap<u32, u32>,
 ) -> bool {
-    if pid != 0 && (pid == self_pid || is_descendant_of(pid, self_pid, parent_by_pid)) {
+    if pid != 0 && pid == self_pid {
+        return true;
+    }
+    // Complement to #787: parentage only counts for rows without a
+    // registered icon, and among those only script/console helper hosts
+    // (custom-widget sidecars) are excluded, so a registry-only row for
+    // an app launched from a pin still shows.
+    if pid != 0
+        && is_descendant_of(pid, self_pid, parent_by_pid)
+        && is_spawned_helper_host(exe_path)
+    {
         return true;
     }
     if self_exe_lower.is_some_and(|current| !current.is_empty() && exe_lower(exe_path) == current) {
@@ -1394,10 +1420,123 @@ fn enumerate_background_apps_with_artwork(with_artwork: bool) -> Vec<BackgroundA
     let mut processes = RunningProcessMap::capture();
     let self_pid = std::process::id();
     let self_exe = current_exe_lower();
-    enumerate_background_apps_unfiltered(&mut processes, with_artwork)
+    let apps: Vec<BackgroundApp> =
+        enumerate_background_apps_unfiltered(&mut processes, with_artwork)
+            .into_iter()
+            .filter(|app| !is_own_background_app(app, self_pid, self_exe, &processes.parent_by_pid))
+            .collect();
+    dedupe_background_rows(apps)
+}
+
+/// Final duplicate removal across live and registry rows.
+///
+/// Candidates are ordered by descending score first (with live rows strictly
+/// ahead of registry-only rows) so the first accepted row in each duplicate
+/// group is always the winner and discarded rows never mutate index maps or
+/// overwrite a winner's tooltip.
+fn dedupe_background_rows(apps: Vec<BackgroundApp>) -> Vec<BackgroundApp> {
+    let is_live = |app: &BackgroundApp| app.tray_hwnd != 0 && app.callback_message != 0;
+    let has_tooltip = |app: &BackgroundApp| {
+        app.tooltip
+            .as_deref()
+            .is_some_and(|tooltip| !tooltip.trim().is_empty())
+    };
+    let score = |app: &BackgroundApp| {
+        (
+            u8::from(is_live(app)),
+            u8::from(app.tray_hwnd != 0),
+            u8::from(app.callback_message != 0),
+            u8::from(app.hwnd != 0),
+            u8::from(app.tray_guid.is_some()),
+            u8::from(has_tooltip(app)),
+            u8::from(app.tray_version.is_some()),
+            u8::from(app.key.is_some()),
+        )
+    };
+
+    let mut ranked: Vec<_> = apps
         .into_iter()
-        .filter(|app| !is_own_background_app(app, self_pid, self_exe, &processes.parent_by_pid))
-        .collect()
+        .enumerate()
+        .map(|(order, app)| (score(&app), order, app))
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out: Vec<BackgroundApp> = Vec::with_capacity(ranked.len());
+    let mut live_seen: std::collections::HashSet<(String, usize, Option<u32>, Option<String>)> =
+        std::collections::HashSet::new();
+    let mut guid_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut exe_tooltip_seen: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut name_rows: HashMap<String, Vec<String>> = HashMap::new();
+    let mut label_pairs_seen: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut empty_registry_seen: std::collections::HashSet<(String, u32)> =
+        std::collections::HashSet::new();
+
+    for (_, _, app) in ranked {
+        let live = is_live(&app);
+        let exe = exe_lower(&app.exe_path);
+        let name = app.name.trim().to_lowercase();
+        let tooltip = app
+            .tooltip
+            .as_deref()
+            .map(|t| t.trim().to_lowercase())
+            .unwrap_or_default();
+        let guid = app
+            .tray_guid
+            .as_deref()
+            .map(|g| g.trim().to_ascii_lowercase())
+            .filter(|g| !g.is_empty());
+
+        if live {
+            let identity = (exe.clone(), app.tray_hwnd, app.tray_uid, guid.clone());
+            if !live_seen.insert(identity) {
+                continue;
+            }
+        }
+
+        let is_duplicate = guid.as_deref().is_some_and(|g| guid_seen.contains(g))
+            || (!tooltip.is_empty() && exe_tooltip_seen.contains(&(exe.clone(), tooltip.clone())))
+            || (!name.is_empty()
+                && name_rows.get(&name).is_some_and(|kept_tooltips| {
+                    kept_tooltips.iter().any(|kept_tooltip| {
+                        kept_tooltip.is_empty() || tooltip.is_empty() || *kept_tooltip == tooltip
+                    })
+                }))
+            || (!name.is_empty()
+                && !tooltip.is_empty()
+                && label_pairs_seen.contains(&(tooltip.clone(), name.clone())))
+            || (!live
+                && name.is_empty()
+                && tooltip.is_empty()
+                && empty_registry_seen.contains(&(exe.clone(), app.pid)));
+
+        if is_duplicate {
+            continue;
+        }
+
+        if let Some(g) = guid {
+            guid_seen.insert(g);
+        }
+        if !tooltip.is_empty() {
+            exe_tooltip_seen.insert((exe.clone(), tooltip.clone()));
+        }
+        if !name.is_empty() {
+            name_rows
+                .entry(name.clone())
+                .or_default()
+                .push(tooltip.clone());
+        }
+        if !name.is_empty() && !tooltip.is_empty() {
+            label_pairs_seen.insert((name, tooltip));
+        } else if !live && name.is_empty() && tooltip.is_empty() {
+            empty_registry_seen.insert((exe, app.pid));
+        }
+        out.push(app);
+    }
+
+    out.sort_by_key(|app| app.name.to_lowercase());
+    out
 }
 
 fn enumerate_background_apps_unfiltered(
@@ -1767,7 +1906,7 @@ fn activate_background_app(
     app.pid = pids.first().copied().unwrap_or(resolved_pid);
 
     let mut hidden_window = None;
-    let mut activate_visible_window = || {
+    let activate_visible_window = |hidden_window: &mut Option<(usize, u32)>| {
         for &pid in &pids {
             let Some(window) = tracker::find_app_window(pid) else {
                 continue;
@@ -1780,13 +1919,38 @@ fn activate_background_app(
                     return true;
                 }
             } else if hidden_window.is_none() {
-                hidden_window = Some((window, pid));
+                *hidden_window = Some((window, pid));
             }
         }
         false
     };
-    if double_click.is_none() && activate_visible_window() {
+    if double_click.is_none() && activate_visible_window(&mut hidden_window) {
         return;
+    }
+    // Open intent with only a hidden frame window (tray-resident apps such
+    // as WinAuth): restore it directly instead of posting tray clicks the
+    // app may ignore and then waiting on the slow Explorer forward / exe
+    // relaunch fallback. find_app_window only returns titled frame windows
+    // with a system menu as the hidden fallback, so this does not surface
+    // helper windows. Gesture clicks (double_click.is_some()) keep the
+    // tray-notification route so toggle-style apps still toggle.
+    if double_click.is_none()
+        && let Some((window, pid)) = hidden_window
+        && try_window_activation(owner, window, pid, &app.exe_path, generation)
+    {
+        // Give the app a moment to actually show; if it re-hides itself
+        // (some apps intercept the show), fall through to the tray route.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if !activation_is_current(generation)
+            || source_flyout
+                .as_ref()
+                .is_some_and(flyout::LiveUpdateHandle::is_closed)
+        {
+            return;
+        }
+        if unsafe { IsWindowVisible(window as HWND) } != 0 {
+            return;
+        }
     }
     // The process is verified running with the matching image path. Normally,
     // activation must reuse that instance (#425/#428).
@@ -1866,7 +2030,7 @@ fn activate_background_app(
         // Explorer can lack a clickable native icon while the Windows taskbar
         // is hidden. Try visible windows first, then any hidden frame window
         // owned by the tray process, without spawning a second instance.
-        if !multiple_icons && activate_visible_window() {
+        if !multiple_icons && activate_visible_window(&mut hidden_window) {
             return;
         }
         if let Some((window, pid)) = hidden_window
@@ -1889,6 +2053,163 @@ fn activate_background_app(
     if activation_is_current(generation) {
         show_action_error(0, loc::t(loc::Key::ErrorOpenBackgroundApp));
     }
+}
+
+/// Normalizes an executable path for exact case-insensitive matching without
+/// touching the filesystem.
+fn normalized_exe_path(path: &str) -> String {
+    let trimmed = path.trim().trim_matches('"');
+    let lower = trimmed.replace('/', "\\").to_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix(r"\\?\unc\")
+        .or_else(|| lower.strip_prefix(r"\??\unc\"))
+    {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = lower
+        .strip_prefix(r"\\?\")
+        .or_else(|| lower.strip_prefix(r"\??\"))
+    {
+        rest.to_owned()
+    } else {
+        lower
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LiveTrayWakeMatch<'a> {
+    None,
+    Unique(&'a LiveTrayIcon),
+    Ambiguous,
+}
+
+fn classify_tray_wake_live_icon<'a>(
+    icons: &'a [LiveTrayIcon],
+    target_exe: &str,
+) -> LiveTrayWakeMatch<'a> {
+    let wanted = normalized_exe_path(target_exe);
+    if wanted.is_empty() {
+        return LiveTrayWakeMatch::None;
+    }
+    let mut matches = icons.iter().filter(|icon| {
+        icon.pid != 0 && !icon.hidden && normalized_exe_path(&icon.exe_path) == wanted
+    });
+    match (matches.next(), matches.next()) {
+        (Some(icon), None) => LiveTrayWakeMatch::Unique(icon),
+        (Some(_), Some(_)) => LiveTrayWakeMatch::Ambiguous,
+        (None, _) => LiveTrayWakeMatch::None,
+    }
+}
+
+fn select_tray_wake_enumerated_app(
+    apps: Vec<BackgroundApp>,
+    target_exe: &str,
+) -> Option<BackgroundApp> {
+    let wanted = normalized_exe_path(target_exe);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut matches = apps
+        .into_iter()
+        .filter(|app| app.pid != 0 && normalized_exe_path(&app.exe_path) == wanted);
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
+fn has_running_process_exact(target_exe: &str) -> bool {
+    let wanted_file = file_lower(target_exe);
+    let wanted_full = normalized_exe_path(target_exe);
+    if wanted_file.is_empty() || wanted_full.is_empty() {
+        return false;
+    }
+    let mut processes = RunningProcessMap::capture();
+    let Some(pids) = processes.by_file.get(&wanted_file).cloned() else {
+        return false;
+    };
+    let current_session = process_session_id(std::process::id());
+    pids.into_iter().any(|pid| {
+        if current_session.is_some() && process_session_id(pid) != current_session {
+            return false;
+        }
+        processes
+            .full_path_lower(pid)
+            .is_some_and(|image| normalized_exe_path(image) == wanted_full)
+    })
+}
+
+/// Dock app-pin click for an app with no visible window: if the exact
+/// executable is already running with a tray icon, wake that instance
+/// through the tray activation route instead of executing the exe again
+/// (which some apps treat as a fresh start). Returns `false` when the pin
+/// cannot be tray-woken or the worker fails to spawn, so the caller launches
+/// normally.
+pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
+    if !pins::can_attempt_tray_wake(launch_path) {
+        return false;
+    }
+    let launch_path = launch_path.trim().to_owned();
+    let point = tray_cursor_position();
+    if let Err(error) = std::thread::Builder::new()
+        .name("opentaskbar-pin-wake".into())
+        .spawn(move || {
+            // Resolve `.lnk` shortcuts off the UI thread so slow, offline, or
+            // network shortcuts never stall the dock window procedure.
+            let Some(path) = pins::tray_wake_target_exe(&launch_path) else {
+                launch_app_from_owner(owner, launch_path);
+                return;
+            };
+            // Fast path: a single visible live-observed tray icon for the exact
+            // normalized path needs no process scan or registry/window enumeration.
+            let icons = live_tray::snapshot();
+            let ambiguous_live = match classify_tray_wake_live_icon(&icons, &path) {
+                LiveTrayWakeMatch::Unique(icon) => {
+                    let app = BackgroundApp {
+                        name: friendly_name(&icon.exe_path),
+                        tooltip: Some(icon.tooltip.clone()),
+                        exe_path: icon.exe_path.clone(),
+                        hwnd: 0,
+                        pid: icon.pid,
+                        key: None,
+                        tray_hwnd: icon.hwnd,
+                        tray_uid: Some(icon.uid),
+                        tray_guid: icon.guid.clone(),
+                        callback_message: icon.callback_message,
+                        tray_version: icon.version,
+                        registry_icon: None,
+                    };
+                    // Open intent (None) restores a hidden frame window directly
+                    // before falling back to tray posts, and still launches if the
+                    // process exited after the snapshot.
+                    let generation = next_activation_generation();
+                    activate_background_app(owner, app, generation, point, None, None);
+                    return;
+                }
+                LiveTrayWakeMatch::Ambiguous => true,
+                LiveTrayWakeMatch::None => false,
+            };
+            // Avoid full registry/window enumeration when no exact process is
+            // running or when the executable already has multiple visible icons.
+            if !ambiguous_live
+                && has_running_process_exact(&path)
+                && let Some(app) = select_tray_wake_enumerated_app(
+                    enumerate_background_apps_identity_only(),
+                    &path,
+                )
+            {
+                let generation = next_activation_generation();
+                activate_background_app(owner, app, generation, point, None, None);
+                return;
+            }
+            // Cold launch executes the original pin (shortcut included) so its
+            // working directory and launch semantics are kept. Never gate this
+            // on the shared tray-activation generation: clicking another pin
+            // must not silently drop this pin's launch.
+            launch_app_from_owner(owner, launch_path);
+        })
+    {
+        opentaskbar_core::log::warn(format!("Pin tray-wake worker failed to start: {error}"));
+        return false;
+    }
+    true
 }
 
 pub(super) fn open_pinned_app(owner_hwnd: usize, pin_key: &str) {
@@ -1952,7 +2273,9 @@ fn open_pinned_app_worker(
     point: POINT,
     double_click: Option<bool>,
 ) {
-    if let Some(app) = match_pinned_app(&enumerate_background_apps(), pin_key).cloned() {
+    if let Some(app) =
+        match_pinned_app(&enumerate_background_apps_identity_only(), pin_key).cloned()
+    {
         activate_background_app(owner, app, generation, point, double_click, None);
         return;
     }
@@ -2162,6 +2485,34 @@ fn post_live_tray_context_menu(app: &BackgroundApp, click_point: POINT) -> TrayC
     live_tray::post_tray_context_menu(&live, click_point)
 }
 
+/// Icon rebuilt from the row's own stored registration (`tray_hwnd`,
+/// `tray_uid`, `callback_message`). Used when the live snapshot cannot be
+/// matched to the row (registration predates the spy, or the icon was hydrated
+/// into the row before the gesture). `pid` stays pinned to `app.pid` so
+/// `live_tray::is_live_window_valid` verifies the HWND still belongs to the
+/// same process instead of matching a recycled handle. `version` is kept
+/// verbatim (`Option<u32>`) so legacy v0/v3 apps never receive v4 payloads and
+/// unobserved versions stay `None`. `live_tray::snapshot()` omits `NIS_HIDDEN`
+/// entries, so `hidden` cannot be verified from that snapshot alone; `false`
+/// here represents only the stored registration and not overflow membership.
+fn stored_tray_icon(app: &BackgroundApp) -> Option<LiveTrayIcon> {
+    if app.pid == 0 || app.tray_hwnd == 0 || app.callback_message == 0 {
+        return None;
+    }
+    Some(LiveTrayIcon {
+        hwnd: app.tray_hwnd,
+        uid: app.tray_uid.unwrap_or(0),
+        guid: app.tray_guid.clone(),
+        callback_message: app.callback_message,
+        version: app.tray_version,
+        tooltip: app.tooltip.clone().unwrap_or_default(),
+        image: None,
+        hidden: false,
+        pid: app.pid,
+        exe_path: app.exe_path.clone(),
+    })
+}
+
 /// Only consult the previous Dock instance for a missing or incomplete callback.
 fn gesture_icon(app: &BackgroundApp, icons: &[LiveTrayIcon]) -> Option<LiveTrayIcon> {
     let live = matching_live_tray_icon(app, icons);
@@ -2189,6 +2540,7 @@ fn gesture_icon(app: &BackgroundApp, icons: &[LiveTrayIcon]) -> Option<LiveTrayI
         })
     })
     .or_else(|| live.cloned())
+    .or_else(|| stored_tray_icon(app))
 }
 
 /// Matches a flyout row to a live notification icon without selecting an
@@ -3069,6 +3421,7 @@ fn stop_status_note(status: &StopStatus) -> Option<String> {
 fn build_live_tray_spec(
     state: &Mutex<TrayDiscoveryState>,
     stop_status: &Mutex<StopStatus>,
+    is_dark: bool,
 ) -> FlyoutSpec {
     let state = state
         .lock()
@@ -3077,7 +3430,7 @@ fn build_live_tray_spec(
         TrayDiscoveryState::Ready(snapshot) => Some(snapshot),
         _ => None,
     };
-    let mut spec = build_tray_flyout_spec(snapshot, &state);
+    let mut spec = build_tray_flyout_spec(snapshot, &state, is_dark);
     drop(state);
     let status = stop_status
         .lock()
@@ -3153,6 +3506,67 @@ fn row_icon(
         .or_else(|| snapshot.icons.get(&row.path).cloned())
 }
 
+/// Largest per-pixel channel difference before a pixel counts as coloured. Leaves room for
+/// rounding and slight neutral tinting.
+const MAX_GREY_CHROMA: u8 = 8;
+/// Largest channel difference within a glyph of a single grey tone. Leaves room for
+/// resampling noise.
+const MAX_TONE_SPREAD: u8 = 32;
+/// Pixels with less alpha show too little of their colour to count.
+const MIN_TONE_ALPHA: u8 = 32;
+/// A glyph with less contrast than this is hard to find on the panel.
+const MIN_GLYPH_CONTRAST: f64 = 2.0;
+
+/// The grey tone all visible pixels share. `None` for artwork with colours or several tones,
+/// such as a logo with a status badge.
+fn single_grey_tone(bgra: &[u8]) -> Option<u8> {
+    let mut darkest = u8::MAX;
+    let mut lightest = u8::MIN;
+    for &[b, g, r, alpha] in bgra.as_chunks::<4>().0 {
+        if alpha < MIN_TONE_ALPHA {
+            continue;
+        }
+        let low = b.min(g).min(r);
+        let high = b.max(g).max(r);
+        if high - low > MAX_GREY_CHROMA {
+            return None;
+        }
+        darkest = darkest.min(low);
+        lightest = lightest.max(high);
+    }
+    let spread = lightest.checked_sub(darkest)?;
+    (spread <= MAX_TONE_SPREAD).then(|| darkest.midpoint(lightest))
+}
+
+/// Repaints a glyph of a single grey tone in the text colour when it would vanish into the
+/// panel, such as a black logo on a dark one. Other artwork stays as the app drew it.
+fn readable_icon(icon: FlyoutIcon, is_dark: bool) -> FlyoutIcon {
+    // A contrast theme sets the colours of the panel whatever the app theme is.
+    let (ink, panel) = crate::platform::win32::forced_window_colors().unwrap_or_else(|| {
+        let palette = crate::design::active_palette(is_dark);
+        (palette.text_primary, palette.surface)
+    });
+    readable_on(icon, ink, panel)
+}
+
+fn readable_on(icon: FlyoutIcon, ink: Rgb, panel: Rgb) -> FlyoutIcon {
+    let vanishes = single_grey_tone(&icon.bgra).is_some_and(|tone| {
+        Rgba::from_rgb(tone, tone, tone).contrast_ratio(Rgba::from_rgb(panel.0, panel.1, panel.2))
+            < MIN_GLYPH_CONTRAST
+    });
+    if !vanishes {
+        return icon;
+    }
+    let mut bgra = icon.bgra.to_vec();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel[..3].copy_from_slice(&[ink.2, ink.1, ink.0]);
+    }
+    FlyoutIcon {
+        bgra: bgra.into(),
+        ..icon
+    }
+}
+
 fn row_title(row: &TrayFlyoutRow) -> String {
     row.app
         .as_ref()
@@ -3162,6 +3576,7 @@ fn row_title(row: &TrayFlyoutRow) -> String {
 fn tray_grid_cells(
     snapshot: &TrayFlyoutSnapshot,
     live_icons: &[LiveTrayIcon],
+    is_dark: bool,
 ) -> Vec<TrayIconCell> {
     let titles: Vec<String> = snapshot.rows.iter().map(row_title).collect();
     snapshot
@@ -3182,7 +3597,7 @@ fn tray_grid_cells(
                 id: APP_ICON_ID_BASE + index as u32,
                 identity: Some(row.gesture_identity()),
                 name: tooltip.unwrap_or_else(|| title.clone()),
-                icon: row_icon(row, live_icons, snapshot),
+                icon: row_icon(row, live_icons, snapshot).map(|icon| readable_icon(icon, is_dark)),
             }
         })
         .collect()
@@ -3209,13 +3624,15 @@ pub(super) fn button_tooltip() -> String {
 fn build_tray_flyout_spec(
     snapshot: Option<&TrayFlyoutSnapshot>,
     state: &TrayDiscoveryState,
+    is_dark: bool,
 ) -> FlyoutSpec {
-    let content = match snapshot {
-        Some(snapshot) if !snapshot.rows.is_empty() => {
-            FlyoutBlock::TrayIconGrid(tray_grid_cells(snapshot, &live_tray::cached_snapshot()))
-        }
-        _ => tray_note(snapshot, state),
-    };
+    let content =
+        match snapshot {
+            Some(snapshot) if !snapshot.rows.is_empty() => FlyoutBlock::TrayIconGrid(
+                tray_grid_cells(snapshot, &live_tray::cached_snapshot(), is_dark),
+            ),
+            _ => tray_note(snapshot, state),
+        };
     FlyoutSpec {
         atmosphere: None,
         title: Cow::Borrowed(""),
@@ -3258,7 +3675,8 @@ pub(super) fn open_background_apps_flyout(
             .as_ref()
             .map_or_else(Vec::new, |snap| snap.rows.clone()),
     ));
-    let initial_spec = build_tray_flyout_spec(cached.as_ref(), &TrayDiscoveryState::Loading);
+    let initial_spec =
+        build_tray_flyout_spec(cached.as_ref(), &TrayDiscoveryState::Loading, is_dark);
     let initial_state = cached.map_or(TrayDiscoveryState::Loading, TrayDiscoveryState::Ready);
     let state = Arc::new(Mutex::new(initial_state));
     let stop_status: Arc<Mutex<StopStatus>> = Arc::new(Mutex::new(StopStatus::default()));
@@ -3511,7 +3929,7 @@ pub(super) fn open_background_apps_flyout(
                         .clone_from(&snapshot.rows);
                 }
             }
-            flyout::LiveOutcome::Update(build_live_tray_spec(&live_state, &stop_status))
+            flyout::LiveOutcome::Update(build_live_tray_spec(&live_state, &stop_status, is_dark))
         }
         _ => flyout::LiveOutcome::Close,
     };
@@ -3598,8 +4016,9 @@ mod name_cache_tests {
 #[cfg(test)]
 mod tray_fix_tests {
     use super::{
-        BackgroundApp, LiveTrayIcon, TrayFlyoutRow, TrayIconInfo, apply_promoted_tray_import,
-        collect_promoted_pins, filter_and_deduplicate_live_apps, matching_live_tray_icon,
+        BackgroundApp, LiveTrayIcon, LiveTrayWakeMatch, TrayFlyoutRow, TrayIconInfo,
+        apply_promoted_tray_import, classify_tray_wake_live_icon, collect_promoted_pins,
+        filter_and_deduplicate_live_apps, matching_live_tray_icon, select_tray_wake_enumerated_app,
         sort_pinned_tray_rows_to_front, tray_pins_in_flyout_only,
     };
     use opentaskbar_core::settings::DockSettings;
@@ -3692,6 +4111,43 @@ mod tray_fix_tests {
             || panic!("visible window"),
             || false
         ));
+    }
+
+    #[test]
+    fn stored_tray_icon_preserves_version_and_requires_pid_and_hwnd() {
+        let base = BackgroundApp {
+            exe_path: r"C:\Apps\Tray.exe".into(),
+            pid: 4242,
+            tray_hwnd: 0x1234,
+            tray_uid: Some(7),
+            tray_guid: Some("tray-guid".into()),
+            callback_message: 0x8001,
+            tooltip: Some("Tray".into()),
+            ..Default::default()
+        };
+        for version in [None, Some(0), Some(3), Some(4)] {
+            let mut app = base.clone();
+            app.tray_version = version;
+            let icon = super::stored_tray_icon(&app).expect("valid stored tray row");
+            assert_eq!(icon.version, version);
+            assert_eq!(icon.pid, 4242);
+            assert_eq!(icon.hwnd, 0x1234);
+            assert_eq!(icon.uid, 7);
+            assert_eq!(icon.callback_message, 0x8001);
+            assert!(!icon.hidden);
+        }
+
+        let mut missing_pid = base.clone();
+        missing_pid.pid = 0;
+        assert!(super::stored_tray_icon(&missing_pid).is_none());
+
+        let mut missing_hwnd = base.clone();
+        missing_hwnd.tray_hwnd = 0;
+        assert!(super::stored_tray_icon(&missing_hwnd).is_none());
+
+        let mut missing_callback = base;
+        missing_callback.callback_message = 0;
+        assert!(super::stored_tray_icon(&missing_callback).is_none());
     }
 
     #[test]
@@ -3959,6 +4415,87 @@ mod tray_fix_tests {
         assert_eq!(
             settings.user_pinned_background_apps,
             [] as [std::string::String; 0]
+        );
+    }
+
+    fn live_wake_icon(exe_path: &str, pid: u32, uid: u32, hidden: bool) -> LiveTrayIcon {
+        LiveTrayIcon {
+            hwnd: 100,
+            uid,
+            guid: None,
+            callback_message: 0x8001,
+            version: Some(4),
+            tooltip: String::new(),
+            image: None,
+            hidden,
+            pid,
+            exe_path: exe_path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn tray_wake_live_match_requires_exact_visible_unique_path() {
+        let target = r"C:\Apps\WinAuth\app.exe";
+        let other_dir = [live_wake_icon(r"C:\Other\app.exe", 10, 1, false)];
+        assert_eq!(
+            classify_tray_wake_live_icon(&other_dir, target),
+            LiveTrayWakeMatch::None
+        );
+
+        let hidden = [live_wake_icon(target, 10, 1, true)];
+        assert_eq!(
+            classify_tray_wake_live_icon(&hidden, target),
+            LiveTrayWakeMatch::None
+        );
+
+        let normalized = [live_wake_icon(r"\\?\c:/apps/winauth/app.exe", 10, 1, false)];
+        assert!(matches!(
+            classify_tray_wake_live_icon(&normalized, target),
+            LiveTrayWakeMatch::Unique(icon) if icon.uid == 1
+        ));
+
+        let mixed_visibility = [
+            live_wake_icon(target, 10, 1, true),
+            live_wake_icon(target, 10, 2, false),
+        ];
+        assert!(matches!(
+            classify_tray_wake_live_icon(&mixed_visibility, target),
+            LiveTrayWakeMatch::Unique(icon) if icon.uid == 2
+        ));
+
+        let multiple_visible = [
+            live_wake_icon(target, 10, 1, false),
+            live_wake_icon(target, 10, 2, false),
+        ];
+        assert_eq!(
+            classify_tray_wake_live_icon(&multiple_visible, target),
+            LiveTrayWakeMatch::Ambiguous
+        );
+    }
+
+    #[test]
+    fn tray_wake_enumerated_match_requires_unique_exact_running_path() {
+        let target = r"C:\Apps\Notes\notes.exe";
+        let row = |exe_path: &str, pid: u32, uid: u32| BackgroundApp {
+            exe_path: exe_path.to_owned(),
+            pid,
+            tray_uid: Some(uid),
+            ..Default::default()
+        };
+
+        assert!(
+            select_tray_wake_enumerated_app(vec![row(r"C:\Other\notes.exe", 10, 1)], target)
+                .is_none()
+        );
+        assert!(select_tray_wake_enumerated_app(vec![row(target, 0, 1)], target).is_none());
+        assert_eq!(
+            select_tray_wake_enumerated_app(vec![row(r"c:/apps/notes/notes.exe", 42, 7)], target,)
+                .map(|app| app.pid),
+            Some(42)
+        );
+        assert!(
+            select_tray_wake_enumerated_app(vec![row(target, 42, 1), row(target, 42, 2)], target,)
+                .is_none()
         );
     }
 }
