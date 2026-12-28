@@ -374,7 +374,7 @@ gradient for a later gradient-capable consumer.
 | --- | --- |
 | Default | Surface fill, 1 DIP border, semantic ink |
 | Hover | `surface_hover` fill (or the variant's hover colour); no layout shift |
-| Pressed | Same fill as hover with opacity `0.84` (`BUTTON_ACTIVE_OPACITY`) |
+| Pressed | Primary buttons use `accent_pressed` (`pressed_bg`) with no opacity modifier. Other standard variants (secondary, danger, subtle, warning) use their base fill with opacity `0.84` (`BUTTON_ACTIVE_OPACITY`) |
 | Selected | Accent-soft fill and/or accent border; selected text uses `accent_fg` |
 | Focus | 1 DIP `focus_indicator` ring; visible only under keyboard modality for `FocusVisible` controls, always for text inputs |
 | Disabled | Opacity `0.45` (`DISABLED_OPACITY`), no hover, no focus, no click |

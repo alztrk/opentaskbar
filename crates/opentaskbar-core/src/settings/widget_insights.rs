@@ -183,7 +183,21 @@ impl PriceAlert {
             let (symbol, price) = input.split_once('<')?;
             (symbol, AlertDirection::Below, price)
         };
-        let symbol: String = symbol
+        let price = price.trim().parse::<f64>().ok()?;
+        Self {
+            market,
+            symbol: symbol.to_owned(),
+            direction,
+            price,
+        }
+        .normalized()
+    }
+
+    /// Applies the getter's stored-form invariants so any accepted alert is
+    /// returned unchanged by [`DockSettings::price_alerts`].
+    fn normalized(&self) -> Option<Self> {
+        let symbol: String = self
+            .symbol
             .chars()
             .filter(|ch| !ch.is_whitespace() && *ch != '/')
             .collect::<String>()
@@ -193,12 +207,11 @@ impl PriceAlert {
             && symbol
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '^' | '='));
-        let price = price.trim().parse::<f64>().ok()?;
-        (valid_symbol && price.is_finite() && price > 0.0).then_some(Self {
-            market,
+        (valid_symbol && self.price.is_finite() && self.price > 0.0).then(|| Self {
+            market: self.market,
             symbol,
-            direction,
-            price,
+            direction: self.direction,
+            price: self.price,
         })
     }
 
@@ -294,14 +307,13 @@ impl DockSettings {
     }
 
     pub fn set_price_alerts(&mut self, alerts: &[PriceAlert]) {
-        self.set_extra_string_list(
-            PRICE_ALERTS_KEY,
-            alerts
-                .iter()
-                .take(Self::PRICE_ALERTS_MAX)
-                .map(PriceAlert::to_stored)
-                .collect(),
-        );
+        let accepted: Vec<String> = alerts
+            .iter()
+            .filter_map(PriceAlert::normalized)
+            .take(Self::PRICE_ALERTS_MAX)
+            .map(|alert| alert.to_stored())
+            .collect();
+        self.set_extra_string_list(PRICE_ALERTS_KEY, accepted);
     }
 }
 
@@ -352,6 +364,58 @@ mod tests {
         ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn set_price_alerts_drops_values_the_getter_would_reject() {
+        let mut settings = DockSettings::default();
+        let invalid = [
+            PriceAlert {
+                market: AlertMarket::Crypto,
+                symbol: "BAD!".into(),
+                direction: AlertDirection::Above,
+                price: 10.0,
+            },
+            PriceAlert {
+                market: AlertMarket::Crypto,
+                symbol: "BTC".into(),
+                direction: AlertDirection::Above,
+                price: f64::NAN,
+            },
+            PriceAlert {
+                market: AlertMarket::Crypto,
+                symbol: "BTC".into(),
+                direction: AlertDirection::Above,
+                price: 0.0,
+            },
+            PriceAlert {
+                market: AlertMarket::Crypto,
+                symbol: "".into(),
+                direction: AlertDirection::Below,
+                price: -5.0,
+            },
+        ];
+        settings.set_price_alerts(&invalid);
+        assert!(settings.price_alerts().is_empty());
+
+        // Invalid entries must not consume cap slots ahead of valid ones.
+        let mut mixed: Vec<PriceAlert> = invalid.to_vec();
+        mixed.extend((1..=25).map(|price| PriceAlert {
+            market: AlertMarket::Stock,
+            symbol: "abc".into(),
+            direction: AlertDirection::Below,
+            price: f64::from(price),
+        }));
+        settings.set_price_alerts(&mixed);
+        let alerts = settings.price_alerts();
+        assert_eq!(alerts.len(), DockSettings::PRICE_ALERTS_MAX);
+        assert!(alerts.iter().all(|alert| alert.symbol == "ABC"));
+        assert_eq!(alerts[0].price, 1.0);
+        assert_eq!(alerts[19].price, 20.0);
+        // Every value returned by the setter path is reproduced by the getter.
+        let stored = settings.price_alerts();
+        settings.set_price_alerts(&stored);
+        assert_eq!(settings.price_alerts(), stored);
     }
 
     #[test]

@@ -785,16 +785,94 @@ pub fn forward_settings_deep_link(hwnd: HWND, link: &DeepLink) -> bool {
     sent != 0 && result != 0
 }
 
-fn focus_existing_settings_window_with_deep_link(forward: Option<&DeepLink>) -> bool {
-    let Some(hwnd) = find_settings_window() else {
-        return false;
+/// Result of handing a launch to an already-open Settings window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExistingWindowDelivery {
+    /// No Settings window was found (it may still be starting).
+    NotFound,
+    /// The window was focused; no deep link needed delivering.
+    Focused,
+    /// The existing window acknowledged the deep link.
+    Forwarded,
+    /// A Settings window exists but did not acknowledge the deep link.
+    ForwardFailed,
+}
+
+/// Bounded attempts to deliver one deep link to a live window.
+const DEEP_LINK_FORWARD_ATTEMPTS: usize = 2;
+
+fn deliver_to_existing_window(
+    forward: Option<&DeepLink>,
+    mut find: impl FnMut() -> Option<HWND>,
+    mut focus: impl FnMut(HWND),
+    mut forward_fn: impl FnMut(HWND, &DeepLink) -> bool,
+) -> ExistingWindowDelivery {
+    let Some(hwnd) = find() else {
+        return ExistingWindowDelivery::NotFound;
     };
-    if let Some(link) = forward.filter(|link| !link.is_empty()) {
-        let _ = forward_settings_deep_link(hwnd, link);
-    } else {
-        focus_settings_hwnd(hwnd);
+    let Some(link) = forward.filter(|link| !link.is_empty()) else {
+        focus(hwnd);
+        return ExistingWindowDelivery::Focused;
+    };
+    for _ in 0..DEEP_LINK_FORWARD_ATTEMPTS {
+        if forward_fn(hwnd, link) {
+            return ExistingWindowDelivery::Forwarded;
+        }
     }
-    true
+    ExistingWindowDelivery::ForwardFailed
+}
+
+fn deliver_to_existing_settings_window(forward: Option<&DeepLink>) -> ExistingWindowDelivery {
+    deliver_to_existing_window(
+        forward,
+        find_settings_window,
+        focus_settings_hwnd,
+        forward_settings_deep_link,
+    )
+}
+
+/// Slot path: a live window always keeps its exclusive right to open, but a
+/// rejected deep link is reported rather than mistaken for delivered navigation.
+fn deliver_to_existing_window_or_log(forward: Option<&DeepLink>) -> bool {
+    let delivery = deliver_to_existing_settings_window(forward);
+    if delivery == ExistingWindowDelivery::ForwardFailed {
+        opentaskbar_core::log::warn(
+            "Settings: the live Settings window did not acknowledge the deep link",
+        );
+    }
+    delivery != ExistingWindowDelivery::NotFound
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExistingWindowWait {
+    Handled,
+    ForwardFailed,
+    NotFound,
+}
+
+/// Polls for an existing Settings window. A live window that fails to accept
+/// the deep link ends the wait immediately so the caller can open a fallback
+/// instead of sleeping through the whole startup grace period.
+fn wait_for_existing_settings_window(
+    forward: Option<&DeepLink>,
+    attempts: usize,
+    poll_interval: std::time::Duration,
+    mut deliver: impl FnMut(Option<&DeepLink>) -> ExistingWindowDelivery,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> ExistingWindowWait {
+    for attempt in 0..attempts {
+        match deliver(forward) {
+            ExistingWindowDelivery::Focused | ExistingWindowDelivery::Forwarded => {
+                return ExistingWindowWait::Handled;
+            }
+            ExistingWindowDelivery::ForwardFailed => return ExistingWindowWait::ForwardFailed,
+            ExistingWindowDelivery::NotFound => {}
+        }
+        if attempt + 1 < attempts {
+            sleep(poll_interval);
+        }
+    }
+    ExistingWindowWait::NotFound
 }
 
 /// Per-session ownership of the Settings window, held for the `--settings` process lifetime.
@@ -808,6 +886,8 @@ pub struct SettingsInstanceLock {
 /// Acquires the Settings single-instance lock. `None` means another `--settings` process
 /// already owns it; any `forward` deep link has been delivered via `WM_COPYDATA` and that
 /// process' window has been focused (it may still be starting, so the lookup is retried briefly).
+/// When a live window does not acknowledge the deep link, this process opens its own
+/// fallback window instead of silently exiting without navigating.
 pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsInstanceLock> {
     let name = wide(SETTINGS_MUTEX_NAME);
     // SAFETY: named mutex with a NUL-terminated name; the handle stays open (and owned) for
@@ -818,13 +898,14 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
     };
     if handle == 0 {
         // Cannot coordinate: fall back to the window lookup only.
-        return if focus_existing_settings_window_with_deep_link(forward) {
-            None
-        } else {
-            Some(SettingsInstanceLock {
-                _handle: 0,
-                _fallback: 0,
-            })
+        return match deliver_to_existing_settings_window(forward) {
+            ExistingWindowDelivery::Focused | ExistingWindowDelivery::Forwarded => None,
+            ExistingWindowDelivery::NotFound | ExistingWindowDelivery::ForwardFailed => {
+                Some(SettingsInstanceLock {
+                    _handle: 0,
+                    _fallback: 0,
+                })
+            }
         };
     }
     if !already_exists {
@@ -833,14 +914,21 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
             _fallback: 0,
         });
     }
-    for _ in 0..30 {
-        if focus_existing_settings_window_with_deep_link(forward) {
-            return None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    match wait_for_existing_settings_window(
+        forward,
+        30,
+        std::time::Duration::from_millis(100),
+        deliver_to_existing_settings_window,
+        std::thread::sleep,
+    ) {
+        ExistingWindowWait::Handled => return None,
+        ExistingWindowWait::ForwardFailed => opentaskbar_core::log::warn(
+            "Settings: the live Settings window did not accept the deep link; opening a fallback",
+        ),
+        ExistingWindowWait::NotFound => {}
     }
-    // The mutex owner never produced a Settings window (stuck startup or an
-    // unrelated GPUI process that acquired the mutex). Swallowing the launch
+    // The mutex owner never produced a responsive Settings window (stuck startup,
+    // or a window that ignored the forwarded deep link). Swallowing the launch
     // would make Settings unreachable, so one fallback instance is opened. The
     // stale owner is not killed.
     let fallback_name = wide(SETTINGS_FALLBACK_MUTEX_NAME);
@@ -852,19 +940,27 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
     if fallback != 0 && fallback_exists {
         // Another launch is already opening the fallback window: wait for it
         // and forward instead of creating a second Settings process.
-        for _ in 0..50 {
-            if focus_existing_settings_window_with_deep_link(forward) {
+        match wait_for_existing_settings_window(
+            forward,
+            50,
+            std::time::Duration::from_millis(100),
+            deliver_to_existing_settings_window,
+            std::thread::sleep,
+        ) {
+            ExistingWindowWait::Handled => return None,
+            ExistingWindowWait::ForwardFailed => opentaskbar_core::log::warn(
+                "Settings: the fallback window did not accept the deep link; opening a local window",
+            ),
+            ExistingWindowWait::NotFound => {
+                opentaskbar_core::log::warn(
+                    "Settings: a fallback opener exists but no window appeared; giving up",
+                );
                 return None;
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        opentaskbar_core::log::warn(
-            "Settings: a fallback opener exists but no window appeared; giving up",
-        );
-        return None;
     }
     opentaskbar_core::log::warn(
-        "Settings: the single-instance owner has no Settings window after 3 s; opening a fallback",
+        "Settings: the single-instance owner has no usable Settings window after 3 s; opening a fallback",
     );
     Some(SettingsInstanceLock {
         _handle: handle,
@@ -912,7 +1008,7 @@ pub fn acquire_settings_window_slot(forward: Option<&DeepLink>) -> Option<Settin
             (handle, GetLastError() == ERROR_ALREADY_EXISTS)
         };
         if handle == 0 {
-            if focus_existing_settings_window_with_deep_link(forward) {
+            if deliver_to_existing_window_or_log(forward) {
                 return None;
             }
             opentaskbar_core::log::warn(
@@ -923,7 +1019,7 @@ pub fn acquire_settings_window_slot(forward: Option<&DeepLink>) -> Option<Settin
         if !already_exists {
             // An older or uncoordinated process may already own a window even
             // though it never created this slot: never open a second one.
-            if focus_existing_settings_window_with_deep_link(forward) {
+            if deliver_to_existing_window_or_log(forward) {
                 // SAFETY: our handle is not kept for this process lifetime.
                 unsafe { CloseHandle(handle as HANDLE) };
                 return None;
@@ -932,7 +1028,7 @@ pub fn acquire_settings_window_slot(forward: Option<&DeepLink>) -> Option<Settin
         }
         // SAFETY: this handle is only used to observe the existing object.
         unsafe { CloseHandle(handle as HANDLE) };
-        if focus_existing_settings_window_with_deep_link(forward) {
+        if deliver_to_existing_window_or_log(forward) {
             return None;
         }
         if std::time::Instant::now() >= deadline {
@@ -1040,6 +1136,138 @@ pub fn active_work_area(
         }
     }
     primary_display.and_then(primary_work_area)
+}
+
+#[cfg(test)]
+mod deep_link_delivery_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn fake_hwnd() -> HWND {
+        1 as HWND
+    }
+
+    #[test]
+    fn failed_forward_is_reported_and_retried_boundedly() {
+        let link = DeepLink::for_widget("clock").expect("known widget");
+        let mut forwards = 0;
+        let mut focused = 0;
+        let delivery = deliver_to_existing_window(
+            Some(&link),
+            || Some(fake_hwnd()),
+            |_| focused += 1,
+            |_, _| {
+                forwards += 1;
+                false
+            },
+        );
+        assert_eq!(delivery, ExistingWindowDelivery::ForwardFailed);
+        assert_eq!(forwards, DEEP_LINK_FORWARD_ATTEMPTS);
+        assert_eq!(focused, 0);
+
+        // A second attempt succeeds: the delivery is acknowledged.
+        let mut attempts = 0;
+        let delivery = deliver_to_existing_window(
+            Some(&link),
+            || Some(fake_hwnd()),
+            |_| {},
+            |_, _| {
+                attempts += 1;
+                attempts == 2
+            },
+        );
+        assert_eq!(delivery, ExistingWindowDelivery::Forwarded);
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn missing_window_and_plain_focus_are_distinct() {
+        let link = DeepLink::for_widget("clock").expect("known widget");
+        assert_eq!(
+            deliver_to_existing_window(Some(&link), || None, |_| {}, |_, _| false),
+            ExistingWindowDelivery::NotFound
+        );
+        let focused = AtomicUsize::new(0);
+        assert_eq!(
+            deliver_to_existing_window(
+                None,
+                || Some(fake_hwnd()),
+                |_| {
+                    focused.fetch_add(1, Ordering::Relaxed);
+                },
+                |_, _| false,
+            ),
+            ExistingWindowDelivery::Focused
+        );
+        assert_eq!(focused.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn forward_failure_stops_waiting_so_a_fallback_can_open() {
+        let link = DeepLink::for_widget("clock").expect("known widget");
+        let mut delivers = 0;
+        let mut slept = 0;
+        let outcome = wait_for_existing_settings_window(
+            Some(&link),
+            30,
+            std::time::Duration::from_millis(100),
+            |_| {
+                delivers += 1;
+                ExistingWindowDelivery::ForwardFailed
+            },
+            |_| slept += 1,
+        );
+        assert_eq!(outcome, ExistingWindowWait::ForwardFailed);
+        assert_eq!(delivers, 1);
+        assert_eq!(slept, 0);
+    }
+
+    #[test]
+    fn waiting_retries_until_a_window_appears() {
+        let link = DeepLink::for_widget("clock").expect("known widget");
+        let mut delivers = 0;
+        let mut slept = 0;
+        let outcome = wait_for_existing_settings_window(
+            Some(&link),
+            4,
+            std::time::Duration::from_millis(100),
+            |_| {
+                delivers += 1;
+                if delivers < 3 {
+                    ExistingWindowDelivery::NotFound
+                } else {
+                    ExistingWindowDelivery::Forwarded
+                }
+            },
+            |_| slept += 1,
+        );
+        assert_eq!(outcome, ExistingWindowWait::Handled);
+        assert_eq!(delivers, 3);
+        assert_eq!(slept, 2);
+        assert_eq!(
+            wait_for_existing_settings_window(
+                None,
+                2,
+                std::time::Duration::from_millis(100),
+                |_| ExistingWindowDelivery::NotFound,
+                |_| {},
+            ),
+            ExistingWindowWait::NotFound
+        );
+    }
+
+    #[test]
+    fn slot_path_keeps_the_live_window_and_logs_a_rejected_deep_link() {
+        let link = DeepLink::for_widget("clock").expect("known widget");
+        let delivered = deliver_to_existing_window(
+            Some(&link),
+            || Some(fake_hwnd()),
+            |_| {},
+            |_, _| false,
+        );
+        assert_eq!(delivered, ExistingWindowDelivery::ForwardFailed);
+        assert_ne!(delivered, ExistingWindowDelivery::NotFound);
+    }
 }
 
 #[cfg(test)]

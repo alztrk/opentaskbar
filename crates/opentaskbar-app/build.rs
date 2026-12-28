@@ -40,6 +40,16 @@ fn main() {
         // modals and dropdown popovers never overflow Windows' default 1 MiB stack.
         if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             println!("cargo:rustc-link-arg-bin=OpenTaskBar=/STACK:8388608");
+            // Export the GPU-preference data words from the final PE. They must be
+            // data exports (not function exports) so NVIDIA/AMD drivers read the
+            // value in the process image; `/EXPORT:...,DATA` also keeps the statics
+            // through LTO and `/OPT:REF`.
+            for symbol in [
+                "NvOptimusEnablement",
+                "AmdPowerXpressRequestHighPerformance",
+            ] {
+                println!("cargo:rustc-link-arg-bin=OpenTaskBar=/EXPORT:{symbol},DATA");
+            }
         }
         // Generate the resource script so VERSIONINFO always matches the
         // workspace version (Properties > Details showed blank/gray fields
