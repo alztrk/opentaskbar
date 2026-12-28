@@ -340,3 +340,83 @@ impl SettingsView {
         blocks
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Entity, TestAppContext, VisualTestContext, px};
+    use opentaskbar_core::settings::DockSettings;
+    use opentaskbar_ui::settings_search::{SettingsPage, SettingsSearchEntry};
+
+    fn open(cx: &mut TestAppContext) -> (Entity<SettingsView>, &mut VisualTestContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SettingsView::new_with_recovery(
+                DockSettings::default(),
+                None,
+                gpui::size(px(1180.0), px(860.0)),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    fn entry() -> SettingsSearchEntry {
+        SettingsSearchEntry {
+            page: SettingsPage::Dock,
+            title: loc::t(loc::Key::PreviewsEnabled).to_owned(),
+            section: String::new(),
+            keywords: String::new(),
+            widget_filter: None,
+            expand_widget: None,
+            row_id: "PreviewsEnabled".to_owned(),
+        }
+    }
+
+    #[test]
+    fn reopening_same_search_result_does_not_let_older_clear_shorten_highlight() {
+        let mut test = TestAppContext::single();
+        let (view, cx) = open(&mut test);
+        let open_result = |cx: &mut VisualTestContext| {
+            cx.update(|_, app| {
+                view.update(app, |this, cx| {
+                    this.open_search_result(entry(), cx);
+                });
+            });
+        };
+
+        open_result(cx);
+        assert_eq!(
+            cx.update(|_, app| view.read(app).highlight_row.clone()),
+            Some("PreviewsEnabled".to_owned())
+        );
+        // First jump's anchor phase finishes; second jump happens before the first
+        // jump's 1.85 s clear deadline.
+        cx.background_executor
+            .advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        open_result(cx);
+
+        // Advance past the first task's clear deadline but still inside the second
+        // highlight's own 1.8 s window (second started at 600 ms; first clear due at 1850 ms).
+        cx.background_executor
+            .advance_clock(Duration::from_millis(1300));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, app| view.read(app).highlight_row.clone()),
+            Some("PreviewsEnabled".to_owned()),
+            "older highlight clear must not shorten the newer highlight"
+        );
+
+        // After the second highlight's own window it clears normally.
+        cx.background_executor
+            .advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, app| view.read(app).highlight_row.clone()),
+            None
+        );
+        crate::window_chrome::reset_window_change_signal();
+    }
+}
