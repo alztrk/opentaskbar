@@ -606,21 +606,6 @@ pub fn process_image_path(pid: u32) -> Option<String> {
     (queried && len > 0).then(|| String::from_utf16_lossy(&path[..len as usize]))
 }
 
-/// The application process `pid` belongs to for per-application network
-/// traffic. The kernel and processes this user cannot query count as System.
-pub fn identify_traffic_process(pid: u32) -> AppIdentity {
-    match process_image_path(pid).filter(|_| pid > 4) {
-        Some(path) => AppIdentity {
-            name: process_name_from_path(&path),
-            exe_path: Some(path),
-        },
-        None => AppIdentity {
-            name: loc::t(loc::Key::NetworkSystemTraffic).to_owned(),
-            exe_path: None,
-        },
-    }
-}
-
 /// Every queryable real process, merged by executable name, with its memory and
 /// cumulative CPU time.
 pub fn sample_processes() -> Vec<TopProcess> {

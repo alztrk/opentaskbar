@@ -8,7 +8,6 @@ use opentaskbar_ui::flyout::{
     FlyoutButton, GalleryBadge, GalleryInk, GalleryItem, GalleryQuote, GallerySelect,
     GallerySurface, GalleryText,
 };
-use opentaskbar_widgets::telemetry::TrafficWindow;
 use std::borrow::Cow;
 
 /// Shared refresh button for flyout detail specs (row id 1).
