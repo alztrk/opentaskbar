@@ -8976,6 +8976,68 @@ fn island_clock_ignores_the_dock_appearance() {
 }
 
 #[test]
+fn high_contrast_timezone_clock_keeps_system_inks_and_hover_feedback() {
+    use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
+
+    let _guard = design::theme::theme_test_guard();
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let spec = WidgetChipSpec::Clock {
+        layout: ClockDateLayout::Beside,
+        appearance: ClockAppearance::TimezoneCapsule,
+        sky_time: crate::dock::dynamic_island::SkyTime::default(),
+        time: "14:35".into(),
+        date: "26 Dec".into(),
+        weekday: "Sat".into(),
+        hour: 14,
+        minute: 35,
+        second: None,
+        day: 26,
+        month_short: "Dec".into(),
+        weekday_full: "Saturday".into(),
+        year: 2026,
+        tz_label: "UTC+3".into(),
+        numeric_date: false,
+        font: None,
+    };
+    let width = engine
+        .dock_clock_min_width(&spec)
+        .expect("timezone clock width");
+    for dark in [true, false] {
+        for dpi in [1.0_f32, 1.5, 2.0] {
+            let render = |interaction| {
+                let _colors = TestSystemColors::set(Some(TEST_CONTRAST_PAIR));
+                engine
+                    .paint_widget_chip_surface(
+                        &spec,
+                        width,
+                        40.0,
+                        dpi,
+                        dark,
+                        interaction,
+                        None,
+                        1.0,
+                        ChipChrome::FrostedPill,
+                        &ChipPaintData::Live,
+                        |engine, width, height, paint| {
+                            engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                        },
+                    )
+                    .expect("high-contrast timezone clock render")
+            };
+            let idle = render(WidgetInteraction::Idle);
+            let hovered = render(WidgetInteraction::Hovered(None));
+            assert_image_only_system_pair(&idle, "timezone clock idle");
+            assert_image_only_system_pair(&hovered, "timezone clock hovered");
+            assert_ne!(
+                idle.as_raw(),
+                hovered.as_raw(),
+                "hover feedback disappeared at dark={dark}, dpi={dpi}"
+            );
+        }
+    }
+}
+
+#[test]
 fn high_contrast_calendar_leaf_keeps_its_month_readable() {
     let engine = DcompEngine::for_previews().expect("headless preview");
     let spec = |month: &str| WidgetChipSpec::Clock {

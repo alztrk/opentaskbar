@@ -685,49 +685,30 @@ pub(super) unsafe fn paint_clock_style(
                 }
             }
 
-            // 6. Timezone Capsule: time/date + sun/moon glyph & UTC offset badge
+            // 6. Timezone offset: time/date + sun/moon glyph & UTC offset
             ClockAppearance::TimezoneCapsule => {
                 let tz_text_w = measure_w(args.tz_label, &fmt_badge_c);
-                let badge_w = (10.0 + 4.0 + tz_text_w + 12.0).max(46.0);
+                let offset_w = (10.0 + 4.0 + tz_text_w + 12.0).max(46.0);
                 let text_w = time_w.max(if args.date.is_empty() {
                     0.0
                 } else {
                     measure_w(args.date, &fmt_date_l)
                 });
-                let total = text_w + 8.0 + badge_w;
+                let total = text_w + 8.0 + offset_w;
                 let start_x = ((w - total) * 0.5).max(9.0);
-                let badge_l = (start_x + text_w + 8.0).min(w - badge_w - 6.0);
-                let badge_h = 20.0_f32;
-                let badge_t = cy - badge_h * 0.5;
+                let offset_l = (start_x + text_w + 8.0).min(w - offset_w - 6.0);
+                let label_t = cy - 10.0;
 
-                draw_time_date_col(start_x, (badge_l - 4.0).max(start_x + 8.0), args.date);
+                draw_time_date_col(start_x, (offset_l - 4.0).max(start_x + 8.0), args.date);
 
-                let badge_bg = if args.is_dark {
-                    color_rgba(255, 255, 255, 0.07)
-                } else {
-                    color_rgba(15, 23, 42, 0.06)
-                };
-                let badge_border = if args.is_dark {
-                    color_rgba(255, 255, 255, 0.10)
-                } else {
-                    color_rgba(15, 23, 42, 0.12)
-                };
-                let bg_brush = dc.CreateSolidColorBrush(&badge_bg, None)?;
-                let border_brush = dc.CreateSolidColorBrush(&badge_border, None)?;
                 let phase_brush = dc.CreateSolidColorBrush(
                     &color_rgba(phase_rgb.0, phase_rgb.1, phase_rgb.2, 0.96),
                     None,
                 )?;
-                let badge_rr = D2D1_ROUNDED_RECT {
-                    rect: rect(badge_l, badge_t, badge_l + badge_w, badge_t + badge_h),
-                    radiusX: 5.0,
-                    radiusY: 5.0,
-                };
-                dc.FillRoundedRectangle(&badge_rr, &bg_brush);
-                dc.DrawRoundedRectangle(&badge_rr, &border_brush, 1.0, None);
 
-                // Sun or crescent moon glyph on left of badge
-                let gcx = badge_l + 10.0;
+                // Keep the day/night and UTC cues without drawing a second surface
+                // inside the user's chip background.
+                let gcx = offset_l + 10.0;
                 let gcy = cy;
                 if is_night {
                     let _ = draw_chip_crescent(
@@ -768,7 +749,7 @@ pub(super) unsafe fn paint_clock_style(
                     }
                 }
 
-                let tz_l = badge_l + 16.5;
+                let tz_l = offset_l + 16.5;
                 let fmt_tz_l = renderer.cached_text_format_for_family(
                     design::fonts::scaled_size(9.8),
                     true,
@@ -778,7 +759,7 @@ pub(super) unsafe fn paint_clock_style(
                 draw_text(
                     args.tz_label,
                     &fmt_tz_l,
-                    rect(tz_l, badge_t, badge_l + badge_w - 4.0, badge_t + badge_h),
+                    rect(tz_l, label_t, offset_l + offset_w - 4.0, label_t + 20.0),
                     s_brush,
                 );
             }
