@@ -17,7 +17,7 @@ use crate::plainui_theme::rgba_u32_to_hsla;
 use crate::*;
 
 const RULE_MINUTE_STEP: i32 = 30;
-const RULE_MINUTE_MAX: i32 = 24 * 60 - RULE_MINUTE_STEP;
+const RULE_MINUTE_MAX: i32 = 24 * 60 - 1;
 
 /// Curated glass tint presets paired with the active theme accent.
 const GLASS_PRESET_HEXES: [&str; 8] = [
@@ -937,6 +937,18 @@ mod tests {
         assert_eq!(format_rule_minute(18 * 60, true), "18:00");
         let twelve = format_rule_minute(18 * 60, false);
         assert!(twelve.starts_with("6:00 "), "got {twelve}");
+    }
+
+    #[test]
+    fn time_range_stepper_preserves_the_last_valid_minute() {
+        let late_minute = RULE_MINUTE_MAX as u16;
+        assert_eq!(late_minute, 23 * 60 + 59);
+        assert_eq!(format_rule_minute(late_minute, true), "23:59");
+
+        let step_up = (RULE_MINUTE_MAX + RULE_MINUTE_STEP).clamp(0, RULE_MINUTE_MAX);
+        assert_eq!(step_up as u16, late_minute);
+        let step_down = (RULE_MINUTE_MAX - RULE_MINUTE_STEP).clamp(0, RULE_MINUTE_MAX);
+        assert_eq!(format_rule_minute(step_down as u16, true), "23:29");
     }
 
     #[gpui::test]
