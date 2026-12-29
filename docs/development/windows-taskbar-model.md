@@ -234,7 +234,7 @@ cargo test --workspace
 cargo check --workspace
 
 cargo xtask gate locale
-cargo xtask gate version --tag v0.3.6-stable
+cargo xtask gate version --tag v0.3.8-stable
 ```
 
 | Kontrol | Ne doğrular |
@@ -245,7 +245,7 @@ cargo xtask gate version --tag v0.3.6-stable
 | `crates/opentaskbar-shell/src/journal.rs` (unit) | Bozuk/eski journal, `*.tmp` atomic yazım, desteklenen bit maskesi |
 | `crates/opentaskbar-shell/src/watchdog.rs` (unit) | `--watchdog` argümanı, heartbeat token'ı, clean-exit sinyali |
 | `cargo xtask gate locale` | 25 × 2758 Rust anahtarı, gerekli sözleşme anahtarları |
-| `cargo xtask gate version` | Tag ↔ Cargo workspace `0.3.6` ↔ MSIX `0.3.6.0` |
+| `cargo xtask gate version` | Tag ↔ Cargo workspace `0.3.8` ↔ MSIX `0.3.8.0` |
 
 ### Canlı smoke kontrol listesi
 

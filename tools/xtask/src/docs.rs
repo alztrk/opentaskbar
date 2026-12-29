@@ -6,7 +6,7 @@
 //! Only local links are checked; external URLs stay out of the required gate so
 //! CI never fails on network availability.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -22,6 +22,7 @@ struct Facts {
     architectures: Vec<&'static str>,
     catalog_widgets: usize,
     total_widgets: usize,
+    catalog_keys: usize,
     themes: usize,
     languages: Vec<String>,
 }
@@ -111,6 +112,12 @@ fn locale_tags(root: &Path) -> Result<Vec<String>, String> {
         .collect();
     tags.sort();
     Ok(tags)
+}
+
+fn catalog_key_count(text: &str) -> Result<usize, String> {
+    let catalog: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(text)
+        .map_err(|error| format!("Invalid en-US locale catalog: {error}"))?;
+    Ok(catalog.values().map(BTreeMap::len).sum())
 }
 
 fn architectures(config: &str) -> Vec<&'static str> {
@@ -366,6 +373,15 @@ fn facts(root: &Path) -> Result<Facts, Vec<String>> {
             Vec::new()
         }
     };
+    let catalog_keys = match read(&root.join("crates/opentaskbar-core/locales/en-US.json"))
+        .and_then(|text| catalog_key_count(&text))
+    {
+        Ok(value) => value,
+        Err(error) => {
+            failures.push(error);
+            0
+        }
+    };
     let target_config = read(&root.join(".cargo/config.toml")).unwrap_or_default();
     let architectures = architectures(&target_config);
     if architectures.len() != 2 {
@@ -382,6 +398,7 @@ fn facts(root: &Path) -> Result<Facts, Vec<String>> {
         architectures,
         catalog_widgets,
         total_widgets,
+        catalog_keys,
         themes,
         languages,
     })
@@ -505,6 +522,53 @@ fn readme_failures(root: &Path, facts: &Facts, failures: &mut Vec<String>) {
     }
 }
 
+fn source_derived_doc_requirements(facts: &Facts) -> [(&'static str, String); 6] {
+    let release_base = facts
+        .version
+        .strip_suffix("-stable")
+        .unwrap_or(&facts.version);
+    [
+        (
+            "SECURITY.md",
+            format!("Latest stable release (currently {})", facts.version),
+        ),
+        (
+            "docs/development/windows-taskbar-model.md",
+            format!(
+                "{} × {} Rust anahtarı",
+                facts.languages.len(),
+                facts.catalog_keys
+            ),
+        ),
+        (
+            "docs/guides/localization.md",
+            format!("({} keys each)", facts.catalog_keys),
+        ),
+        (
+            "docs/development/windows-taskbar-model.md",
+            format!("cargo xtask gate version --tag v{}", facts.version),
+        ),
+        (
+            "docs/development/windows-taskbar-model.md",
+            format!("Cargo workspace `{release_base}` ↔ MSIX `{release_base}.0`"),
+        ),
+        (
+            "docs/development/windows-reliability-audit.md",
+            format!("Cargo `{release_base}` ↔ MSIX `{release_base}.0`"),
+        ),
+    ]
+}
+
+fn source_derived_doc_failures(root: &Path, facts: &Facts, failures: &mut Vec<String>) {
+    for (relative_path, expected) in source_derived_doc_requirements(facts) {
+        let path = root.join(relative_path);
+        match read(&path) {
+            Ok(text) => require(&text, &expected, relative_path, failures),
+            Err(error) => failures.push(error),
+        }
+    }
+}
+
 fn readme_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let entries =
         fs::read_dir(root).map_err(|error| format!("Cannot read {}: {error}", root.display()))?;
@@ -552,6 +616,7 @@ pub(crate) fn run() -> Result<String, Vec<String>> {
     let facts = facts(&root)?;
     let mut failures = Vec::new();
     readme_failures(&root, &facts, &mut failures);
+    source_derived_doc_failures(&root, &facts, &mut failures);
     let files = markdown_files(&root).map_err(|error| vec![error])?;
     let links = check_links(&files, &mut failures);
     if failures.is_empty() {
@@ -724,6 +789,58 @@ mod tests {
                 "1.99".to_owned(),
                 vec!["crates/a".to_owned(), "tools/b".to_owned()]
             ))
+        );
+    }
+
+    #[test]
+    fn locale_catalog_key_count_counts_entries_in_each_category() {
+        assert_eq!(
+            catalog_key_count(
+                r#"{"Dock":{"Start":"Start","Stop":"Stop"},"Settings":{"Save":"Save"}}"#
+            ),
+            Ok(3)
+        );
+        assert!(catalog_key_count(r#"{"Dock":"invalid"}"#).is_err());
+    }
+
+    #[test]
+    fn source_derived_docs_track_workspace_version_and_catalog_facts() {
+        let facts = Facts {
+            version: "9.1.2-stable".to_owned(),
+            msrv: "1.100".to_owned(),
+            members: Vec::new(),
+            architectures: Vec::new(),
+            catalog_widgets: 0,
+            total_widgets: 0,
+            catalog_keys: 345,
+            themes: 0,
+            languages: vec!["en-US".to_owned(); 12],
+        };
+        assert_eq!(
+            source_derived_doc_requirements(&facts),
+            [
+                (
+                    "SECURITY.md",
+                    "Latest stable release (currently 9.1.2-stable)".to_owned()
+                ),
+                (
+                    "docs/development/windows-taskbar-model.md",
+                    "12 × 345 Rust anahtarı".to_owned()
+                ),
+                ("docs/guides/localization.md", "(345 keys each)".to_owned()),
+                (
+                    "docs/development/windows-taskbar-model.md",
+                    "cargo xtask gate version --tag v9.1.2-stable".to_owned()
+                ),
+                (
+                    "docs/development/windows-taskbar-model.md",
+                    "Cargo workspace `9.1.2` ↔ MSIX `9.1.2.0`".to_owned()
+                ),
+                (
+                    "docs/development/windows-reliability-audit.md",
+                    "Cargo `9.1.2` ↔ MSIX `9.1.2.0`".to_owned()
+                ),
+            ]
         );
     }
 
