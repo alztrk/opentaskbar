@@ -14,7 +14,7 @@ fn can_add_prayer_extra_location(
     if country.len() != 2
         || !country.chars().all(|ch| ch.is_ascii_alphabetic())
         || city.is_empty()
-        || city.len() > 80
+        || city.chars().count() > 80
         || extras.len() + 1 >= opentaskbar_core::settings::MAX_PRAYER_LOCATIONS
     {
         return false;
@@ -583,6 +583,18 @@ mod tests {
         assert!(!can_add_prayer_extra_location(
             "TR",
             &"x".repeat(81),
+            None,
+            &[]
+        ));
+        assert!(can_add_prayer_extra_location(
+            "CN",
+            &"界".repeat(27),
+            None,
+            &[]
+        ));
+        assert!(!can_add_prayer_extra_location(
+            "CN",
+            &"界".repeat(81),
             None,
             &[]
         ));
