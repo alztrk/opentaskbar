@@ -190,6 +190,50 @@ fn detail_fixture() -> IslandDetailSpec {
 }
 
 #[test]
+fn island_battery_and_quota_details_render_live_readings() {
+    let _guard = design::theme::theme_test_guard();
+    let engine = DcompEngine::for_previews().expect("preview engine");
+    for (is_dark, dpi) in [(false, 1.0), (true, 1.5)] {
+        let render = |id: &str, ratio: f32, reading: &'static str| {
+            let mut spec = detail_fixture();
+            spec.widget_id = id.to_owned();
+            spec.rows[0].progress = Some(ratio);
+            spec.rows[0].value = reading.into();
+            let layout = island_detail_layout(440.0, 34.0, 246.0, spec.rows.len(), 1);
+            let render = IslandDetailRender {
+                spec: &spec,
+                layout: &layout,
+                dpi,
+                is_dark,
+                system_colors: None,
+                hovered_button: None,
+                pressed_button: None,
+                open_full_label: "",
+                media: None,
+                prayer: None,
+                clock: None,
+                weather: None,
+                stats: None,
+                quotes: None,
+                live: None,
+                pack7: None,
+            };
+            engine
+                .with_island_detail_paint(&render, |width, height, paint| {
+                    engine.preview_pixels(width, height, paint)
+                })
+                .expect("render Island detail")
+        };
+        // The charge row is replaced by the dock chip. Its fill must still change.
+        assert_ne!(render("battery", 0.1, ""), render("battery", 0.8, ""));
+        let quota = render("aiusage_claude", 0.6, "60% · 2h");
+        assert_ne!(quota, render("aiusage_claude", 0.6, "60% · 3h"));
+        assert_ne!(quota, render("aiusage_claude", 0.6, "61% · 2h"));
+        assert_ne!(quota, render("aiusage_claude", 0.3, "60% · 2h"));
+    }
+}
+
+#[test]
 fn island_detail_uses_system_colours_for_text_and_action_states() {
     let _guard = design::theme::theme_test_guard();
     let engine = DcompEngine::for_previews().expect("preview engine");
