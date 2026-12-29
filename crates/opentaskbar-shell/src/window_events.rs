@@ -2,10 +2,10 @@
 //!
 //! Caches that enumerate or probe the window stack (the fullscreen walk and
 //! the capture-overlay scan) read this counter and refresh when it moves. The
-//! out-of-context shell hook bumps it for window create/show/hide/destroy,
-//! z-order changes and desktop switches, which are exactly the transitions
-//! those scans care about; the periodic scan interval is only a fallback for
-//! events the shell does not deliver.
+//! out-of-context shell hook bumps it for top-level show, hide and z-order
+//! changes, and for desktop switches. General create and destroy events do not
+//! bump this counter; the periodic scan interval is a fallback for missed
+//! transitions and for changes the hook does not observe.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

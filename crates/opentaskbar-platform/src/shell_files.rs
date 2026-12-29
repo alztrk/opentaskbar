@@ -22,6 +22,7 @@ const FOF_RENAMEONCOLLISION: u16 = 0x0008;
 const FOF_ALLOWUNDO: u16 = 0x0040;
 const FOF_NOCONFIRMMKDIR: u16 = 0x0200;
 const ERROR_CANCELLED: i32 = 0x04C7;
+const DE_OPCANCELLED: i32 = 0x0075;
 
 /// Kullanıcının gerçek Masaüstü dizini (OneDrive yeniden yönlendirmesi dahil).
 fn desktop_directory() -> Option<String> {
@@ -233,7 +234,7 @@ pub fn transfer_to_desktop(paths: &[String], copy: bool) -> Result<(), String> {
     );
     if result == 0 && !aborted {
         Ok(())
-    } else if aborted || result == ERROR_CANCELLED {
+    } else if aborted || result == ERROR_CANCELLED || result == DE_OPCANCELLED {
         Err("cancelled".to_owned())
     } else {
         Err(format!("SHFileOperation failed: 0x{result:X}"))
@@ -302,8 +303,7 @@ pub fn double_nul(paths: &[String]) -> Vec<u16> {
 
 /// Classifies a `windows_sys::Win32::UI::Shell::SHFileOperationW` return code and `fAnyOperationsAborted` flag.
 pub fn classify_result(hr: i32, aborted: bool) -> FileOperationOutcome {
-    // 0x4C = ERROR_CANCELLED; DE_OPCANCELLED is surfaced through `fAnyOperationsAborted`.
-    if aborted || hr == 0x4C {
+    if aborted || hr == ERROR_CANCELLED || hr == DE_OPCANCELLED {
         FileOperationOutcome::Cancelled
     } else if hr == 0 {
         FileOperationOutcome::Success

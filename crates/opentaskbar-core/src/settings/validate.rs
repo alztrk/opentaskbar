@@ -742,7 +742,7 @@ impl DockSettings {
         if !AWAKE_DURATION_PRESETS.contains(&self.awake_default_minutes) {
             errors.push("AwakeDefaultMinutesInvalid");
         }
-        if self.prayer_city.len() > 80 || self.prayer_country.len() > 2 {
+        if self.prayer_city.chars().count() > 80 || self.prayer_country.len() > 2 {
             errors.push("PrayerLocationTooLong");
         }
         if self.plausible_site_id.len() > 128

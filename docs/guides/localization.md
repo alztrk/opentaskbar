@@ -178,20 +178,24 @@ by the platform shaper.
 
 ## Add or improve a language
 
-Translations are simple text files named after the language and region, for example
-`fr-FR.json`, in `crates/opentaskbar-core/locales/`.
+For an already-supported language, edit its existing catalog in
+`crates/opentaskbar-core/locales/`, such as `fr-FR.json`. Updating a supported catalog is
+data-only: the app already registers that language and picks up catalog text automatically.
 
-1. Copy `en-US.json` and rename it to the new language's tag, such as `fr-FR.json`.
+To add a language that is not already supported:
+
+1. Copy `en-US.json` and rename it to the new language's tag.
 2. Translate the text on the right side of each line. Leave the names on the left unchanged.
 3. Leave markers like `{0}` exactly as they are. They're replaced with a number or name while
    the app runs. Their order may change when the grammar requires it, but none may be lost.
-4. Save the file. It's picked up automatically, no coding needed, and no menu to edit.
+4. Save the catalog, then complete the registrations below. A new file by itself is not enough
+   to add a supported language.
 
-Then register the tag in the catalog list (`crates/opentaskbar-core/src/i18n.rs`), the key
-parity lists (`crates/opentaskbar-core/tests/i18n_parity.rs` and
-`tools/xtask/src/locale.rs`), the MSIX resources (`packaging/msix/AppxManifest.Rust.xml`) and a
-flag entry (`crates/opentaskbar-design/src/fonts.rs`). For an RTL language, add it to the RTL
-language table in `i18n.rs` (or rely on its script subtag).
+Register the new tag in the catalog list (`crates/opentaskbar-core/src/i18n.rs`), the key parity
+lists (`crates/opentaskbar-core/tests/i18n_parity.rs` and `tools/xtask/src/locale.rs`), the MSIX
+resources (`packaging/msix/AppxManifest.Rust.xml`) and a flag entry
+(`crates/opentaskbar-design/src/fonts.rs`). For an RTL language, add it to the RTL language table
+in `i18n.rs` (or rely on its script subtag).
 
 Untranslated words show up in English until you translate them. Don't translate product
 names, keyboard shortcuts, file types, Windows settings names or data that comes from Windows,

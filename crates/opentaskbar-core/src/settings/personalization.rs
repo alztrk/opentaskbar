@@ -337,12 +337,12 @@ impl VisibilityRule {
         } else {
             0
         };
-        let below = |value: u8| value < self.percent.saturating_add(slack);
+        let below = |value: u8| value < self.percent.saturating_add(slack).min(100);
         match self.when {
             VisibilityTrigger::ValueBelow => inputs.value_percent.is_none_or(below),
             VisibilityTrigger::ValueAbove => inputs
                 .value_percent
-                .is_none_or(|value| value.saturating_add(slack) > self.percent),
+                .is_none_or(|value| value > self.percent.saturating_sub(slack)),
             VisibilityTrigger::BatteryBelow => {
                 inputs.battery.is_none_or(|battery| below(battery.percent))
             }

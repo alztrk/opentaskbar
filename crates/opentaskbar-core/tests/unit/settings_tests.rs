@@ -4589,6 +4589,22 @@ fn pruned_and_merged_widget_appearances_migrate_idempotently() {
 }
 
 #[test]
+fn multibyte_prayer_city_within_character_limit_loads_from_settings_json() {
+    use crate::settings::parse_settings_json;
+
+    let city = "界".repeat(27);
+    assert_eq!(city.len(), 81, "fixture must exceed the byte limit");
+    let raw = serde_json::to_vec(&serde_json::json!({
+        "PrayerCity": city,
+        "PrayerCountry": "CN"
+    }))
+    .expect("serialize settings fixture");
+
+    let settings = parse_settings_json(&raw).expect("load multibyte prayer city");
+    assert_eq!(settings.prayer_city, "界".repeat(27));
+}
+
+#[test]
 fn wireless_battery_device_alerts_validate_and_roundtrip() {
     let mut settings = DockSettings::default();
     settings

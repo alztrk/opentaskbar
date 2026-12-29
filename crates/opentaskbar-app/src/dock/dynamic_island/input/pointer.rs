@@ -15,6 +15,21 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+fn clear_clock_note_drawer_fields(
+    selected_day: &mut Option<(i32, u32, u32)>,
+    draft: &mut String,
+    editing_id: &mut Option<u64>,
+    hovered_target: &mut Option<ClockDrawerTarget>,
+    note_ids: &mut Vec<u64>,
+) -> bool {
+    let was_open = selected_day.take().is_some();
+    draft.clear();
+    *editing_id = None;
+    *hovered_target = None;
+    note_ids.clear();
+    was_open
+}
+
 /// Timeline ratio from a physical-pixel x offset on a bar of `width_px`, using a
 /// DIP thumb `radius_dip` scaled to pointer pixels so 0 px and the bar end map to
 /// exactly 0.0 and 1.0 regardless of DPI.
@@ -1645,11 +1660,13 @@ impl DynamicIslandWindow {
     }
 
     pub(crate) fn close_clock_notes_drawer(&mut self) {
-        let was_open = self.clock_selected_day.take().is_some();
-        self.clock_note_draft.clear();
-        self.clock_note_editing_id = None;
-        self.clock_hovered_drawer_target = None;
-        self.clock_note_ids.clear();
+        let was_open = clear_clock_note_drawer_fields(
+            &mut self.clock_selected_day,
+            &mut self.clock_note_draft,
+            &mut self.clock_note_editing_id,
+            &mut self.clock_hovered_drawer_target,
+            &mut self.clock_note_ids,
+        );
         self.set_clock_note_input_focused(false);
         if was_open {
             self.position_window();
@@ -1781,8 +1798,38 @@ impl DynamicIslandWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::media_progress_ratio_px;
+    use super::{clear_clock_note_drawer_fields, media_progress_ratio_px};
+    use crate::dock::dynamic_island::ClockDrawerTarget;
     use crate::widgets::media_ext::island_slider_thumb_radius;
+
+    #[test]
+    fn closing_clock_note_drawer_clears_editor_state() {
+        let mut selected_day = Some((2026, 12, 29));
+        let mut draft = "unfinished note".to_owned();
+        let mut editing_id = Some(42);
+        let mut hovered_target = Some(ClockDrawerTarget::Add);
+        let mut note_ids = vec![42, 43];
+
+        assert!(clear_clock_note_drawer_fields(
+            &mut selected_day,
+            &mut draft,
+            &mut editing_id,
+            &mut hovered_target,
+            &mut note_ids,
+        ));
+        assert_eq!(selected_day, None);
+        assert_eq!(draft, "");
+        assert_eq!(editing_id, None);
+        assert_eq!(hovered_target, None);
+        assert_eq!(note_ids, [] as [u64; 0]);
+        assert!(!clear_clock_note_drawer_fields(
+            &mut selected_day,
+            &mut draft,
+            &mut editing_id,
+            &mut hovered_target,
+            &mut note_ids,
+        ));
+    }
 
     #[test]
     fn media_thumb_inset_maps_bar_ends_exactly_at_150_percent_dpi() {

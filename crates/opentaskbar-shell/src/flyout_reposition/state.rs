@@ -2,13 +2,14 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)] // best-effort filesystem/registration cleanup
 
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::discovery::{apply_position, is_valid_hwnd, is_window_live, window_pid};
 use super::model::{
     ANCHOR_ATTEMPT, ANCHOR_VALID, ANCHORED, ANCHORED_HWND, ENABLED_OVERRIDE, FlyoutKind, GENERATION,
 };
 use crate::flyout_writer;
+use opentaskbar_core::log;
 use windows_sys::Win32::Foundation::{HWND, TRUE};
 use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
 
@@ -20,6 +21,47 @@ struct MovedCanvas {
 }
 
 static MOVED_CANVAS: Mutex<Option<MovedCanvas>> = Mutex::new(None);
+static RESTORE_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MovedCanvasRestore {
+    Stale,
+    Visible,
+    Restored,
+    Failed,
+}
+
+fn restore_moved_canvas_candidate(
+    canvas: MovedCanvas,
+    hwnd_matches: bool,
+    visible: bool,
+    apply: impl FnOnce(usize, i32, i32) -> bool,
+) -> MovedCanvasRestore {
+    if !hwnd_matches {
+        MovedCanvasRestore::Stale
+    } else if visible {
+        MovedCanvasRestore::Visible
+    } else if apply(canvas.hwnd, canvas.original.0, canvas.original.1) {
+        MovedCanvasRestore::Restored
+    } else {
+        MovedCanvasRestore::Failed
+    }
+}
+
+fn should_clear_moved_canvas(outcome: MovedCanvasRestore) -> bool {
+    matches!(
+        outcome,
+        MovedCanvasRestore::Stale | MovedCanvasRestore::Restored
+    )
+}
+
+fn clear_moved_canvas_if_current(canvas: MovedCanvas) {
+    if let Ok(mut slot) = MOVED_CANVAS.lock()
+        && *slot == Some(canvas)
+    {
+        *slot = None;
+    }
+}
 
 /// A synchronous pre-position can move the host to another monitor before
 /// the worker discovers it. Keep the first source origin across that handoff.
@@ -54,25 +96,22 @@ pub(crate) fn restore_moved_canvas_if_hidden() {
         return;
     };
     // SAFETY: checking window existence and PID before a position-only restore.
-    let exists = unsafe { IsWindow(canvas.hwnd as HWND) == TRUE };
-    if !exists || window_pid(canvas.hwnd) != canvas.pid {
-        if let Ok(mut slot) = MOVED_CANVAS.lock()
-            && *slot == Some(canvas)
-        {
-            *slot = None;
-        }
-        return;
-    }
-    if is_window_live(canvas.hwnd) {
-        // Still visible (e.g. close just started); wait until the actual cloak
-        // or verified close completes so we never flash the visible menu.
-        return;
-    }
-    let _: bool = apply_position(canvas.hwnd, canvas.original.0, canvas.original.1);
-    if let Ok(mut slot) = MOVED_CANVAS.lock()
-        && *slot == Some(canvas)
+    let hwnd_matches =
+        unsafe { IsWindow(canvas.hwnd as HWND) == TRUE } && window_pid(canvas.hwnd) == canvas.pid;
+    let visible = hwnd_matches && is_window_live(canvas.hwnd);
+    let outcome = restore_moved_canvas_candidate(canvas, hwnd_matches, visible, apply_position);
+    if should_clear_moved_canvas(outcome) {
+        clear_moved_canvas_if_current(canvas);
+        RESTORE_FAILURE_LOGGED.store(false, Ordering::Relaxed);
+    } else if outcome == MovedCanvasRestore::Failed
+        && RESTORE_FAILURE_LOGGED
+            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
     {
-        *slot = None;
+        log::warn(format!(
+            "Start canvas restore failed for hwnd {:#x}; retaining its origin for retry.",
+            canvas.hwnd
+        ));
     }
 }
 
@@ -247,4 +286,38 @@ pub(crate) fn override_is_enabled(code: i8) -> bool {
 #[must_use]
 pub fn is_enabled() -> bool {
     override_is_enabled(ENABLED_OVERRIDE.load(Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod moved_canvas_tests {
+    use super::{
+        MovedCanvas, MovedCanvasRestore, restore_moved_canvas_candidate, should_clear_moved_canvas,
+    };
+
+    #[test]
+    fn failed_restore_keeps_the_origin_for_a_later_retry() {
+        let canvas = MovedCanvas {
+            hwnd: 17,
+            pid: 23,
+            original: (-1920, 0),
+        };
+        let mut saved = Some(canvas);
+
+        let first = restore_moved_canvas_candidate(canvas, true, false, |hwnd, x, y| {
+            assert_eq!((hwnd, x, y), (17, -1920, 0));
+            false
+        });
+        assert_eq!(first, MovedCanvasRestore::Failed);
+        if should_clear_moved_canvas(first) {
+            saved = None;
+        }
+        assert_eq!(saved, Some(canvas));
+
+        let retry = restore_moved_canvas_candidate(canvas, true, false, |_, _, _| true);
+        assert_eq!(retry, MovedCanvasRestore::Restored);
+        if should_clear_moved_canvas(retry) {
+            saved = None;
+        }
+        assert_eq!(saved, None);
+    }
 }

@@ -437,7 +437,8 @@ pub fn format_number(locale: &str, value: f64, decimals: usize) -> String {
 }
 
 /// Formats a percentage value following CLDR `standard-percent` placement rules
-/// (`tr-TR`: `%50`, `fr-FR`/`de-DE`/`sv-SE`/`ru-RU`/`uk-UA`: `50 %`, others incl. `pl`/`bg`: `50%`).
+/// (`tr-TR`: `%50`; `fr-FR`/`de-DE`/`es-ES`/`sv-SE`/`ru-RU`/`uk-UA`: `50 %`;
+/// others incl. `pl`/`bg`: `50%`).
 pub fn format_percent(locale: &str, value: f64, decimals: usize) -> String {
     let num = format_number(locale, value, decimals);
     let primary = primary_lang(locale);
@@ -445,7 +446,7 @@ pub fn format_percent(locale: &str, value: f64, decimals: usize) -> String {
         format!("%{num}")
     } else if matches!(
         primary.to_ascii_lowercase().as_str(),
-        "fr" | "de" | "sv" | "ru" | "uk"
+        "fr" | "de" | "es" | "sv" | "ru" | "uk"
     ) {
         format!("{num}\u{00A0}%")
     } else {
@@ -806,6 +807,7 @@ mod tests {
         assert_eq!(number_symbols("fr-FR").group, '\u{202F}');
         assert_eq!(format_percent("tr-TR", 50.0, 0), "%50");
         assert_eq!(format_percent("fr-FR", 50.0, 0), "50\u{00A0}%");
+        assert_eq!(format_percent("es-ES", 50.0, 0), "50\u{00A0}%");
         assert_eq!(format_percent("pl-PL", 50.0, 0), "50%");
         assert_eq!(format_percent("bg-BG", 50.0, 0), "50%");
         assert_eq!(format_percent("en-US", 50.0, 0), "50%");

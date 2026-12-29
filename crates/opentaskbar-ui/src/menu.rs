@@ -126,6 +126,19 @@ const MENU_MAX_H_DIPS: f32 = 780.0;
 /// before the submenu is considered abandoned.
 const SUBMENU_HOVER_GRACE_MS: u64 = 200;
 
+fn submenu_preferred_side(
+    direction: crate::direction::Direction,
+    depth: usize,
+    parent_side: Option<PopupSide>,
+) -> PopupSide {
+    if depth == 0 {
+        crate::direction::pick(direction, PopupSide::Right, PopupSide::Left)
+    } else {
+        parent_side
+            .unwrap_or_else(|| crate::direction::pick(direction, PopupSide::Right, PopupSide::Left))
+    }
+}
+
 /// Asynchronous icon update delivered to an open popup menu: `(entry_id, bitmap)`.
 pub type MenuIconUpdate = (u32, MenuBitmap);
 
@@ -802,18 +815,12 @@ impl MenuSession {
             margin,
             dpi,
         );
-        let default_side = crate::direction::pick(
-            crate::direction::direction(),
-            PopupSide::Right,
-            PopupSide::Left,
-        );
-        let preferred_side = if parent_depth == 0 {
-            default_side
-        } else {
-            self.submenus
-                .get(parent_depth - 1)
-                .map_or(default_side, |parent_sub| parent_sub.side)
-        };
+        let parent_side = parent_depth
+            .checked_sub(1)
+            .and_then(|depth| self.submenus.get(depth))
+            .map(|parent_sub| parent_sub.side);
+        let preferred_side =
+            submenu_preferred_side(crate::direction::direction(), parent_depth, parent_side);
         let placement = compute_submenu_placement(
             ScreenRect {
                 left: parent_screen_rect.left,
@@ -918,11 +925,12 @@ impl MenuSession {
             let probe_y =
                 anchor_row_screen.top + (anchor_row_screen.bottom - anchor_row_screen.top) / 2;
             let (work_area, _) = crate::flyout::monitor_work_area_at(probe_x, probe_y);
-            let preferred_side = if level == 0 {
-                PopupSide::Right
-            } else {
-                self.submenus[level - 1].side
-            };
+            let parent_side = level
+                .checked_sub(1)
+                .and_then(|depth| self.submenus.get(depth))
+                .map(|parent_sub| parent_sub.side);
+            let preferred_side =
+                submenu_preferred_side(crate::direction::direction(), level, parent_side);
             let placement = compute_submenu_placement(
                 ScreenRect {
                     left: parent_screen_rect.left,

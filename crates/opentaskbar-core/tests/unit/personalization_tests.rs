@@ -289,6 +289,37 @@ fn percentage_rules_need_a_clear_change_to_hide_a_visible_chip() {
 }
 
 #[test]
+fn percentage_rule_hysteresis_stays_inside_the_reading_domain() {
+    let value_at = |value| VisibilityInputs {
+        value_percent: Some(value),
+        ..NOTHING_KNOWN
+    };
+    let battery_at = |percent| VisibilityInputs {
+        battery: Some(RuleBattery {
+            percent,
+            plugged_in: true,
+        }),
+        ..NOTHING_KNOWN
+    };
+
+    for threshold in [98, 99] {
+        let value_below = rule(VisibilityTrigger::ValueBelow, threshold);
+        assert!(value_below.is_met(&value_at(99), true), "{threshold}");
+        assert!(!value_below.is_met(&value_at(100), true), "{threshold}");
+
+        let battery_below = rule(VisibilityTrigger::BatteryBelow, threshold);
+        assert!(battery_below.is_met(&battery_at(99), true), "{threshold}");
+        assert!(!battery_below.is_met(&battery_at(100), true), "{threshold}");
+    }
+
+    for threshold in [1, 2] {
+        let above = rule(VisibilityTrigger::ValueAbove, threshold);
+        assert!(!above.is_met(&value_at(0), true), "threshold {threshold}");
+        assert!(above.is_met(&value_at(1), true), "threshold {threshold}");
+    }
+}
+
+#[test]
 fn battery_and_activity_rules_read_their_own_input() {
     let battery = |percent, plugged_in| VisibilityInputs {
         battery: Some(RuleBattery {

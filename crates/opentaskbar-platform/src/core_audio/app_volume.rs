@@ -131,6 +131,31 @@ fn next_level(levels: &[(u8, bool)], change: AppVolumeChange) -> Option<AppVolum
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppVolumeWrite {
+    Level(u8),
+    Mute(bool),
+}
+
+/// Applies one target to every matching session. A partially applied target is not
+/// reported as success because the sessions can then disagree.
+fn apply_volume_target(
+    levels: &[(u8, bool)],
+    next: AppVolume,
+    change: AppVolumeChange,
+    mut set: impl FnMut(usize, AppVolumeWrite) -> bool,
+) -> bool {
+    let mut all_applied = true;
+    for (index, &(percent, muted)) in levels.iter().enumerate() {
+        let level_ok = percent == next.percent
+            || matches!(change, AppVolumeChange::ToggleMute)
+            || set(index, AppVolumeWrite::Level(next.percent));
+        let mute_ok = muted == next.muted || set(index, AppVolumeWrite::Mute(next.muted));
+        all_applied &= level_ok && mute_ok;
+    }
+    all_applied
+}
+
 fn window_owner(hwnd: HWND) -> u32 {
     let mut pid = 0;
     // SAFETY: the out pointer is a live local; a stale handle returns zero.
@@ -291,20 +316,19 @@ pub fn change_app_volume(
     });
     let levels: Vec<(u8, bool)> = sessions.iter().map(|&(_, level)| level).collect();
     let next = next_level(&levels, change)?;
-    let mut applied = false;
-    for (volume, (percent, muted)) in &sessions {
+    let applied = apply_volume_target(&levels, next, change, |index, write| {
+        let (volume, _) = &sessions[index];
         // SAFETY: `volume` is a live COM interface; the event context may be null.
         unsafe {
-            let level_ok = *percent == next.percent
-                || matches!(change, AppVolumeChange::ToggleMute)
-                || volume
-                    .SetMasterVolume(f32::from(next.percent) / 100.0, std::ptr::null())
-                    .is_ok();
-            let mute_ok =
-                *muted == next.muted || volume.SetMute(next.muted, std::ptr::null()).is_ok();
-            applied |= level_ok && mute_ok;
+            match write {
+                AppVolumeWrite::Level(percent) => {
+                    volume.SetMasterVolume(f32::from(percent) / 100.0, std::ptr::null())
+                }
+                AppVolumeWrite::Mute(muted) => volume.SetMute(muted, std::ptr::null()),
+            }
+            .is_ok()
         }
-    }
+    });
     applied.then_some(next)
 }
 
@@ -425,6 +449,47 @@ mod tests {
         assert_eq!(muted(&[(50, false)]), Some(true));
         assert_eq!(muted(&[(50, true), (50, false)]), Some(true));
         assert_eq!(muted(&[(50, true), (50, true)]), Some(false));
+    }
+
+    #[test]
+    fn volume_change_reports_success_only_when_every_session_reaches_target() {
+        let levels = [(40, false), (60, false)];
+        let next = AppVolume {
+            percent: 65,
+            muted: false,
+        };
+        let apply = |allow: fn(usize, AppVolumeWrite) -> bool| {
+            apply_volume_target(&levels, next, AppVolumeChange::Step(5), allow)
+        };
+        assert!(apply(|_, _| true));
+        assert!(!apply(|_, _| false));
+        assert!(!apply(|index, _| index == 0));
+    }
+
+    #[test]
+    fn partial_volume_and_unmute_write_is_not_reported_as_success() {
+        let next = AppVolume {
+            percent: 45,
+            muted: false,
+        };
+        let mut writes = Vec::new();
+        let applied = apply_volume_target(
+            &[(40, true)],
+            next,
+            AppVolumeChange::Step(5),
+            |index, write| {
+                writes.push((index, write));
+                !matches!(write, AppVolumeWrite::Mute(false))
+            },
+        );
+        assert!(!applied);
+        assert_eq!(
+            writes,
+            [
+                (0, AppVolumeWrite::Level(45)),
+                (0, AppVolumeWrite::Mute(false))
+            ]
+        );
     }
 
     #[test]

@@ -942,10 +942,10 @@ fn fullscreen_pid_suppresses_dock(_monitor: usize, found_pid: u32) -> bool {
 }
 
 /// How long one single-pass fullscreen walk answers every dock and the Dynamic
-/// Island on the UI thread when no window-set change invalidates it. Window
-/// create/show/hide/reorder and desktop switches bump
-/// [`opentaskbar_shell::window_events`], so this fallback only covers events
-/// the shell does not deliver.
+/// Island on the UI thread when no observed top-level show/hide/reorder or
+/// desktop-switch event invalidates it. General create and destroy events do
+/// not bump [`opentaskbar_shell::window_events`], so this fallback also covers
+/// those transitions.
 pub(crate) const FULLSCREEN_SCAN_FALLBACK_TTL: Duration = Duration::from_secs(5);
 
 /// The last single-pass fullscreen walk, shared by every caller on one thread.
@@ -987,7 +987,8 @@ thread_local! {
 }
 
 /// [`is_any_fullscreen_on_monitor`] answered from one walk shared by every
-/// monitor's dock and the Dynamic Island for up to 1 s. `force_rescan` refreshes
+/// monitor's dock and the Dynamic Island until an observed shell event
+/// invalidates it or the five-second fallback expires. `force_rescan` refreshes
 /// the shared walk first (explicit rechecks after a fullscreen change notice).
 /// The per-monitor z-order walk is refreshed when forced or stale.
 pub fn is_any_fullscreen_on_monitor_cached(monitor: &MonitorInfo, force_rescan: bool) -> bool {

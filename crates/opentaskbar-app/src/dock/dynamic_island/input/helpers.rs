@@ -11,6 +11,15 @@ fn clear_detail(detail: &mut Option<(Instant, i32)>) -> bool {
     detail.take().is_some()
 }
 
+fn page_change_hides_clock_drawer(
+    current_page: usize,
+    target_page: usize,
+    has_selected_day: bool,
+    note_input_focused: bool,
+) -> bool {
+    current_page != target_page && (has_selected_day || note_input_focused)
+}
+
 #[test]
 fn interrupted_detail_resets_once_and_only_visible_pages_slide() {
     let mut detail = Some((Instant::now(), 1));
@@ -20,6 +29,14 @@ fn interrupted_detail_resets_once_and_only_visible_pages_slide() {
     assert!(!compact_slide_needed(true, 1, 0.0, -320.0));
     assert!(compact_slide_needed(false, 1, 0.0, -320.0));
     assert!(compact_slide_needed(false, 0, -15.0, 0.0));
+}
+
+#[test]
+fn changing_pages_closes_a_focused_clock_note_drawer() {
+    assert!(page_change_hides_clock_drawer(1, 2, true, true));
+    assert!(page_change_hides_clock_drawer(1, 2, false, true));
+    assert!(!page_change_hides_clock_drawer(1, 1, true, true));
+    assert!(!page_change_hides_clock_drawer(1, 2, false, false));
 }
 
 impl DynamicIslandWindow {
@@ -139,6 +156,14 @@ impl DynamicIslandWindow {
             return;
         }
         let target = index.min(self.groups.len() - 1);
+        if page_change_hides_clock_drawer(
+            self.current_page,
+            target,
+            self.clock_selected_day.is_some(),
+            self.clock_note_input_focused,
+        ) {
+            self.close_clock_notes_drawer();
+        }
         // Capture the previous page and visual drag offset before relayout may
         // change the viewport width (Paged mode with differing adjacent widths).
         let prev_page = self.current_page;

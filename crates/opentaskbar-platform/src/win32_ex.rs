@@ -1,8 +1,8 @@
-//! Extra Win32 helpers used by auto-hide, target display selection, virtual
-//! desktops and audio device selection.
+//! Extra Win32 helpers used by auto-hide, target display selection and virtual
+//! desktops.
 //!
 //! C4 API: `is_shell_overlay(hwnd)`, `is_shell_overlay_for(hwnd, exe_path)`,
-//! `display_for(name: &str)`, `set_default_audio_device(id: &str)`.
+//! `display_for(name: &str)`.
 //! This module is the single source of truth for shell overlay classes; the
 //! dock/layout list is merged here and CoreWindow is validated by host exe/PID.
 #![allow(clippy::ref_as_ptr)]

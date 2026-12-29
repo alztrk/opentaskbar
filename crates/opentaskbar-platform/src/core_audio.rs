@@ -8,8 +8,8 @@
 //!   `AudioEndpointMonitor::acquire_shared()` mirrors the reference ref-count.
 //! - `AppAudioSessionMatcher::score` + `find_app_session` for per-app mixer targeting.
 //!
-//! `platform::win32_ex::set_default_audio_device(id)` now delegates to
-//! [`set_default_device`]; this module owns the WASAPI implementation.
+//! [`set_default_device`] is the public default-endpoint switching helper; this
+//! module owns the WASAPI implementation.
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_untyped)]

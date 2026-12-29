@@ -1272,6 +1272,52 @@ fn submenu_placement_aligns_with_scrolled_row_and_clamps_minimally() {
 }
 
 #[test]
+fn root_submenu_keeps_its_directional_side_after_parent_scroll() {
+    use super::{compute_submenu_placement, submenu_preferred_side};
+    use opentaskbar_core::i18n::Direction;
+    use opentaskbar_core::placement::PopupSide;
+
+    let parent = ScreenRect {
+        left: 400,
+        top: 200,
+        right: 600,
+        bottom: 700,
+    };
+    let work = ScreenRect {
+        left: 0,
+        top: 0,
+        right: 1200,
+        bottom: 900,
+    };
+    let row_before_scroll = ScreenRect {
+        left: 410,
+        top: 300,
+        right: 590,
+        bottom: 332,
+    };
+    let row_after_scroll = ScreenRect {
+        top: 364,
+        bottom: 396,
+        ..row_before_scroll
+    };
+
+    for (direction, expected) in [
+        (Direction::Ltr, PopupSide::Right),
+        (Direction::Rtl, PopupSide::Left),
+    ] {
+        let initial_side = submenu_preferred_side(direction, 0, None);
+        let after_scroll_side = submenu_preferred_side(direction, 0, None);
+        assert_eq!(initial_side, expected);
+        assert_eq!(after_scroll_side, initial_side);
+        for row in [row_before_scroll, row_after_scroll] {
+            let placement =
+                compute_submenu_placement(parent, row, 220, 180, work, 1.0, after_scroll_side);
+            assert_eq!(placement.side, expected);
+        }
+    }
+}
+
+#[test]
 fn submenu_placement_flips_left_near_right_edge_and_supports_negative_monitors_and_dpi() {
     use super::compute_submenu_placement;
     use opentaskbar_core::placement::PopupSide;

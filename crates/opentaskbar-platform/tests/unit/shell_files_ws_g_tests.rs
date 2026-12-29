@@ -23,8 +23,16 @@ fn cancellation_is_not_an_error() {
     assert_eq!(classify_result(0, false), FileOperationOutcome::Success);
     assert_eq!(classify_result(0, true), FileOperationOutcome::Cancelled);
     assert_eq!(
-        classify_result(0x4C, false),
+        classify_result(0x75, false),
         FileOperationOutcome::Cancelled
+    );
+    assert_eq!(
+        classify_result(0x4C7, false),
+        FileOperationOutcome::Cancelled
+    );
+    assert_eq!(
+        classify_result(0x4C, false),
+        FileOperationOutcome::Failed(0x4C)
     );
     assert_eq!(classify_result(5, false), FileOperationOutcome::Failed(5));
 }
