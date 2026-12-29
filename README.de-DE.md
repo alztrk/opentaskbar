@@ -169,6 +169,11 @@ Ein unteres Dock reserviert nur seine sichtbare Leiste und den unteren Abstand, 
 | *(keins)* | Einzelinstanz-Sperre erwerben, ausstehendes Journal reparieren, Einstellungen laden, Dock ausführen |
 | `--settings` | Nur das Einstellungsfenster öffnen; beim Schließen beenden |
 | `--restore` | Taskleisten-/Flyout-Wiederherstellungs-Journal abspielen und beenden |
+| `--safe-mode` | Schreibgeschützter Problembehebungsmodus; keine Taskleisten-Ersetzung, Hooks oder Widgets |
+| `--disable-hooks` | Ohne globale Eingabe-Hooks, Hotkeys oder 3D-Alt+Tab starten |
+| `--disable-widgets` | Ohne Widgets oder Dynamic Island starten |
+| `--no-hide-taskbar` | Die native Windows-Taskleiste sichtbar lassen; nicht ersetzen |
+| `--export-diagnostics[=PATH]` | Bereinigte Diagnosedaten nach PATH (oder in den Standardordner) exportieren und beenden |
 | `--extract-icons` | Über stdin/stdout gesteuerter Icon-Extraktor-Worker |
 | `--software-render` | Software-Rendering für diesen Start erzwingen |
 | `--uninstall-cleanup` | App-Start- und Datenartefakte bei der Deinstallation entfernen |

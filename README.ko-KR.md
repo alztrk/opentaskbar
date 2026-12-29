@@ -169,6 +169,11 @@ cargo xtask target clean --dry-run
 | *(없음)* | 단일 인스턴스 잠금 획득, 보류 중 저널 복구, 설정 로드, 독 실행 |
 | `--settings` | 설정 창만 열기; 닫으면 종료 |
 | `--restore` | 작업 표시줄/플라이아웃 복구 저널 재생 후 종료 |
+| `--safe-mode` | 읽기 전용 문제 해결 모드; 작업 표시줄 대체, 훅, 위젯을 사용하지 않음 |
+| `--disable-hooks` | 전역 입력 훅, 단축키 또는 3D Alt+Tab 전환기 없이 시작 |
+| `--disable-widgets` | 위젯과 Dynamic Island 없이 시작 |
+| `--no-hide-taskbar` | 기본 Windows 작업 표시줄을 표시하고 대체하지 않음 |
+| `--export-diagnostics[=PATH]` | 가린 진단 정보를 PATH(또는 기본 폴더)에 내보내고 종료 |
 | `--extract-icons` | stdin/stdout로 구동되는 아이콘 추출 워커 |
 | `--software-render` | 이 실행에서 소프트웨어 렌더링 강제 |
 | `--uninstall-cleanup` | 제거 중 앱 시작/데이터 아티팩트 정리 |

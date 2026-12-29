@@ -3,6 +3,34 @@
 use crate::*;
 use opentaskbar_widgets::telemetry::{PRAYER_METHODS, auto_prayer_method, prayer_method_key};
 
+fn can_add_prayer_extra_location(
+    country: &str,
+    city: &str,
+    primary: Option<(&str, &str)>,
+    extras: &[(String, String)],
+) -> bool {
+    let country = country.trim();
+    let city = city.trim().replace('|', " ");
+    if country.len() != 2
+        || !country.chars().all(|ch| ch.is_ascii_alphabetic())
+        || city.is_empty()
+        || city.len() > 80
+        || extras.len() + 1 >= opentaskbar_core::settings::MAX_PRAYER_LOCATIONS
+    {
+        return false;
+    }
+
+    let is_duplicate = |existing_country: &str, existing_city: &str| {
+        existing_country.eq_ignore_ascii_case(country)
+            && existing_city.trim().eq_ignore_ascii_case(&city)
+    };
+    !primary.is_some_and(|(existing_country, existing_city)| {
+        is_duplicate(existing_country, existing_city)
+    }) && !extras
+        .iter()
+        .any(|(existing_country, existing_city)| is_duplicate(existing_country, existing_city))
+}
+
 /// Resolves a first-open `(ISO alpha-2 country code, city)` suggestion from `settings.weather_city`.
 ///
 /// Trims `weather_city`, splits on its last comma into `(city, country_hint)` and matches an
@@ -432,7 +460,18 @@ impl SettingsView {
             const COUNTRY_KEY: &str = "prayer-extra-country";
             const CITY_KEY: &str = "prayer-extra-city";
             let extras = self.settings.prayer_extra_locations();
-            let can_add = extras.len() + 1 < opentaskbar_core::settings::MAX_PRAYER_LOCATIONS;
+            let country_input = self
+                .text_field_ref(ActiveTextField::WidgetInput(COUNTRY_KEY))
+                .0;
+            let city_input = self
+                .text_field_ref(ActiveTextField::WidgetInput(CITY_KEY))
+                .0;
+            let can_add = can_add_prayer_extra_location(
+                country_input,
+                city_input,
+                self.settings.prayer_location(),
+                &extras,
+            );
             let controls = div()
                 .flex()
                 .items_center()
@@ -470,13 +509,16 @@ impl SettingsView {
                             .0
                             .trim()
                             .to_owned();
-                        if !(country.len() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()))
-                            || city.is_empty()
-                            || city.len() > 80
-                        {
+                        let mut locations = this.settings.prayer_extra_locations();
+                        if !can_add_prayer_extra_location(
+                            &country,
+                            &city,
+                            this.settings.prayer_location(),
+                            &locations,
+                        ) {
+                            cx.notify();
                             return;
                         }
-                        let mut locations = this.settings.prayer_extra_locations();
                         let before = locations.len();
                         locations.push((country, city));
                         this.settings.set_prayer_extra_locations(&locations);
@@ -531,6 +573,48 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prayer_extra_location_add_requires_valid_nonduplicate_inputs() {
+        let extras = vec![("TR".to_owned(), "Ankara".to_owned())];
+        assert!(!can_add_prayer_extra_location("", "Istanbul", None, &[]));
+        assert!(!can_add_prayer_extra_location("T1", "Istanbul", None, &[]));
+        assert!(!can_add_prayer_extra_location("TR", " ", None, &[]));
+        assert!(!can_add_prayer_extra_location(
+            "TR",
+            &"x".repeat(81),
+            None,
+            &[]
+        ));
+        assert!(!can_add_prayer_extra_location(
+            "tr", "ankara", None, &extras
+        ));
+        assert!(!can_add_prayer_extra_location(
+            "TR",
+            "Ankara",
+            Some(("tr", "ankara")),
+            &[]
+        ));
+        assert!(!can_add_prayer_extra_location(
+            "TR",
+            "Ankara|Town",
+            None,
+            &[("TR".to_owned(), "Ankara Town".to_owned())]
+        ));
+        assert!(can_add_prayer_extra_location(
+            "TR", "Istanbul", None, &extras
+        ));
+        assert!(!can_add_prayer_extra_location(
+            "US",
+            "Boston",
+            None,
+            &[
+                ("TR".to_owned(), "Ankara".to_owned()),
+                ("DE".to_owned(), "Berlin".to_owned()),
+                ("FR".to_owned(), "Paris".to_owned()),
+            ]
+        ));
+    }
 
     #[test]
     fn weather_city_handoff_resolves_iso_country_and_cached_bare_city() {

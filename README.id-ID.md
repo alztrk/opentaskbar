@@ -169,6 +169,11 @@ Dock di bawah hanya mencadangkan bilahnya yang terlihat dan celah di bawahnya, d
 | *(tidak ada)* | Ambil lock satu instans, perbaiki jurnal tertunda, muat pengaturan, jalankan dock |
 | `--settings` | Buka hanya jendela Pengaturan; keluar saat ditutup |
 | `--restore` | Putar ulang jurnal pemulihan taskbar/flyout dan keluar |
+| `--safe-mode` | Mode pemecahan masalah hanya-baca; tanpa penggantian taskbar, hook, atau widget |
+| `--disable-hooks` | Jalankan tanpa hook input global, hotkey, atau pengalih Alt+Tab 3D |
+| `--disable-widgets` | Jalankan tanpa widget atau Dynamic Island |
+| `--no-hide-taskbar` | Biarkan taskbar Windows asli tetap terlihat; jangan menggantinya |
+| `--export-diagnostics[=PATH]` | Ekspor diagnostik yang disamarkan ke PATH (atau folder default), lalu keluar |
 | `--extract-icons` | Pekerja ekstraktor ikon yang dikendalikan melalui stdin/stdout |
 | `--software-render` | Paksa rendering perangkat lunak untuk peluncuran ini |
 | `--uninstall-cleanup` | Hapus artefak startup/data aplikasi selama uninstalasi |

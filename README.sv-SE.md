@@ -169,6 +169,11 @@ En docka längst ner reserverar bara sin synliga rad och sitt nedre mellanrum, p
 | *(ingen)* | Tar enkelinstanslåset, reparerar en väntande journal, läser in inställningar, kör dockan |
 | `--settings` | Öppna bara inställningsfönstret; avsluta när det stängs |
 | `--restore` | Spela upp återställningsjournalen för aktivitetsfältet/utfällningarna och avsluta |
+| `--safe-mode` | Felsökning i skrivskyddat läge; ersätter inte aktivitetsfältet och använder inga hookar eller widgetar |
+| `--disable-hooks` | Starta utan globala inmatningshookar, snabbtangenter eller 3D Alt+Tab-växlaren |
+| `--disable-widgets` | Starta utan widgetar eller Dynamic Island |
+| `--no-hide-taskbar` | Behåll det ursprungliga Windows-aktivitetsfältet synligt; ersätt det inte |
+| `--export-diagnostics[=PATH]` | Exportera rensad diagnostik till PATH (eller standardmappen) och avsluta |
 | `--extract-icons` | Arbetare för ikonutvinning som styrs via stdin/stdout |
 | `--software-render` | Tvinga mjukvarurendering för den här starten |
 | `--uninstall-cleanup` | Ta bort appens start-/dataartefakter vid avinstallation |

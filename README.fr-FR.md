@@ -169,6 +169,11 @@ Un dock inférieur ne réserve que sa barre visible et l’espace inférieur, su
 | *(aucun)* | Acquérir le verrou mono-instance, réparer un journal en attente, charger les paramètres, exécuter le dock |
 | `--settings` | Ouvrir uniquement la fenêtre Paramètres ; quitter à sa fermeture |
 | `--restore` | Rejouer le journal de récupération barre des tâches/volets et quitter |
+| `--safe-mode` | Dépannage en lecture seule ; sans remplacement de la barre, hooks ni widgets |
+| `--disable-hooks` | Démarrer sans hooks d’entrée globaux, raccourcis clavier ni sélecteur Alt+Tab 3D |
+| `--disable-widgets` | Démarrer sans widgets ni Dynamic Island |
+| `--no-hide-taskbar` | Garder la barre des tâches Windows visible ; ne pas la remplacer |
+| `--export-diagnostics[=PATH]` | Exporter les diagnostics expurgés vers PATH (ou le dossier par défaut), puis quitter |
 | `--extract-icons` | Worker d’extraction d’icônes piloté via stdin/stdout |
 | `--software-render` | Forcer le rendu logiciel pour ce lancement |
 | `--uninstall-cleanup` | Supprime les artefacts de démarrage et les données de l’app lors de la désinstallation |

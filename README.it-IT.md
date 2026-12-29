@@ -169,6 +169,11 @@ Un dock inferiore riserva solo la sua barra visibile e lo spazio inferiore, su o
 | *(nessuno)* | Acquisisce il blocco istanza singola, ripara un journal in sospeso, carica le impostazioni, esegue il dock |
 | `--settings` | Apre solo la finestra Impostazioni; esce alla chiusura |
 | `--restore` | Riproduce il journal di recupero barra/flyout ed esce |
+| `--safe-mode` | Risoluzione dei problemi in sola lettura; senza sostituzione della barra, hook o widget |
+| `--disable-hooks` | Avvia senza hook di input globali, tasti di scelta rapida o selettore Alt+Tab 3D |
+| `--disable-widgets` | Avvia senza widget o Dynamic Island |
+| `--no-hide-taskbar` | Mantieni visibile la barra delle applicazioni di Windows; non sostituirla |
+| `--export-diagnostics[=PATH]` | Esporta la diagnostica oscurata in PATH (o nella cartella predefinita) ed esci |
 | `--extract-icons` | Worker di estrazione icone guidato via stdin/stdout |
 | `--software-render` | Forza il rendering software per questo avvio |
 | `--uninstall-cleanup` | Rimuove artefatti di avvio e dati dell’app durante la disinstallazione |

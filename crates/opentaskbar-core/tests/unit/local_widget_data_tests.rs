@@ -465,6 +465,48 @@ fn invalid_records_do_not_shadow_later_valid_records_with_the_same_id() {
 }
 
 #[test]
+fn tolerant_load_deduplicates_file_paths_and_clipboard_payloads() {
+    let path = temp_file("widget-data.json");
+    fs::create_dir_all(path.parent().expect("temp file parent")).expect("temp directory");
+    fs::write(
+        &path,
+        br#"{
+            "schema_version": 1,
+            "next_id": 9,
+            "notes": [],
+            "tasks": [],
+            "file_drop_entries": [
+                {"id":1,"path":"C:\\Temp\\Report.pdf","added_at_unix_ms":10},
+                {"id":2,"path":"c:\\temp\\report.PDF","added_at_unix_ms":20}
+            ],
+            "clipboard_history_entries": [
+                {"id":3,"content":{"kind":"text","value":"same payload"},"source_app":"first.exe","captured_at_unix_ms":100,"pinned":true},
+                {"id":4,"content":{"kind":"text","value":"same payload"},"source_app":"latest.exe","captured_at_unix_ms":200,"pinned":false}
+            ]
+        }"#,
+    )
+    .expect("duplicate recovery fixture");
+
+    let loaded = load_from(&path).expect("duplicate records should be salvaged");
+    assert_eq!(loaded.file_drop_entries().len(), 1);
+    assert_eq!(loaded.file_drop_entries()[0].id, 1);
+    assert_eq!(loaded.file_drop_entries()[0].path, "C:\\Temp\\Report.pdf");
+    assert_eq!(loaded.clipboard_history_entries().len(), 1);
+    let clipboard = &loaded.clipboard_history_entries()[0];
+    assert_eq!(clipboard.id, 3);
+    assert_eq!(clipboard.source_app.as_deref(), Some("latest.exe"));
+    assert_eq!(clipboard.captured_at_unix_ms, 200);
+    assert!(clipboard.pinned);
+
+    save_to(&path, &loaded).expect("repaired data should save");
+    let reloaded = load_from(&path).expect("repaired data should reload");
+    assert_eq!(reloaded.file_drop_entries().len(), 1);
+    assert_eq!(reloaded.clipboard_history_entries().len(), 1);
+
+    let _ = fs::remove_dir_all(path.parent().expect("temp file parent"));
+}
+
+#[test]
 fn broken_or_newer_records_are_skipped_without_losing_the_rest() {
     let path = temp_file("widget-data.json");
     fs::create_dir_all(path.parent().expect("temp file parent")).expect("temp directory");

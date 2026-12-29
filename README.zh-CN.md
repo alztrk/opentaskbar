@@ -168,6 +168,11 @@ cargo xtask target clean --dry-run
 | *（无）* | 获取单实例锁、修复挂起的日志、加载设置、运行程序坞 |
 | `--settings` | 仅打开设置窗口；关闭时退出 |
 | `--restore` | 重演任务栏/浮出窗恢复日志并退出 |
+| `--safe-mode` | 只读故障排查模式；不替换任务栏、不启用钩子或小组件 |
+| `--disable-hooks` | 启动时不启用全局输入钩子、热键或 3D Alt+Tab 切换器 |
+| `--disable-widgets` | 启动时不启用小组件或 Dynamic Island |
+| `--no-hide-taskbar` | 保持 Windows 原生任务栏可见；不替换它 |
+| `--export-diagnostics[=PATH]` | 将已脱敏的诊断信息导出到 PATH（或默认文件夹）并退出 |
 | `--extract-icons` | 通过 stdin/stdout 驱动的图标提取工作线程 |
 | `--software-render` | 对本次启动强制软件渲染 |
 | `--uninstall-cleanup` | 卸载时清理应用启动与数据工件 |

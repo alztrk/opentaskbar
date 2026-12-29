@@ -20,22 +20,52 @@ fn invalid_windows_produce_unavailable_thumbnail() {
 }
 
 #[test]
-fn preview_card_items_match_detects_opened_and_closed_windows() {
-    let item = |hwnd: usize, pid: u32| PreviewItem {
+fn preview_card_items_match_detects_identity_title_and_overflow_changes() {
+    let item = |hwnd: usize, pid: u32, title: &str| PreviewItem {
         hwnd,
         pid,
-        title: String::new(),
+        title: title.to_owned(),
     };
-    let items = [item(10, 100), item(20, 200), item(30, 300)];
-    // Same leading sequence (overflow beyond the shown cards is ignored).
-    assert!(preview_card_items_match(&[(10, 100), (20, 200)], &items));
-    assert!(preview_card_items_match(&[], &items));
+    let items = [
+        item(10, 100, "First"),
+        item(20, 200, "Second"),
+        item(30, 300, "Third"),
+    ];
+    let cards = [(10, 100, "First"), (20, 200, "Second")];
+    assert!(preview_card_items_match(&cards, 1, &items));
+    assert!(!preview_card_items_match(
+        &[(10, 100, "Renamed"), (20, 200, "Second")],
+        1,
+        &items
+    ));
+    // The same shown sequence still needs a refresh when a window opens or
+    // closes behind the icon, changing the overflow badge.
+    let opened = [
+        items[0].clone(),
+        items[1].clone(),
+        items[2].clone(),
+        item(40, 400, "Fourth"),
+    ];
+    let closed = [items[0].clone(), items[1].clone()];
+    assert!(!preview_card_items_match(&cards, 1, &opened));
+    assert!(!preview_card_items_match(&cards, 1, &closed));
+    assert!(preview_card_items_match(&[], 3, &items));
     // A window closed behind the icon, a recycled HWND (same handle, new
     // PID), and more shown cards than current items all count as stale.
-    assert!(!preview_card_items_match(&[(10, 100), (99, 900)], &items));
-    assert!(!preview_card_items_match(&[(10, 999)], &items));
     assert!(!preview_card_items_match(
-        &[(10, 100), (20, 200), (30, 300), (40, 400)],
+        &[(10, 100, "First"), (99, 900, "Second")],
+        1,
+        &items
+    ));
+    assert!(!preview_card_items_match(&[(10, 999, "First")], 2, &items));
+    assert!(!preview_card_items_match(
+        &[
+            (10, 100, "First"),
+            (20, 200, "Second"),
+            (30, 300, "Third"),
+            (40, 400, "Fourth")
+        ],
+        0,
         &items
     ));
 }

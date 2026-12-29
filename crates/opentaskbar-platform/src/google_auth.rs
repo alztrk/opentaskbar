@@ -61,8 +61,9 @@ pub fn authorize(client_id: &str) -> Result<GoogleTokens, GoogleAuthError> {
     let url = authorization_url(&client_id, &redirect_uri, &state, &challenge);
 
     crate::pins::launch(url);
-    let code = receive_authorization_code(&listener, &state)?;
-    exchange_code(&client_id, &redirect_uri, &code, &verifier)
+    receive_authorization_code(&listener, &state, |code| {
+        exchange_code(&client_id, &redirect_uri, code, &verifier)
+    })
 }
 
 /// Refreshes an access token without opening a browser. Google does not always
@@ -247,7 +248,8 @@ fn base64url(bytes: &[u8]) -> String {
 fn receive_authorization_code(
     listener: &TcpListener,
     expected_state: &str,
-) -> Result<String, GoogleAuthError> {
+    mut exchange: impl FnMut(&str) -> Result<GoogleTokens, GoogleAuthError>,
+) -> Result<GoogleTokens, GoogleAuthError> {
     let deadline = Instant::now() + CALLBACK_TIMEOUT;
     while Instant::now() < deadline {
         match listener.accept() {
@@ -259,8 +261,7 @@ fn receive_authorization_code(
                     });
                 match request.and_then(|target| parse_callback_target(&target, expected_state)) {
                     Ok(CallbackResult::Code(code)) => {
-                        respond_to_browser(&mut stream, true);
-                        return Ok(code);
+                        return finish_authorization_callback(&mut stream, &code, &mut exchange);
                     }
                     Ok(CallbackResult::Rejected) => {
                         respond_to_browser(&mut stream, false);
@@ -280,6 +281,16 @@ fn receive_authorization_code(
         }
     }
     Err(GoogleAuthError::CallbackTimeout)
+}
+
+fn finish_authorization_callback(
+    stream: &mut TcpStream,
+    code: &str,
+    exchange: impl FnOnce(&str) -> Result<GoogleTokens, GoogleAuthError>,
+) -> Result<GoogleTokens, GoogleAuthError> {
+    let result = exchange(code);
+    respond_to_browser(stream, result.is_ok());
+    result
 }
 
 /// Reads one loopback callback request under the shared authorization deadline.
@@ -533,6 +544,30 @@ mod tests {
             parse_callback_target("/?error=access_denied&state=expected", "expected"),
             Ok(CallbackResult::Rejected)
         );
+    }
+
+    #[test]
+    fn browser_success_is_sent_only_after_token_exchange_succeeds() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback listener");
+        let mut browser = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("loopback browser connection");
+        let (mut callback, _) = listener.accept().expect("accept browser connection");
+        let result = finish_authorization_callback(&mut callback, "one-time-code", |_| {
+            Err(GoogleAuthError::InvalidTokenResponse)
+        });
+        drop(callback);
+
+        let mut response = String::new();
+        browser
+            .read_to_string(&mut response)
+            .expect("read browser response");
+        assert_eq!(result, Err(GoogleAuthError::InvalidTokenResponse));
+        assert!(response.contains(opentaskbar_core::i18n::t(
+            opentaskbar_core::i18n::Key::EmailBrowserAuthFailure
+        )));
+        assert!(!response.contains(opentaskbar_core::i18n::t(
+            opentaskbar_core::i18n::Key::EmailBrowserAuthSuccess
+        )));
     }
 
     #[test]

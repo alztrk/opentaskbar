@@ -168,11 +168,23 @@ pub(crate) struct Palette {
     pub scrollbar: u32,
 }
 
+pub(crate) type ForcedWindowColors = ((u8, u8, u8), (u8, u8, u8));
+
 impl Palette {
     /// Dialog colours derived from the live palette so theme packs, editor
     /// overrides and the Windows accent reach the editor like every other
     /// Settings surface.
     pub(crate) fn for_dark(is_dark: bool) -> Palette {
+        Self::for_dark_with_forced_colors(
+            is_dark,
+            opentaskbar_platform::win32_helpers::forced_window_colors(),
+        )
+    }
+
+    pub(crate) fn for_dark_with_forced_colors(
+        is_dark: bool,
+        forced_colors: Option<ForcedWindowColors>,
+    ) -> Palette {
         use opentaskbar_design::tokens::Rgba;
 
         let colors = crate::components::SettingsColors::active(is_dark);
@@ -221,7 +233,7 @@ impl Palette {
             shadow_near: 0x0000_0033,
             scrollbar: packed(p.text_secondary, if is_dark { 0x99 } else { 0xbb }),
         };
-        match opentaskbar_platform::win32_helpers::forced_window_colors() {
+        match forced_colors {
             Some((foreground, background)) => palette.with_forced_colors(foreground, background),
             None => palette,
         }

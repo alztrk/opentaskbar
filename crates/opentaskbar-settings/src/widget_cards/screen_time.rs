@@ -257,15 +257,13 @@ impl SettingsView {
                         {
                             return;
                         }
-                        let next = match event.keystroke.key.as_str() {
-                            "space" | "enter" => index,
-                            "left" => (index + count - 1) % count,
-                            "right" => (index + 1) % count,
-                            "up" => (index + count - 2) % count,
-                            "down" => (index + 2) % count,
-                            "home" => 0,
-                            "end" => count - 1,
-                            _ => return,
+                        let Some(next) = super::appearance_pickers::appearance_key_target(
+                            event.keystroke.key.as_str(),
+                            index,
+                            count,
+                            false,
+                        ) else {
+                            return;
                         };
                         key_select(&next, win, app);
                         app.stop_propagation();

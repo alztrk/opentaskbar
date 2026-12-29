@@ -398,11 +398,27 @@ impl LocalWidgetData {
         for entry in &self.file_drop_entries {
             validate_record_id(entry.id, &mut ids, &mut max_id)?;
             validate_file_path(&entry.path).map_err(invalid_data)?;
+            if self
+                .file_drop_entries
+                .iter()
+                .take_while(|other| other.id != entry.id)
+                .any(|other| other.path.eq_ignore_ascii_case(&entry.path))
+            {
+                return Err(invalid_data("duplicate_file_reference"));
+            }
         }
         for entry in &self.clipboard_history_entries {
             validate_record_id(entry.id, &mut ids, &mut max_id)?;
             validate_clipboard_content(&entry.content).map_err(invalid_data)?;
             validate_clipboard_source(entry.source_app.as_deref()).map_err(invalid_data)?;
+            if self
+                .clipboard_history_entries
+                .iter()
+                .take_while(|other| other.id != entry.id)
+                .any(|other| other.content == entry.content)
+            {
+                return Err(invalid_data("duplicate_clipboard_content"));
+            }
         }
         if let Some(draft) = &self.quick_note_draft {
             if draft.title.chars().count() > MAX_TITLE_CHARS
@@ -526,7 +542,17 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         let Ok(entry) = FileDropEntry::deserialize(item) else {
             continue;
         };
-        if entry.id == 0 || validate_file_path(&entry.path).is_err() || !ids.insert(entry.id) {
+        if entry.id == 0 || validate_file_path(&entry.path).is_err() {
+            continue;
+        }
+        if data
+            .file_drop_entries
+            .iter()
+            .any(|existing| existing.path.eq_ignore_ascii_case(&entry.path))
+        {
+            continue;
+        }
+        if !ids.insert(entry.id) {
             continue;
         }
         max_id = max_id.max(entry.id);
@@ -543,8 +569,21 @@ fn load_tolerant(bytes: &[u8]) -> io::Result<LocalWidgetData> {
         if entry.id == 0
             || validate_clipboard_content(&entry.content).is_err()
             || validate_clipboard_source(entry.source_app.as_deref()).is_err()
-            || !ids.insert(entry.id)
         {
+            continue;
+        }
+        if let Some(existing) = data
+            .clipboard_history_entries
+            .iter_mut()
+            .find(|existing| existing.content == entry.content)
+        {
+            if entry.captured_at_unix_ms >= existing.captured_at_unix_ms {
+                existing.source_app = entry.source_app;
+                existing.captured_at_unix_ms = entry.captured_at_unix_ms;
+            }
+            continue;
+        }
+        if !ids.insert(entry.id) {
             continue;
         }
         max_id = max_id.max(entry.id);

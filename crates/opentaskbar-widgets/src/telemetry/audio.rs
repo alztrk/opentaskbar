@@ -405,23 +405,38 @@ impl MediaWorker {
     }
 }
 
-fn media_worker() -> Option<&'static std::sync::Arc<MediaWorker>> {
-    use std::sync::{Arc, Condvar, Mutex, OnceLock};
-    static WORKER: OnceLock<Option<Arc<MediaWorker>>> = OnceLock::new();
-    WORKER
-        .get_or_init(|| {
-            let worker = Arc::new(MediaWorker {
-                queue: Mutex::new(MediaQueue::default()),
-                wake: Condvar::new(),
-            });
-            let bg = Arc::clone(&worker);
-            std::thread::Builder::new()
-                .name("media-command".to_owned())
-                .spawn(move || run_media_worker(&bg))
-                .ok()?;
-            Some(worker)
-        })
-        .as_ref()
+fn ensure_media_worker(
+    slot: &std::sync::Mutex<Option<std::sync::Arc<MediaWorker>>>,
+    start: impl FnOnce(std::sync::Arc<MediaWorker>) -> bool,
+) -> Option<std::sync::Arc<MediaWorker>> {
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(worker) = slot.as_ref() {
+        return Some(Arc::clone(worker));
+    }
+
+    let worker = Arc::new(MediaWorker {
+        queue: Mutex::new(MediaQueue::default()),
+        wake: Condvar::new(),
+    });
+    if !start(Arc::clone(&worker)) {
+        return None;
+    }
+    *slot = Some(Arc::clone(&worker));
+    drop(slot);
+    Some(worker)
+}
+
+fn media_worker() -> Option<std::sync::Arc<MediaWorker>> {
+    use std::sync::{Mutex, OnceLock};
+    static WORKER: OnceLock<Mutex<Option<std::sync::Arc<MediaWorker>>>> = OnceLock::new();
+    ensure_media_worker(WORKER.get_or_init(|| Mutex::new(None)), |bg| {
+        std::thread::Builder::new()
+            .name("media-command".to_owned())
+            .spawn(move || run_media_worker(&bg))
+            .is_ok()
+    })
 }
 
 /// Upper bound for one SMTC/WinRT round-trip on the media worker.
@@ -709,6 +724,24 @@ mod tests {
         queue.set_seek(25.5);
         assert!(matches!(queue.take_op(), Some(MediaWorkerOp::Seek(secs)) if secs == 25.5));
         assert!(queue.take_op().is_none());
+    }
+
+    #[test]
+    fn media_worker_startup_retries_after_a_failed_factory_call() {
+        let slot = Mutex::new(None);
+        assert!(ensure_media_worker(&slot, |_| false).is_none());
+        assert!(slot.lock().unwrap().is_none());
+
+        let worker = ensure_media_worker(&slot, |_| true).expect("second startup succeeds");
+        assert!(Arc::ptr_eq(
+            &worker,
+            slot.lock().unwrap().as_ref().expect("worker is cached")
+        ));
+        assert!(Arc::ptr_eq(
+            &worker,
+            &ensure_media_worker(&slot, |_| panic!("cached worker must be reused"))
+                .expect("cached worker")
+        ));
     }
 
     #[test]

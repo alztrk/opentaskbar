@@ -169,6 +169,11 @@ Alt dock, üzerinde bulunduğu her monitörde yalnızca görünür çubuğunu ve
 | *(yok)* | Tek örnek kilidini al, bekleyen günlüğü onar, ayarları yükle, dock’u çalıştır |
 | `--settings` | Yalnızca Settings penceresini aç; kapatılınca çık |
 | `--restore` | Görev çubuğu/flyout kurtarma günlüğünü yeniden oynat ve çık |
+| `--safe-mode` | Salt okunur sorun giderme; görev çubuğu değişimi, kancalar veya widget'lar yok |
+| `--disable-hooks` | Genel giriş kancaları, kısayollar veya 3D Alt+Tab değiştiricisi olmadan başlat |
+| `--disable-widgets` | Widget'lar veya Dynamic Island olmadan başlat |
+| `--no-hide-taskbar` | Yerel Windows görev çubuğunu görünür tut; değiştirme |
+| `--export-diagnostics[=PATH]` | Gizlenmiş tanılama verilerini PATH'e (veya varsayılan klasöre) aktar ve çık |
 | `--extract-icons` | stdin/stdout üzerinden sürülen simge çıkarıcı worker’ı |
 | `--software-render` | Bu başlatma için yazılım render’ını zorla |
 | `--uninstall-cleanup` | Kaldırma sırasında uygulama başlangıç/veri artefaktlarını temizle |

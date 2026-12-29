@@ -27,12 +27,15 @@ pub(crate) struct AppearanceOption {
 
 /// Option reached from `index` with an unmodified `key` in the two-column picker grid,
 /// or `None` when the picker does not handle the key.
-fn appearance_key_target(
+pub(super) fn appearance_key_target(
     key: &str,
     index: usize,
     count: usize,
     lead_full_width: bool,
 ) -> Option<usize> {
+    if count == 0 || index >= count {
+        return None;
+    }
     Some(match key {
         "space" | "enter" => index,
         "left" => (index + count - 1) % count,
@@ -40,6 +43,15 @@ fn appearance_key_target(
         "up" => {
             if lead_full_width && index <= 2 {
                 0
+            } else if !lead_full_width {
+                let rows = count.div_ceil(2);
+                let row = index / 2;
+                let column = index % 2;
+                if row == 0 {
+                    ((rows - 1) * 2 + column).min(count - 1)
+                } else {
+                    index - 2
+                }
             } else if index >= 2 {
                 index - 2
             } else {
@@ -49,6 +61,12 @@ fn appearance_key_target(
         "down" => {
             if lead_full_width && index == 0 {
                 1.min(count - 1)
+            } else if !lead_full_width {
+                if index + 2 < count {
+                    index + 2
+                } else {
+                    index % 2
+                }
             } else if index + 2 < count {
                 index + 2
             } else {
@@ -768,6 +786,64 @@ mod tests {
         assert_eq!([target("home", 5), target("end", 1)], [Some(0), Some(6)]);
         assert_eq!([target("space", 3), target("enter", 3)], [Some(3), Some(3)]);
         assert_eq!(target("a", 3), None);
+    }
+
+    #[test]
+    fn keys_wrap_between_no_lead_rows_without_changing_columns() {
+        let even = |key, index| appearance_key_target(key, index, 8, false);
+        assert_eq!(
+            (0..8).map(|index| even("up", index)).collect::<Vec<_>>(),
+            [
+                Some(6),
+                Some(7),
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5)
+            ]
+        );
+        assert_eq!(
+            (0..8).map(|index| even("down", index)).collect::<Vec<_>>(),
+            [
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6),
+                Some(7),
+                Some(0),
+                Some(1)
+            ]
+        );
+
+        let odd = |key, index| appearance_key_target(key, index, 7, false);
+        assert_eq!(
+            (0..7).map(|index| odd("up", index)).collect::<Vec<_>>(),
+            [
+                Some(6),
+                Some(6),
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4)
+            ]
+        );
+        assert_eq!(
+            (0..7).map(|index| odd("down", index)).collect::<Vec<_>>(),
+            [
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6),
+                Some(1),
+                Some(0)
+            ]
+        );
+        assert_eq!(appearance_key_target("up", 0, 0, false), None);
     }
 
     #[test]

@@ -169,6 +169,11 @@ Een onderdock reserveert alleen zijn zichtbare balk en onderste opening, op elke
 | *(geen)* | Enkelvoudige-instantieslot verwerven, hangend journal repareren, instellingen laden, het dock uitvoeren |
 | `--settings` | Alleen het Instellingenvenster openen; afsluiten bij sluiten ervan |
 | `--restore` | Het taakbalk-/flyouthersteljournal afspelen en afsluiten |
+| `--safe-mode` | Alleen-lezen probleemoplossing; geen taakbalkvervanging, hooks of widgets |
+| `--disable-hooks` | Start zonder globale invoerhooks, sneltoetsen of de 3D Alt+Tab-wisselaar |
+| `--disable-widgets` | Start zonder widgets of Dynamic Island |
+| `--no-hide-taskbar` | Houd de oorspronkelijke Windows-taakbalk zichtbaar; vervang deze niet |
+| `--export-diagnostics[=PATH]` | Exporteer afgeschermde diagnostiek naar PATH (of de standaardmap) en sluit af |
 | `--extract-icons` | Pictogramextractie-worker aangestuurd via stdin/stdout |
 | `--software-render` | Software-rendering afdwingen voor deze start |
 | `--uninstall-cleanup` | App-start- en data-artefacten verwijderen bij deinstallatie |

@@ -170,6 +170,11 @@ Un dock inferior reserva solo su barra visible y el hueco inferior, en cada moni
 | *(ninguno)* | Adquiere el bloqueo de instancia única, repara un diario pendiente, carga ajustes, ejecuta el dock |
 | `--settings` | Abre solo la ventana de Ajustes; sale al cerrarla |
 | `--restore` | Reproduce el diario de recuperación de barra de tareas/flyouts y sale |
+| `--safe-mode` | Modo de diagnóstico de solo lectura; sin reemplazar la barra, hooks ni widgets |
+| `--disable-hooks` | Arranca sin hooks de entrada globales, atajos ni el selector 3D Alt+Tab |
+| `--disable-widgets` | Arranca sin widgets ni Dynamic Island |
+| `--no-hide-taskbar` | Mantiene visible la barra de tareas de Windows; no la reemplaza |
+| `--export-diagnostics[=PATH]` | Exporta diagnósticos redactados a PATH (o a la carpeta predeterminada) y sale |
 | `--extract-icons` | Worker de extracción de iconos controlado por stdin/stdout |
 | `--software-render` | Fuerza renderizado por software para este inicio |
 | `--uninstall-cleanup` | Elimina artefactos de inicio y datos de la app durante la desinstalación |

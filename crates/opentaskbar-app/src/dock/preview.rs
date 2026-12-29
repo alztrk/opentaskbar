@@ -550,13 +550,17 @@ pub struct PreviewPopup {
 }
 
 /// Pure comparison behind [`PreviewPopup::matches_items`]: the shown cards
-/// must be exactly the leading `items` by (HWND, PID).
-fn preview_card_items_match(cards: &[(usize, u32)], items: &[PreviewItem]) -> bool {
+/// must still be the leading items by identity and title, and overflow must match.
+fn preview_card_items_match(
+    cards: &[(usize, u32, &str)],
+    overflow_count: usize,
+    items: &[PreviewItem],
+) -> bool {
     cards.len() <= items.len()
-        && cards
-            .iter()
-            .zip(items)
-            .all(|(&(hwnd, pid), item)| hwnd == item.hwnd && pid == item.pid)
+        && items.len() - cards.len() == overflow_count
+        && cards.iter().zip(items).all(|(&(hwnd, pid, title), item)| {
+            hwnd == item.hwnd && pid == item.pid && title == item.title
+        })
 }
 
 fn unregister_unusable_thumbnail(thumb: isize) {
@@ -778,16 +782,16 @@ impl PreviewPopup {
         (ok != 0).then_some(rc)
     }
 
-    /// True when the registered cards still are the leading `items` (same
-    /// HWND + PID sequence), i.e. no window opened/closed behind this icon
-    /// since the show. Overflow beyond the shown cards is not compared.
+    /// True when the registered cards still match the leading `items` by
+    /// HWND, PID and title, and the same number of windows remains in overflow.
     pub fn matches_items(&self, items: &[PreviewItem]) -> bool {
         preview_card_items_match(
             &self
                 .cards
                 .iter()
-                .map(|card| (card.item.hwnd, card.item.pid))
+                .map(|card| (card.item.hwnd, card.item.pid, card.item.title.as_str()))
                 .collect::<Vec<_>>(),
+            self.overflow_count,
             items,
         )
     }

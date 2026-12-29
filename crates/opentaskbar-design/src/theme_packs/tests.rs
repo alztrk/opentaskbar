@@ -257,3 +257,52 @@ fn validation_rejects_merged_token_overflow_but_accepts_a_working_pack() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn validation_and_resolution_count_case_variants_as_one_token() {
+    let base = std::env::temp_dir().join(format!("ot-theme-casing-{}", unique_suffix()));
+    let dir = base.join("pack");
+    fs::create_dir_all(dir.join("widgets")).expect("create theme dir");
+    fs::write(dir.join("theme.json"), r#"{"name":"Case variants"}"#).expect("write theme manifest");
+
+    let mut tokens = serde_json::Map::new();
+    for mask in 0..=crate::widget_pack::MAX_TOKENS {
+        let key = "WidgetAccent"
+            .chars()
+            .enumerate()
+            .map(|(index, ch)| {
+                if mask & (1 << index) == 0 {
+                    ch.to_ascii_lowercase()
+                } else {
+                    ch.to_ascii_uppercase()
+                }
+            })
+            .collect::<String>();
+        tokens.insert(key, Value::from("#FF123456"));
+    }
+    let pack_path = dir.join("widgets").join("pack.json");
+    fs::write(
+        &pack_path,
+        Value::Object(serde_json::Map::from_iter([(
+            "tokens".to_owned(),
+            Value::Object(tokens),
+        )]))
+        .to_string(),
+    )
+    .expect("write widget pack");
+
+    assert!(validate_theme(&dir).is_ok());
+    let manifest = crate::widget_pack::WidgetPackManifest::load(&dir.join("widgets"))
+        .expect("load widget pack");
+    let resolved = crate::widget_pack::resolve_widget_tokens(&manifest, AppTheme::Dark, |_| None);
+    assert_eq!(resolved.problems, [] as [String; 0]);
+    assert_eq!(resolved.tokens.len(), 1);
+    assert_eq!(
+        resolved.tokens.get("WidgetAccent"),
+        Some(&crate::tokens::TokenValue::Solid(
+            crate::tokens::Rgba::from_rgb(0x12, 0x34, 0x56)
+        ))
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}

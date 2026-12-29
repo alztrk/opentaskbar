@@ -14,6 +14,13 @@ use crate::repo_root;
 
 const STORE_URL: &str = "https://apps.microsoft.com/detail/9p9f67j3q5h8";
 const DISTRIBUTION_GUIDE: &str = "docs/guides/distribution.md";
+const REQUIRED_STARTUP_OPTIONS: &[&str] = &[
+    "--safe-mode",
+    "--disable-hooks",
+    "--disable-widgets",
+    "--no-hide-taskbar",
+    "--export-diagnostics[=PATH]",
+];
 
 struct Facts {
     version: String,
@@ -410,6 +417,12 @@ fn require(text: &str, needle: &str, source: &str, failures: &mut Vec<String>) {
     }
 }
 
+fn require_startup_options(text: &str, source: &str, failures: &mut Vec<String>) {
+    for option in REQUIRED_STARTUP_OPTIONS {
+        require(text, option, source, failures);
+    }
+}
+
 fn readme_failures(root: &Path, facts: &Facts, failures: &mut Vec<String>) {
     let Ok(readmes) = readme_files(root) else {
         failures.push("cannot list README files".to_owned());
@@ -499,6 +512,7 @@ fn readme_failures(root: &Path, facts: &Facts, failures: &mut Vec<String>) {
     for path in &readmes {
         let Ok(text) = read(path) else { continue };
         let source = path.display().to_string();
+        require_startup_options(&text, &source, failures);
         require(&text, STORE_URL, &source, failures);
         require(&text, DISTRIBUTION_GUIDE, &source, failures);
         require(&text, &format!("v{}", facts.version), &source, failures);
@@ -770,6 +784,24 @@ mod tests {
         assert_eq!(
             stale_stable_tags("use v0.3.5-0123abcd here", "0.3.6-stable"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn every_readme_must_document_the_required_startup_options() {
+        let mut failures = Vec::new();
+        require_startup_options(
+            "--safe-mode --disable-hooks",
+            "README.test.md",
+            &mut failures,
+        );
+        assert_eq!(
+            failures,
+            [
+                "README.test.md: missing \"--disable-widgets\"",
+                "README.test.md: missing \"--no-hide-taskbar\"",
+                "README.test.md: missing \"--export-diagnostics[=PATH]\"",
+            ]
         );
     }
 

@@ -6,7 +6,7 @@
 #![allow(clippy::manual_midpoint)]
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::task::{Context as TaskContext, Poll, Waker};
 
 use windows_sys::Win32::Foundation::{
@@ -60,6 +60,9 @@ pub const SETTINGS_FALLBACK_MUTEX_NAME: &str = r"Local\OpenTaskbar.SettingsWindo
 /// It covers the race between the normal owner and a fallback opener: only the
 /// process holding this slot may call `open_window`.
 pub const SETTINGS_WINDOW_SLOT_MUTEX_NAME: &str = r"Local\OpenTaskbar.SettingsWindow.Slot";
+/// Process-lifetime signal that a live Settings window could not publish its HWND property.
+const SETTINGS_WINDOW_MARKER_FAILURE_MUTEX_NAME: &str =
+    r"Local\OpenTaskbar.SettingsWindow.MarkerUnavailable";
 /// How long an opener waits for the slot holder to publish its window before
 /// giving up rather than risking a duplicate.
 const SETTINGS_WINDOW_SLOT_WAIT_MS: u64 = 3000;
@@ -95,6 +98,8 @@ unsafe extern "system" {
         initial_owner: i32,
         name: *const u16,
     ) -> isize;
+    #[link_name = "OpenMutexW"]
+    fn open_mutex_w(desired_access: u32, inherit_handle: i32, name: *const u16) -> isize;
 }
 
 /// Validated navigation target forwarded to the running Settings window via `WM_COPYDATA`
@@ -671,19 +676,77 @@ pub fn apply_app_icon(hwnd: usize) {
 }
 
 /// Marks `hwnd` as the live Settings window so other processes can find and focus it.
-pub fn mark_settings_window(hwnd: usize) {
-    if hwnd == 0 {
-        return;
-    }
+pub fn mark_settings_window(hwnd: usize) -> bool {
     let prop = wide(SETTINGS_WINDOW_PROP);
-    // SAFETY: the property is removed again in `nc_subclass_proc` on WM_NCDESTROY.
-    unsafe {
-        SetPropW(
-            hwnd as HWND,
-            prop.as_ptr(),
-            std::ptr::dangling_mut::<core::ffi::c_void>(),
+    let marked = mark_settings_window_with(
+        hwnd,
+        |hwnd| {
+            // SAFETY: the property is removed again in `nc_subclass_proc` on WM_NCDESTROY.
+            unsafe {
+                SetPropW(
+                    hwnd as HWND,
+                    prop.as_ptr(),
+                    std::ptr::dangling_mut::<core::ffi::c_void>(),
+                ) != 0
+            }
+        },
+        retain_marker_failure_signal,
+    );
+    if !marked {
+        opentaskbar_core::log::error(
+            "Settings: could not register the window marker; later launches will fail closed \
+             rather than create another window",
         );
     }
+    marked
+}
+
+fn mark_settings_window_with(
+    hwnd: usize,
+    set_property: impl FnOnce(usize) -> bool,
+    retain_failure_signal: impl FnOnce() -> bool,
+) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    if set_property(hwnd) {
+        true
+    } else {
+        let _ = retain_failure_signal();
+        false
+    }
+}
+
+fn retain_marker_failure_signal() -> bool {
+    static SIGNAL: OnceLock<isize> = OnceLock::new();
+    if SIGNAL.get().is_some() {
+        return true;
+    }
+    let name = wide(SETTINGS_WINDOW_MARKER_FAILURE_MUTEX_NAME);
+    // SAFETY: the named mutex handle is retained for this process lifetime so
+    // other Settings processes can detect that the live window is unmarked.
+    let handle = unsafe { create_mutex_w(std::ptr::null(), 0, name.as_ptr()) };
+    if handle == 0 {
+        return false;
+    }
+    if SIGNAL.set(handle).is_err() {
+        // SAFETY: this duplicate handle was returned by CreateMutexW and is not retained.
+        unsafe { CloseHandle(handle as HANDLE) };
+    }
+    true
+}
+
+fn marker_failure_signal_exists() -> bool {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    let name = wide(SETTINGS_WINDOW_MARKER_FAILURE_MUTEX_NAME);
+    // SAFETY: OpenMutexW receives a NUL-terminated name and requests only synchronize access.
+    let handle = unsafe { open_mutex_w(SYNCHRONIZE, 0, name.as_ptr()) };
+    if handle == 0 {
+        return false;
+    }
+    // SAFETY: the handle was returned by OpenMutexW and is closed immediately.
+    unsafe { CloseHandle(handle as HANDLE) };
+    true
 }
 
 /// Finds a live Settings window owned by another process.
@@ -796,6 +859,8 @@ enum ExistingWindowDelivery {
     Forwarded,
     /// A Settings window exists but did not acknowledge the deep link.
     ForwardFailed,
+    /// A live window cannot be discovered by HWND, so creating another is unsafe.
+    MarkerUnavailable,
 }
 
 /// Bounded attempts to deliver one deep link to a live window.
@@ -823,12 +888,24 @@ fn deliver_to_existing_window(
 }
 
 fn deliver_to_existing_settings_window(forward: Option<&DeepLink>) -> ExistingWindowDelivery {
-    deliver_to_existing_window(
+    let delivery = deliver_to_existing_window(
         forward,
         find_settings_window,
         focus_settings_hwnd,
         forward_settings_deep_link,
-    )
+    );
+    classify_marker_failure(delivery, marker_failure_signal_exists())
+}
+
+fn classify_marker_failure(
+    delivery: ExistingWindowDelivery,
+    marker_unavailable: bool,
+) -> ExistingWindowDelivery {
+    if delivery == ExistingWindowDelivery::NotFound && marker_unavailable {
+        ExistingWindowDelivery::MarkerUnavailable
+    } else {
+        delivery
+    }
 }
 
 /// Slot path: a live window always keeps its exclusive right to open, but a
@@ -840,6 +917,11 @@ fn deliver_to_existing_window_or_log(forward: Option<&DeepLink>) -> bool {
             "Settings: the live Settings window did not acknowledge the deep link",
         );
     }
+    if delivery == ExistingWindowDelivery::MarkerUnavailable {
+        opentaskbar_core::log::warn(
+            "Settings: an unmarked live window prevents opening another instance",
+        );
+    }
     delivery != ExistingWindowDelivery::NotFound
 }
 
@@ -847,6 +929,7 @@ fn deliver_to_existing_window_or_log(forward: Option<&DeepLink>) -> bool {
 enum ExistingWindowWait {
     Handled,
     ForwardFailed,
+    MarkerUnavailable,
     NotFound,
 }
 
@@ -866,6 +949,9 @@ fn wait_for_existing_settings_window(
                 return ExistingWindowWait::Handled;
             }
             ExistingWindowDelivery::ForwardFailed => return ExistingWindowWait::ForwardFailed,
+            ExistingWindowDelivery::MarkerUnavailable => {
+                return ExistingWindowWait::MarkerUnavailable;
+            }
             ExistingWindowDelivery::NotFound => {}
         }
         if attempt + 1 < attempts {
@@ -906,6 +992,7 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
                     _fallback: 0,
                 })
             }
+            ExistingWindowDelivery::MarkerUnavailable => None,
         };
     }
     if !already_exists {
@@ -925,6 +1012,7 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
         ExistingWindowWait::ForwardFailed => opentaskbar_core::log::warn(
             "Settings: the live Settings window did not accept the deep link; opening a fallback",
         ),
+        ExistingWindowWait::MarkerUnavailable => return None,
         ExistingWindowWait::NotFound => {}
     }
     // The mutex owner never produced a responsive Settings window (stuck startup,
@@ -951,6 +1039,7 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
             ExistingWindowWait::ForwardFailed => opentaskbar_core::log::warn(
                 "Settings: the fallback window did not accept the deep link; opening a local window",
             ),
+            ExistingWindowWait::MarkerUnavailable => return None,
             ExistingWindowWait::NotFound => {
                 opentaskbar_core::log::warn(
                     "Settings: a fallback opener exists but no window appeared; giving up",
@@ -1200,6 +1289,35 @@ mod deep_link_delivery_tests {
             ExistingWindowDelivery::Focused
         );
         assert_eq!(focused.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn failed_property_registration_blocks_another_instance_without_win32_calls() {
+        let mut failure_signal_retained = false;
+        let marked = mark_settings_window_with(
+            fake_hwnd() as usize,
+            |_| false,
+            || {
+                failure_signal_retained = true;
+                true
+            },
+        );
+        assert!(!marked);
+        assert!(failure_signal_retained);
+
+        let delivery =
+            classify_marker_failure(ExistingWindowDelivery::NotFound, failure_signal_retained);
+        assert_eq!(delivery, ExistingWindowDelivery::MarkerUnavailable);
+        assert_eq!(
+            wait_for_existing_settings_window(
+                None,
+                3,
+                std::time::Duration::from_millis(10),
+                |_| delivery,
+                |_| panic!("marker failure should not wait or open a fallback"),
+            ),
+            ExistingWindowWait::MarkerUnavailable
+        );
     }
 
     #[test]

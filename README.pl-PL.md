@@ -169,6 +169,11 @@ Dolny dok rezerwuje tylko widoczny pasek i dolny odstęp, na każdym monitorze, 
 | *(brak)* | Nabycie blokady jednej instancji, naprawa oczekującego dziennika, wczytanie ustawień, uruchomienie doku |
 | `--settings` | Otwórz tylko okno Ustawień; zakończ po jego zamknięciu |
 | `--restore` | Odtwórz dziennik odzyskiwania paska zadań/flyoutów i zakończ |
+| `--safe-mode` | Rozwiązywanie problemów tylko do odczytu; bez zastępowania paska, hooków ani widżetów |
+| `--disable-hooks` | Uruchom bez globalnych hooków wejściowych, skrótów klawiszowych i przełącznika 3D Alt+Tab |
+| `--disable-widgets` | Uruchom bez widżetów i Dynamic Island |
+| `--no-hide-taskbar` | Pozostaw widoczny natywny pasek zadań Windows; nie zastępuj go |
+| `--export-diagnostics[=PATH]` | Wyeksportuj zredagowane dane diagnostyczne do PATH (lub folderu domyślnego) i zakończ |
 | `--extract-icons` | Worker wyodrębniania ikon sterowany przez stdin/stdout |
 | `--software-render` | Wymuś renderowanie programowe dla tego uruchomienia |
 | `--uninstall-cleanup` | Usuwa artefakty uruchamiania i dane aplikacji podczas odinstalowywania |

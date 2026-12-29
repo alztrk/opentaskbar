@@ -169,6 +169,11 @@ cargo xtask target clean --dry-run
 | *(なし)* | 単一インスタンス ロックを取得し、保留中のジャーナルを修復し、設定を読み込み、ドックを実行します |
 | `--settings` | 設定ウィンドウのみを開きます。閉じると終了します |
 | `--restore` | タスクバー／フライ アウト復旧ジャーナルを再生して終了します |
+| `--safe-mode` | 読み取り専用のトラブルシューティング。タスクバー置換、フック、ウィジェットなし |
+| `--disable-hooks` | グローバル入力フック、ホットキー、3D Alt+Tab 切り替え機能なしで起動 |
+| `--disable-widgets` | ウィジェットと Dynamic Island なしで起動 |
+| `--no-hide-taskbar` | Windows 標準のタスクバーを表示したままにし、置き換えない |
+| `--export-diagnostics[=PATH]` | 秘匿化した診断情報を PATH（または既定フォルダー）に出力して終了 |
 | `--extract-icons` | stdin/stdout 経由で駆動されるアイコン抽出ワーカー |
 | `--software-render` | この起動ではソフトウェア レンダリングを強制します |
 | `--uninstall-cleanup` | アンインストール時にアプリの起動・データ アーティファクトを削除 |

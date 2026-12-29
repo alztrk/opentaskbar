@@ -169,6 +169,11 @@ cargo xtask target clean --dry-run
 | *（無）* | 取得單一執行個體鎖、修復待處理嘅日誌、載入設定、執行 Dock |
 | `--settings` | 只開啟設定視窗；閂咗就結束 |
 | `--restore` | 重播工作列/浮出面板還原日誌然後結束 |
+| `--safe-mode` | 唯讀疑難排解模式；唔會取代工作列，亦唔會用掛鈎或小工具 |
+| `--disable-hooks` | 唔使用全域輸入掛鈎、快捷鍵或 3D Alt+Tab 切換器而啟動 |
+| `--disable-widgets` | 唔使用小工具或 Dynamic Island 而啟動 |
+| `--no-hide-taskbar` | 保持 Windows 原生工作列顯示；唔會取代佢 |
+| `--export-diagnostics[=PATH]` | 將已遮蔽嘅診斷資料匯出到 PATH（或預設資料夾）然後結束 |
 | `--extract-icons` | 透過 stdin/stdout 驅動嘅圖示擷取工作程序 |
 | `--software-render` | 今次啟動強制使用軟體渲染 |
 | `--uninstall-cleanup` | 解除安裝時清除應用程式開機啟動/資料殘留 |

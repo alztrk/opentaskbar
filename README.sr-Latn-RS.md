@@ -169,6 +169,11 @@ Dok na dnu rezerviše samo svoju vidljivu traku i donji razmak, na svakom monito
 | *(nema)* | Zauzima bravu za jednu instancu, popravlja dnevnik na čekanju, učitava podešavanja, pokreće dok |
 | `--settings` | Otvara samo prozor podešavanja; izlazi kada se zatvori |
 | `--restore` | Ponovo pušta dnevnik oporavka trake zadataka/iskačućih panela i izlazi |
+| `--safe-mode` | Rešavanje problema samo za čitanje; bez zamene trake, kukica ili vidžeta |
+| `--disable-hooks` | Pokreni bez globalnih ulaznih kukica, prečica ili 3D Alt+Tab preklopnika |
+| `--disable-widgets` | Pokreni bez vidžeta ili Dynamic Island-a |
+| `--no-hide-taskbar` | Ostavi izvornu Windows traku zadataka vidljivom; ne menjaj je |
+| `--export-diagnostics[=PATH]` | Izvezi redigovanu dijagnostiku u PATH (ili podrazumevanu fasciklu) i izađi |
 | `--extract-icons` | Radnik za izdvajanje ikona vođen preko stdin/stdout |
 | `--software-render` | Primorava softversko renderovanje za ovo pokretanje |
 | `--uninstall-cleanup` | Uklanja artefakte pokretanja/podataka aplikacije tokom deinstalacije |

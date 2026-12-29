@@ -285,7 +285,12 @@ where
 {
     let mut result = WidgetTokenResolution::default();
     let raw = manifest.raw_for(theme);
-    if raw.len() > MAX_TOKENS {
+    let merged_len = raw
+        .iter()
+        .map(|(key, _)| key.to_ascii_lowercase())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    if merged_len > MAX_TOKENS {
         result
             .problems
             .push("Widget theme contains too many token overrides.".into());

@@ -88,6 +88,11 @@ fn grapheme_segmentation_handles_indic_conjuncts_zwj_and_flags() {
     assert_eq!(normalize_decimal_digit('५'), Some('5'));
     assert_eq!(normalize_decimal_digit('５'), Some('5'));
     assert_eq!(normalize_decimal_digit('௫'), Some('5'));
+    assert_eq!(normalize_decimal_digit('\u{09E6}'), Some('0')); // Bengali
+    assert_eq!(normalize_decimal_digit('\u{0E50}'), Some('0')); // Thai
+    assert_eq!(normalize_decimal_digit('\u{10D40}'), Some('0')); // Garay
+    assert_eq!(normalize_decimal_digit('\u{1D7D8}'), Some('0')); // Mathematical bold
+    assert_eq!(normalize_decimal_digit('\u{00B2}'), None); // Numeric, but not Nd.
     // UAX #29 GB4/GB5: controls/CR/LF break around combining marks and ZWJ
     assert_eq!(grapheme_count("\n\u{0301}"), 2);
     assert_eq!(grapheme_count("\u{200D}\u{200B}"), 2);

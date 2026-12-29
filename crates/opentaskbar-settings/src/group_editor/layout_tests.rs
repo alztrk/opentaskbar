@@ -1,5 +1,9 @@
 use super::layout::{self, Palette};
 
+fn palette_without_os_override(is_dark: bool) -> Palette {
+    Palette::for_dark_with_forced_colors(is_dark, None)
+}
+
 #[test]
 fn dialog_width_follows_the_prototype() {
     assert_eq!(layout::dialog_width(1920.0), 674.0);
@@ -84,8 +88,8 @@ fn dialog_palette_follows_the_active_palette() {
     opentaskbar_design::theme::apply_pack_tokens_to_palette(
         opentaskbar_design::tokens::TokenMap::new(),
     );
-    let dark = Palette::for_dark(true);
-    let light = Palette::for_dark(false);
+    let dark = palette_without_os_override(true);
+    let light = palette_without_os_override(false);
     let pack = |name: &str, rgb: (u8, u8, u8)| {
         let mut map = opentaskbar_design::tokens::TokenMap::new();
         map.insert(
@@ -103,7 +107,7 @@ fn dialog_palette_follows_the_active_palette() {
     themed.extend(pack("SettingsControl", (0x10, 0x20, 0x30)));
     themed.extend(pack("TextPrimary", (0xee, 0xdd, 0xcc)));
     opentaskbar_design::theme::apply_pack_tokens_to_palette(&themed);
-    let themed_dark = Palette::for_dark(true);
+    let themed_dark = palette_without_os_override(true);
     assert_eq!(themed_dark.accent, 0x1234_56ff);
     assert_ne!(themed_dark.accent, dark.accent);
     assert_eq!(themed_dark.surface, 0x1020_30ff);
@@ -132,7 +136,7 @@ fn accent_foreground_matches_settings_and_rejects_low_contrast_overrides() {
         TokenValue::Solid(Rgba::from_rgb(255, 255, 255)),
     );
     opentaskbar_design::theme::apply_pack_tokens_to_palette(&tokens);
-    let preferred = Palette::for_dark(true).on_accent;
+    let preferred = palette_without_os_override(true).on_accent;
     let settings = crate::components::UiTheme::new(true);
     assert_eq!(preferred, 0xffff_ffff);
     assert_eq!(preferred, settings.accent_fg);
@@ -142,11 +146,19 @@ fn accent_foreground_matches_settings_and_rejects_low_contrast_overrides() {
         TokenValue::Solid(Rgba::from_rgb(0x76, 0x76, 0x76)),
     );
     opentaskbar_design::theme::apply_pack_tokens_to_palette(&tokens);
-    let readable = Palette::for_dark(true).on_accent;
+    let readable = palette_without_os_override(true).on_accent;
     assert_eq!(readable, crate::components::UiTheme::new(true).accent_fg);
     assert!(contrast(readable, 0x7676_76ff) >= 4.5);
     assert_ne!(readable, 0x7676_76ff);
     opentaskbar_design::theme::apply_pack_tokens_to_palette(TokenMap::new());
+}
+
+#[test]
+fn forced_color_projection_uses_the_explicit_system_pair() {
+    let palette = Palette::for_dark_with_forced_colors(true, Some(((0, 255, 0), (16, 32, 48))));
+    assert_eq!(palette.text, 0x00ff_00ff);
+    assert_eq!(palette.surface, 0x1020_30ff);
+    assert_eq!(palette.on_accent, 0x1020_30ff);
 }
 
 fn luminance(color: u32) -> f64 {
@@ -169,7 +181,10 @@ fn contrast(a: u32, b: u32) -> f64 {
 #[test]
 fn text_pairs_stay_readable_in_both_palettes() {
     let _guard = opentaskbar_design::theme::theme_test_guard();
-    for palette in [Palette::for_dark(true), Palette::for_dark(false)] {
+    for palette in [
+        palette_without_os_override(true),
+        palette_without_os_override(false),
+    ] {
         assert!(contrast(palette.text, palette.surface) >= 4.5);
         assert!(contrast(palette.muted, palette.surface) >= 4.5);
         assert!(contrast(palette.text, palette.field) >= 4.5);
@@ -183,7 +198,7 @@ fn text_pairs_stay_readable_in_both_palettes() {
 #[test]
 fn forced_colors_preserve_text_and_selection_contrast() {
     let _guard = opentaskbar_design::theme::theme_test_guard();
-    let palette = Palette::for_dark(true);
+    let palette = palette_without_os_override(true);
     for (foreground, background) in [((255, 255, 255), (0, 0, 0)), ((0, 0, 0), (255, 255, 255))] {
         let forced = palette.with_forced_colors(foreground, background);
         assert!(contrast(forced.text, forced.surface) >= 4.5);

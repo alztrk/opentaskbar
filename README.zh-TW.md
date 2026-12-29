@@ -169,6 +169,11 @@ Dock 位於底部時，只會保留可見工具列和底部間距所需的工作
 | （無） | 取得單一執行個體鎖定、修復未完成的日誌、載入設定並啟動 Dock |
 | <code>--settings</code> | 只開啟「設定」視窗；視窗關閉後程式就會結束 |
 | <code>--restore</code> | 重播工作列／快顯面板復原日誌後結束 |
+| <code>--safe-mode</code> | 唯讀疑難排解模式；不替換工作列、不啟用掛鉤或小工具 |
+| <code>--disable-hooks</code> | 啟動時不使用全域輸入掛鉤、快速鍵或 3D Alt+Tab 切換器 |
+| <code>--disable-widgets</code> | 啟動時不使用小工具或 Dynamic Island |
+| <code>--no-hide-taskbar</code> | 保持 Windows 原生工作列顯示；不予取代 |
+| <code>--export-diagnostics[=PATH]</code> | 將已遮蔽的診斷資料匯出至 PATH（或預設資料夾）並結束 |
 | <code>--extract-icons</code> | 透過 stdin/stdout 執行圖示擷取工作程序 |
 | <code>--software-render</code> | 強制此執行個體使用軟體繪圖 |
 | <code>--uninstall-cleanup</code> | 解除安裝時清理應用程式啟動與資料成品 |

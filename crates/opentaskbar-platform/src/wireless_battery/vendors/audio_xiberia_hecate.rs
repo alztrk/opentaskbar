@@ -670,6 +670,10 @@ fn remember_moondrop_state(
     );
 }
 
+fn moondrop_presence_is_fallback(resolved: &HashSet<String>, id: &str) -> bool {
+    !resolved.contains(id)
+}
+
 /// Probes connected Xiberia, HECATE G5 Max, and Moondrop GM01 Pro headsets.
 /// Zero I/O when absent or vendor-disabled; passive Moondrop USB cable presence stays
 /// available in `listen_only`.
@@ -710,15 +714,6 @@ pub fn probe_xhm_audio_with_emit(
     let moondrop_disabled = policy.is_vid_disabled(MOONDROP_VID, "Moondrop");
 
     let mut resolved: HashSet<String> = HashSet::new();
-    let mut has_moondrop_control = false;
-    for (d, profile, kind) in &candidates {
-        if profile.protocol == XhmProtocol::MoondropGm01Pro
-            && *kind == XhmCollectionKind::MoondropControl
-        {
-            has_moondrop_control = true;
-        }
-        let _ = d;
-    }
 
     for (d, profile, kind) in candidates {
         if budget.expired(cancel) {
@@ -793,7 +788,8 @@ pub fn probe_xhm_audio_with_emit(
                     continue;
                 }
                 let id = d.id("moondrop");
-                if resolved.contains(&id) {
+                let passive_presence = kind == XhmCollectionKind::MoondropUsbCablePresence;
+                if resolved.contains(&id) && !passive_presence {
                     continue;
                 }
                 match kind {
@@ -815,7 +811,9 @@ pub fn probe_xhm_audio_with_emit(
                             ));
                         }
                     }
-                    XhmCollectionKind::MoondropUsbCablePresence if !has_moondrop_control => {
+                    XhmCollectionKind::MoondropUsbCablePresence
+                        if moondrop_presence_is_fallback(&resolved, &id) =>
+                    {
                         resolved.insert(id.clone());
                         let mut row = reading_with_meta(
                             id,
@@ -924,6 +922,22 @@ mod tests {
             )),
             Ok(XhmCollectionKind::MoondropUsbCablePresence)
         );
+    }
+
+    #[test]
+    fn moondrop_passive_presence_only_yields_to_an_emitted_control_result_for_its_device() {
+        let mut resolved = HashSet::new();
+        assert!(moondrop_presence_is_fallback(&resolved, "moondrop:one"));
+        assert!(moondrop_presence_is_fallback(&resolved, "moondrop:two"));
+
+        // A successful active control result suppresses only its matching cable row.
+        resolved.insert("moondrop:one".to_owned());
+        assert!(!moondrop_presence_is_fallback(&resolved, "moondrop:one"));
+        assert!(moondrop_presence_is_fallback(&resolved, "moondrop:two"));
+
+        // In listen-only mode no control result is recorded, so the passive route remains.
+        resolved.clear();
+        assert!(moondrop_presence_is_fallback(&resolved, "moondrop:one"));
     }
 
     #[test]
