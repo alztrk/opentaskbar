@@ -314,6 +314,17 @@ pub fn apply_unison_delta(
     anchor_id: &str,
     new_level: u8,
 ) -> Vec<(String, u8)> {
+    apply_unison_delta_with_previous(monitors, anchor_id, new_level)
+        .into_iter()
+        .map(|(id, _, level)| (id, level))
+        .collect()
+}
+
+fn apply_unison_delta_with_previous(
+    monitors: &mut [MonitorBrightness],
+    anchor_id: &str,
+    new_level: u8,
+) -> Vec<(String, u8, u8)> {
     let target = new_level.min(100);
     let Some(old_anchor_level) = monitors
         .iter()
@@ -332,8 +343,9 @@ pub fn apply_unison_delta(
     for mon in monitors.iter_mut().filter(|m| m.is_supported()) {
         let updated = (i16::from(mon.level) + delta).clamp(0, 100) as u8;
         if updated != mon.level {
+            let previous = mon.level;
             mon.level = updated;
-            changed.push((mon.id.clone(), updated));
+            changed.push((mon.id.clone(), previous, updated));
         }
     }
     changed
@@ -348,6 +360,23 @@ pub fn apply_step(
     delta_pct: i16,
     unison: bool,
 ) -> (Vec<(String, u8)>, Option<u8>) {
+    let (changed, display_pct) =
+        apply_step_with_previous(monitors, preferred_device, delta_pct, unison);
+    (
+        changed
+            .into_iter()
+            .map(|(id, _, level)| (id, level))
+            .collect(),
+        display_pct,
+    )
+}
+
+fn apply_step_with_previous(
+    monitors: &mut [MonitorBrightness],
+    preferred_device: Option<&str>,
+    delta_pct: i16,
+    unison: bool,
+) -> (Vec<(String, u8, u8)>, Option<u8>) {
     let target_idx = preferred_device
         .filter(|d| !d.is_empty())
         .and_then(|dev| {
@@ -376,16 +405,18 @@ pub fn apply_step(
         for mon in monitors.iter_mut().filter(|m| m.is_supported()) {
             let updated = stepped(mon.level);
             if updated != mon.level {
+                let previous = mon.level;
                 mon.level = updated;
-                changed.push((mon.id.clone(), updated));
+                changed.push((mon.id.clone(), previous, updated));
             }
         }
     } else {
         let mon = &mut monitors[rep_idx];
         let updated = stepped(mon.level);
         if updated != mon.level {
+            let previous = mon.level;
             mon.level = updated;
-            changed.push((mon.id.clone(), updated));
+            changed.push((mon.id.clone(), previous, updated));
         }
     }
 
@@ -1671,6 +1702,7 @@ pub struct BrightnessSnapshot {
 #[derive(Clone, Copy, Debug)]
 struct PendingWrite {
     level: u8,
+    previous_level: u8,
     first_queued_at: Instant,
     last_queued_at: Instant,
 }
@@ -1687,6 +1719,7 @@ struct ControllerState {
     refresh_force: bool,
     refresh_not_before: Option<Instant>,
     on_complete: Vec<CompleteCallback>,
+    work_generation: u64,
     /// Incremented on every `shutdown()` / `Drop`; an active worker exits as soon as
     /// `worker_gen != my_gen`.
     worker_gen: u64,
@@ -1711,6 +1744,8 @@ struct ControllerShared {
 pub struct BrightnessController {
     inner: Arc<ControllerShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(test)]
+    fail_next_worker_start: AtomicBool,
 }
 
 impl Default for BrightnessController {
@@ -1785,6 +1820,8 @@ impl BrightnessController {
                 wake: Condvar::new(),
             }),
             worker: Mutex::new(None),
+            #[cfg(test)]
+            fail_next_worker_start: AtomicBool::new(false),
         }
     }
 
@@ -1804,7 +1841,7 @@ impl BrightnessController {
     /// is invoked on the worker thread after state updates.
     /// `force == false` respects a 30 s cooldown when already initialized.
     pub fn refresh_async(&self, force: bool, on_complete: Option<CompleteCallback>) {
-        let should_spawn = {
+        let request_generation = {
             let mut state = self
                 .inner
                 .state
@@ -1817,7 +1854,7 @@ impl BrightnessController {
                     .last_refresh_at
                     .is_some_and(|t| t.elapsed() < self.inner.refresh_cooldown)
             {
-                false
+                None
             } else {
                 if (!state.snapshot.initialized || force) && !state.snapshot.loading {
                     state.snapshot.loading = true;
@@ -1832,19 +1869,20 @@ impl BrightnessController {
                 if let Some(cb) = on_complete {
                     state.on_complete.push(cb);
                 }
-                true
+                state.work_generation = state.work_generation.wrapping_add(1);
+                Some(state.work_generation)
             }
         };
 
-        if should_spawn {
-            self.ensure_worker();
+        if let Some(generation) = request_generation {
+            self.ensure_worker(generation);
             self.inner.wake.notify_all();
         }
     }
 
     /// Debounced display-topology re-probe (for `WM_DISPLAYCHANGE`, coalesces 400 ms bursts).
     pub fn schedule_display_change_refresh(&self, on_complete: Option<CompleteCallback>) {
-        {
+        let generation = {
             let mut state = self
                 .inner
                 .state
@@ -1856,8 +1894,10 @@ impl BrightnessController {
             if let Some(cb) = on_complete {
                 state.on_complete.push(cb);
             }
-        }
-        self.ensure_worker();
+            state.work_generation = state.work_generation.wrapping_add(1);
+            state.work_generation
+        };
+        self.ensure_worker(generation);
         self.inner.wake.notify_all();
     }
 
@@ -1867,7 +1907,7 @@ impl BrightnessController {
     /// Returns the anchor monitor's clamped target level `Some(u8)` (or `None` if unsupported/missing).
     pub fn set_monitor_brightness(&self, id: &str, level: u8, unison: bool) -> Option<u8> {
         let target = level.min(100);
-        let (result, queued_any) = {
+        let (result, request_generation) = {
             let mut state = self
                 .inner
                 .state
@@ -1880,27 +1920,28 @@ impl BrightnessController {
                 .position(|m| m.id.eq_ignore_ascii_case(id) && m.is_supported())?;
 
             let changed = if unison {
-                apply_unison_delta(&mut state.snapshot.monitors, id, target)
+                apply_unison_delta_with_previous(&mut state.snapshot.monitors, id, target)
             } else {
                 let mon = &mut state.snapshot.monitors[anchor_idx];
                 if mon.level == target {
                     Vec::new()
                 } else {
+                    let previous = mon.level;
                     mon.level = target;
-                    vec![(mon.id.clone(), target)]
+                    vec![(mon.id.clone(), previous, target)]
                 }
             };
 
-            let queued_any = !changed.is_empty();
-            if queued_any {
-                queue_optimistic_writes(&mut state, changed);
-            }
+            let request_generation =
+                (!changed.is_empty()).then(|| queue_optimistic_writes(&mut state, changed));
             drop(state);
-            (Some(target), queued_any)
+            (Some(target), request_generation)
         };
 
-        if queued_any {
-            self.ensure_worker();
+        if let Some(generation) = request_generation {
+            if !self.ensure_worker(generation) {
+                return None;
+            }
             self.inner.wake.notify_all();
         }
         result
@@ -1934,7 +1975,7 @@ impl BrightnessController {
         unison: bool,
         allowed: impl FnOnce(&[MonitorBrightness]) -> bool,
     ) -> Option<u8> {
-        let (display_pct, queued_any) = {
+        let (display_pct, request_generation) = {
             let mut state = self
                 .inner
                 .state
@@ -1943,22 +1984,22 @@ impl BrightnessController {
             if !allowed(&state.snapshot.monitors) {
                 return None;
             }
-            let (changed, display_pct) = apply_step(
+            let (changed, display_pct) = apply_step_with_previous(
                 &mut state.snapshot.monitors,
                 preferred_device,
                 delta_pct,
                 unison,
             );
-            let queued_any = !changed.is_empty();
-            if queued_any {
-                queue_optimistic_writes(&mut state, changed);
-            }
+            let request_generation =
+                (!changed.is_empty()).then(|| queue_optimistic_writes(&mut state, changed));
             drop(state);
-            (display_pct, queued_any)
+            (display_pct, request_generation)
         };
 
-        if queued_any {
-            self.ensure_worker();
+        if let Some(generation) = request_generation {
+            if !self.ensure_worker(generation) {
+                return None;
+            }
             self.inner.wake.notify_all();
         }
         display_pct
@@ -1993,10 +2034,10 @@ impl BrightnessController {
         };
     }
 
-    fn ensure_worker(&self) {
+    fn ensure_worker(&self, request_generation: u64) -> bool {
         let mut worker_guard = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
         if worker_guard.as_ref().is_some_and(|h| !h.is_finished()) {
-            return;
+            return true;
         }
         let my_gen = {
             let state = self
@@ -2007,14 +2048,65 @@ impl BrightnessController {
             state.worker_gen
         };
         let shared = Arc::clone(&self.inner);
-        match thread::Builder::new()
-            .name("otb-brightness".to_owned())
-            .spawn(move || worker_loop(&shared, my_gen))
-        {
+        #[cfg(test)]
+        let spawn_result = if self.fail_next_worker_start.swap(false, Ordering::AcqRel) {
+            Err(std::io::Error::other(
+                "injected brightness worker spawn failure",
+            ))
+        } else {
+            spawn_brightness_worker(shared, my_gen)
+        };
+        #[cfg(not(test))]
+        let spawn_result = spawn_brightness_worker(shared, my_gen);
+
+        match spawn_result {
             Ok(handle) => *worker_guard = Some(handle),
             Err(err) => {
                 log::warn(format!("Failed to spawn otb-brightness worker: {err}"));
+                drop(worker_guard);
+                self.fail_unstarted_work(request_generation);
+                return false;
             }
+        }
+        true
+    }
+
+    fn fail_unstarted_work(&self, request_generation: u64) {
+        let callbacks = {
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if state.work_generation != request_generation {
+                return;
+            }
+
+            let had_pending_writes = !state.pending_writes.is_empty();
+            let pending_writes = std::mem::take(&mut state.pending_writes);
+            for (id, pending) in pending_writes {
+                if let Some(monitor) = state
+                    .snapshot
+                    .monitors
+                    .iter_mut()
+                    .find(|monitor| monitor.id.eq_ignore_ascii_case(&id))
+                {
+                    monitor.level = pending.previous_level;
+                }
+                state.last_write_at.remove(&id);
+            }
+            state.refresh_requested = false;
+            state.refresh_force = false;
+            state.refresh_not_before = None;
+            let was_loading = state.snapshot.loading;
+            state.snapshot.loading = false;
+            if was_loading || had_pending_writes {
+                state.snapshot.revision = state.snapshot.revision.wrapping_add(1);
+            }
+            std::mem::take(&mut state.on_complete)
+        };
+        for callback in callbacks {
+            callback();
         }
     }
 
@@ -2023,6 +2115,15 @@ impl BrightnessController {
         let guard = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
         guard.as_ref().is_some_and(|h| !h.is_finished())
     }
+}
+
+fn spawn_brightness_worker(
+    shared: Arc<ControllerShared>,
+    my_gen: u64,
+) -> std::io::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("otb-brightness".to_owned())
+        .spawn(move || worker_loop(&shared, my_gen))
 }
 
 impl Drop for BrightnessController {
@@ -2057,10 +2158,10 @@ impl Drop for BrightnessController {
     }
 }
 
-fn queue_optimistic_writes(state: &mut ControllerState, changed: Vec<(String, u8)>) {
+fn queue_optimistic_writes(state: &mut ControllerState, changed: Vec<(String, u8, u8)>) -> u64 {
     let now = Instant::now();
     state.snapshot.revision = state.snapshot.revision.wrapping_add(1);
-    for (mon_id, new_level) in changed {
+    for (mon_id, previous_level, new_level) in changed {
         state.last_write_at.insert(mon_id.clone(), now);
         state
             .pending_writes
@@ -2071,10 +2172,13 @@ fn queue_optimistic_writes(state: &mut ControllerState, changed: Vec<(String, u8
             })
             .or_insert(PendingWrite {
                 level: new_level,
+                previous_level,
                 first_queued_at: now,
                 last_queued_at: now,
             });
     }
+    state.work_generation = state.work_generation.wrapping_add(1);
+    state.work_generation
 }
 
 fn write_due_at(pending: PendingWrite, write_debounce: Duration) -> Instant {

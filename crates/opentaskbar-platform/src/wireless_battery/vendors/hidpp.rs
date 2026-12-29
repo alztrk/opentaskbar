@@ -263,15 +263,24 @@ pub fn hidpp_matches(device: &HidDevice) -> bool {
     logitech_hidpp_matches(device) || hidpp_headset_matches(device)
 }
 
+fn hidpp_timeout_ms(budget: &Budget, cancel: &AtomicBool) -> Option<u32> {
+    if budget.expired(cancel) {
+        return None;
+    }
+    let remaining = budget.remaining_ms();
+    (remaining > 0).then(|| remaining.min(180))
+}
+
 pub fn hidpp_transact(
     session: &HidSession,
     request: &[u8],
     response: &mut [u8],
     device_index: u8,
     expected_feature: u8,
-    _budget: &Budget,
+    budget: &Budget,
     cancel: &AtomicBool,
 ) -> Option<usize> {
+    let timeout_ms = hidpp_timeout_ms(budget, cancel)?;
     let validator = |packet: &[u8]| {
         packet.len() >= 4
             && matches!(packet[0], HIDPP_SHORT_REPORT | HIDPP_LONG_REPORT)
@@ -279,7 +288,7 @@ pub fn hidpp_transact(
             && ((packet[2] == expected_feature && packet[3] == request[3])
                 || (hidpp_is_error(packet) && packet.get(3..5) == request.get(2..4)))
     };
-    let len = session.transact(request, response, 180, validator, cancel)?;
+    let len = session.transact(request, response, timeout_ms, validator, cancel)?;
     if hidpp_is_error(&response[..len]) {
         None
     } else {
@@ -572,6 +581,42 @@ pub(crate) fn probe_logitech_with_budget(
         result.extend(probe_logitech_headsets_with_budget(devices, budget, cancel));
     }
     result
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::hidpp_timeout_ms;
+    use crate::wireless_battery::Budget;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn hidpp_exchange_timeout_is_capped_by_remaining_probe_budget() {
+        let cancel = AtomicBool::new(false);
+        let normal_budget = Budget {
+            deadline: Instant::now() + Duration::from_secs(1),
+        };
+        assert_eq!(hidpp_timeout_ms(&normal_budget, &cancel), Some(180));
+
+        let short_budget = Budget {
+            deadline: Instant::now() + Duration::from_millis(50),
+        };
+        let timeout = hidpp_timeout_ms(&short_budget, &cancel).expect("remaining time");
+        assert!((1..=50).contains(&timeout));
+    }
+
+    #[test]
+    fn hidpp_exchange_is_skipped_after_deadline_or_cancellation() {
+        let expired = Budget {
+            deadline: Instant::now(),
+        };
+        assert_eq!(hidpp_timeout_ms(&expired, &AtomicBool::new(false)), None);
+
+        let active = Budget {
+            deadline: Instant::now() + Duration::from_secs(1),
+        };
+        assert_eq!(hidpp_timeout_ms(&active, &AtomicBool::new(true)), None);
+    }
 }
 
 // ---------------------------------------------------------------------------

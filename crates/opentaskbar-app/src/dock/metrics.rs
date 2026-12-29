@@ -440,8 +440,27 @@ pub fn is_sizing_only_change(current: &DockSettings, next: &DockSettings) -> boo
     probe.dock_bottom_gap_percent = next.dock_bottom_gap_percent;
     probe.dock_bottom_gap_unit = next.dock_bottom_gap_unit;
     probe.dock_width_mode = next.dock_width_mode;
+    probe.dock_width_pixels = next.dock_width_pixels;
+    probe.dock_width_percent = next.dock_width_percent;
     probe.dock_custom_width_dips = next.dock_custom_width_dips;
     probe.edge = next.edge;
+    for (key, next_profile) in &next.monitor_dock_profiles {
+        let profile = probe.monitor_dock_profiles.entry(key.clone()).or_default();
+        profile.width_mode = next_profile.width_mode;
+        profile.width_pixels = next_profile.width_pixels;
+        profile.width_percent = next_profile.width_percent;
+    }
+    for key in current.monitor_dock_profiles.keys() {
+        if !next.monitor_dock_profiles.contains_key(key) {
+            let profile = probe.monitor_dock_profiles.entry(key.clone()).or_default();
+            profile.width_mode = None;
+            profile.width_pixels = None;
+            profile.width_percent = None;
+            if profile == &opentaskbar_core::settings::MonitorDockProfile::default() {
+                probe.monitor_dock_profiles.remove(key);
+            }
+        }
+    }
     match next
         .extra
         .get(opentaskbar_core::settings::DISPLAY_DOCK_HORIZONTAL_POSITION_KEY)
@@ -459,6 +478,54 @@ pub fn is_sizing_only_change(current: &DockSettings, next: &DockSettings) -> boo
         }
     }
     probe == *next
+}
+
+#[cfg(test)]
+mod sizing_change_tests {
+    use super::is_sizing_only_change;
+    use opentaskbar_core::settings::{DockSettings, DockWidthMode};
+
+    #[test]
+    fn global_and_per_display_width_edits_use_the_live_sizing_path() {
+        let current = DockSettings::default();
+
+        let mut pixels = current.clone();
+        pixels.dock_width_mode = DockWidthMode::Pixels;
+        pixels.dock_width_pixels += 8;
+        assert!(is_sizing_only_change(&current, &pixels));
+
+        let mut percent = current.clone();
+        percent.dock_width_mode = DockWidthMode::Percent;
+        percent.dock_width_percent += 1;
+        assert!(is_sizing_only_change(&current, &percent));
+
+        let mut display_pixels = current.clone();
+        let profile = display_pixels.monitor_dock_profile_mut("display-1");
+        profile.width_mode = Some(DockWidthMode::Pixels);
+        profile.width_pixels = Some(720);
+        assert!(is_sizing_only_change(&current, &display_pixels));
+
+        let mut display_percent = current.clone();
+        let profile = display_percent.monitor_dock_profile_mut("display-1");
+        profile.width_mode = Some(DockWidthMode::Percent);
+        profile.width_percent = Some(72);
+        assert!(is_sizing_only_change(&current, &display_percent));
+    }
+
+    #[test]
+    fn a_width_edit_mixed_with_an_unrelated_setting_needs_a_full_reload() {
+        let current = DockSettings::default();
+        let mut mixed = current.clone();
+        mixed.dock_width_pixels += 8;
+        mixed.show_recycle_bin = !mixed.show_recycle_bin;
+        assert!(!is_sizing_only_change(&current, &mixed));
+
+        let mut mixed_display = current.clone();
+        let profile = mixed_display.monitor_dock_profile_mut("display-1");
+        profile.width_percent = Some(72);
+        profile.apps = Some(opentaskbar_core::settings::SecondaryAppScope::default());
+        assert!(!is_sizing_only_change(&current, &mixed_display));
+    }
 }
 
 /// `true` when only the icon animation settings differ, which need no rebuild.

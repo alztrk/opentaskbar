@@ -600,6 +600,68 @@ fn controller_is_lazy_until_first_use_and_shutdown_cleans_up() {
 }
 
 #[test]
+fn worker_spawn_failure_clears_refresh_loading_and_invokes_completion() {
+    let controller = BrightnessController::with_backend(
+        Arc::new(MockBrightnessBackend::new(Vec::new())),
+        Duration::ZERO,
+    );
+    controller
+        .fail_next_worker_start
+        .store(true, Ordering::Release);
+    let completed = Arc::new(AtomicUsize::new(0));
+    let completed_callback = Arc::clone(&completed);
+
+    controller.refresh_async(
+        true,
+        Some(Arc::new(move || {
+            completed_callback.fetch_add(1, Ordering::SeqCst);
+        })),
+    );
+
+    let snapshot = controller.snapshot();
+    assert!(!snapshot.loading);
+    assert!(!snapshot.initialized);
+    assert_eq!(completed.load(Ordering::SeqCst), 1);
+    assert!(!controller.has_live_worker());
+
+    controller.refresh_async(false, None);
+    assert!(wait_until(Duration::from_secs(2), || {
+        controller.snapshot().initialized
+    }));
+    controller.shutdown();
+}
+
+#[test]
+fn worker_spawn_failure_reverts_optimistic_write_and_allows_retry() {
+    let controller = BrightnessController::for_preview(vec![mon(
+        r"\\.\display1",
+        "Laptop",
+        r"\\.\DISPLAY1",
+        true,
+        true,
+        50,
+        BrightnessSource::InternalWmi,
+    )]);
+    controller
+        .fail_next_worker_start
+        .store(true, Ordering::Release);
+
+    assert_eq!(
+        controller.set_monitor_brightness(r"\\.\display1", 80, false),
+        None
+    );
+    assert_eq!(controller.snapshot().monitors[0].level, 50);
+    assert!(!controller.has_live_worker());
+
+    assert_eq!(
+        controller.set_monitor_brightness(r"\\.\display1", 80, false),
+        Some(80)
+    );
+    assert!(controller.has_live_worker());
+    controller.shutdown();
+}
+
+#[test]
 fn controller_optimistic_updates_and_write_coalescing() {
     let backend = Arc::new(MockBrightnessBackend::new(vec![
         mon(

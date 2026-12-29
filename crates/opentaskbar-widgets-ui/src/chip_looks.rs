@@ -17,6 +17,8 @@ mod developer;
 mod personal;
 mod social;
 
+pub(super) use social::AudienceSnapshot;
+
 /// Minutes before a prayer at which its chip changes tone.
 const PRAYER_SOON_MIN: u16 = 15;
 /// Seconds before the end at which a countdown changes tone.
@@ -350,9 +352,34 @@ fn share_left(remaining: u64, total: u64) -> Option<u16> {
 impl WidgetRuntime {
     /// Chip of a dock widget in the look chosen for it.
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
+        let family = ChipLookFamily::for_widget(id);
+        let audience_snapshot = family
+            .is_some_and(|family| {
+                matches!(
+                    family,
+                    ChipLookFamily::Audience | ChipLookFamily::AudiencePair
+                )
+            })
+            .then(|| self.audience_snapshot(id))
+            .flatten();
+        self.chip_spec_with_audience_snapshot(id, settings, is_dark, audience_snapshot.as_ref())
+    }
+
+    fn chip_spec_with_audience_snapshot(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        is_dark: bool,
+        audience_snapshot: Option<&AudienceSnapshot>,
+    ) -> WidgetChipSpec {
         let look = settings.chip_look(id);
         if look.is_original() {
-            return self.original_chip_spec(id, settings, is_dark);
+            return self.original_chip_spec_with_audience_snapshot(
+                id,
+                settings,
+                is_dark,
+                audience_snapshot,
+            );
         }
         let family = ChipLookFamily::for_widget(id);
         if family == Some(ChipLookFamily::Quote)
@@ -364,8 +391,15 @@ impl WidgetRuntime {
                 data,
             };
         }
-        let base = self.original_chip_spec(id, settings, is_dark);
-        match family.and_then(|family| self.chip_look_data(id, family, settings, &base)) {
+        let base = self.original_chip_spec_with_audience_snapshot(
+            id,
+            settings,
+            is_dark,
+            audience_snapshot,
+        );
+        match family
+            .and_then(|family| self.chip_look_data(id, family, settings, &base, audience_snapshot))
+        {
             Some(data) => WidgetChipSpec::Styled {
                 base: Box::new(base),
                 look,
@@ -381,6 +415,7 @@ impl WidgetRuntime {
         family: ChipLookFamily,
         settings: &DockSettings,
         base: &WidgetChipSpec,
+        audience_snapshot: Option<&AudienceSnapshot>,
     ) -> Option<ChipLookData> {
         match (family, base) {
             (ChipLookFamily::Pulls, _) if canonical_widget_id(id) == "githubactivity" => Some(
@@ -410,7 +445,7 @@ impl WidgetRuntime {
                 base,
             ) => self.personal_look_data(id, family, settings, base),
             (ChipLookFamily::Audience | ChipLookFamily::AudiencePair, _) => {
-                self.audience_look_data(base)
+                self.audience_look_data(base, audience_snapshot?)
             }
             (ChipLookFamily::Repo, _) => Some(developer::repo_look(
                 &self.git_status_display_for_id(id),

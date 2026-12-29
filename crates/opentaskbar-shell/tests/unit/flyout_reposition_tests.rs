@@ -815,13 +815,14 @@ fn cached_canvas_fast_apply_honors_the_master_switch() {
     }));
     set_enabled(None);
     let src = include_str!("../../src/flyout_reposition/workers.rs");
-    let start = src
-        .find("pub fn apply_cached_start_canvas")
-        .expect("fast apply entry point");
-    let body = &src[start..start + 400];
-    assert!(
-        body.contains("if !is_enabled()"),
-        "fast apply must check the master switch before touching any window"
+    assert_master_switch_precedes_native_access(
+        src,
+        "pub fn apply_cached_start_canvas",
+        &[
+            "anchor_display(",
+            "cached_canvas_target(",
+            "apply_position_async(",
+        ],
     );
 }
 
@@ -836,6 +837,39 @@ fn cached_search_fast_apply_honors_the_master_switch() {
         bottom: 1040,
     }));
     set_enabled(None);
+    let src = include_str!("../../src/flyout_reposition/workers.rs");
+    assert_master_switch_precedes_native_access(
+        src,
+        "pub fn apply_cached_search_window",
+        &[
+            "anchor_display(",
+            "CACHED_SEARCH_WINDOW.lock()",
+            "window_pid(",
+            "window_rect(",
+            "apply_position(",
+        ],
+    );
+}
+
+fn assert_master_switch_precedes_native_access(
+    source: &str,
+    function: &str,
+    native_accesses: &[&str],
+) {
+    let start = source.find(function).expect("fast apply entry point");
+    let remainder = &source[start..];
+    let guard = remainder
+        .find("if !is_enabled()")
+        .expect("fast apply must check the master switch");
+    for access in native_accesses {
+        let access_index = remainder
+            .find(access)
+            .unwrap_or_else(|| panic!("expected native access {access}"));
+        assert!(
+            guard < access_index,
+            "master switch guard must precede {access} in {function}"
+        );
+    }
 }
 
 #[test]

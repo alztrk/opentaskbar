@@ -10,6 +10,14 @@ use telemetry::{SocialFollowerPlatform, SocialFollowerStats, SocialWidgetSnapsho
 const STREAM_STALE_AFTER: Duration = Duration::from_mins(15);
 const AUDIENCE_STALE_AFTER: Duration = Duration::from_mins(30);
 
+pub(crate) enum AudienceSnapshot {
+    YouTube(SocialWidgetSnapshot<YouTubeStats>),
+    Followers(
+        SocialFollowerPlatform,
+        SocialWidgetSnapshot<SocialFollowerStats>,
+    ),
+}
+
 /// Platform of a stream widget with its localization keys.
 struct StreamPlatform {
     icon: IslandDevIcon,
@@ -140,25 +148,54 @@ impl WidgetRuntime {
         Some(look)
     }
 
-    /// Texts come from the original chip, which read the same snapshot.
-    pub(super) fn audience_look_data(&self, base: &WidgetChipSpec) -> Option<ChipLookData> {
+    pub(super) fn audience_snapshot(&self, id: &str) -> Option<AudienceSnapshot> {
+        let platform = if canonical_widget_id(id) == "social_youtube" {
+            None
+        } else {
+            Some(SocialFollowerPlatform::from_widget_id(id)?)
+        };
+        let cache = self.social.lock().ok()?;
+        let snapshot = match platform {
+            None | Some(SocialFollowerPlatform::YouTube) => {
+                AudienceSnapshot::YouTube(cache.youtube.clone())
+            }
+            Some(SocialFollowerPlatform::Twitch) => {
+                AudienceSnapshot::Followers(SocialFollowerPlatform::Twitch, cache.twitch.clone())
+            }
+            Some(SocialFollowerPlatform::Kick) => {
+                AudienceSnapshot::Followers(SocialFollowerPlatform::Kick, cache.kick.clone())
+            }
+            Some(SocialFollowerPlatform::Instagram) => AudienceSnapshot::Followers(
+                SocialFollowerPlatform::Instagram,
+                cache.instagram.clone(),
+            ),
+            Some(SocialFollowerPlatform::X) => {
+                AudienceSnapshot::Followers(SocialFollowerPlatform::X, cache.x.clone())
+            }
+        };
+        drop(cache);
+        Some(snapshot)
+    }
+
+    /// Both the base text and the styled look use this one cache snapshot.
+    pub(super) fn audience_look_data(
+        &self,
+        base: &WidgetChipSpec,
+        snapshot: &AudienceSnapshot,
+    ) -> Option<ChipLookData> {
         let public = |stats: &YouTubeStats| {
             (!stats.hidden_subscriber_count).then_some(stats.subscriber_count)
         };
         let all = |stats: &SocialFollowerStats| Some(stats.followers);
-        let reading = {
-            let cache = self.social.lock().ok()?;
-            match base {
-                WidgetChipSpec::Social { .. } => Reading::of(&cache.youtube, public),
-                WidgetChipSpec::SocialFollowers { platform, .. } => match platform {
-                    SocialFollowerPlatform::YouTube => Reading::of(&cache.youtube, public),
-                    SocialFollowerPlatform::Twitch => Reading::of(&cache.twitch, all),
-                    SocialFollowerPlatform::Kick => Reading::of(&cache.kick, all),
-                    SocialFollowerPlatform::Instagram => Reading::of(&cache.instagram, all),
-                    SocialFollowerPlatform::X => Reading::of(&cache.x, all),
-                },
-                _ => return None,
+        let reading = match (base, snapshot) {
+            (WidgetChipSpec::Social { .. }, AudienceSnapshot::YouTube(snapshot)) => {
+                Reading::of(snapshot, public)
             }
+            (
+                WidgetChipSpec::SocialFollowers { platform, .. },
+                AudienceSnapshot::Followers(snapshot_platform, snapshot),
+            ) if platform == snapshot_platform => Reading::of(snapshot, all),
+            _ => return None,
         };
         audience_look(base, reading, Instant::now())
     }
@@ -633,6 +670,59 @@ mod tests {
             look(&runtime, "social_kick", &settings),
             ChipLookData::Waiting { status, .. }
                 if status == loc::t(loc::Key::SocialStatusConfigure)
+        ));
+    }
+
+    #[test]
+    fn audience_chip_text_and_goal_use_one_captured_snapshot() {
+        let mut settings = DockSettings {
+            social_twitch_handle: "deniz".into(),
+            ..DockSettings::default()
+        };
+        settings.set_chip_look("social_twitch", ChipLook::Badge);
+        let runtime = WidgetRuntime::with_settings(&settings);
+        let mut captured = followers(Some(312), 950);
+        captured.last_fetch = Some(Instant::now());
+        runtime.social.lock().expect("social").twitch = captured;
+        let snapshot = runtime
+            .audience_snapshot("social_twitch")
+            .expect("follower snapshot");
+
+        // A telemetry refresh publishes a new milestone after capture. The chip
+        // must still pair its count with the progress derived from the old read.
+        let mut refreshed = followers(Some(410), 1_000);
+        refreshed.last_fetch = Some(Instant::now());
+        runtime.social.lock().expect("social").twitch = refreshed;
+
+        let WidgetChipSpec::Styled { base, data, .. } = runtime.chip_spec_with_audience_snapshot(
+            "social_twitch",
+            &settings,
+            true,
+            Some(&snapshot),
+        ) else {
+            panic!("audience look should stay styled");
+        };
+        let WidgetChipSpec::SocialFollowers {
+            primary_count,
+            secondary_count,
+            ..
+        } = *base
+        else {
+            panic!("expected the follower base chip");
+        };
+        assert_eq!(primary_count, "950");
+        assert_eq!(secondary_count, None);
+        assert!(matches!(
+            data,
+            ChipLookData::Audience {
+                count,
+                following: None,
+                goal: Some((goal, share)),
+                stale: false,
+                ..
+            } if count == "950"
+                && goal == telemetry::format_social_compact_count_for_locale(1_000, loc::language())
+                && share == 950
         ));
     }
 

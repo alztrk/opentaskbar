@@ -117,7 +117,12 @@ impl VsyncTarget {
 struct SchedulerState {
     targets: Vec<VsyncTarget>,
     stop: bool,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<ProducerThread>,
+}
+
+struct ProducerThread {
+    handle: JoinHandle<()>,
+    exited: mpsc::Receiver<()>,
 }
 
 impl SchedulerState {
@@ -131,7 +136,7 @@ impl SchedulerState {
         self.targets.is_empty()
     }
 
-    fn request_stop(&mut self) -> Option<JoinHandle<()>> {
+    fn request_stop(&mut self) -> Option<ProducerThread> {
         self.stop = true;
         self.thread.take()
     }
@@ -262,49 +267,82 @@ fn post_vsync(hwnd: usize) -> bool {
 struct VsyncScheduler {
     state: Mutex<SchedulerState>,
     wake: Condvar,
-    /// Producer exit notification: the sender drops when the thread ends
-    /// (even on panic), so teardown can wait with a deadline without polling.
-    exited: Mutex<mpsc::Receiver<()>>,
 }
 
 impl VsyncScheduler {
     fn start() -> Arc<Self> {
-        let (exit_tx, exit_rx) = mpsc::channel();
-        let scheduler = Arc::new(Self {
+        Arc::new(Self {
             state: Mutex::new(SchedulerState::default()),
             wake: Condvar::new(),
-            exited: Mutex::new(exit_rx),
-        });
-        let producer = Arc::clone(&scheduler);
-        let spawned = std::thread::Builder::new()
-            .name("dock-vsync".to_owned())
-            .stack_size(VSYNC_STACK_SIZE)
-            .spawn(move || {
-                producer.run();
-                drop(exit_tx);
-            });
-        match spawned {
-            Ok(thread) => scheduler.lock_state().thread = Some(thread),
-            Err(error) => opentaskbar_core::log::error(format!(
-                "Could not start the shared VSync producer: {error}"
-            )),
-        }
-        scheduler
+        })
     }
 
     fn lock_state(&self) -> MutexGuard<'_, SchedulerState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn add_target(&self, target: VsyncTarget) {
+    fn add_target(self: &Arc<Self>, target: VsyncTarget) {
         let mut state = self.lock_state();
         state.register(target);
         drop(state);
+        self.ensure_started();
         self.wake.notify_all();
     }
 
+    fn ensure_started(self: &Arc<Self>) -> bool {
+        self.ensure_started_with(|run| {
+            std::thread::Builder::new()
+                .name("dock-vsync".to_owned())
+                .stack_size(VSYNC_STACK_SIZE)
+                .spawn(run)
+        })
+    }
+
+    fn ensure_started_with(
+        self: &Arc<Self>,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<JoinHandle<()>>,
+    ) -> bool {
+        let mut state = self.lock_state();
+        if state
+            .thread
+            .as_ref()
+            .is_some_and(|producer| !producer.handle.is_finished())
+        {
+            drop(state);
+            return true;
+        }
+        if let Some(producer) = state.thread.take()
+            && producer.handle.join().is_err()
+        {
+            opentaskbar_core::log::error("The shared VSync producer panicked.");
+        }
+
+        state.stop = false;
+        let (exit_tx, exited) = mpsc::channel();
+        let scheduler = Arc::clone(self);
+        let run = Box::new(move || {
+            scheduler.run();
+            drop(exit_tx);
+        });
+        match spawn(run) {
+            Ok(handle) => {
+                state.thread = Some(ProducerThread { handle, exited });
+                drop(state);
+                true
+            }
+            Err(error) => {
+                drop(state);
+                opentaskbar_core::log::error(format!(
+                    "Could not start the shared VSync producer: {error}"
+                ));
+                false
+            }
+        }
+    }
+
     /// Wakes the producer after a dock's animation flag turns on.
-    fn wake(&self) {
+    fn wake(self: &Arc<Self>) {
+        self.ensure_started();
         // Take and release the lock before notifying: a producer that checked
         // the animation flag while holding it cannot miss the wake-up between
         // that check and its wait.
@@ -315,7 +353,7 @@ impl VsyncScheduler {
 
     /// Removes `hwnd`, returning `true` when it was the last target and the
     /// producer should be stopped after releasing any outer scheduler lock.
-    fn detach_target(&self, hwnd: usize) -> Option<std::thread::JoinHandle<()>> {
+    fn detach_target(&self, hwnd: usize) -> Option<ProducerThread> {
         let mut state = self.lock_state();
         if !state.unregister(hwnd) {
             return None;
@@ -326,16 +364,14 @@ impl VsyncScheduler {
         thread
     }
 
-    fn wait_stopped(&self, thread: std::thread::JoinHandle<()>) {
-        let exited = {
-            let receiver = self.exited.lock().unwrap_or_else(PoisonError::into_inner);
-            !matches!(
-                receiver.recv_timeout(JOIN_DEADLINE),
-                Err(RecvTimeoutError::Timeout)
-            )
-        };
+    fn wait_stopped(&self, producer: ProducerThread) {
+        let ProducerThread { handle, exited } = producer;
+        let exited = !matches!(
+            exited.recv_timeout(JOIN_DEADLINE),
+            Err(RecvTimeoutError::Timeout)
+        );
         if exited {
-            if thread.join().is_err() {
+            if handle.join().is_err() {
                 opentaskbar_core::log::error("The shared VSync producer panicked.");
             }
         } else {
@@ -351,10 +387,10 @@ impl VsyncScheduler {
     /// producer was stopped (and joined or detached).
     #[cfg(test)]
     fn unregister(&self, hwnd: usize) -> bool {
-        let Some(thread) = self.detach_target(hwnd) else {
+        let Some(producer) = self.detach_target(hwnd) else {
             return self.lock_state().targets.is_empty();
         };
-        self.wait_stopped(thread);
+        self.wait_stopped(producer);
         true
     }
 
@@ -449,9 +485,9 @@ impl VsyncRegistration {
 
 impl Drop for VsyncRegistration {
     fn drop(&mut self) {
-        let thread = {
+        let producer = {
             let mut slot = scheduler_slot();
-            let thread = self.scheduler.detach_target(self.hwnd);
+            let producer = self.scheduler.detach_target(self.hwnd);
             if self.scheduler.lock_state().targets.is_empty()
                 && slot
                     .as_ref()
@@ -459,12 +495,12 @@ impl Drop for VsyncRegistration {
             {
                 *slot = None;
             }
-            thread
+            producer
         };
         // Wait/join outside the global SCHEDULER mutex so concurrent
         // registrations never stall behind a exiting producer.
-        if let Some(thread) = thread {
-            self.scheduler.wait_stopped(thread);
+        if let Some(producer) = producer {
+            self.scheduler.wait_stopped(producer);
         }
     }
 }
@@ -737,6 +773,29 @@ mod tests {
         let stopped = scheduler.lock_state().stop;
         assert!(stopped);
         assert!(started.elapsed() < JOIN_DEADLINE, "teardown joins in time");
+    }
+
+    #[test]
+    fn failed_producer_start_is_retried_on_a_later_animation_wake() {
+        let scheduler = VsyncScheduler::start();
+        scheduler.lock_state().register(target(1, false, 0));
+
+        let started = scheduler.ensure_started_with(|_run| {
+            Err(std::io::Error::other("injected thread creation failure"))
+        });
+        assert!(!started);
+        assert!(scheduler.lock_state().thread.is_none());
+
+        scheduler.wake();
+        assert!(
+            scheduler
+                .lock_state()
+                .thread
+                .as_ref()
+                .is_some_and(|producer| !producer.handle.is_finished()),
+            "the next animation wake retries the missing producer"
+        );
+        assert!(scheduler.unregister(1));
     }
 
     #[test]

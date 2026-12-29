@@ -22,7 +22,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicI8, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use windows::core::{GUID, HSTRING};
@@ -183,7 +183,6 @@ struct VectorViewVtbl {
 /// -1 = unknown, 0 = off/disabled, 1 = on.
 static WIFI_STATE: AtomicI8 = AtomicI8::new(-1);
 static BLUETOOTH_STATE: AtomicI8 = AtomicI8::new(-1);
-static MONITOR_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_REFRESH: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 /// Coalesces fire-and-forget refresh requests so a UI click cannot pile up COM workers.
 static REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -197,10 +196,14 @@ static LAST_SET_FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
 struct MonitorSignal {
     stop: bool,
     wake_generation: u64,
+    started: bool,
+    restart_requested: bool,
 }
 static MONITOR_SIGNAL: Mutex<MonitorSignal> = Mutex::new(MonitorSignal {
     stop: false,
     wake_generation: 0,
+    started: false,
+    restart_requested: false,
 });
 static MONITOR_WAKE: Condvar = Condvar::new();
 /// Join handle of the running monitor loop, taken by `stop_state_monitor`.
@@ -290,6 +293,32 @@ fn request_monitor_wake(signal: &Mutex<MonitorSignal>, wake: &Condvar) {
         signal.wake_generation = signal.wake_generation.wrapping_add(1);
     }
     wake.notify_all();
+}
+
+fn request_monitor_start(signal: &mut MonitorSignal) -> bool {
+    if signal.started {
+        if signal.stop {
+            signal.restart_requested = true;
+        }
+        return false;
+    }
+    signal.started = true;
+    signal.stop = false;
+    signal.restart_requested = false;
+    true
+}
+
+/// Completes a stop request. Returns true when enable arrived while a refresh
+/// was still in flight, in which case the same worker resumes its polling loop.
+fn finish_monitor_stop(signal: &mut MonitorSignal) -> bool {
+    if signal.restart_requested {
+        signal.restart_requested = false;
+        signal.stop = false;
+        true
+    } else {
+        signal.started = false;
+        false
+    }
 }
 
 fn vtbl<T>(object: *mut c_void) -> Option<*const T> {
@@ -742,10 +771,15 @@ pub fn set(kind: &str, on: bool) -> bool {
 /// once; `stop_state_monitor()` cancels the loop without joining it.
 /// Idempotent: a second call while the loop is running does nothing.
 pub fn install_state_monitor() {
-    if MONITOR_STARTED.swap(true, Ordering::SeqCst) {
+    let should_start = {
+        let mut signal = MONITOR_SIGNAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        request_monitor_start(&mut signal)
+    };
+    if !should_start {
         return;
     }
-    reset_monitor_stop();
     let spawned = std::thread::Builder::new()
         .name("opentaskbar-radio-watch".into())
         .spawn(|| {
@@ -760,13 +794,23 @@ pub fn install_state_monitor() {
                     }
                 }
                 if monitor_wait_interval() {
-                    break;
+                    let mut signal = MONITOR_SIGNAL
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if !finish_monitor_stop(&mut signal) {
+                        break;
+                    }
                 }
             }
-            MONITOR_STARTED.store(false, Ordering::SeqCst);
         });
     let Ok(handle) = spawned else {
-        MONITOR_STARTED.store(false, Ordering::SeqCst);
+        let mut signal = MONITOR_SIGNAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        signal.started = false;
+        signal.stop = false;
+        signal.restart_requested = false;
+        drop(signal);
         return;
     };
     if let Ok(mut slot) = MONITOR_JOIN.lock() {
@@ -775,10 +819,13 @@ pub fn install_state_monitor() {
     log::info("Radio state monitor started.");
 }
 
+#[cfg(test)]
 fn reset_monitor_stop() {
-    if let Ok(mut signal) = MONITOR_SIGNAL.lock() {
-        signal.stop = false;
-    }
+    let mut signal = MONITOR_SIGNAL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    signal.stop = false;
+    signal.restart_requested = false;
 }
 
 /// Asks the background monitor to exit after its current refresh and joins it
@@ -787,6 +834,7 @@ fn reset_monitor_stop() {
 pub fn stop_state_monitor() {
     if let Ok(mut signal) = MONITOR_SIGNAL.lock() {
         signal.stop = true;
+        signal.restart_requested = false;
     }
     MONITOR_WAKE.notify_all();
     let handle = MONITOR_JOIN.lock().ok().and_then(|mut slot| slot.take());
@@ -794,6 +842,36 @@ pub fn stop_state_monitor() {
         && !opentaskbar_core::threads::join_with_deadline(handle, MONITOR_JOIN_TIMEOUT)
     {
         log::warn("Radio state monitor did not stop within the teardown deadline; detaching.");
+    }
+}
+
+#[cfg(test)]
+mod monitor_lifecycle_tests {
+    use super::{MonitorSignal, finish_monitor_stop, request_monitor_start};
+
+    #[test]
+    fn re_enable_during_a_stopping_refresh_restarts_the_monitor() {
+        let mut signal = MonitorSignal::default();
+        assert!(request_monitor_start(&mut signal));
+        signal.stop = true;
+
+        assert!(!request_monitor_start(&mut signal));
+        assert!(signal.restart_requested);
+        assert!(finish_monitor_stop(&mut signal));
+        assert!(signal.started);
+        assert!(!signal.stop);
+        assert!(!signal.restart_requested);
+    }
+
+    #[test]
+    fn completed_stop_allows_a_fresh_monitor_start() {
+        let mut signal = MonitorSignal::default();
+        assert!(request_monitor_start(&mut signal));
+        signal.stop = true;
+
+        assert!(!finish_monitor_stop(&mut signal));
+        assert!(!signal.started);
+        assert!(request_monitor_start(&mut signal));
     }
 }
 

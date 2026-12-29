@@ -802,15 +802,46 @@ use windows::Win32::UI::Shell::{
     FOS_FILEMUSTEXIST, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
     IFileDialog, IShellItem, SIGDN_FILESYSPATH,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::core::{HRESULT, HSTRING, PWSTR};
 
 fn wide_hstring(text: &str) -> HSTRING {
     HSTRING::from(text)
 }
 
-fn init_com() {
-    // RPC_E_CHANGED_MODE is fine: the dialog marshals to the owning STA itself.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+const RPC_E_CHANGED_MODE: HRESULT = HRESULT(0x8001_0106u32 as i32);
+
+fn owns_com_initialization(result: HRESULT) -> Option<bool> {
+    if result.is_ok() {
+        Some(true)
+    } else if result == RPC_E_CHANGED_MODE {
+        // The thread already owns a different apartment; do not uninitialize it.
+        Some(false)
+    } else {
+        None
+    }
+}
+
+struct ComApartmentGuard {
+    uninitialize: bool,
+}
+
+impl ComApartmentGuard {
+    fn init_sta() -> Option<Self> {
+        // SAFETY: CoUninitialize is paired in Drop only for successful init results.
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Some(Self {
+            uninitialize: owns_com_initialization(result)?,
+        })
+    }
+}
+
+impl Drop for ComApartmentGuard {
+    fn drop(&mut self) {
+        if self.uninitialize {
+            // SAFETY: this guard was created for an S_OK or S_FALSE result on this thread.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
 }
 
 fn result_path(dialog: &IFileDialog) -> Option<PathBuf> {
@@ -836,7 +867,6 @@ fn set_filter(dialog: &IFileDialog, name: &str, pattern: &str) -> Option<Vec<HST
 }
 
 fn base_dialog(clsid: &windows::core::GUID, title: &str) -> Option<IFileDialog> {
-    init_com();
     let dialog: IFileDialog = unsafe { CoCreateInstance(clsid, None, CLSCTX_ALL).ok()? };
     let title = wide_hstring(title);
     unsafe {
@@ -897,6 +927,7 @@ pub fn confirm_ai_local_consent(title: &str, message: &str) -> bool {
 
 /// Native "Open file" picker. Returns `None` when the user cancels.
 pub fn open_file(title: &str, filter_name: &str, filter_pattern: &str) -> Option<PathBuf> {
+    let _com = ComApartmentGuard::init_sta()?;
     let dialog = base_dialog(&FileOpenDialog, title)?;
     let _filters = set_filter(&dialog, filter_name, filter_pattern)?;
     let options = unsafe { dialog.GetOptions().ok()? } | FOS_FILEMUSTEXIST;
@@ -912,6 +943,7 @@ pub fn save_file(
     filter_name: &str,
     filter_pattern: &str,
 ) -> Option<PathBuf> {
+    let _com = ComApartmentGuard::init_sta()?;
     let dialog = base_dialog(&FileSaveDialog, title)?;
     let _filters = set_filter(&dialog, filter_name, filter_pattern)?;
     let name = wide_hstring(default_name);
@@ -928,11 +960,31 @@ pub fn save_file(
 
 /// Native folder picker (used by Settings folder stacks and theme folder import).
 pub fn open_folder(title: &str) -> Option<PathBuf> {
+    let _com = ComApartmentGuard::init_sta()?;
     let dialog = base_dialog(&FileOpenDialog, title)?;
     let options = unsafe { dialog.GetOptions().ok()? } | FOS_PICKFOLDERS;
     unsafe { dialog.SetOptions(options).ok()? };
     unsafe { dialog.Show(None).ok()? };
     result_path(&dialog)
+}
+
+#[cfg(test)]
+mod com_guard_tests {
+    use super::{HRESULT, owns_com_initialization};
+
+    #[test]
+    fn apartment_guard_balances_both_success_codes_but_not_failures() {
+        assert_eq!(owns_com_initialization(HRESULT(0)), Some(true));
+        assert_eq!(owns_com_initialization(HRESULT(1)), Some(true));
+        assert_eq!(
+            owns_com_initialization(HRESULT(0x8001_0106u32 as i32)),
+            Some(false)
+        );
+        assert_eq!(
+            owns_com_initialization(HRESULT(0x8000_4005u32 as i32)),
+            None
+        );
+    }
 }
 
 #[cfg(test)]

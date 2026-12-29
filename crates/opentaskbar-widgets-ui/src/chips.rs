@@ -6,6 +6,7 @@
     clippy::redundant_closure_for_method_calls,
     clippy::single_match_else
 )]
+use super::chip_looks::AudienceSnapshot;
 use crate::*;
 use opentaskbar_core::i18n::StrTranslationExt as _;
 use opentaskbar_core::settings::QuickSettingsGroup;
@@ -547,9 +548,19 @@ impl WidgetRuntime {
             .ok()
             .map(|g| g.youtube.clone())
             .unwrap_or_default();
+        self.youtube_chip_from_snapshot(configured, channel_id, is_dark, &snap)
+    }
+
+    fn youtube_chip_from_snapshot(
+        &self,
+        configured: bool,
+        channel_id: &str,
+        is_dark: bool,
+        snap: &telemetry::SocialWidgetSnapshot<telemetry::YouTubeStats>,
+    ) -> WidgetChipSpec {
         let (playback, ambient) = if configured && snap.data.is_some() {
             let media = self.media_snapshot();
-            let detail = youtube_live_detail(configured, channel_id, &snap, &media);
+            let detail = youtube_live_detail(configured, channel_id, snap, &media);
             let ambient = detail.active.then(|| LiveAmbient {
                 playing: media.playing,
                 palette: self
@@ -563,13 +574,13 @@ impl WidgetRuntime {
         } else {
             (None, None)
         };
-        let (label, value_text) = if let Some(stats) = snap.data {
+        let (label, value_text) = if let Some(stats) = snap.data.as_ref() {
             let count = if stats.hidden_subscriber_count {
                 "–".to_owned()
             } else {
                 telemetry::format_social_compact_count(stats.subscriber_count)
             };
-            (stats.title, count)
+            (stats.title.clone(), count)
         } else {
             (format_youtube_channel_label(channel_id), "–".to_owned())
         };
@@ -610,6 +621,43 @@ impl WidgetRuntime {
         self.battery_sample.get_or_sample(telemetry::sample_battery)
     }
 
+    fn social_follower_chip_from_snapshot(
+        &self,
+        platform: telemetry::SocialFollowerPlatform,
+        raw_handle: &str,
+        configured: bool,
+        is_dark: bool,
+        snap: &telemetry::SocialWidgetSnapshot<telemetry::SocialFollowerStats>,
+    ) -> WidgetChipSpec {
+        let handle = telemetry::format_social_handle(raw_handle);
+        let lang = loc::language();
+        let (primary_count, secondary_count) = if let Some(stats) = snap.data.as_ref() {
+            let primary = telemetry::format_social_compact_count_for_locale(stats.followers, lang);
+            let secondary = platform.has_following().then(|| {
+                stats.following.map_or_else(
+                    || "–".to_owned(),
+                    |count| telemetry::format_social_compact_count_for_locale(count, lang),
+                )
+            });
+            (primary, secondary)
+        } else {
+            ("–".to_owned(), None)
+        };
+        WidgetChipSpec::SocialFollowers {
+            widget_id: platform.widget_id(),
+            platform,
+            brand_color: ai_provider_color_for_theme(platform.widget_id(), is_dark),
+            handle,
+            primary_count,
+            primary_label: loc::t(platform.primary_label_key()).to_owned(),
+            secondary_count,
+            secondary_label: platform
+                .has_following()
+                .then(|| loc::t(loc::Key::SocialFollowingShort).to_owned()),
+            configured,
+        }
+    }
+
     /// Sets a synthetic battery override for isolated preview runtimes only.
     pub fn set_preview_battery(&self, info: Option<telemetry::BatteryInfo>) {
         if !self.is_preview() {
@@ -626,6 +674,16 @@ impl WidgetRuntime {
         id: &str,
         settings: &DockSettings,
         is_dark: bool,
+    ) -> WidgetChipSpec {
+        self.original_chip_spec_with_audience_snapshot(id, settings, is_dark, None)
+    }
+
+    pub(crate) fn original_chip_spec_with_audience_snapshot(
+        &self,
+        id: &str,
+        settings: &DockSettings,
+        is_dark: bool,
+        audience_snapshot: Option<&AudienceSnapshot>,
     ) -> WidgetChipSpec {
         let pal = opentaskbar_design::active_palette(is_dark);
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
@@ -1675,7 +1733,15 @@ impl WidgetRuntime {
                     telemetry::SOCIAL_YOUTUBE_ID,
                     &settings.youtube_channel_id,
                 );
-                self.youtube_chip(configured, &settings.youtube_channel_id, is_dark)
+                match audience_snapshot {
+                    Some(AudienceSnapshot::YouTube(snapshot)) => self.youtube_chip_from_snapshot(
+                        configured,
+                        &settings.youtube_channel_id,
+                        is_dark,
+                        snapshot,
+                    ),
+                    _ => self.youtube_chip(configured, &settings.youtube_channel_id, is_dark),
+                }
             }
             "social_twitch" | "social_kick" | "social_instagram" | "social_x" => {
                 let platform = telemetry::SocialFollowerPlatform::from_widget_id(id)
@@ -1693,48 +1759,32 @@ impl WidgetRuntime {
                         settings.youtube_channel_id.as_str()
                     }
                 };
-                let handle = telemetry::format_social_handle(raw_handle);
                 let configured = telemetry::social_is_configured(platform.widget_id(), raw_handle);
-                let snap = self
-                    .social
-                    .lock()
-                    .ok()
-                    .map(|g| match platform {
-                        telemetry::SocialFollowerPlatform::Twitch => g.twitch.clone(),
-                        telemetry::SocialFollowerPlatform::Kick => g.kick.clone(),
-                        telemetry::SocialFollowerPlatform::Instagram => g.instagram.clone(),
-                        telemetry::SocialFollowerPlatform::X => g.x.clone(),
-                        telemetry::SocialFollowerPlatform::YouTube => {
-                            telemetry::SocialWidgetSnapshot::default()
-                        }
-                    })
-                    .unwrap_or_default();
-                let lang = loc::language();
-                let (primary_count, secondary_count) = if let Some(stats) = snap.data {
-                    let primary =
-                        telemetry::format_social_compact_count_for_locale(stats.followers, lang);
-                    let secondary = platform.has_following().then(|| {
-                        stats.following.map_or_else(
-                            || "–".to_owned(),
-                            |c| telemetry::format_social_compact_count_for_locale(c, lang),
-                        )
-                    });
-                    (primary, secondary)
+                if let Some(AudienceSnapshot::Followers(snapshot_platform, snapshot)) =
+                    audience_snapshot
+                    && *snapshot_platform == platform
+                {
+                    self.social_follower_chip_from_snapshot(
+                        platform, raw_handle, configured, is_dark, snapshot,
+                    )
                 } else {
-                    ("–".to_owned(), None)
-                };
-                WidgetChipSpec::SocialFollowers {
-                    widget_id: platform.widget_id(),
-                    platform,
-                    brand_color: ai_provider_color_for_theme(platform.widget_id(), is_dark),
-                    handle,
-                    primary_count,
-                    primary_label: loc::t(platform.primary_label_key()).to_owned(),
-                    secondary_count,
-                    secondary_label: platform
-                        .has_following()
-                        .then(|| loc::t(loc::Key::SocialFollowingShort).to_owned()),
-                    configured,
+                    let snap = self
+                        .social
+                        .lock()
+                        .ok()
+                        .map(|cache| match platform {
+                            telemetry::SocialFollowerPlatform::Twitch => cache.twitch.clone(),
+                            telemetry::SocialFollowerPlatform::Kick => cache.kick.clone(),
+                            telemetry::SocialFollowerPlatform::Instagram => cache.instagram.clone(),
+                            telemetry::SocialFollowerPlatform::X => cache.x.clone(),
+                            telemetry::SocialFollowerPlatform::YouTube => {
+                                telemetry::SocialWidgetSnapshot::default()
+                            }
+                        })
+                        .unwrap_or_default();
+                    self.social_follower_chip_from_snapshot(
+                        platform, raw_handle, configured, is_dark, &snap,
+                    )
                 }
             }
             sticky_notes::WIDGET_ID => {

@@ -144,6 +144,25 @@ fn unlisted_fields_and_unknown_choices_are_refused() {
     changed["Appearance"]["IconAnimations"]["Launch"]["Effect"] = json!("Explode");
     assert_eq!(decode(&changed), Err(AppearanceShareError::Invalid));
 
+    for (path, field) in [
+        (&["IconAnimations"][..], "MagnifyRagne"),
+        (&["IconAnimations", "Launch"][..], "Duration"),
+        (&["IconAnimations", "Appear"][..], "DelayMs"),
+        (&["IconAnimations", "Vanish"][..], "DelayMs"),
+    ] {
+        let mut changed = file();
+        let mut target = &mut changed["Appearance"];
+        for segment in path {
+            target = &mut target[*segment];
+        }
+        target[field] = json!(1);
+        assert_eq!(
+            decode(&changed),
+            Err(AppearanceShareError::Invalid),
+            "unknown animation field {field} under {path:?}"
+        );
+    }
+
     let mut incomplete = file();
     incomplete["Appearance"]
         .as_object_mut()

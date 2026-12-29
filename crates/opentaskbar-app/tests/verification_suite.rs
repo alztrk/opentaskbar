@@ -11,7 +11,7 @@
 //!    placement sweeps.
 //! 5. Settings search catalog integrity (no duplicates, valid target rows, localized strings,
 //!    zero unformatted `{0}` placeholders).
-//! 6. Real microsecond frame-time/performance benchmark guard for 240 FPS hot paths.
+//! 6. Real microsecond frame-time/performance benchmark guard for hot paths.
 
 #![cfg(windows)]
 // Integration tests exercise failure paths by design: `unwrap`/`expect`/`panic!`
@@ -1636,11 +1636,11 @@ fn every_search_entry_maps_to_real_target_row() {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Real Frame-Time / Performance Benchmark Guard (240 FPS = 4,167 µs budget)
+// 6. Real Frame-Time / Performance Benchmark Guard (5 ms ≈ 200 FPS regression guard)
 // ---------------------------------------------------------------------------
 
 #[test]
-fn hot_paths_stay_well_within_240fps_frame_budget() {
+fn hot_paths_stay_within_five_ms_regression_budget() {
     let _guard = theme_test_guard();
     let _ = theme_packs::install_bundled();
 
@@ -1728,14 +1728,14 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
     let dock_math_avg_us = t4.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(ITERS);
 
     eprintln!(
-        "[PERF 240FPS GUARD ({ITERS} iters)] theme={theme_avg_us:.1}us | chip_spec({builtin_count})={chips_avg_us:.1}us | island_detail({builtin_count})={island_detail_avg_us:.1}us | popover+search={popover_search_avg_us:.1}us | dock_bg+fps+shrink={dock_math_avg_us:.1}us"
+        "[PERF 5MS / ~200FPS GUARD ({ITERS} iters)] theme={theme_avg_us:.1}us | chip_spec({builtin_count})={chips_avg_us:.1}us | island_detail({builtin_count})={island_detail_avg_us:.1}us | popover+search={popover_search_avg_us:.1}us | dock_bg+fps+shrink={dock_math_avg_us:.1}us"
     );
 
     // Restore clean Windows Default theme state.
     theme::sync_from_settings(&DockSettings::default());
 
-    // Generous debug-build CI-safe upper bounds (< 5 ms = 5,000 us per full pass) that
-    // reliably catch accidental O(N^2), disk I/O, or blocking COM regressions.
+    // Generous debug-build CI-safe upper bounds (< 5 ms = 5,000 us per full pass).
+    // This is a broad regression guard, not a strict 240 FPS frame-budget check.
     assert!(
         theme_avg_us < 5_000.0,
         "theme hot path regressed: {theme_avg_us:.1} us/iter"

@@ -805,6 +805,14 @@ fn startup_folder() -> Option<PathBuf> {
     })
 }
 
+fn update_shell_link<E>(
+    set_path: impl FnOnce() -> Result<(), E>,
+    set_working_directory: impl FnOnce() -> Result<(), E>,
+    save: impl FnOnce() -> Result<(), E>,
+) -> bool {
+    set_path().is_ok() && set_working_directory().is_ok() && save().is_ok()
+}
+
 /// Repairs Startup-folder shortcuts that still point at an older install.
 pub fn sync_startup_folder_shortcuts(folder: &Path, current_executable: &str) -> usize {
     let Ok(entries) = std::fs::read_dir(folder) else {
@@ -873,18 +881,27 @@ pub fn sync_startup_folder_shortcuts(folder: &Path, current_executable: &str) ->
             if !is_our_exe || normalized_target.eq_ignore_ascii_case(&current) {
                 continue;
             }
-            let _ = link.SetPath(&windows::core::HSTRING::from(&current));
-            if let Some(parent) = Path::new(&current).parent() {
-                let _ = link.SetWorkingDirectory(&windows::core::HSTRING::from(
-                    parent.to_string_lossy().as_ref(),
-                ));
-            }
-            if persist
-                .Save(&windows::core::HSTRING::from(link_path), true)
-                .is_ok()
-            {
+            let working_directory = Path::new(&current)
+                .parent()
+                .map(|parent| parent.to_string_lossy().into_owned());
+            let repaired = update_shell_link(
+                || link.SetPath(&windows::core::HSTRING::from(&current)),
+                || {
+                    if let Some(working_directory) = working_directory.as_deref() {
+                        link.SetWorkingDirectory(&windows::core::HSTRING::from(working_directory))
+                    } else {
+                        Ok(())
+                    }
+                },
+                || persist.Save(&windows::core::HSTRING::from(link_path), true),
+            );
+            if repaired {
                 updated += 1;
                 log::info(format!("Updated startup shortcut '{link_path}'."));
+            } else {
+                log::warn(format!(
+                    "Could not fully repair startup shortcut '{link_path}'."
+                ));
             }
         }
     }
@@ -908,6 +925,55 @@ pub fn sync_on_startup(is_dev: bool, is_inspection: bool) {
             "Startup registration sync thread failed to start ({error}); syncing inline."
         ));
         let _ = sync_all();
+    }
+}
+
+#[cfg(test)]
+mod shortcut_update_tests {
+    use super::update_shell_link;
+    use std::cell::Cell;
+
+    #[test]
+    fn startup_shortcut_is_not_saved_after_either_setter_fails() {
+        for (path_ok, working_directory_ok) in [(false, true), (true, false)] {
+            let saves = Cell::new(0);
+            let updated = update_shell_link(
+                || path_ok.then_some(()).ok_or(()),
+                || working_directory_ok.then_some(()).ok_or(()),
+                || {
+                    saves.set(saves.get() + 1);
+                    Ok::<(), ()>(())
+                },
+            );
+
+            assert!(!updated);
+            assert_eq!(saves.get(), 0);
+        }
+    }
+
+    #[test]
+    fn startup_shortcut_is_counted_only_after_both_setters_and_save_succeed() {
+        let saves = Cell::new(0);
+        let updated = update_shell_link(
+            || Ok::<(), ()>(()),
+            || Ok(()),
+            || {
+                saves.set(saves.get() + 1);
+                Ok(())
+            },
+        );
+
+        assert!(updated);
+        assert_eq!(saves.get(), 1);
+    }
+
+    #[test]
+    fn startup_shortcut_save_failure_is_not_counted_as_repaired() {
+        assert!(!update_shell_link(
+            || Ok::<(), ()>(()),
+            || Ok(()),
+            || Err(())
+        ));
     }
 }
 

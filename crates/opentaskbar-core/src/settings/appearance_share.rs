@@ -165,8 +165,13 @@ impl SharedAppearance {
         if header.version > VERSION {
             return Err(AppearanceShareError::NewerVersion);
         }
-        let file: FileIn =
+        let raw: Value =
             serde_json::from_slice(bytes).map_err(|_| AppearanceShareError::Invalid)?;
+        if has_unknown_animation_fields(&raw) {
+            return Err(AppearanceShareError::Invalid);
+        }
+        let file: FileIn =
+            serde_json::from_value(raw).map_err(|_| AppearanceShareError::Invalid)?;
         let mut look = file.appearance;
         let colors_ok = look
             .colors_mut()
@@ -233,6 +238,56 @@ impl SharedAppearance {
         self.icon_animations = self.icon_animations.sanitized();
         self
     }
+}
+
+fn has_unknown_animation_fields(value: &Value) -> bool {
+    const ICON_FIELDS: &[&str] = &[
+        "MagnifySize",
+        "MagnifyRange",
+        "MagnifySpeed",
+        "MagnifyLift",
+        "PressDepth",
+        "Mouseover",
+        "MouseoverLoops",
+        "Launch",
+        "Restore",
+        "Attention",
+        "Appear",
+        "Vanish",
+    ];
+    const EVENT_FIELDS: &[&str] = &["Effect", "Strength", "DurationMs", "Repeat"];
+    const APPEAR_VANISH_FIELDS: &[&str] = &["Effect", "Strength", "DurationMs"];
+
+    let Some(animations) = value
+        .get("Appearance")
+        .and_then(|appearance| appearance.get("IconAnimations"))
+    else {
+        return false;
+    };
+    if has_unknown_object_field(animations, ICON_FIELDS) {
+        return true;
+    }
+    for field in ["Mouseover", "Launch", "Restore", "Attention"] {
+        if animations
+            .get(field)
+            .is_some_and(|event| has_unknown_object_field(event, EVENT_FIELDS))
+        {
+            return true;
+        }
+    }
+    ["Appear", "Vanish"].into_iter().any(|field| {
+        animations
+            .get(field)
+            .is_some_and(|animation| has_unknown_object_field(animation, APPEAR_VANISH_FIELDS))
+    })
+}
+
+fn has_unknown_object_field(value: &Value, allowed: &[&str]) -> bool {
+    value.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .any(|field| !allowed.contains(&field.as_str()))
+    })
 }
 
 fn is_color(text: &str, alpha: bool) -> bool {
