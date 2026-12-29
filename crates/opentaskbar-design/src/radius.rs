@@ -14,6 +14,9 @@ pub const REFERENCE_DOCK_RADIUS: i32 = 20;
 /// Reference sheen radius (top corners only) at [`REFERENCE_DOCK_RADIUS`].
 pub const REFERENCE_SHEEN_RADIUS: i32 = 19;
 
+/// Theme token parsing accepts authored radii through this value.
+const MAX_RADIUS_REFERENCE: i32 = 2048;
+
 /// The nine radii `RadiusManager.Keys` derives from the dock radius.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NineKeys {
@@ -120,7 +123,8 @@ impl RadiusManager {
 
     /// Pure concentric derivation: `max(0, dock - (reference_dock - value))`.
     pub fn derive_value(dock_radius: i32, reference_dock_radius: i32, reference_value: i32) -> i32 {
-        (dock_radius - (reference_dock_radius - reference_value)).max(0)
+        (i64::from(dock_radius) - (i64::from(reference_dock_radius) - i64::from(reference_value)))
+            .clamp(0, i64::from(i32::MAX)) as i32
     }
 
     /// C5 contract: derive all nine keys from a user dock radius.
@@ -157,6 +161,10 @@ impl RadiusManager {
 
     /// Uses theme-pack reference values (e.g. a pack whose `DockRadius` is 18).
     pub fn with_references(references: RadiusReferences) -> Self {
+        let references = references
+            .into_iter()
+            .map(|(key, value)| (key, value.clamp(0, MAX_RADIUS_REFERENCE)))
+            .collect::<RadiusReferences>();
         let reference_dock_radius = references
             .get("DockRadius")
             .copied()

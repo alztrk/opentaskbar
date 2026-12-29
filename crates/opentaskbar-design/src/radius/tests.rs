@@ -47,3 +47,37 @@ fn pack_references_shift_the_hierarchy() {
     let map = manager.rebuild();
     assert_eq!(map.len(), 10);
 }
+
+#[test]
+fn extreme_public_radius_references_are_bounded_before_derivation() {
+    for dock_radius in [i32::MIN, i32::MAX] {
+        for widget_radius in [i32::MIN, i32::MAX] {
+            let manager = RadiusManager::with_references(RadiusReferences::from([
+                ("DockRadius".to_owned(), dock_radius),
+                ("WidgetRadius".to_owned(), widget_radius),
+            ]));
+            assert_eq!(
+                manager.reference_dock_radius(),
+                dock_radius.clamp(0, MAX_RADIUS_REFERENCE)
+            );
+            assert_eq!(
+                manager.references.get("WidgetRadius"),
+                Some(&widget_radius.clamp(0, MAX_RADIUS_REFERENCE))
+            );
+            assert!(
+                manager
+                    .value("WidgetRadius")
+                    .is_some_and(|value| value >= 0)
+            );
+        }
+    }
+}
+
+#[test]
+fn direct_radius_derivation_widens_extreme_inputs() {
+    assert_eq!(
+        RadiusManager::derive_value(i32::MAX, i32::MIN, i32::MAX),
+        i32::MAX
+    );
+    assert_eq!(RadiusManager::derive_value(i32::MIN, i32::MAX, i32::MIN), 0);
+}
