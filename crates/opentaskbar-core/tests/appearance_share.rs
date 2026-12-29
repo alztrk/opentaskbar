@@ -174,7 +174,7 @@ fn numbers_are_clamped_like_the_settings_file() {
 }
 
 #[test]
-fn a_missing_file_is_an_io_error() {
+fn a_missing_file_is_an_io_error() -> Result<(), String> {
     let mut owned = None;
     for sequence in 0..1024u32 {
         let directory = std::env::temp_dir().join(format!(
@@ -187,12 +187,17 @@ fn a_missing_file_is_an_io_error() {
                 break;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => panic!("isolated test directory: {error}"),
+            Err(error) => {
+                return Err(format!("isolated test directory: {error}"));
+            }
         }
     }
-    let directory = owned.expect("unique isolated test directory");
+    let Some(directory) = owned else {
+        return Err("unique isolated test directory unavailable".to_owned());
+    };
     let path = directory.join("no-such-look.otlook");
     assert!(!path.exists(), "the probe path must be absent");
     assert_eq!(SharedAppearance::load(&path), Err(AppearanceShareError::Io));
-    let _ = std::fs::remove_dir_all(&directory);
+    drop(std::fs::remove_dir_all(&directory));
+    Ok(())
 }

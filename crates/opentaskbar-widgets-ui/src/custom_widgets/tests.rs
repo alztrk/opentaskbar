@@ -459,7 +459,7 @@ fn failed_watchdog_arm_rejects_request_before_blocking() {
     let snapshot = sidecar.snapshot.read().unwrap();
     assert_eq!(
         snapshot.error.as_deref(),
-        Some(loc::t(loc::Key::SystemDataUnavailable).as_ref())
+        Some(loc::t(loc::Key::SystemDataUnavailable))
     );
 }
 

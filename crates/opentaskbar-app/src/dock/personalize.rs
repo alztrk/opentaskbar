@@ -995,7 +995,7 @@ mod tests {
             // One notch forward from w0 reaches w1, two reach w2 (mod size).
             let (turns, remainder) = wheel_turn(0, 300);
             assert_eq!((turns, remainder), (2, 60));
-            let expected_forward = refs[(2 % size) as usize];
+            let expected_forward = refs[2 % size];
             assert_eq!(
                 rotated_chip_turns(&refs, &group, Some("w0"), turns),
                 Some(expected_forward)

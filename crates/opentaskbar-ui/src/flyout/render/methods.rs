@@ -416,11 +416,10 @@ pub fn show_flyout_impl<'a>(
             let _ = crate::flyout::input::apply_live_tick_update(
                 &mut state.live_tick_ms,
                 interval,
-                |interval| match interval {
-                    Some(interval) => {
+                |interval| {
+                    if let Some(interval) = interval {
                         SetTimer(hwnd, TIMER_LIVE, live_tick_delay_now(interval), None) != 0
-                    }
-                    None => {
+                    } else {
                         KillTimer(hwnd, TIMER_LIVE);
                         true
                     }

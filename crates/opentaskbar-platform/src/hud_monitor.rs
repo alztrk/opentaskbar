@@ -600,24 +600,26 @@ mod probe {
             wake: Condvar::new(),
         });
         let worker_queue = Arc::clone(&queue);
-        match spawn(Box::new(move || run(worker_queue))) {
+        let started = match spawn(Box::new(move || run(worker_queue))) {
             Ok(join) => {
                 *guard = Some(Worker {
                     queue: Arc::clone(&queue),
                     join: Mutex::new(Some(join)),
                 });
-                Some(queue)
+                true
             }
             Err(error) => {
                 opentaskbar_core::log::warn(format!("HUD probe worker could not start: {error}"));
-                None
+                false
             }
-        }
+        };
+        drop(guard);
+        started.then_some(queue)
     }
 
     /// The shared request queue; a failed spawn is retried on the next request.
     fn queue_with(slot: &WorkerSlot, spawn: &SpawnFn<'_>) -> Option<Arc<Queue>> {
-        ensure_worker_with(slot, spawn, |queue| worker(queue))
+        ensure_worker_with(slot, spawn, worker)
     }
 
     fn queue() -> Option<Arc<Queue>> {
@@ -625,7 +627,7 @@ mod probe {
             std::thread::Builder::new()
                 .name("hud-probe".to_owned())
                 .stack_size(WORKER_STACK_BYTES)
-                .spawn(move || run())
+                .spawn(run)
         };
         queue_with(&WORKER_SLOT, &spawn)
     }
@@ -716,19 +718,23 @@ mod probe {
     /// no-op when the worker never started.
     pub(super) fn shutdown(timeout: Duration) -> bool {
         SHUTDOWN.store(true, Ordering::Release);
-        let guard = WORKER_SLOT
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Some(worker) = guard.as_ref() else {
-            return true;
+        let join = {
+            let guard = WORKER_SLOT
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Some(worker) = guard.as_ref() else {
+                return true;
+            };
+            // Wake the worker so it observes the flag even with an empty queue.
+            worker.queue.wake.notify_all();
+            let join = worker
+                .join
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            drop(guard);
+            join
         };
-        // Wake the worker so it observes the flag even with an empty queue.
-        worker.queue.wake.notify_all();
-        let join = worker
-            .join
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
         join.is_none_or(|join| join_with_deadline(join, timeout))
     }
 
@@ -820,12 +826,9 @@ mod probe {
         let spawn = |run: Box<dyn FnOnce() + Send + 'static>| {
             let attempt = attempts.fetch_add(1, Ordering::SeqCst);
             if attempt == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    "spawn failed",
-                ));
+                return Err(std::io::Error::other("spawn failed"));
             }
-            std::thread::Builder::new().spawn(move || run())
+            std::thread::Builder::new().spawn(run)
         };
         let first = ensure_worker_with(&slot, &spawn, |_queue| {});
         assert!(first.is_none(), "first spawn fails");
@@ -844,6 +847,7 @@ mod probe {
                     .wait(pending)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
+            drop(pending);
             woke_worker.store(true, Ordering::SeqCst);
         });
         assert!(second.is_some(), "a later request must retry the spawn");

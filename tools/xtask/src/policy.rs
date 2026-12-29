@@ -982,7 +982,10 @@ mod tests {
     #[test]
     fn contributor_guide_fact_check_catches_drift() {
         let good = "`debug = 0`\n`codegen-units = 1`\n16 codegen units\nall 25 locale catalogs";
-        assert!(contributing_fact_errors(good, Some(0), Some(1), Some(16), 25).is_empty());
+        assert_eq!(
+            contributing_fact_errors(good, Some(0), Some(1), Some(16), 25),
+            Vec::<String>::new()
+        );
         let errors = contributing_fact_errors(
             "`debug = \"line-tables-only\"`\n16 codegen units in that profile\nall 15 locale catalogs",
             Some(0),

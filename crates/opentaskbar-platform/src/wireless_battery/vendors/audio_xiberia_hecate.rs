@@ -652,14 +652,14 @@ fn remember_moondrop_state(
             now.saturating_duration_since(st.last_query_at) < MOONDROP_MIN_POLL_INTERVAL
         });
     }
-    if !map.contains_key(id) && map.len() >= CAPACITY {
-        if let Some(oldest) = map
+    if !map.contains_key(id)
+        && map.len() >= CAPACITY
+        && let Some(oldest) = map
             .iter()
             .min_by_key(|(_, st)| st.last_query_at)
             .map(|(key, _)| key.clone())
-        {
-            map.remove(&oldest);
-        }
+    {
+        map.remove(&oldest);
     }
     map.insert(
         id.to_owned(),

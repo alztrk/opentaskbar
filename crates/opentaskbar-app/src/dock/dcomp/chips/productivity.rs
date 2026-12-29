@@ -326,7 +326,7 @@ struct FlipLayout {
 
 const FLIP_CLOCK_DURATION: std::time::Duration = std::time::Duration::from_millis(360);
 
-const FLIP_CLOCK_KEY_STALE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const FLIP_CLOCK_KEY_STALE: std::time::Duration = std::time::Duration::from_mins(10);
 const FLIP_CLOCK_MAX_KEYS: usize = 32;
 
 #[derive(Clone, Debug)]
@@ -428,14 +428,14 @@ fn step_flip_clock_anim(
     FLIP_CLOCK_ANIMS.with(|map| {
         let mut map = map.borrow_mut();
         map.retain(|_, anim| anim.is_recent(now));
-        if map.len() >= FLIP_CLOCK_MAX_KEYS && !map.contains_key(key) {
-            if let Some(oldest) = map
+        if map.len() >= FLIP_CLOCK_MAX_KEYS
+            && !map.contains_key(key)
+            && let Some(oldest) = map
                 .iter()
                 .min_by_key(|(_, anim)| anim.last_seen)
                 .map(|(key, _)| key.clone())
-            {
-                map.remove(&oldest);
-            }
+        {
+            map.remove(&oldest);
         }
         let anim = map
             .entry(key.to_owned())

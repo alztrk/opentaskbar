@@ -216,13 +216,16 @@ struct WorkerShared {
     failed: AtomicBool,
 }
 
-fn poll_should_continue(
-    done: bool,
-    installed_catalog: bool,
-    failed: bool,
-    icons_empty: bool,
-) -> bool {
-    !(done && (installed_catalog || failed) && icons_empty)
+#[derive(Clone, Copy)]
+enum PollStatus {
+    Running,
+    InstalledCatalog,
+    Failed,
+    FinishedWithoutCatalog,
+}
+
+fn poll_should_continue(status: PollStatus, icons_empty: bool) -> bool {
+    !(matches!(status, PollStatus::InstalledCatalog | PollStatus::Failed) && icons_empty)
 }
 
 /// Publishes a worker-start failure so the poll task retires and the dialog can
@@ -506,12 +509,17 @@ impl EditorView {
         if changed {
             cx.notify();
         }
-        poll_should_continue(
-            done,
-            self.model.is_some(),
-            self.shared.failed.load(Ordering::Acquire),
-            self.shared_icons_empty(),
-        )
+        let failed = self.shared.failed.load(Ordering::Acquire);
+        let status = if !done {
+            PollStatus::Running
+        } else if self.model.is_some() {
+            PollStatus::InstalledCatalog
+        } else if failed {
+            PollStatus::Failed
+        } else {
+            PollStatus::FinishedWithoutCatalog
+        };
+        poll_should_continue(status, self.shared_icons_empty())
     }
 
     /// Takes over the worker's model, keeping what the user typed while the
@@ -2501,32 +2509,27 @@ mod worker_failure_tests {
         let shared = Arc::new(WorkerShared::default());
         let result = spawn_worker_thread(
             &shared,
-            |_| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    "spawn failed",
-                ))
-            },
+            |_| Err(std::io::Error::other("spawn failed")),
             |_| unreachable!("worker must not run"),
         );
         assert!(result.is_err());
         mark_worker_failed(&shared, &result.unwrap_err());
         assert!(shared.done.load(Ordering::Acquire));
         assert!(shared.failed.load(Ordering::Acquire));
-        assert!(!poll_should_continue(
-            shared.done.load(Ordering::Acquire),
-            false,
-            shared.failed.load(Ordering::Acquire),
-            true
-        ));
+        assert!(!poll_should_continue(PollStatus::Failed, true));
     }
 
     #[test]
     fn poll_keeps_running_while_worker_is_active() {
-        assert!(poll_should_continue(false, false, false, true));
+        assert!(poll_should_continue(PollStatus::Running, true));
         // Worker finished with a catalog and no pending icons: retire.
-        assert!(!poll_should_continue(true, true, false, true));
+        assert!(!poll_should_continue(PollStatus::InstalledCatalog, true));
+        assert!(poll_should_continue(PollStatus::InstalledCatalog, false));
         // Failed worker without a catalog: retire too.
-        assert!(!poll_should_continue(true, false, true, true));
+        assert!(!poll_should_continue(PollStatus::Failed, true));
+        assert!(poll_should_continue(
+            PollStatus::FinishedWithoutCatalog,
+            true
+        ));
     }
 }

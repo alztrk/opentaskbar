@@ -1072,7 +1072,7 @@ mod tests {
             replies: VecDeque::from(vec![reply(0x00, 0x0000)]),
         };
         let readings = probe_corsair_bragi_device_with_io(&hub, &mut io_zero, &budget, &cancel);
-        assert!(readings.is_empty());
+        assert_eq!(readings.len(), 0);
         assert!(
             io_zero.sent.iter().all(|p| p[1] == 0x08 || p[1] == 0x00),
             "zero bitmap must not probe child slots: {:?}",

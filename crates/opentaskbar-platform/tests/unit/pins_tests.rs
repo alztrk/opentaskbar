@@ -17,7 +17,7 @@ impl TempDir {
             let path = base.join(format!("{tag}-{}-{nanos}-{seq}", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => return Self { path },
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(err) => panic!("create unique temp dir for {tag}: {err}"),
             }
         }
