@@ -303,8 +303,8 @@ zero opacity is None (`background_for_opacity`). Theme packs can author only
 `Glass`, `Solid` and `None` for the dock background token (`widget_pack` mode
 tokens); `TrueBlack` is an OLED display mode applied by the app, not a pack value.
 
-- **Solid**: opaque canvas/sidebar with the configured opacity applied to the
-  window surfaces; text and controls stay opaque.
+- **Solid**: flat, non-blurred canvas/sidebar whose alpha follows the configured
+  opacity; text and controls stay opaque.
 - **None**: no blur, but still an opaque flat canvas - "no glass" never means a
   see-through settings dialog.
 - **TrueBlack**: black canvas/sidebar; unthemed surfaces keep fixed neutral
