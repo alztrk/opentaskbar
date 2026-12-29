@@ -209,6 +209,7 @@ The built-in catalog is generated from `crates/opentaskbar-widgets-ui/src/regist
 | Crate | Responsibility |
 | :--- | :--- |
 | `opentaskbar-core` | Settings schema, i18n (25 OTL4 catalogs), paths, logging, deterministic logic |
+| `plainui-backend-windows` | Windows-native PlainUI backend: windowing, DirectWrite text, Direct2D drawing |
 | `opentaskbar-design` | Design tokens, palettes, theme packs, typography, icons, Clear Crystal glass |
 | `opentaskbar-shell` | Taskbar journal, AppBar reservation, flyout repositioning, watchdog |
 | `opentaskbar-platform` | Win32/WinRT platform helpers, icons, monitors, updater, tray, wireless battery |

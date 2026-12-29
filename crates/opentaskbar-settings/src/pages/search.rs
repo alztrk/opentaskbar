@@ -376,6 +376,7 @@ mod tests {
 
     #[test]
     fn reopening_same_search_result_does_not_let_older_clear_shorten_highlight() {
+        let _window_guard = crate::window_chrome::settings_view_test_guard();
         let mut test = TestAppContext::single();
         let (view, cx) = open(&mut test);
         let open_result = |cx: &mut VisualTestContext| {

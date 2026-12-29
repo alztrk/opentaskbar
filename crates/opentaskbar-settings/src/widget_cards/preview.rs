@@ -1231,7 +1231,7 @@ pub fn appearance_samples_with_battery(
     }
     for look in PowerModeAppearance::ALL {
         let key = PreviewKey::PowerModeAppearance(look);
-        push("powermode", look.label_key(), Some(key), &|s| {
+        push("powermode", "WidgetPowerMode", Some(key), &|s| {
             s.power_mode_appearance = look;
         });
     }
