@@ -526,7 +526,7 @@ impl SystemStatsAppearance {
 /// Dock chip visual appearance for the Storage (`storage`) widget.
 ///
 /// `Original` preserves the pre-existing drive list layout, dimensions and `StorageCompactMode`.
-/// The six additional styles are opt-in.
+/// Five additional styles are opt-in; legacy `CompactBadge` values migrate to `DriveBar`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StorageAppearance {
     /// Original drive list with drive letter, percent, capacity pair and 2 px bar.
