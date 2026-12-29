@@ -2363,6 +2363,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "plainui-backend-windows"
+version = "0.3.8-stable"
+dependencies = [
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-numerics 0.3.1",
+]
+
+[[package]]
 name = "plotters"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

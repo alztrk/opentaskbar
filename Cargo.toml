@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/plainui-backend-windows",
   "crates/opentaskbar-core",
   "crates/opentaskbar-design",
   "crates/opentaskbar-shell",
