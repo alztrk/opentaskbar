@@ -105,12 +105,19 @@ fn registry_string(
     // key handle is closed on every path and never leaves this function.
     unsafe {
         let mut key = std::ptr::null_mut();
-        if RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ | view, &mut key) != 0 {
+        if RegOpenKeyExW(
+            root,
+            subkey_w.as_ptr(),
+            0,
+            KEY_READ | view,
+            std::ptr::addr_of_mut!(key),
+        ) != 0
+        {
             return None;
         }
         let value_ptr = value_w
             .as_ref()
-            .map_or(std::ptr::null(), |name| name.as_ptr());
+            .map_or(std::ptr::null(), std::vec::Vec::as_ptr);
         let mut size = 0u32;
         let status = RegQueryValueExW(
             key,
@@ -118,7 +125,7 @@ fn registry_string(
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
-            &mut size,
+            std::ptr::addr_of_mut!(size),
         );
         if status != 0 || size < 2 {
             let _ = RegCloseKey(key);
@@ -130,9 +137,9 @@ fn registry_string(
             key,
             value_ptr,
             std::ptr::null_mut(),
-            &mut kind,
+            std::ptr::addr_of_mut!(kind),
             buffer.as_mut_ptr().cast(),
-            &mut size,
+            std::ptr::addr_of_mut!(size),
         );
         let _ = RegCloseKey(key);
         if status != 0 || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
