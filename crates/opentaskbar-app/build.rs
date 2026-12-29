@@ -117,10 +117,60 @@ fn main() {
         if changed {
             std::fs::write(&rc_path, rc).expect("write generated resource script");
         }
-        embed_resource::compile(rc_path.to_string_lossy().into_owned(), embed_resource::NONE)
-            .manifest_optional()
-            .unwrap();
+        compile_resources(&rc_path, &out_dir.join("opentaskbar.res"));
     }
+}
+
+fn find_rc() -> Option<PathBuf> {
+    if let Ok(path) = env::var("RC") {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86") => "x86",
+        _ => "x64",
+    };
+    let kits_bin = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    let mut versions: Vec<PathBuf> = std::fs::read_dir(&kits_bin)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    versions.sort();
+    for version in versions.into_iter().rev() {
+        let rc = version.join(arch).join("rc.exe");
+        if rc.is_file() {
+            return Some(rc);
+        }
+    }
+    None
+}
+
+/// Compiles the generated resource script with the SDK `rc.exe` and links the
+/// resulting `.res` into the binary. Replaces the `embed-resource` crate (and
+/// its transitive `winreg`/`vswhom` build subtree) with one direct tool call;
+/// a missing resource compiler is a toolchain configuration error, so the
+/// build fails loudly instead of shipping an unmanifested binary.
+fn compile_resources(rc_path: &std::path::Path, res_path: &std::path::Path) {
+    let rc = find_rc().expect("rc.exe not found in the Windows SDK; install the Windows 11 SDK");
+    let status = std::process::Command::new(&rc)
+        .args(["/nologo", "/fo"])
+        .arg(res_path)
+        .arg(rc_path)
+        .status()
+        .expect("run rc.exe");
+    assert!(
+        status.success(),
+        "rc.exe failed compiling the resource script"
+    );
+    println!(
+        "cargo:rustc-link-arg-bin=OpenTaskBar={}",
+        res_path.display()
+    );
 }
 
 fn find_fxc() -> Option<PathBuf> {

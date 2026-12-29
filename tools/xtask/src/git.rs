@@ -80,31 +80,93 @@ fn add_installation(candidates: &mut Vec<PathBuf>, root: &Path) {
     }
 }
 
+/// Reads one string value (or the default value when `value` is `None`) from a
+/// registry key opened read-only under the given WOW64 view. `None` covers a
+/// missing key/value, a wrong value type and any OS error: callers treat every
+/// failure as "not registered here" and fall back to the other candidates.
+#[cfg(windows)]
+fn registry_string(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value: Option<&str>,
+    view: u32,
+) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let subkey_w = wide(subkey);
+    let value_w = value.map(wide);
+    // SAFETY: read-only registry access with NUL-terminated UTF-16 names; the
+    // key handle is closed on every path and never leaves this function.
+    unsafe {
+        let mut key = std::ptr::null_mut();
+        if RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ | view, &mut key) != 0 {
+            return None;
+        }
+        let value_ptr = value_w
+            .as_ref()
+            .map_or(std::ptr::null(), |name| name.as_ptr());
+        let mut size = 0u32;
+        let status = RegQueryValueExW(
+            key,
+            value_ptr,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if status != 0 || size < 2 {
+            let _ = RegCloseKey(key);
+            return None;
+        }
+        let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+        let mut kind = 0u32;
+        let status = RegQueryValueExW(
+            key,
+            value_ptr,
+            std::ptr::null_mut(),
+            &mut kind,
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        );
+        let _ = RegCloseKey(key);
+        if status != 0 || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
+            return None;
+        }
+        let units = &buffer[..(size as usize / 2).min(buffer.len())];
+        let text = String::from_utf16_lossy(units);
+        Some(text.trim_end_matches('\0').to_owned())
+    }
+}
+
 #[cfg(windows)]
 fn windows_candidates() -> Vec<PathBuf> {
-    use winreg::RegKey;
-    use winreg::enums::{
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
     };
 
     let mut candidates = Vec::new();
     // Git for Windows registers InstallPath in HKCU or HKLM. Inspect both
     // registry views, including 32-bit Git on 64-bit Windows.
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let key = RegKey::predef(hive);
         for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
-            if let Ok(install) =
-                key.open_subkey_with_flags(r"SOFTWARE\GitForWindows", KEY_READ | view)
-                && let Ok(path) = install.get_value::<String, _>("InstallPath")
+            if let Some(path) =
+                registry_string(hive, r"SOFTWARE\GitForWindows", Some("InstallPath"), view)
             {
                 add_installation(&mut candidates, Path::new(&path));
             }
-            if let Ok(app) = key.open_subkey_with_flags(
+            if let Some(app) = registry_string(
+                hive,
                 r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\git.exe",
-                KEY_READ | view,
-            ) && let Ok(path) = app.get_value::<String, _>("")
-            {
-                candidates.push(PathBuf::from(path.trim_matches('"')));
+                None,
+                view,
+            ) {
+                candidates.push(PathBuf::from(app.trim_matches('"')));
             }
         }
     }

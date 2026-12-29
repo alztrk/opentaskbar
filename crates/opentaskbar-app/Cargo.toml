@@ -129,8 +129,5 @@ windows-sys = { workspace = true, features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(windows)'.build-dependencies]
-embed-resource.workspace = true
-
 [dev-dependencies]
 opentaskbar-design = { path = "../opentaskbar-design", features = ["testing"] }

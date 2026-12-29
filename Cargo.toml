@@ -26,7 +26,6 @@ repository = "https://github.com/alztrk/opentaskbar"
 [workspace.dependencies]
 base64 = "0.23"
 cc = "1.11"
-embed-resource = "3.0.12"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Windows application manifest is embedded via crates/opentaskbar-app/resources/opentaskbar.rc.
 gpui = { version = "=0.3.0", default-features = false }
@@ -46,7 +45,6 @@ sha2 = "0.11"
 # cannot be scoped to one crate - Cargo unifies features across the workspace,
 # and serde_json::Map is either ordered everywhere or nowhere.
 serde_json = { version = "1", features = ["preserve_order"] }
-winreg = "0.56"
 zip = { version = "9", default-features = false, features = [
   "deflate-flate2-zlib-rs",
 ] }
