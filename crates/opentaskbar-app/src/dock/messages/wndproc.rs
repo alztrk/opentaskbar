@@ -2077,6 +2077,12 @@ impl DockState {
                     self.refresh_widgets_throttled();
                     self.update_visuals();
                 }
+                RecycleBinAction::Remove => {
+                    self.remove_context_menu_item(
+                        edit_mode::RemovableItem::RecycleBin,
+                        "Recycle Bin",
+                    );
+                }
                 RecycleBinAction::None => {}
             }
             return;
@@ -2317,6 +2323,23 @@ impl DockState {
             return;
         }
 
+        if self.hit_shell_button(mx, my) == Some(ShellButton::Search) {
+            let remove = win32::show_search_context_menu(
+                self.hwnd,
+                self.is_dark,
+                &self.settings,
+                self.dock_menu_anchor(),
+            );
+            self.reassert_taskbar_hidden_after_modal();
+            if remove {
+                self.remove_context_menu_item(
+                    edit_mode::RemovableItem::Shell(ShellButton::Search),
+                    "Search",
+                );
+            }
+            return;
+        }
+
         if self.hit_shell_button(mx, my) == Some(ShellButton::TaskView) {
             let action = win32::show_taskview_context_menu(
                 self.hwnd,
@@ -2330,6 +2353,10 @@ impl DockState {
                 TaskViewAction::NextDesktop => opentaskbar_shell::taskbar::next_desktop(),
                 TaskViewAction::NewDesktop => opentaskbar_shell::taskbar::new_desktop(),
                 TaskViewAction::TaskView => opentaskbar_shell::taskbar::open_task_view(),
+                TaskViewAction::Remove => self.remove_context_menu_item(
+                    edit_mode::RemovableItem::Shell(ShellButton::TaskView),
+                    "Task View",
+                ),
                 TaskViewAction::None => {}
             }
             return;
@@ -2372,7 +2399,6 @@ impl DockState {
                     let identities: Vec<(usize, u32)> =
                         slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
                     if !self.activate_dock_windows(idx, &identities) {
-                        // Tray-resident instance: wake it, do not relaunch.
                         let wake_tray = identities.is_empty()
                             && tray::try_wake_tray_resident(self.hwnd, &slot.launch_path);
                         if !wake_tray {
@@ -2558,12 +2584,36 @@ impl DockState {
         self.execute_context_action(act);
     }
 
+    fn remove_context_menu_item(&mut self, item: edit_mode::RemovableItem, label: &str) {
+        let previous = self.settings.clone();
+        if !edit_mode::apply_item_removal(&mut self.settings, &[], &item) {
+            return;
+        }
+        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+            self.settings = previous;
+            self.effective.refresh_widget_list(&self.settings);
+            opentaskbar_core::log::error(format!("Could not remove dock item {label}: {error}"));
+            return;
+        }
+        self.reload_settings_live();
+        if self.reload_msg != 0 {
+            // SAFETY: notify sibling docks on other monitors asynchronously.
+            if unsafe { PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0) } == 0 {
+                opentaskbar_core::log::warn(format!(
+                    "Could not broadcast settings reload after removing dock item {label}."
+                ));
+            }
+        }
+    }
+
     pub(crate) fn execute_context_action(&mut self, action: ContextAction) {
         match action {
             ContextAction::Search => {
                 self.request_flyout_anchor(FlyoutKind::Search);
                 opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
             }
+            ContextAction::RemoveShellButton(button) => self
+                .remove_context_menu_item(edit_mode::RemovableItem::Shell(button), "shell button"),
             ContextAction::ApplyProfile { name, .. } => {
                 if let Some(profile) = self
                     .settings
