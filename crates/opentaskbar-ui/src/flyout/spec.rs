@@ -10,6 +10,7 @@ static LIVE_UPDATE_DELIVERY_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
 enum LiveUpdateDelivery {
     Posted,
     RetryArmed,
+    ThreadQueued,
     Failed,
 }
 
@@ -17,6 +18,7 @@ fn deliver_live_update_with(
     hwnd: usize,
     post: impl FnOnce(usize) -> bool,
     arm_retry: impl FnOnce(usize) -> bool,
+    post_to_thread: impl FnOnce(usize) -> bool,
 ) -> LiveUpdateDelivery {
     if hwnd == 0 {
         return LiveUpdateDelivery::Failed;
@@ -25,9 +27,20 @@ fn deliver_live_update_with(
         LiveUpdateDelivery::Posted
     } else if arm_retry(hwnd) {
         LiveUpdateDelivery::RetryArmed
+    } else if post_to_thread(hwnd) {
+        LiveUpdateDelivery::ThreadQueued
     } else {
         LiveUpdateDelivery::Failed
     }
+}
+
+fn post_live_update_to_thread(hwnd: usize) -> bool {
+    let thread = unsafe { GetWindowThreadProcessId(hwnd as HWND, std::ptr::null_mut()) };
+    if thread == 0 {
+        return false;
+    }
+    // SAFETY: the thread owns the live flyout and the message carries only its HWND.
+    unsafe { PostThreadMessageW(thread, WM_APP_LIVE_UPDATE, hwnd, 0) != 0 }
 }
 
 /// Minimum and maximum logical width bounds (DIP) for adaptive flyout sizing.
@@ -413,12 +426,13 @@ impl LiveUpdateHandle {
                 hwnd,
                 |hwnd| unsafe { PostMessageW(hwnd as HWND, WM_APP_LIVE_UPDATE, 0, 0) != 0 },
                 |hwnd| unsafe { SetTimer(hwnd as HWND, TIMER_LIVE_UPDATE_RETRY, 30, None) != 0 },
+                post_live_update_to_thread,
             );
             if delivery == LiveUpdateDelivery::Failed
                 && !LIVE_UPDATE_DELIVERY_FAILURE_LOGGED.swap(true, Ordering::Relaxed)
             {
                 opentaskbar_core::log::warn(
-                    "Live flyout update could not be posted or scheduled for retry.",
+                    "Live flyout update could not be posted, retried, or queued on its UI thread.",
                 );
             }
         }
@@ -484,12 +498,13 @@ impl LiveUpdateHandle {
                 hwnd,
                 |hwnd| unsafe { PostMessageW(hwnd as HWND, WM_APP_LIVE_UPDATE, 0, 0) != 0 },
                 |hwnd| unsafe { SetTimer(hwnd as HWND, TIMER_LIVE_UPDATE_RETRY, 30, None) != 0 },
+                post_live_update_to_thread,
             );
             if delivery == LiveUpdateDelivery::Failed
                 && !LIVE_UPDATE_DELIVERY_FAILURE_LOGGED.swap(true, Ordering::Relaxed)
             {
                 opentaskbar_core::log::warn(
-                    "Pending live flyout update could not be posted or scheduled for retry.",
+                    "Pending live flyout update could not be posted, retried, or queued on its UI thread.",
                 );
             }
         }
@@ -635,6 +650,7 @@ mod live_update_delivery_tests {
                 armed += 1;
                 true
             },
+            |_| panic!("timer success must skip the thread-message fallback"),
         );
         assert_eq!(delivery, LiveUpdateDelivery::RetryArmed);
         assert_eq!((posted, armed), (1, 1));
@@ -643,6 +659,7 @@ mod live_update_delivery_tests {
     #[test]
     fn accepted_post_skips_the_retry_and_zero_hwnd_is_rejected() {
         let mut armed = false;
+        let mut posted_to_thread = false;
         assert_eq!(
             deliver_live_update_with(
                 42,
@@ -650,14 +667,37 @@ mod live_update_delivery_tests {
                 |_| {
                     armed = true;
                     true
-                }
+                },
+                |_| {
+                    posted_to_thread = true;
+                    true
+                },
             ),
             LiveUpdateDelivery::Posted
         );
         assert!(!armed);
+        assert!(!posted_to_thread);
         assert_eq!(
-            deliver_live_update_with(0, |_| true, |_| true),
+            deliver_live_update_with(0, |_| true, |_| true, |_| true),
             LiveUpdateDelivery::Failed
         );
+    }
+
+    #[test]
+    fn failed_post_and_timer_use_the_thread_message_fallback() {
+        let mut posted_to_thread = false;
+        assert_eq!(
+            deliver_live_update_with(
+                42,
+                |_| false,
+                |_| false,
+                |_| {
+                    posted_to_thread = true;
+                    true
+                }
+            ),
+            LiveUpdateDelivery::ThreadQueued
+        );
+        assert!(posted_to_thread);
     }
 }

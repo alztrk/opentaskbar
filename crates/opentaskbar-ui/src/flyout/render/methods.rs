@@ -455,6 +455,12 @@ pub fn show_flyout_impl<'a>(
             }
             break;
         }
+        if msg.hwnd.is_null() && msg.message == WM_APP_LIVE_UPDATE {
+            if msg.wParam == hwnd as usize {
+                state.dispatch_live_update();
+            }
+            continue;
+        }
         if msg.hwnd == hwnd && msg.message == WM_TIMER && msg.wParam == TIMER_BACKGROUND_TICK {
             match state.on_live.as_deref_mut() {
                 Some(on_live) if options.background_tick == BackgroundTickRoute::LiveCallback => {
