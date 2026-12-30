@@ -1492,6 +1492,8 @@ pub fn clear_retained_readings() {
     clear_razer_audio_state();
     clear_g435_state();
     clear_usb_audio_state();
+    clear_rongyuan_kb_state();
+    clear_halo96_decoder_state();
     lock_cache().clear();
     lock_tombstones().clear();
     *LAST_AGGREGATE

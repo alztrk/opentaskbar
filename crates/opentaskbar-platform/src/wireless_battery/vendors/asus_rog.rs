@@ -355,6 +355,7 @@ impl AsusHidIo for HidSession {
 pub(crate) fn asus_transact_with_retry<IO: AsusHidIo>(
     io: &IO,
     query: AsusRogQuery,
+    reply_pid: u16,
     out_len: usize,
     in_len: usize,
     budget: &Budget,
@@ -393,7 +394,9 @@ pub(crate) fn asus_transact_with_retry<IO: AsusHidIo>(
                 break;
             };
             let pkt = &response[..bytes];
-            if is_asus_reply(query, pkt) {
+            if is_asus_reply(query, pkt)
+                && parse_asus_rog_reply_for_pid(reply_pid, query, pkt).is_some()
+            {
                 return Some(pkt.to_vec());
             }
             if is_asus_ff_aa_error(query, pkt) {
@@ -519,9 +522,13 @@ pub fn probe_asus_rog_impl(
             continue;
         };
         drain_input_reports(&session, (device.input_len as usize).max(64));
+        // Use the paired peripheral PID on OMNI/SpeedNova receivers so the read
+        // loop can reject model-specific short frames before accepting them.
+        let effective_pid = paired_info.map_or(device.pid, |(pid, _)| pid);
         let Some(reply) = asus_transact_with_retry(
             &session,
             query,
+            effective_pid,
             device.output_len as usize,
             device.input_len as usize,
             &budget,
@@ -529,9 +536,6 @@ pub fn probe_asus_rog_impl(
         ) else {
             continue;
         };
-        // Use the paired peripheral PID when on an OMNI/SpeedNova receiver so Falchion RX LP
-        // (1B06) reads byte 11 even through OMNI (Bug A3).
-        let effective_pid = paired_info.map_or(device.pid, |(pid, _)| pid);
         let Some((level, charging)) = parse_asus_rog_reply_for_pid(effective_pid, query, &reply)
         else {
             continue;
@@ -868,7 +872,7 @@ mod tests {
         let budget = Budget::new(900);
         let cancel = AtomicBool::new(false);
         let query = AsusRogQuery::Mouse { report_id: 0x03 };
-        let res = asus_transact_with_retry(&io, query, 64, 64, &budget, &cancel)
+        let res = asus_transact_with_retry(&io, query, 0x1A94, 64, 64, &budget, &cancel)
             .expect("retry after FF AA succeeds");
         assert_eq!(
             parse_asus_rog_reply_for_pid(0x1A94, query, &res),
@@ -884,6 +888,7 @@ mod tests {
             asus_transact_with_retry(
                 &kb_io,
                 AsusRogQuery::Keyboard { report_id: 0x02 },
+                0x1B06,
                 64,
                 64,
                 &budget,
@@ -893,5 +898,56 @@ mod tests {
         );
         assert_eq!(*kb_io.writes.borrow(), 1);
         assert!(kb_io.waits.borrow().is_empty());
+
+        let mut short_mouse = vec![0u8; 10];
+        short_mouse[..3].copy_from_slice(&[0x03, ASUS_CMD_CATEGORY, ASUS_CMD_GET_BATTERY]);
+        let mut valid_mouse = vec![0u8; 64];
+        valid_mouse[..6].copy_from_slice(&[
+            0x03,
+            ASUS_CMD_CATEGORY,
+            ASUS_CMD_GET_BATTERY,
+            0,
+            0,
+            62,
+        ]);
+        let mouse_io = MockAsusIo::new(vec![short_mouse, valid_mouse]);
+        let mouse_reply =
+            asus_transact_with_retry(&mouse_io, query, 0x1A94, 64, 64, &budget, &cancel)
+                .expect("the valid frame after a short header must be read");
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(0x1A94, query, &mouse_reply),
+            Some((62, false))
+        );
+
+        let mut short_falchion = vec![0u8; 10];
+        short_falchion[..3].copy_from_slice(&[
+            0x02,
+            ASUS_CMD_CATEGORY,
+            ASUS_CMD_GET_KEYBOARD_POWER,
+        ]);
+        let mut valid_falchion = vec![0u8; 12];
+        valid_falchion[..3].copy_from_slice(&[
+            0x02,
+            ASUS_CMD_CATEGORY,
+            ASUS_CMD_GET_KEYBOARD_POWER,
+        ]);
+        valid_falchion[9] = 1;
+        valid_falchion[11] = 64;
+        let falchion_io = MockAsusIo::new(vec![short_falchion, valid_falchion]);
+        let falchion_query = AsusRogQuery::Keyboard { report_id: 0x02 };
+        let falchion_reply = asus_transact_with_retry(
+            &falchion_io,
+            falchion_query,
+            0x1B06,
+            64,
+            64,
+            &budget,
+            &cancel,
+        )
+        .expect("the valid Falchion frame after a short header must be read");
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(0x1B06, falchion_query, &falchion_reply),
+            Some((64, true))
+        );
     }
 }

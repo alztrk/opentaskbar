@@ -39,7 +39,7 @@ pub fn g321_collection_match(d: &HidDevice) -> Result<&'static str, &'static str
 }
 
 pub fn build_g325_request(out_len: usize) -> Vec<u8> {
-    let mut frame = vec![0u8; out_len.max(64)];
+    let mut frame = vec![0u8; out_len.max(G325_REQ_PREFIX.len())];
     frame[..G325_REQ_PREFIX.len()].copy_from_slice(&G325_REQ_PREFIX);
     frame
 }
@@ -111,7 +111,7 @@ pub(crate) fn probe_g325_g321(
         let Some(session) = HidSession::open(&d.path, false) else {
             continue;
         };
-        let out_len = usize::from(d.output_len).max(64);
+        let out_len = usize::from(d.output_len);
         let in_len = usize::from(d.input_len).max(64);
         flush_short(&session, in_len);
         let req = build_g325_request(out_len);
@@ -220,9 +220,14 @@ mod tests {
             battery_caps: Vec::new(),
         };
         assert_eq!(g325_collection_match(&g325), Ok("g325_ffa0+length"));
+        let mut short_g325 = g325.clone();
+        short_g325.output_len = 11;
+        assert_eq!(g325_collection_match(&short_g325), Ok("g325_ffa0+length"));
 
         // Vector 1 & 2: G325 discharging (70%) and charging (85%).
         let req325 = build_g325_request(64);
+        assert_eq!(req325.len(), 64);
+        assert_eq!(build_g325_request(11).len(), 11);
         assert_eq!(
             &req325[..11],
             &[

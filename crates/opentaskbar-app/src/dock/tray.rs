@@ -483,13 +483,12 @@ fn clean_tooltip_line(raw: Option<&str>) -> Option<String> {
     raw.and_then(|text| {
         text.split(['\r', '\n'])
             .map(|line| {
-                line.trim_matches(|c: char| {
-                    c.is_whitespace()
-                        || matches!(c, '\u{202a}' | '\u{202c}' | '\u{200e}' | '\u{200f}')
-                })
+                line.chars()
+                    .filter(|&ch| !opentaskbar_core::text::is_bidi_embedding_or_isolate(ch))
+                    .collect::<String>()
             })
-            .find(|line| !line.is_empty())
-            .map(str::to_owned)
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_owned())
     })
 }
 

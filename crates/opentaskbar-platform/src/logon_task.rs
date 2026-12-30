@@ -19,6 +19,8 @@ use windows::Win32::System::TaskScheduler::{
 };
 use windows::core::{BSTR, HRESULT, Interface};
 
+use crate::win32_helpers::current_user_sid;
+
 use super::com::ComApartment;
 use super::startup_registration;
 
@@ -35,26 +37,49 @@ fn task_name() -> String {
     user_task_name(TASK_NAME)
 }
 
-/// `base` suffixed with the current user name, for per-user tasks.
+/// `base` suffixed with the calling user's stable SID. Account name is only a
+/// fallback for the unlikely case that the process token cannot be queried.
 pub(crate) fn user_task_name(base: &str) -> String {
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    let user: String = user
+    user_task_name_for_identity(
+        base,
+        current_user_sid().as_deref(),
+        current_user_id().as_deref(),
+    )
+}
+
+fn user_task_name_for_identity(base: &str, sid: Option<&str>, user_id: Option<&str>) -> String {
+    let identity = sid
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| user_id.filter(|value| !value.trim().is_empty()));
+    identity.map_or_else(
+        || base.to_owned(),
+        |identity| format!("{base}-{}", sanitize_task_component(identity)),
+    )
+}
+
+fn sanitize_task_component(value: &str) -> String {
+    value
         .chars()
         .map(|c| {
-            if matches!(c, '\\' | '/' | ':' | ',') {
+            if matches!(c, '\\' | '/' | ':' | ',' | '<' | '>' | '|') {
                 '_'
             } else {
                 c
             }
         })
-        .collect();
-    let user = user.trim();
-    if user.is_empty() {
-        base.to_owned()
-    } else {
-        format!("{base}-{user}")
-    }
+        .collect()
 }
+
+fn legacy_task_name() -> Option<String> {
+    let user = std::env::var("USERNAME").ok()?;
+    let user = user.trim();
+    (!user.is_empty()).then(|| format!("{TASK_NAME}-{}", sanitize_task_component(user)))
+}
+
+fn task_principal_matches(registered_user: &str, current_user: &str) -> bool {
+    registered_user.eq_ignore_ascii_case(current_user)
+}
+
 const ROOT_FOLDER: &str = "\\";
 const ERROR_FILE_NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 
@@ -285,11 +310,46 @@ pub fn register(executable: &str) {
     let result = root_folder().and_then(|folder| {
         if can_refresh(&folder, &name)? {
             register_task_xml(&folder, &name, &xml)?;
+            if let (Some(legacy), Some(user_id)) = (legacy_task_name(), current_user_id())
+                && legacy != name
+                && let Err(error) = delete_legacy_task_if_owned(&folder, &legacy, &user_id)
+            {
+                log::warn(format!(
+                    "Previous logon task could not be cleaned up: {error}"
+                ));
+            }
         }
         Ok(())
     });
     if let Err(error) = result {
         log::warn(format!("Logon task registration failed: {error}"));
+    }
+}
+
+/// Removes the pre-SID task name only when its registered principal matches
+/// this account, so one user's upgrade cannot delete another user's old task.
+fn delete_legacy_task_if_owned(
+    folder: &ITaskFolder,
+    name: &str,
+    user_id: &str,
+) -> windows::core::Result<()> {
+    // SAFETY: the caller holds a COM apartment and all task interfaces are owned.
+    unsafe {
+        let task = match folder.GetTask(&BSTR::from(name)) {
+            Err(error) if error.code().0 == ERROR_FILE_NOT_FOUND => return Ok(()),
+            result => result?,
+        };
+        let principal = task.Definition()?.Principal()?;
+        let mut registered_user = BSTR::new();
+        principal.UserId(&raw mut registered_user)?;
+        let registered_user = registered_user.to_string();
+        if !task_principal_matches(&registered_user, user_id) {
+            return Ok(());
+        }
+        match folder.DeleteTask(&BSTR::from(name), 0) {
+            Err(error) if error.code().0 == ERROR_FILE_NOT_FOUND => Ok(()),
+            result => result,
+        }
     }
 }
 
@@ -299,8 +359,18 @@ pub fn delete() {
         log::warn("Logon task not removed: COM initialization failed.");
         return;
     };
-    if let Err(error) = delete_task(&task_name()) {
+    let name = task_name();
+    if let Err(error) = delete_task(&name) {
         log::warn(format!("Logon task removal failed: {error}"));
+    }
+    if let (Some(legacy), Some(user_id)) = (legacy_task_name(), current_user_id())
+        && legacy != name
+        && let Err(error) =
+            root_folder().and_then(|folder| delete_legacy_task_if_owned(&folder, &legacy, &user_id))
+    {
+        log::warn(format!(
+            "Previous logon task could not be cleaned up: {error}"
+        ));
     }
 }
 

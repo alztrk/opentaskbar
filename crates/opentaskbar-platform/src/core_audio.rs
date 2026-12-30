@@ -22,6 +22,7 @@
 use std::collections::HashSet;
 use std::ffi::c_void;
 
+use opentaskbar_core::i18n as loc;
 use windows::Win32::Foundation::{PROPERTYKEY, S_OK};
 use windows::Win32::Media::Audio::{
     AudioSessionStateActive, AudioSessionStateInactive, DEVICE_STATE_ACTIVE, EDataFlow,
@@ -150,10 +151,29 @@ fn enumerator() -> Option<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() }
 }
 
+fn endpoint_name(
+    friendly_name: Option<String>,
+    flow: EDataFlow,
+    locale: loc::LocaleSnapshot,
+) -> String {
+    friendly_name
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            let key = if flow == eCapture {
+                loc::Key::Microphone
+            } else {
+                loc::Key::Speakers
+            };
+            loc::resolve_key_in_snapshot(locale, key).to_owned()
+        })
+}
+
 /// All active audio endpoints. `(endpoint_id, friendly_name)` sorted with the default first.
 pub fn list_devices(is_recording: bool) -> Vec<AudioDevice> {
     let _com = ComGuard::new();
     fn collect(flow: EDataFlow) -> Vec<AudioDevice> {
+        let locale = loc::LocaleSnapshot::current();
         let Some(en) = enumerator() else {
             return Vec::new();
         };
@@ -179,13 +199,7 @@ pub fn list_devices(is_recording: bool) -> Vec<AudioDevice> {
                     continue;
                 };
                 let id = id.to_string().unwrap_or_default();
-                let name = friendly_name(&device).unwrap_or_else(|| {
-                    if flow == eCapture {
-                        "Microphone".to_owned()
-                    } else {
-                        "Speaker".to_owned()
-                    }
-                });
+                let name = endpoint_name(friendly_name(&device), flow, locale);
                 out.push((id, name));
             }
             out.sort_by(|a, b| {

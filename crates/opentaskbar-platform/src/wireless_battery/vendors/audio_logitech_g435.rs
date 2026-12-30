@@ -156,6 +156,10 @@ fn record_g435_offline(id: &str, now: Instant, map: &mut HashMap<String, G435Pol
 
 static G435_POLL_GATES: OnceLock<Mutex<HashMap<String, G435PollGate>>> = OnceLock::new();
 
+fn prune_g435_gates(gates: &mut HashMap<String, G435PollGate>, active_ids: &HashSet<String>) {
+    gates.retain(|id, _| active_ids.contains(id));
+}
+
 pub fn clear_g435_state() {
     if let Some(lock) = G435_POLL_GATES.get() {
         lock.lock()
@@ -221,6 +225,18 @@ pub(crate) fn probe_g435(
     emit: &dyn Fn(WirelessReading),
 ) {
     let mut seen = HashSet::new();
+    let active_ids: HashSet<String> = devices
+        .iter()
+        .filter(|device| g435_collection_match(device).is_ok())
+        .map(|device| device.id("logitech"))
+        .collect();
+    prune_g435_gates(
+        &mut G435_POLL_GATES
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        &active_ids,
+    );
     for d in devices.iter().filter(|d| g435_collection_match(d).is_ok()) {
         if budget.expired(cancel) {
             break;
@@ -468,5 +484,19 @@ mod tests {
             "open failure must not stay immediately due"
         );
         assert!(gate.is_due(now + G435_OFFLINE_BACKOFF + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn g435_poll_gate_cache_prunes_disconnected_ids() {
+        let now = Instant::now();
+        let mut gates = HashMap::from([
+            ("connected".to_owned(), G435PollGate::new(now)),
+            ("disconnected".to_owned(), G435PollGate::new(now)),
+        ]);
+
+        prune_g435_gates(&mut gates, &HashSet::from(["connected".to_owned()]));
+
+        assert_eq!(gates.len(), 1);
+        assert!(gates.contains_key("connected"));
     }
 }

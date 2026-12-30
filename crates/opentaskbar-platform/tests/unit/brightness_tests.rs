@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -542,6 +542,99 @@ fn wmi_brightness_retry_refreshes_stale_instance_name() {
 // ---------------------------------------------------------------------------
 // BrightnessController tests (hardware-free via MockBrightnessBackend)
 // ---------------------------------------------------------------------------
+
+struct GatedBrightnessBackend {
+    monitors: Vec<MonitorBrightness>,
+    enumeration: (Mutex<(bool, bool)>, Condvar),
+    writes: Mutex<Vec<(String, u8)>>,
+}
+
+impl GatedBrightnessBackend {
+    fn new(monitors: Vec<MonitorBrightness>) -> Self {
+        Self {
+            monitors,
+            enumeration: (Mutex::new((false, false)), Condvar::new()),
+            writes: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn wait_for_enumeration_start(&self) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (state, changed) = &self.enumeration;
+        let mut state = state.lock().unwrap();
+        while !state.0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(!remaining.is_zero(), "enumeration worker did not start");
+            let (next, result) = changed.wait_timeout(state, remaining).unwrap();
+            state = next;
+            assert!(
+                !result.timed_out() || state.0,
+                "enumeration worker did not start"
+            );
+        }
+        drop(state);
+    }
+
+    fn release_enumeration(&self) {
+        let (state, changed) = &self.enumeration;
+        state.lock().unwrap().1 = true;
+        changed.notify_all();
+    }
+}
+
+impl BrightnessBackend for GatedBrightnessBackend {
+    fn enumerate_monitors(&self) -> Vec<MonitorBrightness> {
+        let (state, changed) = &self.enumeration;
+        let mut state = state.lock().unwrap();
+        state.0 = true;
+        changed.notify_all();
+        while !state.1 {
+            state = changed.wait(state).unwrap();
+        }
+        drop(state);
+        self.monitors.clone()
+    }
+
+    fn set_brightness(&self, id: &str, level: u8) -> Result<(), BrightnessError> {
+        self.writes.lock().unwrap().push((id.to_owned(), level));
+        Ok(())
+    }
+}
+
+#[test]
+fn wheel_step_during_initial_scan_is_applied_after_enumeration() {
+    let backend = Arc::new(GatedBrightnessBackend::new(vec![mon(
+        r"\\.\display1",
+        "Built-in Display",
+        r"\\.\DISPLAY1",
+        true,
+        true,
+        50,
+        BrightnessSource::InternalWmi,
+    )]));
+    let controller = BrightnessController::with_backend(backend.clone(), Duration::ZERO);
+
+    controller.refresh_async(false, None);
+    backend.wait_for_enumeration_start();
+    assert!(controller.snapshot().loading);
+    assert_eq!(controller.step_brightness(None, 7, false), None);
+    assert_eq!(controller.snapshot().monitors, Vec::new());
+
+    backend.release_enumeration();
+    assert!(wait_until(Duration::from_secs(2), || {
+        controller
+            .snapshot()
+            .monitors
+            .first()
+            .is_some_and(|monitor| monitor.level == 57)
+            && backend
+                .writes
+                .lock()
+                .unwrap()
+                .contains(&(r"\\.\display1".to_owned(), 57))
+    }));
+    controller.shutdown();
+}
 
 #[test]
 fn controller_is_lazy_until_first_use_and_shutdown_cleans_up() {

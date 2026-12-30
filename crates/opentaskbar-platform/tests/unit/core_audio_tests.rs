@@ -81,6 +81,25 @@ fn set_default_device_rejects_empty_id() {
 }
 
 #[test]
+fn endpoint_fallback_names_follow_the_requested_locale_and_flow() {
+    let english = loc::LocaleSnapshot::for_culture("en-US");
+    let german = loc::LocaleSnapshot::for_culture("de-DE");
+
+    assert_eq!(
+        endpoint_name(None, eCapture, english),
+        loc::resolve_key_in_snapshot(english, loc::Key::Microphone)
+    );
+    assert_eq!(
+        endpoint_name(Some("  ".to_owned()), eRender, german),
+        loc::resolve_key_in_snapshot(german, loc::Key::Speakers)
+    );
+    assert_eq!(
+        endpoint_name(Some(" Studio USB ".to_owned()), eCapture, german),
+        "Studio USB"
+    );
+}
+
+#[test]
 fn session_ids_round_trip_and_sanitize() {
     assert_eq!(session_id(42, "chrome"), "42:chrome");
     assert_eq!(parse_session_id("42:chrome"), Some((42, "chrome")));

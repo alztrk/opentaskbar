@@ -705,10 +705,54 @@ pub const RONGYUAN_4015_CABLE_PID: u16 = 0x4015;
 pub const RONGYUAN_USAGE_PAGE: u16 = 0xFFFF;
 pub const RONGYUAN_USAGE: u16 = 0x0002;
 
-static RONGYUAN_KB_LAST_LEVEL: OnceLock<Mutex<HashMap<String, u8>>> = OnceLock::new();
+const RONGYUAN_KB_LEVEL_TTL: Duration = Duration::from_mins(5);
 
-fn rongyuan_kb_cache() -> &'static Mutex<HashMap<String, u8>> {
+#[derive(Clone, Copy)]
+struct RongyuanCachedLevel {
+    level: u8,
+    sampled_at: Instant,
+}
+
+static RONGYUAN_KB_LAST_LEVEL: OnceLock<Mutex<HashMap<String, RongyuanCachedLevel>>> =
+    OnceLock::new();
+
+fn rongyuan_kb_cache() -> &'static Mutex<HashMap<String, RongyuanCachedLevel>> {
     RONGYUAN_KB_LAST_LEVEL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn clear_rongyuan_kb_state() {
+    if let Some(lock) = RONGYUAN_KB_LAST_LEVEL.get() {
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+}
+
+fn prune_rongyuan_kb_cache(
+    cache: &mut HashMap<String, RongyuanCachedLevel>,
+    devices: &[HidDevice],
+    now: Instant,
+) {
+    let active_ids: HashSet<String> = devices
+        .iter()
+        .filter(|device| is_rongyuan_4011_collection(device))
+        .map(|device| format!("{}:KB", device.id("kbd24g")))
+        .collect();
+    cache.retain(|id, sample| {
+        active_ids.contains(id)
+            && now.saturating_duration_since(sample.sampled_at) <= RONGYUAN_KB_LEVEL_TTL
+    });
+}
+
+fn cached_rongyuan_level(
+    cache: &HashMap<String, RongyuanCachedLevel>,
+    id: &str,
+    now: Instant,
+) -> Option<u8> {
+    cache
+        .get(id)
+        .filter(|sample| now.saturating_duration_since(sample.sampled_at) <= RONGYUAN_KB_LEVEL_TTL)
+        .map(|sample| sample.level)
 }
 
 pub fn is_rongyuan_phase1_pid(vid: u16, pid: u16) -> bool {
@@ -801,7 +845,7 @@ fn probe_rongyuan_with_io<F, I>(
     cancel: &AtomicBool,
     budget: &Budget,
     seen: &mut HashSet<String>,
-    kb_cache: &mut HashMap<String, u8>,
+    kb_cache: &mut HashMap<String, RongyuanCachedLevel>,
     mut open_io: F,
 ) -> Vec<WirelessReading>
 where
@@ -809,6 +853,7 @@ where
     I: RongyuanIo,
 {
     let mut result = Vec::new();
+    prune_rongyuan_kb_cache(kb_cache, devices, Instant::now());
     for device in devices {
         if budget.expired(cancel) {
             break;
@@ -880,25 +925,30 @@ where
             };
             if cable_4015_present {
                 // Cable 3151:4015 present: mark charging and withhold inflated cell-voltage %
-                // by reusing the last wireless % (or unknown sentinel -1.0 if never seen).
+                // by reusing a recent wireless % (or unknown sentinel -1.0 if unavailable).
+                let cached_level = cached_rongyuan_level(kb_cache, &kb_id, Instant::now());
                 let mut r = reading_with_meta(
                     kb_id.clone(),
                     name,
-                    kb_cache
-                        .get(&kb_id)
-                        .map_or(0.0, |&pct| percent_01(i32::from(pct))),
+                    cached_level.map_or(0.0, |pct| percent_01(i32::from(pct))),
                     true,
                     true,
                     BatterySource::Keyboard24gHid,
                     WirelessDeviceKind::Keyboard,
                     None,
                 );
-                if !kb_cache.contains_key(&kb_id) {
+                if cached_level.is_none() {
                     r.level_01 = -1.0;
                 }
                 result.push(r);
             } else {
-                kb_cache.insert(kb_id.clone(), kb_pct);
+                kb_cache.insert(
+                    kb_id.clone(),
+                    RongyuanCachedLevel {
+                        level: kb_pct,
+                        sampled_at: Instant::now(),
+                    },
+                );
                 result.push(reading_with_meta(
                     kb_id,
                     name,
@@ -1133,6 +1183,21 @@ fn halo96_decoders() -> &'static Mutex<HashMap<String, Halo96NibbleDecoder>> {
     HALO96_DECODERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn prune_halo96_decoders(
+    decoders: &mut HashMap<String, Halo96NibbleDecoder>,
+    active_paths: &HashSet<String>,
+) {
+    decoders.retain(|path, _| active_paths.contains(path));
+}
+
+pub fn clear_halo96_decoder_state() {
+    if let Some(lock) = HALO96_DECODERS.get() {
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+}
+
 /// Strictly read-only transport for passive Halo96 V2 (`19F5:3247`): no write method exists.
 trait Halo96PassiveIo {
     fn read_input(&mut self, buf: &mut [u8], timeout_ms: u32) -> Option<usize>;
@@ -1195,6 +1260,17 @@ pub(crate) fn probe_nuphy_keyboards(
     seen: &mut HashSet<String>,
 ) -> Vec<WirelessReading> {
     let mut result = Vec::new();
+    let active_halo96_paths: HashSet<String> = devices
+        .iter()
+        .filter(|device| is_nuphy_halo96_collection(device))
+        .map(|device| device.path.to_ascii_lowercase())
+        .collect();
+    prune_halo96_decoders(
+        &mut halo96_decoders()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        &active_halo96_paths,
+    );
 
     for device in devices {
         if budget.expired(cancel) {
@@ -2038,6 +2114,50 @@ mod tests {
     }
 
     #[test]
+    fn rongyuan_cache_prunes_disconnected_and_expired_levels() {
+        let rx = mock_dev(
+            RONGYUAN_VID,
+            RONGYUAN_4011_PID,
+            RONGYUAN_USAGE_PAGE,
+            RONGYUAN_USAGE,
+            0,
+            0,
+            65,
+            r"\\?\hid#vid_3151&pid_4011&mi_02#7&1",
+            "EPOMAKER TH80",
+        );
+        let active_id = format!("{}:KB", rx.id("kbd24g"));
+        let disconnected_id = format!("{active_id}-disconnected");
+        let now = Instant::now();
+        let mut cache = HashMap::from([
+            (
+                active_id.clone(),
+                RongyuanCachedLevel {
+                    level: 77,
+                    sampled_at: now,
+                },
+            ),
+            (
+                disconnected_id.clone(),
+                RongyuanCachedLevel {
+                    level: 42,
+                    sampled_at: now,
+                },
+            ),
+        ]);
+
+        prune_rongyuan_kb_cache(&mut cache, std::slice::from_ref(&rx), now);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cached_rongyuan_level(&cache, &active_id, now), Some(77));
+        assert_eq!(cached_rongyuan_level(&cache, &disconnected_id, now), None);
+
+        let expired_at = now + RONGYUAN_KB_LEVEL_TTL + Duration::from_millis(1);
+        prune_rongyuan_kb_cache(&mut cache, std::slice::from_ref(&rx), expired_at);
+        assert!(cache.is_empty());
+        assert_eq!(cached_rongyuan_level(&cache, &active_id, expired_at), None);
+    }
+
+    #[test]
     fn k2_rongyuan_pairs_sibling_cable_per_physical_unit() {
         let mut kb_a = mock_dev(
             RONGYUAN_VID,
@@ -2071,7 +2191,13 @@ mod tests {
         let budget = Budget::new(2000);
         let mut cache = HashMap::new();
         let key_a = format!("{}:KB", kb_a.id("kbd24g"));
-        cache.insert(key_a, 77);
+        cache.insert(
+            key_a,
+            RongyuanCachedLevel {
+                level: 77,
+                sampled_at: Instant::now(),
+            },
+        );
         let mut seen = HashSet::new();
         let readings = probe_rongyuan_with_io(
             &[kb_a, kb_b, cable_a],
@@ -2250,5 +2376,21 @@ mod tests {
         srep[4] = 0x50;
         assert_eq!(parse_sonix_2001_reply(&srep), None);
         assert_eq!(parse_sonix_2001_reply(&[0x20, 0x01, 0x00]), None);
+    }
+
+    #[test]
+    fn halo96_decoder_cache_prunes_disconnected_paths() {
+        let mut decoders = HashMap::from([
+            ("active-path".to_owned(), Halo96NibbleDecoder::new()),
+            ("disconnected-path".to_owned(), Halo96NibbleDecoder::new()),
+        ]);
+        let active = HashSet::from(["active-path".to_owned()]);
+
+        prune_halo96_decoders(&mut decoders, &active);
+        assert_eq!(decoders.len(), 1);
+        assert!(decoders.contains_key("active-path"));
+
+        prune_halo96_decoders(&mut decoders, &HashSet::new());
+        assert!(decoders.is_empty());
     }
 }

@@ -17,7 +17,7 @@
 //! echo suppression, and display-change debouncing so UI/render threads stay lock-free.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, c_void};
 use std::fmt;
 use std::mem::size_of;
@@ -1707,12 +1707,22 @@ struct PendingWrite {
     last_queued_at: Instant,
 }
 
+#[derive(Clone)]
+struct PendingBrightnessStep {
+    preferred_device: Option<String>,
+    delta_pct: i16,
+    unison: bool,
+}
+
+const MAX_PENDING_BRIGHTNESS_STEPS: usize = 64;
+
 type CompleteCallback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct ControllerState {
     snapshot: BrightnessSnapshot,
     pending_writes: HashMap<String, PendingWrite>,
+    pending_steps: VecDeque<PendingBrightnessStep>,
     last_write_at: HashMap<String, Instant>,
     last_refresh_at: Option<Instant>,
     refresh_requested: bool,
@@ -1955,13 +1965,13 @@ impl BrightnessController {
         delta_pct: i16,
         unison: bool,
     ) -> Option<u8> {
-        self.step_if(preferred_device, delta_pct, unison, |_| true)
+        self.step_if(preferred_device, delta_pct, unison, true, |_| true)
     }
 
     /// [`Self::step_brightness`] for one monitor id: does nothing when that monitor is gone
     /// or unsupported instead of falling back to another display.
     pub fn step_monitor_brightness(&self, id: &str, delta_pct: i16, unison: bool) -> Option<u8> {
-        self.step_if(Some(id), delta_pct, unison, |monitors| {
+        self.step_if(Some(id), delta_pct, unison, false, |monitors| {
             monitors
                 .iter()
                 .any(|m| m.id.eq_ignore_ascii_case(id) && m.is_supported())
@@ -1973,6 +1983,7 @@ impl BrightnessController {
         preferred_device: Option<&str>,
         delta_pct: i16,
         unison: bool,
+        defer_until_initialized: bool,
         allowed: impl FnOnce(&[MonitorBrightness]) -> bool,
     ) -> Option<u8> {
         let (display_pct, request_generation) = {
@@ -1981,6 +1992,19 @@ impl BrightnessController {
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            if !state.snapshot.initialized {
+                if defer_until_initialized
+                    && (state.snapshot.loading || state.refresh_requested)
+                    && state.pending_steps.len() < MAX_PENDING_BRIGHTNESS_STEPS
+                {
+                    state.pending_steps.push_back(PendingBrightnessStep {
+                        preferred_device: preferred_device.map(str::to_owned),
+                        delta_pct,
+                        unison,
+                    });
+                }
+                return None;
+            }
             if !allowed(&state.snapshot.monitors) {
                 return None;
             }
@@ -2016,6 +2040,7 @@ impl BrightnessController {
             state.worker_gen = state.worker_gen.wrapping_add(1);
             state.snapshot = BrightnessSnapshot::default();
             state.pending_writes.clear();
+            state.pending_steps.clear();
             state.last_write_at.clear();
             state.last_refresh_at = None;
             state.refresh_requested = false;
@@ -2136,6 +2161,7 @@ impl Drop for BrightnessController {
                 .unwrap_or_else(PoisonError::into_inner);
             state.worker_gen = state.worker_gen.wrapping_add(1);
             state.pending_writes.clear();
+            state.pending_steps.clear();
             state.refresh_requested = false;
             state.on_complete.clear();
         }
@@ -2263,6 +2289,17 @@ fn worker_loop_inner(shared: &ControllerShared, my_gen: u64) {
                         state.snapshot.loading = false;
                         state.snapshot.initialized = true;
                         state.snapshot.revision = state.snapshot.revision.wrapping_add(1);
+                        while let Some(step) = state.pending_steps.pop_front() {
+                            let (changed, _) = apply_step_with_previous(
+                                &mut state.snapshot.monitors,
+                                step.preferred_device.as_deref(),
+                                step.delta_pct,
+                                step.unison,
+                            );
+                            if !changed.is_empty() {
+                                queue_optimistic_writes(&mut state, changed);
+                            }
+                        }
                         state.last_refresh_at = Some(now);
                         true
                     }

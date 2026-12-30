@@ -91,6 +91,17 @@ fn clean_title_takes_first_line_and_removes_bidi_marks() {
 }
 
 #[test]
+fn clean_title_removes_embedded_overrides_and_isolates_but_keeps_directional_marks() {
+    assert_eq!(
+        clean_title(
+            Some("My\u{202e}App\u{2066}Name\u{2069}\u{200f}"),
+            r"C:\Apps\fallback.exe",
+        ),
+        "MyAppName\u{200f}"
+    );
+}
+
+#[test]
 fn expand_env_keeps_unknown_variables() {
     assert_eq!(expand_env(r"C:\Apps\Tool.exe"), r"C:\Apps\Tool.exe");
     assert_eq!(

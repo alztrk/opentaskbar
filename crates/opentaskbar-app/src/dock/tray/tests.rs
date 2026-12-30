@@ -47,6 +47,14 @@ fn tray_flyout_options_arm_external_native_menu_retention() {
 }
 
 #[test]
+fn tray_tooltip_label_removes_embedded_bidi_spoofing_controls() {
+    assert_eq!(
+        clean_tooltip_line(Some("My\u{202e}App\u{2066}Name\u{2069}\u{200f}")),
+        Some("MyAppName\u{200f}".to_owned())
+    );
+}
+
+#[test]
 fn tray_flyout_distinguishes_loading_unavailable_and_empty_results() {
     let loading = build_tray_flyout_spec(None, &TrayDiscoveryState::Loading, true);
     assert!(loading.blocks.iter().any(|block| matches!(

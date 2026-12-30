@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn wifi_status_probe_accepts_only_ieee80211_adapters() {
+    assert!(should_report_wifi_adapter(71, true, true, true));
+    assert!(!should_report_wifi_adapter(6, true, true, true));
+    assert!(!should_report_wifi_adapter(71, false, true, true));
+    assert!(!should_report_wifi_adapter(71, true, false, true));
+    assert!(!should_report_wifi_adapter(71, true, true, false));
+}
+
+#[test]
 fn mib_rows_span_bounds() {
     let row = 1352;
     assert!(win::rows_span_valid(0, 8, row));

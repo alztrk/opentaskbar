@@ -191,7 +191,7 @@ pub fn parse_alienware_aw920h_reply(raw: &[u8]) -> Option<(u8, bool)> {
 // ---------------------------------------------------------------------------
 
 pub fn build_fractal_scape_request(out_len: usize) -> Vec<u8> {
-    let mut frame = vec![0u8; out_len.max(64)];
+    let mut frame = vec![0u8; out_len.max(3)];
     frame[0] = 0x02;
     frame[1] = 0xF1;
     frame[2] = 0x21;
@@ -825,6 +825,8 @@ mod tests {
 
         // Vector 3: Fractal Scape (73%)
         let fs_req = build_fractal_scape_request(64);
+        assert_eq!(build_fractal_scape_request(4).len(), 4);
+        assert_eq!(fs_req.len(), 64);
         assert_eq!(&fs_req[..3], &[0x02, 0xF1, 0x21]);
         let mut fs_rep = [0u8; 64];
         fs_rep[..4].copy_from_slice(&[0x02, 0xF1, 0x21, 0x00]);

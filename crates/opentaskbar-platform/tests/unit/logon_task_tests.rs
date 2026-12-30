@@ -63,6 +63,34 @@ fn task_xml_starts_the_executable_at_this_users_logon_without_limits() {
 }
 
 #[test]
+fn per_user_task_names_separate_accounts_with_the_same_username() {
+    let local = user_task_name_for_identity(
+        "OpenTaskbar",
+        Some("S-1-5-21-10-20-30-1001"),
+        Some(r"PC\alex"),
+    );
+    let domain = user_task_name_for_identity(
+        "OpenTaskbar",
+        Some("S-1-5-21-10-20-30-2002"),
+        Some(r"CONTOSO\alex"),
+    );
+
+    assert_eq!(local, "OpenTaskbar-S-1-5-21-10-20-30-1001");
+    assert_eq!(domain, "OpenTaskbar-S-1-5-21-10-20-30-2002");
+    assert_ne!(local, domain);
+    assert_eq!(
+        user_task_name_for_identity("OpenTaskbar", None, Some(r"CONTOSO\alex")),
+        "OpenTaskbar-CONTOSO_alex"
+    );
+}
+
+#[test]
+fn legacy_task_cleanup_requires_an_exact_account_principal_match() {
+    assert!(task_principal_matches(r"CONTOSO\alex", r"contoso\Alex"));
+    assert!(!task_principal_matches(r"OTHER\alex", r"CONTOSO\alex"));
+}
+
+#[test]
 fn wait_until_returns_immediately_when_already_ready() {
     let mut pauses = 0;
     assert!(wait_until(|| true, 5, || pauses += 1));

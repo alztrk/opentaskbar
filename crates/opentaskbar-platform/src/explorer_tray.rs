@@ -1141,13 +1141,21 @@ fn forward_with_overflow_retry(
     let Some(source) = source.or_else(current_cursor_pos) else {
         return ExplorerTrayForward::Unavailable;
     };
+    let deadline = Instant::now() + FORWARD_TIMEOUT;
     let current = Arc::new(is_current);
     let check = Arc::clone(&current);
-    let outcome = forward_explorer_tray(target, keys.clone(), action, source, move || check());
+    let outcome =
+        forward_explorer_tray(target, keys.clone(), action, source, deadline, move || {
+            check()
+        });
     let retryable = outcome == ExplorerTrayForward::NotFound
         || (matches!(action, TrayAction::DoubleClick(_))
             && outcome == ExplorerTrayForward::Unavailable);
-    if !retryable || !current() || !pointer_still_at(source) {
+    if !retryable
+        || remaining_forward_budget(deadline, Instant::now()).is_zero()
+        || !current()
+        || !pointer_still_at(source)
+    {
         return outcome;
     }
     let Some((_, pid)) = find_explorer_taskbar() else {
@@ -1160,18 +1168,20 @@ fn forward_with_overflow_retry(
     };
     if !visible_overflow() {
         opentaskbar_shell::taskbar::open_tray_overflow();
-        let start = Instant::now();
+        let overflow_deadline = deadline.min(Instant::now() + Duration::from_millis(700));
         while !visible_overflow() {
-            if start.elapsed() >= Duration::from_millis(700)
-                || !current()
-                || !pointer_still_at(source)
-            {
+            let remaining = remaining_forward_budget(overflow_deadline, Instant::now());
+            if remaining.is_zero() || !current() || !pointer_still_at(source) {
                 return ExplorerTrayForward::Unavailable;
             }
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(remaining.min(Duration::from_millis(25)));
         }
     }
-    forward_explorer_tray(target, keys, action, source, move || current())
+    forward_explorer_tray(target, keys, action, source, deadline, move || current())
+}
+
+fn remaining_forward_budget(deadline: Instant, now: Instant) -> Duration {
+    deadline.saturating_duration_since(now)
 }
 
 fn forward_explorer_tray(
@@ -1179,11 +1189,20 @@ fn forward_explorer_tray(
     keys: MatchKeys,
     action: TrayAction,
     source: POINT,
+    deadline: Instant,
     is_current: impl Fn() -> bool + Send + 'static,
 ) -> ExplorerTrayForward {
+    let remaining = remaining_forward_budget(deadline, Instant::now());
+    if remaining.is_zero() {
+        return ExplorerTrayForward::Unavailable;
+    }
     let Some(tray) = discover_explorer_tray() else {
         return ExplorerTrayForward::Unavailable;
     };
+    let remaining = remaining_forward_budget(deadline, Instant::now());
+    if remaining.is_zero() {
+        return ExplorerTrayForward::Unavailable;
+    }
     let dispatch_state = Arc::new(AtomicU8::new(FORWARD_PENDING));
     let worker_dispatch_state = Arc::clone(&dispatch_state);
     let target_pid = target.pid;
@@ -1214,7 +1233,7 @@ fn forward_explorer_tray(
     if spawned.is_err() {
         return ExplorerTrayForward::Unavailable;
     }
-    match receiver.recv_timeout(FORWARD_TIMEOUT) {
+    match receiver.recv_timeout(remaining) {
         Ok(outcome) => outcome,
         Err(_) if cancel_forward_or_detect_dispatch(&dispatch_state) => {
             ExplorerTrayForward::DispatchPending

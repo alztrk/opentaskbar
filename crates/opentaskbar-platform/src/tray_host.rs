@@ -747,19 +747,13 @@ pub fn resolve_pin_path(key: &str) -> Option<String> {
 fn clean_title(raw: Option<&str>, path: &str) -> String {
     if let Some(title) = raw.and_then(|text| {
         text.split(['\r', '\n'])
-            .find(|line| {
-                !line
-                    .trim_matches(|c: char| {
-                        c.is_whitespace() || opentaskbar_core::text::is_bidi_control(c)
-                    })
-                    .is_empty()
-            })
             .map(|line| {
-                line.trim_matches(|c: char| {
-                    c.is_whitespace() || opentaskbar_core::text::is_bidi_control(c)
-                })
-                .to_owned()
+                line.chars()
+                    .filter(|&ch| !opentaskbar_core::text::is_bidi_embedding_or_isolate(ch))
+                    .collect::<String>()
             })
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_owned())
     }) {
         return title;
     }

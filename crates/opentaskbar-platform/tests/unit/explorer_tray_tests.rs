@@ -49,6 +49,22 @@ fn match_keys_normalize_and_drop_generic_or_duplicate_labels() {
 }
 
 #[test]
+fn explorer_forward_retries_share_one_absolute_budget() {
+    let start = Instant::now();
+    let deadline = start + Duration::from_millis(2_500);
+
+    assert_eq!(
+        remaining_forward_budget(deadline, start),
+        Duration::from_millis(2_500)
+    );
+    assert_eq!(
+        remaining_forward_budget(deadline, start + Duration::from_millis(700)),
+        Duration::from_millis(1_800)
+    );
+    assert!(remaining_forward_budget(deadline, deadline).is_zero());
+}
+
+#[test]
 fn short_localized_tray_tooltip_matches_its_exact_label() {
     let keys = MatchKeys::new(&target(Some("微信"), "Weixin", r"C:\Apps\Weixin.exe"));
     assert_eq!(keys.rank(" 微信"), Some(MatchRank::Tooltip));

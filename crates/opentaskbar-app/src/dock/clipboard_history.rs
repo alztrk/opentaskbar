@@ -228,7 +228,7 @@ fn read_clipboard_text() -> Option<String> {
         return None;
     }
     let size = unsafe { GlobalSize(memory) };
-    if !(2..=(MAX_CLIPBOARD_TEXT_CHARS + 1) * 2).contains(&size) {
+    if !clipboard_text_allocation_is_bounded(size) {
         return None;
     }
     // SAFETY: the clipboard is open, and the handle was returned for CF_UNICODETEXT.
@@ -245,6 +245,11 @@ fn read_clipboard_text() -> Option<String> {
     // SAFETY: this function acquired exactly one lock on `memory` above.
     unsafe { GlobalUnlock(memory) };
     valid_clipboard_text(text?)
+}
+
+fn clipboard_text_allocation_is_bounded(size: usize) -> bool {
+    let max_bytes = (MAX_CLIPBOARD_TEXT_CHARS * 2 + 1) * size_of::<u16>();
+    (size_of::<u16>()..=max_bytes).contains(&size)
 }
 
 fn valid_clipboard_text(text: String) -> Option<String> {
@@ -472,6 +477,23 @@ mod tests {
             Some("  preserved text  \n".to_owned())
         );
         assert!(valid_clipboard_text(" \r\n\t".to_owned()).is_none());
+    }
+
+    #[test]
+    fn clipboard_text_allocation_bound_accepts_maximum_supplementary_text() {
+        let text = "🫠".repeat(MAX_CLIPBOARD_TEXT_CHARS);
+        let bytes = (text.encode_utf16().count() + 1) * size_of::<u16>();
+
+        assert_eq!(text.chars().count(), MAX_CLIPBOARD_TEXT_CHARS);
+        assert_eq!(bytes, (MAX_CLIPBOARD_TEXT_CHARS * 2 + 1) * size_of::<u16>());
+        assert!(clipboard_text_allocation_is_bounded(bytes));
+        assert!(!clipboard_text_allocation_is_bounded(
+            bytes + size_of::<u16>()
+        ));
+        assert_eq!(
+            valid_clipboard_text(text).unwrap().chars().count(),
+            MAX_CLIPBOARD_TEXT_CHARS
+        );
     }
 
     #[test]

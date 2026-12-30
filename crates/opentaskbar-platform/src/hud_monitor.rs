@@ -168,6 +168,17 @@ struct NetworkSample {
     name: String,
 }
 
+const IF_TYPE_IEEE80211: u32 = 71;
+
+fn should_report_wifi_adapter(
+    interface_type: u32,
+    is_hardware: bool,
+    is_up: bool,
+    media_connected: bool,
+) -> bool {
+    interface_type == IF_TYPE_IEEE80211 && is_hardware && is_up && media_connected
+}
+
 /// One tick's worth of raw readings; `None` means "not sampled this tick".
 #[derive(Debug, Clone, Default)]
 struct HudSample<'a> {
@@ -1136,8 +1147,6 @@ mod win {
     pub(super) const VK_CAPS_LOCK: i32 = VK_CAPITAL as i32;
     pub(super) const VK_NUM_LOCK: i32 = VK_NUMLOCK as i32;
 
-    const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
-    const IF_TYPE_IEEE80211: u32 = 71;
     const IF_OPER_STATUS_UP: i32 = 1;
     const MEDIA_CONNECT_STATE_CONNECTED: i32 = 1;
     const MAX_PHYSICAL_MONITORS: usize = 4;
@@ -1262,7 +1271,7 @@ mod win {
         }
     }
 
-    /// Any physical Ethernet/Wi-Fi adapter that is up and media-connected.
+    /// The physical Wi-Fi adapter, if it is up and media-connected.
     pub(super) fn network_sample() -> Option<NetworkSample> {
         let table = MibTable::query()?;
         let rows: &[MIB_IF_ROW2] = table.rows()?;
@@ -1273,22 +1282,18 @@ mod win {
         };
         for row in rows {
             let hardware = row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
-            let kind_ok = row.Type == IF_TYPE_ETHERNET_CSMACD || row.Type == IF_TYPE_IEEE80211;
-            if !hardware || !kind_ok {
-                continue;
-            }
-            if row.OperStatus == IF_OPER_STATUS_UP
-                && row.MediaConnectState == MEDIA_CONNECT_STATE_CONNECTED
-            {
-                let wireless = row.Type == IF_TYPE_IEEE80211;
-                // Prefer reporting Wi-Fi when both are connected.
-                if !sample.connected || (wireless && !sample.wireless) {
-                    sample = NetworkSample {
-                        connected: true,
-                        wireless,
-                        name: wide_to_string(&row.Alias, MAX_LABEL_CHARS),
-                    };
-                }
+            if super::should_report_wifi_adapter(
+                row.Type,
+                hardware,
+                row.OperStatus == IF_OPER_STATUS_UP,
+                row.MediaConnectState == MEDIA_CONNECT_STATE_CONNECTED,
+            ) {
+                sample = NetworkSample {
+                    connected: true,
+                    wireless: true,
+                    name: wide_to_string(&row.Alias, MAX_LABEL_CHARS),
+                };
+                break;
             }
         }
         drop(table);

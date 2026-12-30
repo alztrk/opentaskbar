@@ -226,6 +226,13 @@ impl AudezeDeviceState {
 
 static AUDEZE_STATES: OnceLock<Mutex<HashMap<String, AudezeDeviceState>>> = OnceLock::new();
 
+fn prune_audeze_states(
+    states: &mut HashMap<String, AudezeDeviceState>,
+    active_ids: &HashSet<String>,
+) {
+    states.retain(|id, _| active_ids.contains(id));
+}
+
 pub fn clear_audeze_audio_state() {
     if let Some(lock) = AUDEZE_STATES.get() {
         lock.lock()
@@ -356,6 +363,16 @@ pub fn probe_audeze_audio_with_emit(
             Some((d, profile))
         })
         .collect();
+    let active_ids: HashSet<String> = candidates
+        .iter()
+        .map(|(device, profile)| logical_id(device, *profile))
+        .collect();
+    let mut states = AUDEZE_STATES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    prune_audeze_states(&mut states, &active_ids);
+    drop(states);
     if candidates.is_empty() {
         return;
     }
@@ -492,6 +509,19 @@ mod tests {
         assert_eq!(st.on_battery(0, t0 + Duration::from_secs(91)), Some(0));
         assert!(!st.on_all_empty_poll());
         assert!(st.on_all_empty_poll());
+    }
+
+    #[test]
+    fn audeze_state_cache_prunes_disconnected_ids() {
+        let mut states = HashMap::from([
+            ("connected".to_owned(), AudezeDeviceState::default()),
+            ("disconnected".to_owned(), AudezeDeviceState::default()),
+        ]);
+
+        prune_audeze_states(&mut states, &HashSet::from(["connected".to_owned()]));
+
+        assert_eq!(states.len(), 1);
+        assert!(states.contains_key("connected"));
     }
 
     #[test]

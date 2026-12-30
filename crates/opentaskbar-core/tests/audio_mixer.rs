@@ -217,22 +217,11 @@ fn production_mixer_surface_and_wheel_setting_match_the_reference() {
     assert_eq!(volume_from_wheel(61.0, 6, &mut remainder), 61.0);
 }
 
-/// The live `core_audio::list_app_sessions` enumerator is `pub` in the app
-/// crate but cannot be called from a core integration test (the app is a
-/// bin-only target, and a real call needs a live audio device). This bridge
-/// pins the shipped enumerator/score surface while the vectors above stay in
-/// the reference implementation.
+/// Keep this reference-only score vector named separately from the production
+/// platform matcher, which is tested directly in `opentaskbar-platform`.
 #[test]
-fn production_app_session_matching_matches_the_reference_scores() {
+fn reference_session_scores_prioritize_foreground_identity() {
     let foreground = session(42, "msedge", "C:\\Program Files\\msedge.exe", 80.0);
     let other = session(7, "msedge helper", "C:\\other.exe", 80.0);
     assert!(score_session(&foreground, 42, "msedge") > score_session(&other, 42, "msedge"));
-    common::assert_source_has(
-        "crates/opentaskbar-platform/src/core_audio.rs",
-        &["pub fn list_app_sessions() -> Vec<AppAudioSession>"],
-    );
-    common::assert_source_has(
-        "crates/opentaskbar-widgets/src/media_ext.rs",
-        &["list_app_sessions"],
-    );
 }
