@@ -340,4 +340,8 @@ fn malformed_meta_tokens_are_rejected() {
     assert!(parse_position_line("1234 56 1 2 generation=x seq=2").is_none());
     assert!(parse_position_line("1234 56 1 2 generation=1").is_none());
     assert!(parse_position_line("1234 56 1 2 generation=1 seq=2 other=3").is_none());
+    assert!(parse_position_line("1234 56 1 2 identity=731").is_some());
+    assert!(parse_position_line("1234 56 1 2 identity=0").is_none());
+    assert!(parse_position_line("1234 56 1 2 identity=4294967296").is_none());
+    assert!(parse_position_line("1234 56 1 2 identity=731 identity=732").is_none());
 }

@@ -135,6 +135,16 @@ fn journal_generation_fences_stale_workers_and_pid_reuse() {
 }
 
 #[test]
+fn flyout_recovery_rejects_a_recycled_window_in_the_same_process() {
+    assert!(owner_identity_matches(42, 42, Some(731), Some(731)));
+    assert!(
+        !owner_identity_matches(42, 42, Some(731), Some(732)),
+        "a same-PID HWND reuse must not authorize restoring the old position"
+    );
+    assert!(!owner_identity_matches(42, 42, Some(731), None));
+}
+
+#[test]
 fn locked_flyout_journal_is_distinct_from_an_absent_journal() {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;

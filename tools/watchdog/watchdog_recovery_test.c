@@ -406,6 +406,10 @@ int main(void) {
     check_flyout_recovery("6 1 0 1040 identity=731\n", FALSE,
         "recycled flyout identity retains the journal");
     testFlyoutIdentity = 0;
+    check_flyout_recovery("6 1 0 1040 identity=0\n", FALSE,
+        "zero flyout identity retains the journal");
+    check_flyout_recovery("6 1 0 1040 identity=731 identity=732\n", FALSE,
+        "duplicate flyout identities retain the journal");
 
     char overLimit[512] = {0};
     size_t used = 0;
