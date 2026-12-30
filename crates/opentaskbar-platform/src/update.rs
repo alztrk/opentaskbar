@@ -983,6 +983,19 @@ fn is_release_asset_name(lower_name: &str) -> bool {
     matches!(arch, "x64" | "x86") && valid_tag(tag)
 }
 
+/// Whether `file_name` is an executable name shipped for OpenTaskbar.
+///
+/// Startup recovery uses this to avoid treating similarly prefixed helpers or
+/// unrelated executables as a dock process.
+#[must_use]
+pub fn is_open_taskbar_executable_name(file_name: &str) -> bool {
+    let lower_name = file_name.to_ascii_lowercase();
+    matches!(
+        lower_name.as_str(),
+        "opentaskbar.exe" | "opentaskbar-x64.exe" | "opentaskbar-x86.exe"
+    ) || is_release_asset_name(&lower_name)
+}
+
 /// A directory entry that points somewhere else (symlink, Windows junction or
 /// any other reparse point) must not be descended into by cleanup code.
 fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
@@ -1199,6 +1212,33 @@ mod stray_artifact_tests {
             assert!(
                 is_stray_empty_release_artifact(name, 0, "OpenTaskbar.exe"),
                 "{name} should be a release asset"
+            );
+        }
+    }
+
+    #[test]
+    fn recognizes_only_shipped_open_taskbar_executable_names() {
+        for name in [
+            "OpenTaskbar.exe",
+            "OpenTaskBar.exe",
+            "OpenTaskbar-x64.exe",
+            "OpenTaskbar-x86.exe",
+            "OpenTaskbar-v0.3.5-a85bc7fb-win-x64.exe",
+        ] {
+            assert!(
+                super::is_open_taskbar_executable_name(name),
+                "{name} should be recognized"
+            );
+        }
+        for name in [
+            "OpenTaskbarWatchdog.exe",
+            "OpenTaskbarWatchdog-v0.3.5-win-x64.exe",
+            "OpenTaskbarUpdater.exe",
+            "OpenTaskbar-notes.exe",
+        ] {
+            assert!(
+                !super::is_open_taskbar_executable_name(name),
+                "{name} must not be recognized"
             );
         }
     }

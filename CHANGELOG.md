@@ -6,6 +6,10 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Startup recovery
+
+- A dock launch can recover a single 60-second-old, windowless OpenTaskbar release process when it stays windowless through an 8-second confirmation and remains the sole session-mutex owner afterward. Active docks, ambiguous process checks and uninstall-cleanup helpers are left alone.
+
 ### Screen Time Icons Only look
 
 - Add a seventh Screen Time widget look, Icons Only, showing up to 3 overlapping top app icons with no duration text. When no app data or icons are available, the clock icon is shown instead. The tooltip and accessible name keep the total time. The six existing looks, their order and the default stay unchanged.

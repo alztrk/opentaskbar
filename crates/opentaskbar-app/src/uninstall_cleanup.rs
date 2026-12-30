@@ -65,10 +65,43 @@ fn restore_if_dock_stopped<T>(lock: Option<&T>, restore: impl FnOnce()) -> bool 
     }
 }
 
+fn remove_startup_entries() {
+    if let Some(error) = crate::platform::startup_registration::set_enabled(false) {
+        opentaskbar_core::log::warn(format!(
+            "Uninstall cleanup: startup registration not removed ({error})."
+        ));
+    }
+    #[cfg(not(feature = "store"))]
+    if crate::platform::uri_protocol::is_registered()
+        && let Err(error) = crate::platform::uri_protocol::unregister()
+    {
+        opentaskbar_core::log::warn(format!(
+            "Uninstall cleanup: URI protocol registration not removed ({error})."
+        ));
+    }
+}
+
 pub(crate) fn run() {
-    use opentaskbar_core::single_instance::{MUTEX_NAME, SingleInstance};
+    use opentaskbar_core::single_instance::{
+        MUTEX_NAME, SingleInstance, UNINSTALL_CLEANUP_MUTEX_NAME,
+    };
 
     opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
+    // Startup recovery and uninstall cleanup must not decide to terminate the
+    // same mutex owner at the same time. Hold this exclusion through the dock
+    // and journal work; registration removal is safe to attempt even if another
+    // operation holds the exclusion for longer than the timeout.
+    let Some(_cleanup_exclusion) = wait_for(
+        || SingleInstance::acquire(UNINSTALL_CLEANUP_MUTEX_NAME),
+        DOCK_EXIT_TIMEOUT,
+        DOCK_EXIT_POLL,
+    ) else {
+        opentaskbar_core::log::warn(
+            "Uninstall cleanup: another cleanup or startup recovery still owns the exclusion mutex; skipping dock shutdown and journal restore.",
+        );
+        remove_startup_entries();
+        return;
+    };
     let requested = request_dock_exit();
     // Holding the single-instance mutex also keeps a concurrent launch from
     // hiding the taskbar again while the files are being removed.
@@ -86,19 +119,7 @@ pub(crate) fn run() {
             DOCK_EXIT_TIMEOUT.as_secs()
         ));
     }
-    if let Some(error) = crate::platform::startup_registration::set_enabled(false) {
-        opentaskbar_core::log::warn(format!(
-            "Uninstall cleanup: startup registration not removed ({error})."
-        ));
-    }
-    #[cfg(not(feature = "store"))]
-    if crate::platform::uri_protocol::is_registered()
-        && let Err(error) = crate::platform::uri_protocol::unregister()
-    {
-        opentaskbar_core::log::warn(format!(
-            "Uninstall cleanup: URI protocol registration not removed ({error})."
-        ));
-    }
+    remove_startup_entries();
     opentaskbar_core::log::info("Uninstall cleanup finished.");
     drop(lock);
 }

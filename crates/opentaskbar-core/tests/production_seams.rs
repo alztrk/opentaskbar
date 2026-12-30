@@ -34,11 +34,17 @@ mod common;
 #[cfg(windows)]
 #[test]
 fn single_instance_mutex_allows_one_process_and_releases_on_drop() {
-    use opentaskbar_core::single_instance::{MUTEX_NAME, SingleInstance};
+    use opentaskbar_core::single_instance::{
+        MUTEX_NAME, SingleInstance, UNINSTALL_CLEANUP_MUTEX_NAME,
+    };
 
     assert_eq!(
         MUTEX_NAME, r"Local\OpenTaskbar.SingleInstance",
         "mutex name is a cross-process contract"
+    );
+    assert_eq!(
+        UNINSTALL_CLEANUP_MUTEX_NAME, r"Local\OpenTaskbar.UninstallCleanup",
+        "uninstall cleanup exclusion is a cross-process contract"
     );
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -53,6 +59,63 @@ fn single_instance_mutex_allows_one_process_and_releases_on_drop() {
     drop(first);
     let third = SingleInstance::acquire(&name).expect("drop must release the mutex");
     drop(third);
+}
+
+/// The test starts itself again: the child only holds the mutex named in the
+/// environment until its stdin closes.
+#[cfg(windows)]
+#[test]
+fn holders_reports_exactly_the_process_that_keeps_the_mutex() {
+    use opentaskbar_core::single_instance::{SingleInstance, holders};
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Command, Stdio};
+
+    const CHILD_MUTEX: &str = "OPENTASKBAR_TEST_HOLD_MUTEX";
+    if let Ok(name) = std::env::var(CHILD_MUTEX) {
+        let _lock = SingleInstance::acquire(&name).unwrap();
+        println!("\nheld");
+        let _ = std::io::stdin().read(&mut [0]);
+        return;
+    }
+
+    let name = format!(r"Local\OpenTaskbar.Test.Holders.{}", std::process::id());
+    assert_eq!(
+        holders(&name, |_| true),
+        None,
+        "an absent mutex has no holders"
+    );
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args([
+            "--exact",
+            "holders_reports_exactly_the_process_that_keeps_the_mutex",
+            "--nocapture",
+        ])
+        .env(CHILD_MUTEX, &name)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let held = output.any(|line| line.unwrap() == "held");
+    let own_name = exe.file_name().unwrap().to_string_lossy().into_owned();
+    let found = holders(&name, |image| image.eq_ignore_ascii_case(&own_name));
+    let filtered = holders(&name, |_| false);
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    drop(output);
+
+    assert!(held);
+    assert_eq!(found, Some(vec![child.id()]));
+    assert_eq!(filtered, Some(Vec::new()));
+}
+
+#[cfg(windows)]
+#[test]
+fn process_command_line_reads_the_current_process() {
+    let command_line = opentaskbar_core::single_instance::process_command_line(std::process::id())
+        .expect("current process command line");
+    assert_ne!(command_line, "");
 }
 
 #[cfg(not(windows))]
