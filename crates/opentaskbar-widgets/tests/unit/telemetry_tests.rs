@@ -71,28 +71,17 @@ fn smtc_empty_session_backoff_grows_and_resets() {
 }
 
 #[test]
-fn uptime_string_is_cached_per_minute() {
-    // The formatter derives identical d/h/m from minutes as the old code did from seconds.
-    let secs_based = |secs: u64| {
-        let (d, h, m) = (secs / 86_400, (secs % 86_400) / 3600, (secs % 3600) / 60);
-        (d, h, m)
-    };
-    for minutes in [0u64, 59, 60, 90, 1_439, 1_440, 100_000] {
-        let (d, h, m) = secs_based(minutes * 60);
-        assert_eq!(
-            format_system_uptime(minutes),
-            if d > 0 {
-                loc::t(loc::Key::StatsUptimeDaysFormat.args(&[
-                    &d.to_string(),
-                    &h.to_string(),
-                    &m.to_string(),
-                ]))
-            } else if h > 0 {
-                loc::t(loc::Key::StatsUptimeHoursFormat.args(&[&h.to_string(), &m.to_string()]))
-            } else {
-                loc::t(loc::Key::StatsUptimeMinutesFormat.args(&[&m.to_string()]))
-            }
-        );
+fn uptime_formats_total_hours_and_minutes() {
+    for (minutes, expected) in [
+        (0u64, "00:00"),
+        (59, "00:59"),
+        (60, "01:00"),
+        (90, "01:30"),
+        (1_439, "23:59"),
+        (1_440, "24:00"),
+        (100_000, "1666:40"),
+    ] {
+        assert_eq!(format_system_uptime(minutes), expected);
     }
 }
 

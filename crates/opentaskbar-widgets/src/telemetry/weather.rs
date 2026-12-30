@@ -1214,7 +1214,6 @@ fn parse_weather_reading(root: &serde_json::Value, place_name: String) -> Option
     let kind = weather_kind_from_wmo(code);
 
     let daily = root.get("daily");
-    let times = daily.and_then(|d| d.get("time")).and_then(|v| v.as_array());
     let maxs = daily
         .and_then(|d| d.get("temperature_2m_max"))
         .and_then(|v| v.as_array());
@@ -1232,31 +1231,13 @@ fn parse_weather_reading(root: &serde_json::Value, place_name: String) -> Option
         _ => String::new(),
     };
 
-    let mut forecast = Vec::new();
-    let mut forecast_hi_lo = Vec::new();
-    let mut forecast_kinds = Vec::new();
-    if let (Some(ts), Some(mxs), Some(mns), Some(cds)) = (times, maxs, mins, codes) {
-        let n = ts.len().min(mxs.len()).min(mns.len()).min(cds.len());
-        for i in 1..n.min(6) {
-            let date_str = ts[i].as_str().unwrap_or("");
-            let day_lbl = if i == 1 {
-                loc::t("WeatherTomorrow").to_owned()
-            } else if let Some((y, rest)) = date_str.split_once('-')
-                && let Some((m, d)) = rest.split_once('-')
-                && let (Ok(yi), Ok(mi), Ok(di)) =
-                    (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
-            {
-                let wd = weekday_of(yi, mi, di);
-                weekday_short_name(wd)
-            } else {
-                date_str.to_owned()
-            };
+    let forecast = parse_weather_forecast(root);
+    let mut forecast_hi_lo = Vec::with_capacity(forecast.len());
+    let mut forecast_kinds = Vec::with_capacity(forecast.len());
+    if let (Some(mxs), Some(mns), Some(cds)) = (maxs, mins, codes) {
+        for i in 1..=forecast.len() {
             let code = cds[i].as_i64().unwrap_or(-1);
-            let (dc, _) = describe_wmo(code);
             forecast_kinds.push(weather_kind_from_wmo(code));
-            let hi = mxs[i].as_f64().unwrap_or(0.0).round() as i32;
-            let lo = mns[i].as_f64().unwrap_or(0.0).round() as i32;
-            forecast.push((day_lbl, dc, format!("{hi}° / {lo}°")));
             forecast_hi_lo.push((mxs[i].as_f64(), mns[i].as_f64()));
         }
     }
@@ -1466,7 +1447,8 @@ pub(crate) fn refresh_weather_extra_batch_with_spawner<S>(
 /// One forecast day: `(day label, condition, high/low)`, matches `WeatherCache::forecast_days`.
 pub type WeatherDay = (String, String, String);
 
-/// Parses Open-Meteo `daily` arrays into `(weekday, condition, "Hi° / Lo°")` rows.
+/// Parses Open-Meteo `daily` arrays into up to three `(localized date label, condition,
+/// "Hi° / Lo°")` rows, starting tomorrow.
 pub fn parse_weather_forecast(root: &serde_json::Value) -> Vec<WeatherDay> {
     let mut rows = Vec::new();
     let Some(daily) = root.get("daily") else {
@@ -1480,26 +1462,17 @@ pub fn parse_weather_forecast(root: &serde_json::Value) -> Vec<WeatherDay> {
         let n = ts.len().min(mxs.len()).min(mns.len()).min(cds.len());
         for i in 1..n.min(4) {
             let date_str = ts[i].as_str().unwrap_or("");
-            let label = if i == 1 {
-                loc::t(loc::Key::WeatherTomorrow).to_owned()
-            } else if let Some((y, rest)) = date_str.split_once('-')
+            let label = if let Some((y, rest)) = date_str.split_once('-')
                 && let Some((m, d)) = rest.split_once('-')
                 && let (Ok(yi), Ok(mi), Ok(di)) =
                     (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
             {
-                const SHORT_DAY_KEYS: [&str; 7] = [
-                    "WidgetWeekdayShortSun",
-                    "WidgetWeekdayShortMon",
-                    "WidgetWeekdayShortTue",
-                    "WidgetWeekdayShortWed",
-                    "WidgetWeekdayShortThu",
-                    "WidgetWeekdayShortFri",
-                    "WidgetWeekdayShortSat",
-                ];
-                let wd = weekday_of(yi, mi, di) as usize;
-                SHORT_DAY_KEYS
-                    .get(wd)
-                    .map_or_else(|| date_str.to_owned(), |key| loc::t(*key).to_owned())
+                let suffix = if i == 1 {
+                    loc::t(loc::Key::WeatherTomorrow).to_owned()
+                } else {
+                    weekday_short_name(weekday_of(yi, mi, di))
+                };
+                format_month_day_label(loc::language(), mi, di, &suffix)
             } else {
                 date_str.to_owned()
             };
@@ -1509,7 +1482,6 @@ pub fn parse_weather_forecast(root: &serde_json::Value) -> Vec<WeatherDay> {
             rows.push((label, cond, format!("{hi}° / {lo}°")));
         }
     }
-    rows.truncate(3);
     rows
 }
 

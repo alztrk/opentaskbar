@@ -2362,19 +2362,32 @@ impl WidgetRuntime {
                 .map(|d| format!("{}: {}", d.letter, d.format_capacity_pair()))
                 .collect::<Vec<_>>()
                 .join("  |  "),
-            "netspeed" => format!(
-                "↓ {} · ↑ {}",
-                network_speed_text_with(
-                    self.net.rx_bps,
-                    settings.net_speed_unit,
-                    settings.net_speed_show_decimals
-                ),
-                network_speed_text_with(
-                    self.net.tx_bps,
-                    settings.net_speed_unit,
-                    settings.net_speed_show_decimals
-                )
-            ),
+            "netspeed" => {
+                let rates = format!(
+                    "↓ {} · ↑ {}",
+                    network_speed_text_with(
+                        self.net.rx_bps,
+                        settings.net_speed_unit,
+                        settings.net_speed_show_decimals
+                    ),
+                    network_speed_text_with(
+                        self.net.tx_bps,
+                        settings.net_speed_unit,
+                        settings.net_speed_show_decimals
+                    )
+                );
+                if let Some((received, sent)) = self.net.session_rx.zip(self.net.session_tx) {
+                    format!(
+                        "{rates}\n{} · {}",
+                        loc::t(
+                            loc::Key::NetworkReceivedTotal.arg(&telemetry::format_bytes(received))
+                        ),
+                        loc::t(loc::Key::NetworkSentTotal.arg(&telemetry::format_bytes(sent)))
+                    )
+                } else {
+                    rates
+                }
+            }
             "battery" => {
                 let b = self.battery_info();
                 if !b.has_battery {
@@ -3259,6 +3272,18 @@ fn gregorian_weekday(year: i32, month: u32, day: u32) -> u32 {
 
 /// The Clock chip, which needs nothing but the settings and the local time, so
 /// the dock can repaint it while a widget flyout holds the widget runtime.
+pub fn clock_face_emoji(hour: u8, minute: u8) -> &'static str {
+    const CLOCK_FACES: [&str; 24] = [
+        "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚", "🕛", "🕜", "🕝", "🕞",
+        "🕟", "🕠", "🕡", "🕢", "🕣", "🕤", "🕥", "🕦", "🕧",
+    ];
+    let hour_slot = match hour % 12 {
+        0 => 11,
+        value => usize::from(value - 1),
+    };
+    CLOCK_FACES[hour_slot + if minute >= 30 { 12 } else { 0 }]
+}
+
 pub fn clock_chip_spec(settings: &DockSettings) -> WidgetChipSpec {
     clock_chip_spec_at(settings, telemetry::local_clock_info())
 }
