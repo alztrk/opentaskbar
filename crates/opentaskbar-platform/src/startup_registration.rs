@@ -14,6 +14,7 @@ use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -125,12 +126,18 @@ fn write_string(key: HKEY, name: &str, value: &str) -> bool {
     }
 }
 
-fn delete_value(key: HKEY, name: &str) {
+fn delete_status_result(status: u32) -> Result<(), u32> {
+    match status {
+        0 | ERROR_FILE_NOT_FOUND => Ok(()),
+        error => Err(error),
+    }
+}
+
+fn delete_value(key: HKEY, name: &str) -> Result<(), u32> {
     let name = wide_name(name);
     // SAFETY: deleting a value from our own writable key handle.
-    unsafe {
-        RegDeleteValueW(key, name.as_ptr());
-    }
+    let status = unsafe { RegDeleteValueW(key, name.as_ptr()) };
+    delete_status_result(status)
 }
 
 fn read_binary(key: HKEY, name: &str) -> Option<Vec<u8>> {
@@ -525,7 +532,11 @@ fn reenable_startup_approved_if_disabled() {
 
 fn delete_startup_approved_entry() {
     if let Some(key) = open_key(STARTUP_APPROVED_RUN_KEY, true) {
-        delete_value(key, VALUE_NAME);
+        if let Err(status) = delete_value(key, VALUE_NAME) {
+            log::warn(format!(
+                "Could not remove the StartupApproved Run value (registry status {status})."
+            ));
+        }
         // SAFETY: key handle closed before returning.
         unsafe { RegCloseKey(key) };
     }
@@ -597,8 +608,15 @@ pub fn set_enabled(enabled: bool) -> Option<&'static str> {
             let ok = if enabled {
                 write_string(key, VALUE_NAME, &run_command(&normalized, false))
             } else {
-                delete_value(key, VALUE_NAME);
-                true
+                match delete_value(key, VALUE_NAME) {
+                    Ok(()) => true,
+                    Err(status) => {
+                        log::warn(format!(
+                            "Could not remove the startup Run value (registry status {status})."
+                        ));
+                        false
+                    }
+                }
             };
             // SAFETY: key handle closed before returning.
             unsafe { RegCloseKey(key) };
@@ -619,11 +637,15 @@ pub fn set_enabled(enabled: bool) -> Option<&'static str> {
 
 fn remove_stale_unpackaged_run_entry() {
     if let Some(key) = open_key(RUN_KEY, true) {
-        delete_value(key, VALUE_NAME);
+        if let Err(status) = delete_value(key, VALUE_NAME) {
+            log::warn(format!(
+                "Could not remove the stale startup Run value (registry status {status})."
+            ));
+        }
         // SAFETY: key handle closed before returning.
         unsafe { RegCloseKey(key) };
         delete_startup_approved_entry();
-        log::info("Removed stale unpackaged startup Run registration for packaged OpenTaskbar.");
+        log::info("Processed stale unpackaged startup Run registration for packaged OpenTaskbar.");
     }
     logon_task::delete();
 }

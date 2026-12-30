@@ -93,6 +93,16 @@ fn run_entry_repair_skips_write_when_current() {
 }
 
 #[test]
+fn startup_run_value_deletion_only_ignores_missing_values() {
+    assert_eq!(delete_status_result(0), Ok(()));
+    assert_eq!(delete_status_result(ERROR_FILE_NOT_FOUND), Ok(()));
+    assert_eq!(
+        delete_status_result(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED),
+        Err(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED)
+    );
+}
+
+#[test]
 fn sync_all_is_safe_to_call_repeatedly() {
     // The real registry path must be idempotent and never panic, even when
     // the current executable is the test runner (not a startup target).
