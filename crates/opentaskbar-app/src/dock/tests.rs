@@ -2386,8 +2386,8 @@ fn audio_wheel_is_never_gated_and_menus_use_the_dock_anchor() {
     // Every dock context menu wrapper receives the visible-pill anchor.
     assert_eq!(
         code.matches("self.dock_menu_anchor(),").count(),
-        8,
-        "pinned tray, bin, widget, start, taskview, app, dock, stack"
+        9,
+        "pinned tray, bin, widget, start, search, taskview, app, dock, stack"
     );
     assert!(!code.contains(&["show_dock_context", "_menu(self.hwnd"].concat()));
     assert!(code.contains("open_widget_flyout_on_edge("));
@@ -6248,10 +6248,7 @@ fn flicker_reconcile(
 
 #[test]
 fn hidden_window_grace_defers_prune_and_stops_flicker_churn() {
-    assert_eq!(
-        WINDOW_HIDDEN_GRACE,
-        layout::PERIODIC_WINDOW_SNAPSHOT_RECONCILE
-    );
+    assert_eq!(WINDOW_HIDDEN_GRACE, Duration::from_millis(250));
     let start = Instant::now();
     let after = |ms| start + Duration::from_millis(ms);
     let leaves =
@@ -6259,7 +6256,7 @@ fn hidden_window_grace_defers_prune_and_stops_flicker_churn() {
     assert!(leaves(false, true, None, start));
     assert!(!leaves(true, false, None, start));
     let grace_ms = WINDOW_HIDDEN_GRACE.as_millis() as u64;
-    assert!(!leaves(true, false, Some(start), after(300)));
+    assert!(!leaves(true, false, Some(start), after(200)));
     assert!(!leaves(true, false, Some(start), after(grace_ms - 50)));
     assert!(leaves(true, false, Some(start), after(grace_ms)));
     assert!(!leaves(true, true, Some(start), after(900)));
@@ -6279,7 +6276,7 @@ fn hidden_window_grace_defers_prune_and_stops_flicker_churn() {
     assert!(!prune_hidden_windows(
         &mut windows,
         &mut hidden_since,
-        after(300),
+        after(200),
         |_| true,
         visible
     ));
@@ -6307,11 +6304,11 @@ fn a_snapshot_taken_while_hidden_keeps_the_window_within_grace() {
     let first_seen = HashMap::from([(1, start)]);
     assert_eq!(keep(&HashMap::new(), start, false), 1);
     assert_eq!(
-        keep(&first_seen, start + Duration::from_millis(700), false),
+        keep(&first_seen, start + Duration::from_millis(200), false),
         1
     );
     assert_eq!(
-        keep(&first_seen, start + Duration::from_millis(700), true),
+        keep(&first_seen, start + Duration::from_millis(200), true),
         1
     );
     assert_eq!(keep(&first_seen, start + WINDOW_HIDDEN_GRACE, false), 0);
@@ -6341,7 +6338,13 @@ fn flickering_window_never_oscillates_slots() {
     let mut hidden_since = HashMap::new();
     let first = build_slots(&[], &windows, &[]);
     let mut slots = first.clone();
-    for (ms, hidden) in [(100, None), (200, Some(1)), (800, Some(1)), (900, None)] {
+    for (ms, hidden) in [
+        (100, None),
+        (200, Some(1)),
+        (300, None),
+        (800, Some(1)),
+        (900, None),
+    ] {
         let now = start + Duration::from_millis(ms);
         slots = flicker_reconcile(&mut windows, &mut hidden_since, &slots, hidden, now);
         assert_eq!(slots.len(), first.len());
@@ -6964,6 +6967,7 @@ fn hit_test_key_tracks_layout_and_structure_only() {
 
 #[test]
 fn hidden_dock_polls_slower_and_reveal_reschedules_immediately() {
+    assert_eq!(POLL_INTERVAL, Duration::from_millis(400));
     assert_eq!(poll_interval(false), POLL_INTERVAL);
     assert_eq!(poll_interval(true), POLL_INTERVAL_HIDDEN);
     // The hidden cadence must actually save wakes, not just rename the interval.

@@ -314,7 +314,7 @@ pub fn vsync_repost_allowed(already_reposted: bool) -> bool {
 }
 
 /// How old a shared enumeration pass a *periodic* snapshot may accept. Docks on
-/// several monitors poll on independent 800 ms timers; within this window they
+/// several monitors poll on independent 400 ms timers; within this window they
 /// reuse one `EnumWindows` + PropertyStore pass instead of each paying for it.
 pub const PERIODIC_WINDOW_SNAPSHOT_MAX_AGE: Duration = Duration::from_millis(250);
 
