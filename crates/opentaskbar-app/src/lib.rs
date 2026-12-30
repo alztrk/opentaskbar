@@ -666,6 +666,28 @@ fn export_diagnostics(
     }
 }
 
+const MAX_SHUTDOWN_MARKER_BYTES: usize = 128;
+
+fn read_shutdown_marker(reader: impl std::io::Read) -> Option<String> {
+    use std::io::Read as _;
+
+    let mut bytes = Vec::with_capacity(MAX_SHUTDOWN_MARKER_BYTES + 1);
+    reader
+        .take((MAX_SHUTDOWN_MARKER_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_SHUTDOWN_MARKER_BYTES
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+    {
+        return None;
+    }
+    let marker = String::from_utf8(bytes).ok()?;
+    let marker = marker.trim();
+    (!marker.is_empty()).then(|| marker.to_owned())
+}
+
 /// Entry point invoked by the thin `OpenTaskBar` binary wrapper.
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -998,10 +1020,11 @@ pub fn run() {
         // A leftover marker means the previous process ended before restoring
         // the native taskbar (deadline backstop, crash or updater handoff).
         let shutdown_marker = opentaskbar_core::paths::journal_path(dock::SHUTDOWN_MARKER);
-        if let Ok(reason) = std::fs::read_to_string(&shutdown_marker) {
+        if let Ok(marker) = std::fs::File::open(&shutdown_marker)
+            && let Some(reason) = read_shutdown_marker(marker)
+        {
             opentaskbar_core::log::warn(format!(
-                "Previous shutdown did not complete (reason: {}); recovery journal pending: {recovery_pending}.",
-                reason.trim()
+                "Previous shutdown did not complete (reason: {reason}); recovery journal pending: {recovery_pending}."
             ));
         }
         if recovery_pending {
@@ -1162,6 +1185,29 @@ pub fn run() {
         design::fonts::release_inter_fonts();
         drop(_lock);
         std::process::exit(if panicked { 1 } else { 0 });
+    }
+}
+
+#[cfg(test)]
+mod shutdown_marker_tests {
+    use super::{MAX_SHUTDOWN_MARKER_BYTES, read_shutdown_marker};
+    use std::io::Cursor;
+
+    #[test]
+    fn shutdown_marker_reader_accepts_short_reasons_and_rejects_bad_input() {
+        assert_eq!(
+            read_shutdown_marker(Cursor::new(b"WM_CLOSE".to_vec())),
+            Some("WM_CLOSE".to_owned())
+        );
+        assert_eq!(
+            read_shutdown_marker(Cursor::new(vec![b'x'; MAX_SHUTDOWN_MARKER_BYTES + 1])),
+            None
+        );
+        assert_eq!(read_shutdown_marker(Cursor::new(vec![0xff])), None);
+        assert_eq!(
+            read_shutdown_marker(Cursor::new(b"WM_CLOSE\ninjected".to_vec())),
+            None
+        );
     }
 }
 
