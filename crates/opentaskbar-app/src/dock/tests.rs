@@ -2393,8 +2393,8 @@ fn audio_wheel_is_never_gated_and_menus_use_the_dock_anchor() {
     // Every dock context menu wrapper receives the visible-pill anchor.
     assert_eq!(
         code.matches("self.dock_menu_anchor(),").count(),
-        8,
-        "pinned tray, bin, widget, start, taskview, app, dock, stack"
+        9,
+        "pinned tray, bin, widget, start, search, taskview, app, dock, stack"
     );
     assert!(!code.contains(&["show_dock_context", "_menu(self.hwnd"].concat()));
     assert!(code.contains("open_widget_flyout_on_edge("));
