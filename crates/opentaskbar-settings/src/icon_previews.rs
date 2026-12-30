@@ -754,6 +754,7 @@ mod tests {
         let state = shared.state.lock().unwrap();
         assert!(!state.running);
         assert_eq!(state.queue.len(), 0);
+        drop(state);
         // The view rolls the failed claims back; the next sync must retry.
         cache.release_in_flight(std::slice::from_ref(&key));
         assert_eq!(
