@@ -1172,7 +1172,7 @@ mod tests {
     fn secondary_dock_shell_removal_survives_profile_merge() {
         let baseline = DockSettings {
             show_start_button: true,
-            show_search_button: false,
+            show_search_button: true,
             show_task_view_button: true,
             show_notification_center_button: true,
             show_tray_button: true,
@@ -1180,7 +1180,10 @@ mod tests {
             ..DockSettings::default()
         };
 
-        let scoped_baseline = baseline.clone();
+        let scoped_baseline = DockSettings {
+            show_search_button: false,
+            ..baseline.clone()
+        };
         let mut edited = scoped_baseline.clone();
         edited.show_start_button = false;
         edited.show_task_view_button = false;
@@ -1189,7 +1192,7 @@ mod tests {
 
         assert!(!edited.show_start_button);
         assert!(!edited.show_task_view_button);
-        assert!(!edited.show_search_button);
+        assert!(edited.show_search_button);
         assert!(edited.show_notification_center_button);
         assert!(edited.show_tray_button);
         assert!(edited.show_recycle_bin);
