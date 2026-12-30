@@ -37,15 +37,7 @@ OpenTaskbar ersätter aktivitetsfältet i Windows med en flytande rad av appikon
 - **Använd hela skärmen.** Med dockan längst ner slutar maximerade fönster precis vid dess överkant, även när dockan är kortare än Windows-aktivitetsfältet, och följer med när du ändrar storlek.
 - **Använd varje skärm.** Ha en docka på varje bildskärm, eller använd den valfria listen högst upp på skärmen.
 - **Pekskärm och penna fungerar också.** Tryck för att öppna, håll nedtryckt för snabbmenyn, dra för att ändra ordning, panorera med två fingrar och svep för att rulla på dockan, Dynamic Island och utfällningarna. Pennor fungerar som precisa kontakter, inklusive hovring. Inställningsfönstret behåller det klassiska beteendet där touch fungerar som mus.
-- **Mista aldrig aktivitetsfältet.** Om OpenTaskbar stängs eller kraschar kommer det vanliga Windows-aktivitetsfältet tillbaka av sig självt. Du kan också återställa det när som helst med `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Dockinställningar | Teman |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Dockinställningar" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Temagalleri" width="460" /> |
-
-</div>
+- **Aktivitetsfältet återställs om möjligt, men det är ingen garanti.** OpenTaskbar försöker återställa Windows aktivitetsfält när programmet avslutas eller kraschar, men försöket kan misslyckas. Du kan köra `OpenTaskbar.exe --restore` när som helst. Om aktivitetsfältet fortfarande är dolt läser du [återställningsguiden](docs/guides/troubleshooting.md).
 
 ## Anpassa din dock
 

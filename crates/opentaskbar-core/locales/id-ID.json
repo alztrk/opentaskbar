@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "Hapus grup",
         "AppGroupEditorDeleteConfirm": "Hapus grup “{0}” dari dock? Aplikasinya tetap ada di dock.",
         "AppGroupEditorSaveError": "Grup tidak dapat disimpan. Coba lagi.",
+        "AppGroupEditorDuplicateName": "Grup dengan nama ini sudah ada.",
         "AppGroupEditGroup": "Edit grup…",
         "AppGroupUngroup": "Bubarkan grup",
         "AppGroupRemoveMember": "Hapus dari grup",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "Hapus widget",
         "DockEditRemoveItem": "Hapus: {0}",
         "TaskbarReplacementConsentTitle": "Ganti bilah tugas Windows?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar dapat menyembunyikan bilah tugas Windows dan menggunakan dock sebagai gantinya.\n\nBilah tugas Windows kembali secara otomatis saat OpenTaskbar keluar, dan Anda dapat mengembalikannya kapan saja dengan “Pulihkan bilah tugas Windows” di Pengaturan.\n\nPilih Ya untuk menyembunyikan bilah tugas Windows, atau Tidak untuk mempertahankannya dan menjalankan dock di sampingnya."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar dapat menyembunyikan bilah tugas Windows dan menggunakan dock sebagai gantinya.\n\nOpenTaskbar mencoba memulihkan taskbar Windows saat ditutup, tetapi pemulihan tidak dijamin. Anda dapat memulihkannya kapan saja melalui “Pulihkan taskbar Windows” di Pengaturan. Langkah pemulihan: docs/guides/troubleshooting.md.\n\nPilih Ya untuk menyembunyikan bilah tugas Windows, atau Tidak untuk mempertahankannya dan menjalankan dock di sampingnya."
     },
     "themes": {
         "FontDownloading": "Mengunduh {0}…",

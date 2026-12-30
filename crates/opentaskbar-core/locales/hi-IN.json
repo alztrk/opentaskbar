@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "समूह हटाएं",
         "AppGroupEditorDeleteConfirm": "“{0}” समूह डॉक से हटाएं? इसके ऐप डॉक पर रहेंगे।",
         "AppGroupEditorSaveError": "समूह सहेजा नहीं जा सका। पुन: प्रयास करें।",
+        "AppGroupEditorDuplicateName": "इस नाम का एक समूह पहले से मौजूद है।",
         "AppGroupEditGroup": "समूह संपादित करें…",
         "AppGroupUngroup": "समूह अलग करें",
         "AppGroupRemoveMember": "समूह से हटाएं",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "विजेट हटाएं",
         "DockEditRemoveItem": "हटाएं: {0}",
         "TaskbarReplacementConsentTitle": "Windows टास्कबार बदलें?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows टास्कबार छिपाकर उसकी जगह डॉक का उपयोग कर सकता है।\n\nOpenTaskbar बंद होने पर Windows टास्कबार अपने आप लौट आता है, और आप सेटिंग्स में “Windows टास्कबार पुनर्स्थापित करें” से इसे कभी भी वापस ला सकते हैं।\n\nWindows टास्कबार छिपाने के लिए हां चुनें, या उसे रखकर डॉक उसके साथ चलाने के लिए नहीं चुनें।"
+        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows टास्कबार छिपाकर उसकी जगह डॉक का उपयोग कर सकता है।\n\nOpenTaskbar बंद होने पर Windows टास्कबार को बहाल करने की कोशिश करता है, लेकिन इसकी गारंटी नहीं है। सेटिंग्स में “Windows टास्कबार पुनर्स्थापित करें” से इसे कभी भी वापस ला सकते हैं। निर्देश: docs/guides/troubleshooting.md.\n\nWindows टास्कबार छिपाने के लिए हां चुनें, या उसे रखकर डॉक उसके साथ चलाने के लिए नहीं चुनें।"
     },
     "themes": {
         "FontDownloading": "{0} डाउनलोड हो रहा है…",

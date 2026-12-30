@@ -33,19 +33,11 @@ OpenTaskbar zastępuje pasek zadań Windows pływającym rzędem ikon aplikacji.
 - **Ukrywaj, kiedy chcesz.** Wybierz, czy ma być zawsze widoczny, ukrywać się, gdy okno go zakrywa, czy pojawiać się dopiero po przesunięciu myszy do jego krawędzi. Ustępuje też miejscom pełnoekranowych gier i filmów.
 - **Zrób go swoim.** Przenieś go na dół, lewą lub prawą krawędź ekranu; zmień rozmiar, narożniki i przezroczystość; wybierz jeden z dwunastu motywów kolorystycznych lub dodaj własny. Zrób dok znacznie mniejszy lub większy, wymiaruj jego ikony osobno i zbliż je do siebie, zobacz [Dostosuj swój dok](#dostosuj-swój-dok). Możesz nawet zmienić ikony aplikacji, zobacz [Motywy](docs/guides/themes.md).
 - **Animuj ikony.** Dostosuj skalę powiększenia ikon i wybierz, co się dzieje przy wskazaniu, otwarciu, przywracaniu lub zamykaniu aplikacji albo gdy aplikacja wymaga uwagi.
-- **Zobacz przydatne rzeczy jednym spojrzeniem.** W katalogu występuje 62 wbudowane widżety (łącznie 65, w tym pomocnicy tylko dla doku Folder Stacks i App Groups oraz akcja powłoki Pokaż pulpit), w tym zegar i data, pogoda, postęp dnia, stoper, odliczanie, statystyki systemu, prędkość sieci, bateria, bateria Bluetooth, pamięć, dziewięciu dostawców limitów AI, multimedia, dźwięk, szybkie ustawienia, układ klawiatury, skupienie i zrzut ekranu. Możesz też [dodać własne widżety](docs/guides/custom-widgets.md) ładowane dynamicznie. Włącz **Kompaktowe użycie AI**, aby każdy limit AI skurczył się do logo i tego, co zostało z limitu 5 godzin; wskaż go, aby rozwinąć. **Kompaktowe multimedia** robi to samo dla widżetu multimediów: kurczy się do okładki albumu i fali dźwiękowej podążającej za muzyką, a otwiera się do tytułu, wykonawcy i pozostałego czasu.
+- **Zobacz przydatne rzeczy jednym spojrzeniem.** W katalogu występuje 62 wbudowane widżety (łącznie 65, w tym pomocnicy tylko dla doku Folder Stacks i App Groups oraz akcja powłoki Pokaż pulpit), w tym zegar i data, pogoda, postęp dnia, stoper, odliczanie, statystyki systemu, prędkość sieci, bateria, bateria Bluetooth, pamięć, dziewięciu dostawców limitów AI, multimedia, dźwięk, szybkie ustawienia, układ klawiatury, skupienie, czas przed ekranem, tryb zasilania i zrzut ekranu. Możesz też [dodać własne widżety](docs/guides/custom-widgets.md) ładowane dynamicznie. Włącz **Kompaktowe użycie AI**, aby każdy limit AI skurczył się do logo i tego, co zostało z limitu 5 godzin; wskaż go, aby rozwinąć. **Kompaktowe multimedia** robi to samo dla widżetu multimediów: kurczy się do okładki albumu i fali dźwiękowej podążającej za muzyką, a otwiera się do tytułu, wykonawcy i pozostałego czasu.
 - **Wykorzystaj cały ekran.** Z dokiem na dole zmaksymalizowane okna kończą się tuż u jego góry, nawet gdy dok jest krótszy niż pasek zadań Windows, i podążają za nim przy zmianie rozmiaru.
 - **Użyj każdego ekranu.** Mieć dok na każdym monitorze albo użyj opcjonalnego paska u góry ekranu.
 - **Dotyk i pióro też działają.** Stuknij, aby otworzyć, przytrzymaj długo, aby otworzyć menu kontekstowe, przeciągnij, aby zmienić kolejność, dwupalczaste przesuwanie i flick na doku, Dynamic Island i wyskakujących oknach. Pióra działają jak precyzyjne kontakty, łącznie z najechaniem. Okno Ustawień zachowuje klasyczne zachowanie dotyku jak myszy.
-- **Nigdy nie strać paska zadań.** Jeśli OpenTaskbar się zamknie lub ulegnie awarii, zwykły pasek zadań Windows wróci sam. Możesz go też przywrócić w dowolnym momencie poleceniem `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Ustawienia doku | Motywy |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Ustawienia doku" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Galeria motywów" width="460" /> |
-
-</div>
+- **Przywrócenie paska zadań jest podejmowane, ale niegwarantowane.** OpenTaskbar próbuje przywrócić pasek Windows po zamknięciu lub awarii, jednak może się to nie udać. W dowolnym momencie możesz uruchomić `OpenTaskbar.exe --restore`. Jeśli pasek pozostanie ukryty, zobacz [instrukcję odzyskiwania](docs/guides/troubleshooting.md).
 
 ## Dostosuj swój dok
 

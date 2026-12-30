@@ -1182,25 +1182,32 @@ fn write_bundled_generation(root: &Path, installed: Option<u64>) -> Result<(), S
 /// that fails leaves the previous packs in place and keeps the old marker, so
 /// it is retried on the next start.
 pub fn install_bundled() -> Result<usize, String> {
-    let destination_root = root();
-    fs::create_dir_all(&destination_root).map_err(|e| e.to_string())?;
+    install_bundled_into(&root())
+}
+
+/// Installs the bundled themes into `destination_root`.
+///
+/// The explicit destination is useful for isolated consumers and tests that
+/// must not write into the current user's theme folder.
+pub fn install_bundled_into(destination_root: &Path) -> Result<usize, String> {
+    fs::create_dir_all(destination_root).map_err(|e| e.to_string())?;
     if !bundled_refresh_needed(
-        &destination_root,
-        installed_bundled_generation(&destination_root),
+        destination_root,
+        installed_bundled_generation(destination_root),
     ) {
         // Common path: only pay for cleanup when a crash left something behind.
-        if bundled_leftovers_exist(&destination_root)
-            && let Some(_lock) = BundledLock::try_acquire(&destination_root)?
+        if bundled_leftovers_exist(destination_root)
+            && let Some(_lock) = BundledLock::try_acquire(destination_root)?
         {
-            return refresh_bundled_locked(&destination_root);
+            return refresh_bundled_locked(destination_root);
         }
         return Ok(0);
     }
-    let Some(_lock) = BundledLock::acquire(&destination_root)? else {
+    let Some(_lock) = BundledLock::acquire(destination_root)? else {
         // The winner owns the refresh; this process keeps its current pack.
         return Ok(0);
     };
-    refresh_bundled_locked(&destination_root)
+    refresh_bundled_locked(destination_root)
 }
 
 /// Refreshes the built-in packs while the caller owns the refresh lock.

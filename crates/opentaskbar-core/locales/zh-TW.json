@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "刪除群組",
     "AppGroupEditorDeleteConfirm": "要從 Dock 移除「{0}」群組嗎？其應用程式會保留在 Dock 上。",
     "AppGroupEditorSaveError": "無法儲存群組。請再試一次。",
+    "AppGroupEditorDuplicateName": "已存在同名群組。",
     "AppGroupEditGroup": "編輯群組…",
     "AppGroupUngroup": "取消群組",
     "AppGroupRemoveMember": "從群組移除",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "移除小工具",
     "DockEditRemoveItem": "移除：{0}",
     "TaskbarReplacementConsentTitle": "要替換 Windows 工作列嗎？",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隱藏 Windows 工作列，並用 Dock 代替它。\n\n退出 OpenTaskbar 時，Windows 工作列會自動還原；你也可以隨時在設定中使用「還原 Windows 工作列」將其還原。\n\n選擇「是」隱藏 Windows 工作列，或選擇「否」保留它並同時使用 Dock。"
+    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隱藏 Windows 工作列，並用 Dock 代替它。\n\nOpenTaskbar 結束時會嘗試還原 Windows 工作列，但不保證成功。你可以隨時在設定中使用「還原 Windows 工作列」將其還原。還原步驟：docs/guides/troubleshooting.md。\n\n選擇「是」隱藏 Windows 工作列，或選擇「否」保留它並同時使用 Dock。"
   },
   "themes": {
     "FontDownloading": "正在下載 {0}…",

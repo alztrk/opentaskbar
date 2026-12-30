@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "Usuń grupę",
     "AppGroupEditorDeleteConfirm": "Usunąć grupę „{0}” z doku? Jej aplikacje pozostaną na doku.",
     "AppGroupEditorSaveError": "Nie udało się zapisać grupy. Spróbuj ponownie.",
+    "AppGroupEditorDuplicateName": "Grupa o tej nazwie już istnieje.",
     "AppGroupEditGroup": "Edytuj grupę…",
     "AppGroupUngroup": "Rozgrupuj",
     "AppGroupRemoveMember": "Usuń z grupy",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "Usuń widżet",
     "DockEditRemoveItem": "Usuń: {0}",
     "TaskbarReplacementConsentTitle": "Zastąpić pasek zadań Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar może ukryć pasek zadań Windows i używać zamiast niego doku.\n\nPasek zadań Windows wraca automatycznie po zamknięciu OpenTaskbar, a w każdej chwili możesz go przywrócić opcją „Przywróć pasek zadań Windows” w Ustawieniach.\n\nWybierz Tak, aby ukryć pasek zadań Windows, lub Nie, aby go zachować i używać doku obok niego."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar może ukryć pasek zadań Windows i używać zamiast niego doku.\n\nOpenTaskbar próbuje przywrócić pasek zadań Windows po zamknięciu, ale nie jest to gwarantowane. Możesz go w każdej chwili przywrócić w Ustawieniach opcją „Przywróć pasek zadań Windows”. Instrukcja: docs/guides/troubleshooting.md.\n\nWybierz Tak, aby ukryć pasek zadań Windows, lub Nie, aby go zachować i używać doku obok niego."
   },
   "themes": {
     "FontDownloading": "Pobieranie {0}…",

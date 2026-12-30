@@ -49,6 +49,8 @@ pub enum AppGroupDraftError {
     NoMembers,
     /// The draft edits a group id that is not present in the settings.
     UnknownGroup,
+    /// Another group already has the same culture-insensitive name.
+    DuplicateName,
 }
 
 /// Validates the user-editable part of a draft.
@@ -73,6 +75,25 @@ pub fn validate_draft(draft: &AppGroupDraft) -> Result<(), AppGroupDraftError> {
     Ok(())
 }
 
+/// Returns whether another group has the same display name under the settings
+/// language's case-comparison rules.
+pub fn has_duplicate_group_name<'a>(
+    name: &str,
+    except_group_id: Option<&str>,
+    groups: impl IntoIterator<Item = (&'a str, &'a str)>,
+    language: &str,
+) -> bool {
+    let turkish = language.trim().to_ascii_lowercase().starts_with("tr");
+    let name_key = crate::settings::culture_ignore_case_key(name.trim(), turkish);
+    let except_key = except_group_id.map(crate::settings::ordinal_ignore_case_key);
+    groups.into_iter().any(|(id, existing_name)| {
+        except_key
+            .as_ref()
+            .is_none_or(|except| crate::settings::ordinal_ignore_case_key(id) != *except)
+            && crate::settings::culture_ignore_case_key(existing_name.trim(), turkish) == name_key
+    })
+}
+
 /// Generates a unique group id from a display name.
 ///
 /// Lowercases the name, maps every non-ASCII-alphanumeric character to `-`, and
@@ -94,7 +115,7 @@ pub fn unique_group_id(settings: &DockSettings, name: &str) -> String {
     while settings
         .app_groups
         .iter()
-        .any(|group| group.id.eq_ignore_ascii_case(&id))
+        .any(|group| ordinal_ignore_case_key(&group.id) == ordinal_ignore_case_key(&id))
     {
         id = format!("group-{suffix}");
         suffix += 1;
@@ -218,6 +239,17 @@ pub fn upsert_group(
         }
         None => unique_group_id(settings, &name),
     };
+    if has_duplicate_group_name(
+        &name,
+        Some(&group_id),
+        settings
+            .app_groups
+            .iter()
+            .map(|group| (group.id.as_str(), group.name.as_str())),
+        &settings.language,
+    ) {
+        return Err(AppGroupDraftError::DuplicateName);
+    }
 
     remove_from_other_groups(settings, &group_id, &members);
 

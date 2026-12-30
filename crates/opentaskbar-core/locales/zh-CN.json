@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "删除组",
     "AppGroupEditorDeleteConfirm": "从程序坞中移除“{0}”组？其应用会保留在程序坞上。",
     "AppGroupEditorSaveError": "无法保存组。请重试。",
+    "AppGroupEditorDuplicateName": "已存在同名分组。",
     "AppGroupEditGroup": "编辑组…",
     "AppGroupUngroup": "取消分组",
     "AppGroupRemoveMember": "从组中移除",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "移除小组件",
     "DockEditRemoveItem": "移除：{0}",
     "TaskbarReplacementConsentTitle": "要替换 Windows 任务栏吗？",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隐藏 Windows 任务栏，并用程序坞代替它。\n\n退出 OpenTaskbar 时，Windows 任务栏会自动恢复；你也可以随时在设置中使用“还原 Windows 任务栏”将其恢复。\n\n选择“是”隐藏 Windows 任务栏，或选择“否”保留它并同时使用程序坞。"
+    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隐藏 Windows 任务栏，并用程序坞代替它。\n\nOpenTaskbar 退出时会尝试恢复 Windows 任务栏，但不保证成功。你可以随时在设置中使用“还原 Windows 任务栏”将其恢复。恢复步骤：docs/guides/troubleshooting.md。\n\n选择“是”隐藏 Windows 任务栏，或选择“否”保留它并同时使用程序坞。"
   },
   "themes": {
     "FontDownloading": "正在下载 {0}…",

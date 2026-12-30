@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "කණ්ඩායම මකන්න",
         "AppGroupEditorDeleteConfirm": "“{0}” කණ්ඩායම Dock එකෙන් ඉවත් කරන්නද? එහි යෙදුම් Dock එකේම රැඳේ.",
         "AppGroupEditorSaveError": "කණ්ඩායම සුරකින්න නොහැකි විය. නැවත උත්සාහ කරන්න.",
+        "AppGroupEditorDuplicateName": "මෙම නම සහිත සමූහයක් දැනටමත් ඇත.",
         "AppGroupEditGroup": "කණ්ඩායම සංස්කරණය කරන්න…",
         "AppGroupUngroup": "කණ්ඩායම වෙන් කරන්න",
         "AppGroupRemoveMember": "කණ්ඩායමෙන් ඉවත් කරන්න",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "විජට් ඉවත් කරන්න",
         "DockEditRemoveItem": "ඉවත් කරන්න: {0}",
         "TaskbarReplacementConsentTitle": "Windows කාර්ය තීරුව ප්‍රතිස්ථාපනය කරන්නද?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar හට Windows කාර්ය තීරුව සඟවා එහි තැනට Dock භාවිත කළ හැක.\n\nOpenTaskbar පිටවන විට Windows කාර්ය තීරුව ස්වයංක්‍රීයව ආපසු එයි, ඕනෑම වේලාවක සැකසීම් තුළ \"Windows කාර්ය තීරුව ප්‍රතිස්ථාපනය කරන්න\" සමඟ එය නැවත ගෙන ඒමට හැක.\n\nWindows කාර්ය තීරුව සැඟවීමට ඔව් ද, එය තබාගෙන එය අසල Dock ක්‍රියාත්මක කිරීමට නැහැ ද තෝරන්න."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar හට Windows කාර්ය තීරුව සඟවා එහි තැනට Dock භාවිත කළ හැක.\n\nOpenTaskbar වැසෙන විට Windows කාර්ය තීරුව නැවත ගෙන ඒමට උත්සාහ කරයි, නමුත් එය සහතික නොවේ. සැකසීම් තුළ “Windows කාර්ය තීරුව ප්‍රතිස්ථාපනය කරන්න” භාවිතයෙන් ඕනෑම වේලාවක එය ගෙන ආ හැකිය. උපදෙස්: docs/guides/troubleshooting.md.\n\nWindows කාර්ය තීරුව සැඟවීමට ඔව් ද, එය තබාගෙන එය අසල Dock ක්‍රියාත්මක කිරීමට නැහැ ද තෝරන්න."
     },
     "themes": {
         "FontDownloading": "{0} බාගත කරමින්…",

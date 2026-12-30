@@ -33,19 +33,11 @@ OpenTaskbar, Windows görev çubuğunu uygulama simgelerinden oluşan yüzen bir
 - **İstediğinizde gizleyin.** Her zaman görünür tutmayı, pencere üstünü kapattığında gizlemeyi ya da fareyi kenarına götürdüğünüzde ortaya çıkmayı seçin. Tam ekran oyun ve videolara da yol verir.
 - **Size özel hâle getirin.** Ekranın altına, soluna ya da sağına taşıyın; boyutunu, köşelerini ve saydamlığını değiştirin; on iki renk temasından birini seçin ya da kendinizinkini ekleyin. Dock’u çok küçük ya da çok büyük yapın, simgelerini ayrıca boyutlandırın ve birbirine yaklaştırın, bkz. [Dock’unuzu özelleştirin](#dockunuzu-özelleştirin). Hatta uygulama simgelerini bile değiştirebilirsiniz, bkz. [Temalar](docs/guides/themes.md).
 - **Simgelerinizi canlandırın.** Simgelerin ne kadar büyüyeceğini ayarlayın; üzerlerine geldiğinizde, açarken, geri yüklerken ya da kapatırken ve uygulama dikkat istediğinde ne olacağını seçin.
-- **İşinize yarayan şeyleri bir bakışta görün.** Katalogda 62 yerleşik widget bulunur (Folder Stacks ve App Groups dock yardımcıları ile Show Desktop shell eylemi dahil toplam 65): saat ve tarih, hava durumu, gün ilerlemesi, kronometre, geri sayım, sistem istatistikleri, ağ hızı, pil, Bluetooth pili, depolama, dokuz AI kota sağlayıcısı, medya, ses, hızlı ayarlar, klavye düzeni, odak, ekran görüntüsü. Dinamik olarak yüklenen [özel widget’lar](docs/guides/custom-widgets.md) da ekleyebilirsiniz. Her AI kotasını logosuna ve 5 saatlik sınırda kalan miktara küçültmek için **Kompakt AI kullanımı**’nı açın; genişletmek için üzerine gelin. **Kompakt medya** medya widget’ı için aynı şeyi yapar: albüm kapağına ve müzikle hareket eden bir ses dalgasına küçülür; başlığı, sanatçıyı ve kalan süreyi göstermek için açılır.
+- **İşinize yarayan şeyleri bir bakışta görün.** Katalogda 62 yerleşik widget bulunur (Folder Stacks ve App Groups dock yardımcıları ile Show Desktop shell eylemi dahil toplam 65): saat ve tarih, hava durumu, gün ilerlemesi, kronometre, geri sayım, sistem istatistikleri, ağ hızı, pil, Bluetooth pili, depolama, dokuz AI kota sağlayıcısı, medya, ses, hızlı ayarlar, klavye düzeni, odak, ekran süresi, güç modu ve ekran görüntüsü. Dinamik olarak yüklenen [özel widget’lar](docs/guides/custom-widgets.md) da ekleyebilirsiniz. Her AI kotasını logosuna ve 5 saatlik sınırda kalan miktara küçültmek için **Kompakt AI kullanımı**’nı açın; genişletmek için üzerine gelin. **Kompakt medya** medya widget’ı için aynı şeyi yapar: albüm kapağına ve müzikle hareket eden bir ses dalgasına küçülür; başlığı, sanatçıyı ve kalan süreyi göstermek için açılır.
 - **Tüm ekranınızı kullanın.** Dock alttayken en üst düzeye çıkarılmış pencereler, Windows görev çubuğundan kısa olsa bile tam dock’un üstünde biter ve onu yeniden boyutlandırdığınızda birlikte hareket eder.
 - **Her ekranı kullanın.** Her monitörde bir dock bulundurun ya da ekranın üstündeki isteğe bağlı şeridi kullanın.
 - **Dokunma ve kalem de çalışır.** Açmak için dokunun, bağlam menüsü için uzun basın, yeniden sıralamak için sürükleyin; dock, Dynamic Island ve flyout’larda iki parmakla kaydırın ve sallayarak kaydırın. Kalemler, üzerine gelme dahil hassas temaslar olarak davranır. Settings penceresi klasik dokunma-fare davranışını korur.
-- **Görev çubuğunuzu asla kaybetmeyin.** OpenTaskbar kapanırsa ya da çökerse normal Windows görev çubuğu kendiliğinden geri gelir. İstediğiniz zaman `OpenTaskbar.exe --restore` ile de geri yükleyebilirsiniz.
-
-<div align="center">
-
-| Dock ayarları | Temalar |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Dock ayarları" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Tema galerisi" width="460" /> |
-
-</div>
+- **Görev çubuğu geri yüklenmeye çalışılır, ancak garanti değildir.** OpenTaskbar kapanırken veya çökerken Windows görev çubuğunu geri yüklemeyi dener; bu işlem başarısız olabilir. İstediğiniz zaman `OpenTaskbar.exe --restore` komutunu çalıştırabilirsiniz. Görev çubuğu gizli kalırsa [kurtarma yönergelerine](docs/guides/troubleshooting.md) bakın.
 
 ## Dock’unuzu özelleştirin
 

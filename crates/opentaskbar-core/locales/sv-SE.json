@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "Ta bort grupp",
         "AppGroupEditorDeleteConfirm": "Ta bort gruppen ”{0}” från dockan? Apparna i den finns kvar på dockan.",
         "AppGroupEditorSaveError": "Gruppen kunde inte sparas. Försök igen.",
+        "AppGroupEditorDuplicateName": "Det finns redan en grupp med det här namnet.",
         "AppGroupEditGroup": "Redigera grupp…",
         "AppGroupUngroup": "Dela upp grupp",
         "AppGroupRemoveMember": "Ta bort från grupp",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "Ta bort widget",
         "DockEditRemoveItem": "Ta bort: {0}",
         "TaskbarReplacementConsentTitle": "Ersätta Windows aktivitetsfält?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar kan dölja Windows aktivitetsfält och använda dockan i stället.\n\nWindows aktivitetsfält kommer tillbaka automatiskt när OpenTaskbar avslutas, och du kan ta tillbaka det när som helst med ”Återställ Windows aktivitetsfält” i Inställningar.\n\nVälj Ja för att dölja Windows aktivitetsfält, eller Nej för att behålla det och köra dockan bredvid."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar kan dölja Windows aktivitetsfält och använda dockan i stället.\n\nOpenTaskbar försöker återställa Windows aktivitetsfält när programmet avslutas, men det är ingen garanti. Du kan återställa det när som helst via ”Återställ Windows aktivitetsfält” i Inställningar. Anvisningar: docs/guides/troubleshooting.md.\n\nVälj Ja för att dölja Windows aktivitetsfält, eller Nej för att behålla det och köra dockan bredvid."
     },
     "themes": {
         "FontDownloading": "Laddar ned {0}…",

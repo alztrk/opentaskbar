@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "Grubu sil",
     "AppGroupEditorDeleteConfirm": "“{0}” grubu dock’tan kaldırılsın mı? Uygulamaları dock’ta kalır.",
     "AppGroupEditorSaveError": "Grup kaydedilemedi. Tekrar deneyin.",
+    "AppGroupEditorDuplicateName": "Bu ada sahip bir grup zaten var.",
     "AppGroupEditGroup": "Grubu düzenle…",
     "AppGroupUngroup": "Grubu çöz",
     "AppGroupRemoveMember": "Gruptan çıkar",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "Widget'ı kaldır",
     "DockEditRemoveItem": "Kaldır: {0}",
     "TaskbarReplacementConsentTitle": "Windows görev çubuğu değiştirilsin mi?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapandığında Windows görev çubuğu otomatik olarak geri gelir; ayrıca Ayarlar'daki \"Windows görev çubuğunu geri yükle\" ile istediğiniz zaman geri getirebilirsiniz.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapanırken Windows görev çubuğunu geri yüklemeyi dener, ancak bu garanti değildir. Ayarlar’daki “Windows görev çubuğunu geri yükle” seçeneğiyle istediğiniz zaman geri getirebilirsiniz. Yönergeler: docs/guides/troubleshooting.md.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin."
   },
   "themes": {
     "FontDownloading": "{0} indiriliyor…",

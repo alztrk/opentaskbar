@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "Изтрий групата",
         "AppGroupEditorDeleteConfirm": "Да се премахне ли групата „{0}“ от дока? Приложенията ѝ остават в дока.",
         "AppGroupEditorSaveError": "Групата не може да се запази. Опитайте отново.",
+        "AppGroupEditorDuplicateName": "Вече има група с това име.",
         "AppGroupEditGroup": "Редактирай групата…",
         "AppGroupUngroup": "Разгрупирай",
         "AppGroupRemoveMember": "Премахни от групата",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "Премахни приспособлението",
         "DockEditRemoveItem": "Премахни: {0}",
         "TaskbarReplacementConsentTitle": "Да се замени ли лентата на задачите на Windows?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar може да скрие лентата на задачите на Windows и да използва дока на нейно място.\n\nЛентата на задачите на Windows се връща автоматично, когато OpenTaskbar приключи, и можете да я върнете по всяко време с „Възстанови лентата на задачите на Windows“ в Настройки.\n\nИзберете „Да“, за да скриете лентата на задачите на Windows, или „Не“, за да я запазите и да пуснете дока до нея."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar може да скрие лентата на задачите на Windows и да използва дока на нейно място.\n\nOpenTaskbar се опитва да възстанови лентата на Windows при затваряне, но това не е гарантирано. Можете да я възстановите по всяко време от Настройки чрез „Възстанови лентата на задачите на Windows“. Инструкции: docs/guides/troubleshooting.md.\n\nИзберете „Да“, за да скриете лентата на задачите на Windows, или „Не“, за да я запазите и да пуснете дока до нея."
     },
     "themes": {
         "FontDownloading": "Изтегляне на {0}…",

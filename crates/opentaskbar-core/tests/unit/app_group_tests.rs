@@ -99,6 +99,51 @@ fn upsert_edit_renames_and_moves_members_out_of_other_groups() {
 }
 
 #[test]
+fn upsert_rejects_duplicate_names_for_create_and_rename_but_allows_self_edit() {
+    let mut settings = DockSettings {
+        app_groups: vec![
+            group("work", "Work", &["a.exe"]),
+            group("tools", "Tools", &["b.exe"]),
+        ],
+        ..DockSettings::default()
+    };
+
+    assert_eq!(
+        upsert_group(&mut settings, &draft(None, " work ", &["c.exe"])),
+        Err(AppGroupDraftError::DuplicateName)
+    );
+    assert_eq!(
+        upsert_group(&mut settings, &draft(Some("work"), "TOOLS", &["a.exe"])),
+        Err(AppGroupDraftError::DuplicateName)
+    );
+    assert_eq!(
+        upsert_group(&mut settings, &draft(Some("work"), " work ", &["a.exe"])),
+        Ok("work".to_owned())
+    );
+    assert!(!settings.validate().contains(&"AppGroupsInvalid"));
+}
+
+#[test]
+fn duplicate_group_name_matching_uses_the_saved_turkish_language() {
+    let mut settings = DockSettings {
+        language: "tr-TR".to_owned(),
+        app_groups: vec![group("dotless", "i", &["a.exe"])],
+        ..DockSettings::default()
+    };
+    assert_eq!(
+        upsert_group(&mut settings, &draft(None, "I", &["b.exe"])),
+        Ok("i".to_owned())
+    );
+    assert!(!settings.validate().contains(&"AppGroupsInvalid"));
+
+    settings.language = "en-US".to_owned();
+    assert_eq!(
+        upsert_group(&mut settings, &draft(None, "I", &["c.exe"])),
+        Err(AppGroupDraftError::DuplicateName)
+    );
+}
+
+#[test]
 fn upsert_drops_a_group_emptied_by_moving_its_only_member() {
     let mut settings = DockSettings {
         app_groups: vec![
@@ -156,6 +201,21 @@ fn unique_group_id_keeps_going_while_suffixes_collide() {
         ..DockSettings::default()
     };
     assert_eq!(unique_group_id(&settings, "Tools"), "group-4");
+}
+
+#[test]
+fn unique_group_id_avoids_unicode_ordinal_case_collisions() {
+    let settings = DockSettings {
+        app_groups: vec![group("ſome", "Existing", &["a.exe"])],
+        ..DockSettings::default()
+    };
+    let id = unique_group_id(&settings, "Some");
+    assert_eq!(id, "group-2");
+
+    let mut settings = settings;
+    upsert_group(&mut settings, &draft(None, "Some", &["b.exe"])).unwrap();
+    assert_eq!(settings.app_groups[1].id, "group-2");
+    assert!(!settings.validate().contains(&"AppGroupsInvalid"));
 }
 
 #[test]

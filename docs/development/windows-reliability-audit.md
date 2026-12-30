@@ -6,7 +6,7 @@
 
 ## Code to review
 
-All paths are Rust-only, from the workspace root:
+The application is primarily Rust, with a separately compiled native C watchdog. From the workspace root:
 
 - `crates/opentaskbar-platform/src/monitors.rs`: `enumerate_monitors`, monitor selection, physical-pixel/DIP conversion, negative virtual-screen origins and fallback when a selected display disappears.
 - `crates/opentaskbar-app/src/lib.rs`: startup modes (`--settings`, `--restore`, `--extract-icons`, `--update*`, default dock), single-instance lock, journal repair before launch, watchdog arming and panic-triggered restore.

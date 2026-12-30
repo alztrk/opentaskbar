@@ -33,19 +33,11 @@ OpenTaskbar menja Windows traku zadataka lebdećim nizom ikona aplikacija. Pređ
 - **Sakrijte ga kada želite.** Izaberite da uvek bude vidljiv, da se sakrije kada ga prozor prekrije ili da se sakrije dok ne pomerite miš na njegovu ivicu. Takođe se sklanja radi igara i video snimaka na celom ekranu.
 - **Učinite ga svojim.** Pomerite ga na dno, levu ili desnu stranu ekrana; promenite veličinu, uglove i providan izgled; izaberite jednu od dvanaest tema boja ili dodajte svoju. Učinite dok mnogo manjim ili većim, posebno podesite veličinu njegovih ikona i približite ih jedne drugima, pogledajte [Prilagodite svoj dok](#prilagodite-svoj-dok). Možete čak i da promenite ikone aplikacija, pogledajte [Teme](docs/guides/themes.md).
 - **Animirajte svoje ikone.** Podesite koliko se ikone uvećavaju i izaberite šta se dešava kada pokažete na aplikaciju, otvorite je, vratite ili zatvorite, ili kada aplikacija zahteva pažnju.
-- **Vidite korisne stvari na prvi pogled.** 62 ugrađena vidžeta pojavljuju se u katalogu (ukupno 65, uključujući pomoćnike samo za dok Skupovi foldera i Grupe aplikacija, kao i shell akciju Prikaži radnu površinu), uključujući sat i datum, vreme, napredak dana, štopericu, odbrojavanje, sistemsku statistiku, brzinu mreže, bateriju, Bluetooth bateriju, skladište, devet provajdera AI kvota, medije, zvuk, brza podešavanja, raspored tastature, fokus, vreme ispred ekrana, režim napajanja i snimak ekrana. Možete i da [dodate prilagođene vidžete](docs/guides/custom-widgets.md), koji se učitavaju dinamički. Uključite **Kompaktnu AI potrošnju** da biste svaku AI kvotu smanjili na njen logo i ono što je ostalo od petočasovnog ograničenja; pokažite na nju da je proširite. **Kompaktni mediji** rade isto za vidžet medija: smanjuje se na omot albuma i zvučni talas koji se kreće sa muzikom, a otvara se na naslov, izvođača i preostalo vreme.
+- **Vidite korisne stvari na prvi pogled.** 62 ugrađena vidžeta pojavljuju se u katalogu (ukupno 65, uključujući pomoćnike samo za dok Skupovi foldera i Grupe aplikacija, kao i shell akciju Prikaži radnu površinu), uključujući sat i datum, vreme, napredak dana, štopericu, odbrojavanje, sistemsku statistiku, brzinu mreže, bateriju, Bluetooth bateriju, skladište, devet provajdera AI kvota, medije, zvuk, brza podešavanja, raspored tastature, fokus, vreme ekrana, režim napajanja i snimak ekrana. Možete i da [dodate prilagođene vidžete](docs/guides/custom-widgets.md), koji se učitavaju dinamički. Uključite **Kompaktnu AI potrošnju** da biste svaku AI kvotu smanjili na njen logo i ono što je ostalo od petočasovnog ograničenja; pokažite na nju da je proširite. **Kompaktni mediji** rade isto za vidžet medija: smanjuje se na omot albuma i zvučni talas koji se kreće sa muzikom, a otvara se na naslov, izvođača i preostalo vreme.
 - **Iskoristite ceo ekran.** Kada je dok na dnu, maksimizirani prozori se završavaju tačno na njegovom vrhu, čak i kada je dok niži od Windows trake zadataka, i prate ga kada promenite veličinu.
 - **Iskoristite svaki ekran.** Imajte dok na svakom monitoru ili koristite opcionu traku na vrhu ekrana.
 - **Dodir i olovka takođe rade.** Dodirnite da otvorite, držite pritisnuto za kontekstni meni, prevucite da promenite redosled, pomerajte sa dva prsta i prevlačite da skrolujete po doku, Dynamic Island-u i iskačućim panelima. Olovke deluju kao precizni kontakti, uključujući prelazak. Prozor podešavanja zadržava klasično ponašanje dodira kao miša.
-- **Nikada ne izgubite traku zadataka.** Ako se OpenTaskbar zatvori ili sruši, normalna Windows traka zadataka se sama vraća. Možete je i ručno vratiti u bilo kom trenutku pomoću `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Podešavanja doka | Teme |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Podešavanja doka" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Galerija tema" width="460" /> |
-
-</div>
+- **Vraćanje trake zadataka se pokušava, ali nije zagarantovano.** OpenTaskbar pokušava da vrati Windows traku pri zatvaranju ili padu, ali pokušaj može da ne uspe. U svakom trenutku možete pokrenuti `OpenTaskbar.exe --restore`. Ako traka ostane sakrivena, pogledajte [uputstvo za oporavak](docs/guides/troubleshooting.md).
 
 ## Prilagodite svoj dok
 

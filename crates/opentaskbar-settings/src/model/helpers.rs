@@ -1269,6 +1269,10 @@ pub struct SettingsView {
     // Settings features
     pub backup_status: String,
     pub backup_preview: Option<BackupPreview>,
+    /// Prevents overlapping archive jobs from committing out of order.
+    pub(crate) backup_busy: bool,
+    /// Ignores stale UI completions if a later backup operation supersedes one.
+    pub(crate) backup_generation: u64,
     /// Sections selected for the next diagnostic package; changing them
     /// invalidates the preview so saved bytes always match what was shown.
     pub diagnostic_sections: opentaskbar_platform::diagnostics::SectionSet,

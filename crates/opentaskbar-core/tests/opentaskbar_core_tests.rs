@@ -26,7 +26,7 @@ use opentaskbar_core::settings::{
 };
 use serde_json::{Map, Value, json};
 
-/// 118 public constructor properties of `Models/DockSettings.cs` (in source order).
+/// 119 public constructor properties of `Models/DockSettings.cs` (in source order).
 const CS_SETTINGS_KEYS: &[&str] = &[
     "Position",
     "PinOrder",
@@ -131,6 +131,7 @@ const CS_SETTINGS_KEYS: &[&str] = &[
     "WirelessBatteryListenOnly",
     "WeatherUnit",
     "DateFormat",
+    "DynamicIslandEnabled",
     "DynamicIslandPlacements",
     "RevealDockOnWinKey",
     "ClockDateLayout",
@@ -197,6 +198,7 @@ fn representative_value(key: &str) -> Value {
         "RevealDockOnWinKey",
         "MirrorMainDock",
         "DynamicIslandHideInFullscreen",
+        "DynamicIslandEnabled",
         "OledReduceGlowEnabled",
         "BurnInShiftEnabled",
         "OledAutoTriggerEnabled",
@@ -293,6 +295,7 @@ fn representative_value(key: &str) -> Value {
     // Strings and enums. Enum spellings chosen from the reference declarations so the
     // value deserializes even after the settings layer promotes these keys to typed fields.
     match key {
+        "Language" => json!("en-US"),
         "Position" | "ContentAlignment" => json!("Left"),
         "Theme" => json!("System"),
         "AutoHide" => json!("Smart"),
@@ -322,9 +325,27 @@ fn representative_value(key: &str) -> Value {
     }
 }
 
+fn preserves_reference_value(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(actual), Value::Object(expected)) => expected.iter().all(|(key, value)| {
+            actual
+                .get(key)
+                .is_some_and(|actual| preserves_reference_value(actual, value))
+        }),
+        (Value::Array(actual), Value::Array(expected)) => {
+            actual.len() >= expected.len()
+                && actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| preserves_reference_value(actual, expected))
+        }
+        (actual, expected) => actual == expected,
+    }
+}
+
 #[test]
-fn c1_contract_lists_all_118_reference_keys() {
-    assert_eq!(CS_SETTINGS_KEYS.len(), 118);
+fn c1_contract_lists_all_119_reference_keys() {
+    assert_eq!(CS_SETTINGS_KEYS.len(), 119);
     let unique: BTreeSet<_> = CS_SETTINGS_KEYS.iter().copied().collect();
     assert_eq!(
         unique.len(),
@@ -347,27 +368,36 @@ fn core_settings_round_trip_preserves_every_reference_key() {
         .as_object()
         .expect("serialized settings must be an object");
 
-    // Six reference keys are serde aliases of typed fields; they round-trip under the
-    // port's canonical PascalCase names instead of the alias spelling.
+    // Reference aliases round-trip under the port's canonical PascalCase names.
     const ALIASED: &[(&str, &str)] = &[
         ("Widgets", "EnabledWidgets"),
-        ("Layout", "FullWidth"),
         ("ShowClock", "ShowClockWidget"),
         ("ShowSystemStats", "ShowSystemStatsWidget"),
         ("FocusModeEnabled", "FocusMode"),
         ("PinnedTrayIcons", "UserPinnedBackgroundApps"),
+        ("DynamicIslandEnabled", "DynamicIslandEnable"),
     ];
-    let missing: Vec<_> = CS_SETTINGS_KEYS
-        .iter()
-        .filter(|key| {
-            !object.contains_key(**key)
-                && !ALIASED
-                    .iter()
-                    .any(|(reference, port)| *reference == **key && object.contains_key(*port))
-        })
-        .copied()
-        .collect();
-    assert!(missing.is_empty(), "keys lost on round-trip: {missing:?}");
+    for key in CS_SETTINGS_KEYS {
+        let output_key = ALIASED
+            .iter()
+            .find_map(|(reference, port)| (*reference == *key).then_some(*port))
+            .unwrap_or(*key);
+        // SystemMeters' string enum is intentionally stored as a Rust bitmask.
+        let expected = if *key == "StatsMeters" {
+            json!(1 | 2 | 16 | 32)
+        } else {
+            input
+                .get(*key)
+                .expect("each contract key was inserted")
+                .clone()
+        };
+        assert!(
+            object
+                .get(output_key)
+                .is_some_and(|actual| preserves_reference_value(actual, &expected)),
+            "reference value for {key} must survive under {output_key}"
+        );
+    }
 }
 
 #[test]

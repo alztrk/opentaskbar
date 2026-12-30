@@ -127,6 +127,26 @@ fn catalog_key_count(text: &str) -> Result<usize, String> {
     Ok(catalog.values().map(BTreeMap::len).sum())
 }
 
+fn locale_translation(root: &Path, tag: &str, key: &str) -> Result<String, String> {
+    let path = root.join(format!("crates/opentaskbar-core/locales/{tag}.json"));
+    let text = read(&path)?;
+    let catalog: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(&text)
+        .map_err(|error| format!("Invalid {} locale catalog: {error}", path.display()))?;
+    catalog
+        .values()
+        .find_map(|category| category.get(key))
+        .cloned()
+        .ok_or_else(|| format!("{}: missing locale key {key}", path.display()))
+}
+
+fn first_bold_bullet_block(text: &str) -> Vec<&str> {
+    let mut lines = text.lines().skip_while(|line| !line.starts_with("- **"));
+    lines
+        .by_ref()
+        .take_while(|line| line.starts_with("- **"))
+        .collect()
+}
+
 fn architectures(config: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
     if config.contains("[target.x86_64-pc-windows-msvc]") {
@@ -461,6 +481,10 @@ fn readme_failures(root: &Path, facts: &Facts, failures: &mut Vec<String>) {
             return;
         }
     };
+    let expected_feature_bullets = first_bold_bullet_block(&english).len();
+    if expected_feature_bullets == 0 {
+        failures.push("README.md: no bold feature summary bullets found".to_owned());
+    }
     require(
         &english,
         &format!("Version **v{}**", facts.version),
@@ -512,6 +536,30 @@ fn readme_failures(root: &Path, facts: &Facts, failures: &mut Vec<String>) {
     for path in &readmes {
         let Ok(text) = read(path) else { continue };
         let source = path.display().to_string();
+        let bullets = first_bold_bullet_block(&text);
+        if bullets.len() != expected_feature_bullets {
+            failures.push(format!(
+                "{source}: feature summary has {} bullets, expected {expected_feature_bullets}",
+                bullets.len()
+            ));
+        }
+        let tag = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("README."))
+            .unwrap_or("en-US");
+        let feature_summary = bullets.join(" ").to_lowercase();
+        for key in ["WidgetScreenTime", "WidgetPowerMode"] {
+            match locale_translation(root, tag, key) {
+                Ok(label) if !feature_summary.contains(&label.to_lowercase()) => {
+                    failures.push(format!(
+                        "{source}: feature summary omits the localized {key} label {label:?}"
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) => failures.push(error),
+            }
+        }
         require_startup_options(&text, &source, failures);
         require(&text, STORE_URL, &source, failures);
         require(&text, DISTRIBUTION_GUIDE, &source, failures);

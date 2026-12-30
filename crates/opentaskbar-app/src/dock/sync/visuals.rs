@@ -1240,6 +1240,35 @@ impl DockState {
                 ("", b) => b.to_owned(),
                 (a, b) => format!("{a} + {b}"),
             };
+            let name = if opentaskbar_core::settings::has_duplicate_group_name(
+                &name,
+                None,
+                self.settings
+                    .app_groups
+                    .iter()
+                    .map(|group| (group.id.as_str(), group.name.as_str())),
+                &self.settings.language,
+            ) {
+                let mut index = self.settings.app_groups.len() + 1;
+                loop {
+                    let fallback =
+                        loc::t(loc::Key::AppGroupDefaultName.arg(&index.to_string())).clone();
+                    if !opentaskbar_core::settings::has_duplicate_group_name(
+                        &fallback,
+                        None,
+                        self.settings
+                            .app_groups
+                            .iter()
+                            .map(|group| (group.id.as_str(), group.name.as_str())),
+                        &self.settings.language,
+                    ) {
+                        break fallback;
+                    }
+                    index += 1;
+                }
+            } else {
+                name
+            };
             let id = opentaskbar_core::settings::unique_group_id(&self.settings, &name);
             self.settings
                 .app_groups

@@ -33,19 +33,11 @@ OpenTaskbar sostituisce la barra delle applicazioni di Windows con una fila flot
 - **Nascondilo quando vuoi.** Scegli di tenerlo sempre visibile, nasconderlo quando una finestra lo copre, o mostrarlo solo quando sposti il mouse sul bordo. Si fa anche da parte per giochi e video a schermo intero.
 - **Rendilo tuo.** Spostalo in fondo, a sinistra o a destra dello schermo; cambia dimensione, angoli e trasparenza; scegli uno dei dodici temi colore o aggiungi il tuo. Rendi il dock molto più piccolo o più grande, dimensiona le sue icone separatamente e avvicinale, vedi [Personalizza il dock](#personalizza-il-dock). Puoi cambiare anche le icone delle app, vedi [Temi](docs/guides/themes.md).
 - **Anima le tue icone.** Regola quanto si ingrandiscono le icone e scegli cosa succede quando punti, apri, ripristini o chiudi un’app, o quando chiede attenzione.
-- **Vedi cose utili a colpo d’occhio.** Nel catalogo compaiono 62 widget integrati (65 in totale, comprese le aiutanti solo per il dock Folder Stacks e App Groups e l’azione shell Mostra desktop), tra cui orologio e data, meteo, avanzamento del giorno, cronometro, conto alla rovescia, statistiche di sistema, velocità di rete, batteria, batteria Bluetooth, archiviazione, nove provider di quote IA, media, audio, impostazioni rapide, layout di tastiera, focus e screenshot. Puoi anche [aggiungere widget personalizzati](docs/guides/custom-widgets.md), caricati dinamicamente. Attiva **Uso IA compatto** per ridurre ogni quota IA al suo logo e a quanto resta del limite di 5 ore; puntaci sopra per espanderlo. **Media compatto** fa lo stesso per il widget media: si riduce alla copertina dell’album e a un’onda sonora che si muove con la musica, e si apre a titolo, artista e tempo rimasto.
+- **Vedi cose utili a colpo d’occhio.** Nel catalogo compaiono 62 widget integrati (65 in totale, comprese le aiutanti solo per il dock Folder Stacks e App Groups e l’azione shell Mostra desktop), tra cui orologio e data, meteo, avanzamento del giorno, cronometro, conto alla rovescia, statistiche di sistema, velocità di rete, batteria, batteria Bluetooth, archiviazione, nove provider di quote IA, media, audio, impostazioni rapide, layout di tastiera, focus, tempo di utilizzo, modalità di alimentazione e screenshot. Puoi anche [aggiungere widget personalizzati](docs/guides/custom-widgets.md), caricati dinamicamente. Attiva **Uso IA compatto** per ridurre ogni quota IA al suo logo e a quanto resta del limite di 5 ore; puntaci sopra per espanderlo. **Media compatto** fa lo stesso per il widget media: si riduce alla copertina dell’album e a un’onda sonora che si muove con la musica, e si apre a titolo, artista e tempo rimasto.
 - **Usa tutto lo schermo.** Con il dock in basso, le finestre massimizzate finiscono proprio sulla sua sommità, anche quando il dock è più corto della barra di Windows, e lo seguono quando lo ridimensioni.
 - **Usa ogni schermo.** Avere un dock su ogni monitor, oppure usa la striscia opzionale in alto sullo schermo.
 - **Funzionano anche tocco e penna.** Tocca per aprire, pressione lunga per il menu contestuale, trascina per riordinare, panoramica a due dita e scorrimento con flick sul dock, Dynamic Island e flyout. Le penne agiscono come contatti precisi, incluso l’hover. La finestra Impostazioni mantiene il classico comportamento tocco-come-mouse.
-- **Non perdere mai la barra delle applicazioni.** Se OpenTaskbar si chiude o si blocca, la normale barra di Windows torna da sola. Puoi anche ripristinarla in qualsiasi momento con `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Impostazioni del dock | Temi |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Impostazioni del dock" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Galleria dei temi" width="460" /> |
-
-</div>
+- **Il ripristino della barra delle applicazioni viene tentato, ma non è garantito.** OpenTaskbar prova a ripristinare la barra di Windows quando si chiude o si blocca, ma il tentativo può fallire. Puoi eseguire `OpenTaskbar.exe --restore` in qualsiasi momento. Se la barra resta nascosta, consulta la [guida al ripristino](docs/guides/troubleshooting.md).
 
 ## Personalizza il dock
 

@@ -317,6 +317,8 @@ fn settings_matrix_round_trips_every_field_without_error() {
             2 => DockWidthMode::Percent,
             _ => DockWidthMode::Fill,
         };
+        s.dock_width_pixels = 520 + i as i32 * 37;
+        s.dock_width_percent = 37 + i as i32 * 3;
         s.dock_height_mode = match i % 4 {
             0 => DockHeightMode::Auto,
             1 => DockHeightMode::Pixels,
@@ -554,6 +556,8 @@ fn settings_matrix_round_trips_every_field_without_error() {
         assert_eq!(loaded.menu_border_color, bc_b);
         assert_eq!(loaded.widget_border_color, bc_c);
         assert_eq!(loaded.settings_border_color, bc_d);
+        assert_eq!(loaded.dock_width_pixels, s.dock_width_pixels);
+        assert_eq!(loaded.dock_width_percent, s.dock_width_percent);
         assert_eq!(loaded.dynamic_island_style(), style);
         assert_eq!(loaded.dynamic_island_layout(), layout);
         assert_eq!(
@@ -809,10 +813,10 @@ fn concurrent_save_and_read_never_fails() {
 #[test]
 fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
     let _guard = theme_test_guard();
-    let _ = theme_packs::install_bundled();
-
     let tmp = TempDirGuard::new("custom-theme-e2e");
     let custom_root = tmp.path().join("Themes");
+    theme_packs::install_bundled_into(&custom_root)
+        .expect("bundled themes install into the isolated verification folder");
 
     // Create a freshly authored custom theme in a temp dir with distinct Dark & Light tokens.
     let custom_manifest = ThemePackManifest {
@@ -880,7 +884,7 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
             settings_background: SurfaceBackground::Glass,
             ..DockSettings::default()
         };
-        theme::sync_from_settings(&default_settings);
+        theme::sync_from_settings_at_root(&default_settings, &custom_root);
         let stock_palette = testing::active_palette(is_dark);
         assert!(
             !theme::has_active_theme_customization(),
@@ -906,7 +910,7 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
                 settings_background: SurfaceBackground::Glass,
                 ..DockSettings::default()
             };
-            theme::sync_from_settings(&themed_settings);
+            theme::sync_from_settings_at_root(&themed_settings, &custom_root);
 
             assert!(
                 theme::has_active_theme_customization(),
@@ -1642,7 +1646,10 @@ fn every_search_entry_maps_to_real_target_row() {
 #[test]
 fn hot_paths_stay_within_five_ms_regression_budget() {
     let _guard = theme_test_guard();
-    let _ = theme_packs::install_bundled();
+    let tmp = TempDirGuard::new("hot-path-themes");
+    let theme_root = tmp.path().join("Themes");
+    theme_packs::install_bundled_into(&theme_root)
+        .expect("bundled themes install into the isolated verification folder");
 
     let mut settings = DockSettings {
         theme: AppTheme::Dark,
@@ -1654,7 +1661,7 @@ fn hot_paths_stay_within_five_ms_regression_budget() {
         ..DockSettings::default()
     };
     settings.set_shrink_priority_bias(2);
-    theme::sync_from_settings(&settings);
+    theme::sync_from_settings_at_root(&settings, &theme_root);
 
     let builtin_ids = builtin_catalog_ids();
     let mut runtime = WidgetRuntime::default();
@@ -1893,8 +1900,8 @@ fn app_group_rebuild_performs_no_filesystem_or_com_resolutions() {
     // Realistic strip: 7 pins (exe, real `.lnk`, packaged AppsFolder) and 6
     // running windows, collapsed by one 3-member group (.lnk + exe +
     // `shell:AppsFolder\<AUMID>`).
-    let dir = std::env::temp_dir().join(format!("otb-group-perf-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let tmp = TempDirGuard::new("group-perf");
+    let dir = tmp.path();
     let touch = |name: &str| -> String {
         let path = dir.join(name);
         fs::write(&path, b"").unwrap();
@@ -2003,5 +2010,4 @@ fn app_group_rebuild_performs_no_filesystem_or_com_resolutions() {
         avg_us < 20_000.0,
         "group rebuild regressed: {avg_us:.1} us/iter (budget 20,000)"
     );
-    let _ = fs::remove_dir_all(&dir);
 }

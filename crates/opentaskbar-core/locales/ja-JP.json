@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "グループを削除",
     "AppGroupEditorDeleteConfirm": "「{0}」グループを Dock から削除しますか？アプリは Dock に残ります。",
     "AppGroupEditorSaveError": "グループを保存できませんでした。もう一度お試しください。",
+    "AppGroupEditorDuplicateName": "この名前のグループはすでに存在します。",
     "AppGroupEditGroup": "グループを編集…",
     "AppGroupUngroup": "グループを解除",
     "AppGroupRemoveMember": "グループから削除",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "ウィジェットを削除",
     "DockEditRemoveItem": "削除: {0}",
     "TaskbarReplacementConsentTitle": "Windows タスクバーを置き換えますか？",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nWindows タスクバーは OpenTaskbar の終了時に自動的に元に戻ります。また、設定の「Windows タスクバーを復元」でいつでも元に戻せます。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。"
+    "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nOpenTaskbar の終了時に Windows タスクバーの復元を試みますが、保証はありません。設定の「Windows タスクバーを復元」からいつでも復元できます。手順: docs/guides/troubleshooting.md。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。"
   },
   "themes": {
     "FontDownloading": "{0} をダウンロードしています…",

@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "Eliminar grupo",
     "AppGroupEditorDeleteConfirm": "¿Quitar el grupo «{0}» del dock? Sus aplicaciones permanecen en el dock.",
     "AppGroupEditorSaveError": "No se pudo guardar el grupo. Inténtalo de nuevo.",
+    "AppGroupEditorDuplicateName": "Ya existe un grupo con este nombre.",
     "AppGroupEditGroup": "Editar grupo…",
     "AppGroupUngroup": "Desagrupar",
     "AppGroupRemoveMember": "Quitar del grupo",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "Quitar widget",
     "DockEditRemoveItem": "Quitar: {0}",
     "TaskbarReplacementConsentTitle": "¿Reemplazar la barra de tareas de Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar puede ocultar la barra de tareas de Windows y usar el dock en su lugar.\n\nLa barra de tareas de Windows vuelve automáticamente al cerrar OpenTaskbar, y puedes recuperarla en cualquier momento con «Restaurar la barra de tareas de Windows» en Configuración.\n\nElige Sí para ocultar la barra de tareas de Windows o No para conservarla y usar el dock junto a ella."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar puede ocultar la barra de tareas de Windows y usar el dock en su lugar.\n\nOpenTaskbar intenta restaurar la barra de tareas de Windows al cerrarse, pero no está garantizado. Puedes restaurarla en cualquier momento desde Configuración con «Restaurar la barra de tareas de Windows». Pasos: docs/guides/troubleshooting.md.\n\nElige Sí para ocultar la barra de tareas de Windows o No para conservarla y usar el dock junto a ella."
   },
   "themes": {
     "FontDownloading": "Descargando {0}…",

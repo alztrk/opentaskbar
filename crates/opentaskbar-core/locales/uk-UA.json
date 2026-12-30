@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "Видалити групу",
     "AppGroupEditorDeleteConfirm": "Видалити групу «{0}» з дока? Її програми залишаться на доку.",
     "AppGroupEditorSaveError": "Не вдалося зберегти групу. Спробуйте ще раз.",
+    "AppGroupEditorDuplicateName": "Група з такою назвою вже існує.",
     "AppGroupEditGroup": "Редагувати групу…",
     "AppGroupUngroup": "Розгрупувати",
     "AppGroupRemoveMember": "Прибрати з групи",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "Видалити віджет",
     "DockEditRemoveItem": "Видалити: {0}",
     "TaskbarReplacementConsentTitle": "Замінити панель задач Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar може приховати панель задач Windows і використовувати замість неї док.\n\nПанель задач Windows автоматично повернеться після виходу з OpenTaskbar, а будь-коли її можна повернути кнопкою «Відновити панель задач Windows» у налаштуваннях.\n\nВиберіть «Так», щоб приховати панель задач Windows, або «Ні», щоб залишити її та використовувати док поруч."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar може приховати панель задач Windows і використовувати замість неї док.\n\nOpenTaskbar намагається відновити панель завдань Windows під час виходу, але це не гарантовано. Ви можете будь-коли відновити її в налаштуваннях кнопкою «Відновити панель завдань Windows». Інструкція: docs/guides/troubleshooting.md.\n\nВиберіть «Так», щоб приховати панель задач Windows, або «Ні», щоб залишити її та використовувати док поруч."
   },
   "themes": {
     "FontDownloading": "Завантаження {0}…",

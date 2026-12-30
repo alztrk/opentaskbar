@@ -1072,6 +1072,11 @@ impl EditorView {
 
     fn render_identity(&self, window: &Window, cx: &App) -> AnyElement {
         let rtl = opentaskbar_core::i18n::direction().is_rtl();
+        let duplicate_name = self
+            .model
+            .as_ref()
+            .is_some_and(EditorModel::has_duplicate_name);
+        let palette = self.config.palette;
         div()
             .mx(px(layout::PAD))
             .flex()
@@ -1095,7 +1100,16 @@ impl EditorView {
                         None,
                         window,
                         cx,
-                    ))),
+                    )))
+                    .when(duplicate_name, |name| {
+                        name.child(
+                            div()
+                                .mt(px(5.0))
+                                .debug_selector(|| "app-group-duplicate-name-error".to_owned())
+                                .text_color(rgba(palette.error))
+                                .child(loc::t(loc::Key::AppGroupEditorDuplicateName)),
+                        )
+                    }),
             )
             .into_any_element()
     }

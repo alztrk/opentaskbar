@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "Izbriši grupu",
         "AppGroupEditorDeleteConfirm": "Ukloniti grupu „{0}” sa doka? Njene aplikacije ostaju na doku.",
         "AppGroupEditorSaveError": "Grupa nije mogla biti sačuvana. Pokušajte ponovo.",
+        "AppGroupEditorDuplicateName": "Grupa sa ovim imenom već postoji.",
         "AppGroupEditGroup": "Uredi grupu…",
         "AppGroupUngroup": "Razdvoj",
         "AppGroupRemoveMember": "Ukloni iz grupe",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "Ukloni vidžet",
         "DockEditRemoveItem": "Ukloni: {0}",
         "TaskbarReplacementConsentTitle": "Zameniti Windows traku zadataka?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar može da sakrije Windows traku zadataka i da koristi dok na njenom mestu.\n\nWindows traka zadataka se automatski vraća kada OpenTaskbar izađe, a možete je vratiti u bilo kom trenutku pomoću „Vrati Windows traku zadataka” u podešavanjima.\n\nIzaberite „Da” da biste sakrili Windows traku zadataka ili „Ne” da biste je zadržali i pokrenuli dok pored nje."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar može da sakrije Windows traku zadataka i da koristi dok na njenom mestu.\n\nOpenTaskbar pokušava da vrati Windows traku zadataka pri izlasku, ali to nije zagarantovano. Možete je vratiti u bilo kom trenutku u podešavanjima pomoću „Vrati Windows traku zadataka”. Uputstvo: docs/guides/troubleshooting.md.\n\nIzaberite „Da” da biste sakrili Windows traku zadataka ili „Ne” da biste je zadržali i pokrenuli dok pored nje."
     },
     "themes": {
         "FontDownloading": "Preuzimanje {0}…",

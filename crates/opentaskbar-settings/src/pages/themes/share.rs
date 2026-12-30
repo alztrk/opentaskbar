@@ -70,9 +70,15 @@ fn whole_percent(value: i32) -> String {
 }
 
 fn pixels(value: f64) -> String {
+    pixels_for_locale(value, loc::language())
+}
+
+fn pixels_for_locale(value: f64, locale: &'static str) -> String {
     // Border widths may be fractional; whole numbers print without a decimal part.
     let rounded = (value * 10.0).round() / 10.0;
-    loc::t(loc::Key::PixelsValue.arg(&rounded.to_string()))
+    let decimals = usize::from(rounded.fract() != 0.0);
+    let number = opentaskbar_core::l10n_format::format_number(locale, rounded, decimals);
+    loc::t(loc::Key::PixelsValue.arg(&number).locale(locale))
 }
 
 fn switch(on: bool) -> String {
@@ -662,6 +668,13 @@ mod tests {
         let changes = look_changes(&before, &after);
         assert_eq!(changes.len(), 3, "{changes:?}");
         assert!(changes.iter().all(|(_, old, new)| old != new));
+    }
+
+    #[test]
+    fn fractional_pixels_follow_the_selected_locale() {
+        assert_eq!(pixels_for_locale(1.5, "de-DE"), "1,5 px");
+        assert_eq!(pixels_for_locale(1.5, "en-US"), "1.5 px");
+        assert_eq!(pixels_for_locale(1.0, "de-DE"), "1 px");
     }
 
     #[test]

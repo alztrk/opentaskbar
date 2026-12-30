@@ -33,19 +33,11 @@ OpenTaskbar vervangt de Windows-taakbalk door een zwevende rij app-pictogrammen.
 - **Verbergen wanneer je wilt.** Kies om het altijd zichtbaar te houden, te verbergen wanneer een venster het bedekt, of te verbergen tot je de muis naar de rand beweegt. Het maakt ook plaats voor fullscreen games en video's.
 - **Maak het van jou.** Verplaats het naar de onderkant, linkerkant of rechterkant van je scherm; wijzig grootte, hoeken en doorzichtigheid; kies een van twaalf kleurthema's of voeg je eigen toe. Maak het dock veel kleiner of groter, dimensioneer de pictogrammen apart en breng ze dichter bij elkaar, zie [Pas je dock aan](#pas-je-dock-aan). Je kunt zelfs de app-pictogrammen veranderen, zie [Thema's](docs/guides/themes.md).
 - **Animeer je pictogrammen.** Stem af hoeveel pictogrammen vergroten, en kies wat er gebeurt als je naar een app wijst, opent, herstelt of sluit, of als een app aandacht nodig heeft.
-- **Zie nuttige dingen in één oogopslag.** 62 ingebouwde widgets verschijnen in de catalogus (65 in totaal, inclusief de dock-only hulpmiddelen Folder Stacks en App Groups en de shellactie Bureaublad tonen), waaronder klok en datum, weer, dagvoortgang, stopwatch, afteller, systeemstatistieken, netsnelheid, batterij, Bluetooth-batterij, opslag, negen AI-quotumproviders, media, audio, snelle instellingen, toetsenbordindeling, focus en screenshot. Je kunt ook [aangepaste widgets](docs/guides/custom-widgets.md) toevoegen, die dynamisch worden geladen. Zet **Compact AI-gebruik** aan om elk AI-quotum te verkleinen tot zijn logo en wat er over is van de 5-uurslimiet; wijs erop om uit te klappen. **Compacte media** doet hetzelfde voor de media-widget: hij krimpt tot de albumhoes en een geluidsgolf die meebeweegt met de muziek, en opent naar titel, artiest en resterende tijd.
+- **Zie nuttige dingen in één oogopslag.** 62 ingebouwde widgets verschijnen in de catalogus (65 in totaal, inclusief de dock-only hulpmiddelen Folder Stacks en App Groups en de shellactie Bureaublad tonen), waaronder klok en datum, weer, dagvoortgang, stopwatch, afteller, systeemstatistieken, netsnelheid, batterij, Bluetooth-batterij, opslag, negen AI-quotumproviders, media, audio, snelle instellingen, toetsenbordindeling, focus, schermtijd, energiemodus en screenshot. Je kunt ook [aangepaste widgets](docs/guides/custom-widgets.md) toevoegen, die dynamisch worden geladen. Zet **Compact AI-gebruik** aan om elk AI-quotum te verkleinen tot zijn logo en wat er over is van de 5-uurslimiet; wijs erop om uit te klappen. **Compacte media** doet hetzelfde voor de media-widget: hij krimpt tot de albumhoes en een geluidsgolf die meebeweegt met de muziek, en opent naar titel, artiest en resterende tijd.
 - **Gebruik je hele scherm.** Met het dock onderaan eindigen gemaximaliseerde vensters pal aan de bovenkant ervan, zelfs als het dock korter is dan de Windows-taakbalk, en volgen het als je het formaat wijzigt.
 - **Gebruik elk scherm.** Heb een dock op elke monitor, of gebruik de optionele strook bovenaan het scherm.
 - **Aanraking en pen werken ook.** Tik om te openen, lang drukken voor het contextmenu, slepen om opnieuw te ordenen, tweevingerpan en flick om te scrollen op het dock, de Dynamic Island en de flyouts. Pennen gedragen zich als precieze contacten, inclusief hover. Het Instellingenvenster behoudt het klassieke aanraking-als-muis-gedrag.
-- **Verlies nooit je taakbalk.** Als OpenTaskbar sluit of crasht, komt de normale Windows-taakbalk vanzelf terug. Je kunt hem ook altijd herstellen met `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Dockinstellingen | Thema's |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Dockinstellingen" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Themagalerij" width="460" /> |
-
-</div>
+- **Taakbalkherstel wordt geprobeerd, maar is niet gegarandeerd.** OpenTaskbar probeert de Windows-taakbalk terug te zetten wanneer het wordt afgesloten of crasht, maar dat kan mislukken. Je kunt altijd `OpenTaskbar.exe --restore` uitvoeren. Blijft de taakbalk verborgen, bekijk dan de [herstelhandleiding](docs/guides/troubleshooting.md).
 
 ## Pas je dock aan
 

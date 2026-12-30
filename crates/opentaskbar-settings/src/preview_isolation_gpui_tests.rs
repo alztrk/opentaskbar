@@ -263,3 +263,92 @@ fn production_settings_view_persists_replace_reset_and_overwrite(cx: &mut TestAp
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&corrupt_dir);
 }
+
+#[gpui::test]
+fn full_backup_import_runs_off_ui_thread_and_persists_after_theme_commit(cx: &mut TestAppContext) {
+    let _window_guard = crate::window_chrome::settings_view_test_guard();
+    let _lang_guard = LanguageGuard(loc::language());
+    let _ = loc::set_language("en-US");
+    let dir = temp_dir("backup-import-async");
+    let settings_path = dir.join("settings.json");
+    let backup_path = dir.join("import.otbackup");
+    let theme_root = dir.join("Themes");
+
+    let initial = DockSettings {
+        weather_city: "BeforeImport".to_owned(),
+        ..DockSettings::default()
+    };
+    settings::save_to(&settings_path, &initial).expect("write initial settings");
+    let replacement = DockSettings {
+        weather_city: "ImportedCity".to_owned(),
+        ..DockSettings::default()
+    };
+    let backup = crate::try_build_backup(&replacement).expect("build import fixture");
+    std::fs::write(&backup_path, backup).expect("write backup fixture");
+
+    let (view, app) = cx.add_window_view(|window, cx| {
+        SettingsView::new_with_recovery(
+            initial.clone(),
+            None,
+            gpui::size(px(1180.0), px(860.0)),
+            window,
+            cx,
+        )
+    });
+    app.run_until_parked();
+    view.update(app, |this, cx| {
+        this.test_settings_path = Some(settings_path.clone());
+        this.import_backup_async_at(backup_path.clone(), theme_root.clone(), cx);
+        assert!(
+            this.backup_busy,
+            "import must yield while worker I/O is pending"
+        );
+        assert!(
+            this.begin_backup_work().is_none(),
+            "backup operations must not overlap"
+        );
+    });
+
+    app.run_until_parked();
+    view.update(app, |this, _| {
+        assert!(!this.backup_busy);
+        assert_eq!(this.settings.weather_city, "ImportedCity");
+        assert!(this.backup_status.contains("Backup imported"));
+    });
+    assert_eq!(
+        settings::try_load_from(&settings_path)
+            .expect("reload imported settings")
+            .weather_city,
+        "ImportedCity"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(&theme_root)
+        .expect("read isolated theme root")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.starts_with(crate::THEME_STAGING_PREFIX)
+                || name.starts_with(crate::THEME_ROLLBACK_PREFIX)
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "theme staging and rollback directories must be removed after commit: {leftovers:?}"
+    );
+
+    let invalid_path = dir.join("invalid.otbackup");
+    std::fs::write(&invalid_path, b"not a backup").expect("write invalid backup fixture");
+    view.update(app, |this, cx| {
+        this.import_backup_async_at(invalid_path.clone(), theme_root.clone(), cx);
+    });
+    app.run_until_parked();
+    view.update(app, |this, _| {
+        assert!(!this.backup_busy);
+        assert_eq!(this.settings.weather_city, "ImportedCity");
+        assert_ne!(this.backup_status, "");
+        assert_ne!(
+            this.backup_status,
+            loc::t(loc::Key::BackupImported.arg(backup_path.to_string_lossy().as_ref()))
+        );
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -596,6 +596,8 @@ impl SettingsView {
             widget_panel: None,
             backup_status: String::new(),
             backup_preview: None,
+            backup_busy: false,
+            backup_generation: 0,
             diagnostic_sections: opentaskbar_platform::diagnostics::SectionSet::all(),
             diagnostic_preview: None,
             diagnostic_selected_file: 0,
@@ -2315,6 +2317,117 @@ impl SettingsView {
         self.github_activity_secret_buffer.clear();
         self.github_activity_secret_selection = 0..0;
         self.github_activity_key_status = None;
+    }
+
+    pub(crate) fn begin_backup_work(&mut self) -> Option<u64> {
+        if self.backup_busy {
+            return None;
+        }
+        self.backup_generation = self.backup_generation.wrapping_add(1);
+        self.backup_busy = true;
+        Some(self.backup_generation)
+    }
+
+    pub(crate) fn complete_backup_work(&mut self, generation: u64) -> bool {
+        if self.backup_generation != generation {
+            return false;
+        }
+        self.backup_busy = false;
+        true
+    }
+
+    /// Reads, validates, stages, commits and persists a full backup away from the
+    /// Settings entity. Only the resulting state publication runs on the UI thread.
+    pub(crate) fn import_backup_async(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.import_backup_async_at(path, theme_folder(), cx);
+    }
+
+    pub(crate) fn import_backup_async_at(
+        &mut self,
+        path: std::path::PathBuf,
+        theme_root: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if self.isolated_preview {
+            loc::t(loc::Key::WidgetPreviewSampleData).clone_into(&mut self.backup_status);
+            cx.notify();
+            return;
+        }
+        if let Some(reason) = self.settings_unreadable {
+            let error = loc::t(loc::Key::SettingsFileUnreadableReason.arg(reason.kind()));
+            self.save_error = Some(error.clone());
+            self.backup_status = loc::t(loc::Key::BackupImportFailed.arg(&error));
+            cx.notify();
+            return;
+        }
+        let Some(generation) = self.begin_backup_work() else {
+            return;
+        };
+        let path_label = path.to_string_lossy().into_owned();
+        let settings_path = self.effective_settings_path();
+        let baseline = self.saved_settings.clone();
+        let monitors = self.display_monitors.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = read_backup_file(&path).map_err(|err| (false, err))?;
+                    let prepared = PreparedBackupImport::prepare(&bytes, &theme_root)
+                        .map_err(|err| (false, err))?;
+                    let replacement = prepared.settings().clone();
+                    let guard = prepared
+                        .commit_themes_guarded()
+                        .map_err(|err| (false, err))?;
+                    match write_settings_change(
+                        &settings_path,
+                        &baseline,
+                        &replacement,
+                        SaveMode::Replace,
+                        &monitors,
+                    ) {
+                        Ok(saved) => {
+                            guard.finalize();
+                            Ok(saved)
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            let rollback = guard.rollback();
+                            let details = match rollback {
+                                Ok(()) => message.clone(),
+                                Err(rollback_error) => {
+                                    format!("{message}; {rollback_error}")
+                                }
+                            };
+                            Err((true, details))
+                        }
+                    }
+                })
+                .await;
+            let _ = this.update(cx, move |view, cx| {
+                if !view.complete_backup_work(generation) {
+                    return;
+                }
+                match result {
+                    Ok(saved) => {
+                        view.backup_status = loc::t(loc::Key::BackupImported.arg(&path_label));
+                        view.discard_secret_drafts();
+                        view.finish_save(saved, true, cx);
+                    }
+                    Err((save_failed, error)) => {
+                        if save_failed {
+                            opentaskbar_core::log::error(format!(
+                                "Full backup settings save failed: {error}"
+                            ));
+                            view.save_error = Some(error.clone());
+                        }
+                        view.backup_status = loc::t(loc::Key::BackupImportFailed.arg(&error));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn replace_settings(

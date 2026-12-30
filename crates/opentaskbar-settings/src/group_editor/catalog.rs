@@ -8,7 +8,7 @@ use opentaskbar_core::settings::{AppGroupEditorArgs, DockSettings};
 use opentaskbar_platform::installed_apps::{AppIdentityKeys, InstalledApp};
 use opentaskbar_platform::pins;
 
-use super::model::{EditorModel, Entry, EntryKind, GroupInfo};
+use super::model::{EditorModel, Entry, EntryKind, GroupContext, GroupInfo};
 
 /// Key prefix of installed-app entries; the suffix indexes the identity list.
 const INSTALLED_KEY_PREFIX: &str = "app:";
@@ -123,16 +123,26 @@ pub(crate) fn build_catalog(
     };
     let groups = group_infos(settings);
     let model = match target {
-        Some(target) => EditorModel::for_edit(
+        Some(target) => EditorModel::for_edit_with_language(
             &target.id,
             &target.name,
             &target.members,
             entries,
-            &groups,
+            GroupContext {
+                groups: &groups,
+                language: &settings.language,
+            },
             extra,
             matches,
         ),
-        None => EditorModel::for_create(entries, &groups, seed_specs, extra, matches),
+        None => EditorModel::for_create_with_language(
+            entries,
+            &groups,
+            &settings.language,
+            seed_specs,
+            extra,
+            matches,
+        ),
     };
     let icon_sources = model
         .entries()

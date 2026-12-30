@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "குழுவை நீக்கு",
         "AppGroupEditorDeleteConfirm": "“{0}” குழுவை Dock இலிருந்து நீக்கவா? அதன் செயலிகள் Dock இல் இருக்கும்.",
         "AppGroupEditorSaveError": "குழுவைச் சேமிக்க முடியவில்லை. மீண்டும் முயலவும்.",
+        "AppGroupEditorDuplicateName": "இந்தப் பெயரில் ஏற்கனவே ஒரு குழு உள்ளது.",
         "AppGroupEditGroup": "குழுவைத் திருத்து…",
         "AppGroupUngroup": "குழுவிலிருந்து பிரி",
         "AppGroupRemoveMember": "குழுவிலிருந்து நீக்கு",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "விட்ஜெட்டை நீக்கு",
         "DockEditRemoveItem": "நீக்கு: {0}",
         "TaskbarReplacementConsentTitle": "Windows பணிப்பட்டியை மாற்றவா?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows பணிப்பட்டியை மறைத்து அதற்குப் பதிலாக Dock ஐப் பயன்படுத்தலாம்.\n\nOpenTaskbar வெளியேறும்போது Windows பணிப்பட்டி தானாகத் திரும்பி வரும், மேலும் அமைப்புகளில் “Windows பணிப்பட்டியை மீட்டெடு” மூலம் எப்போதும் அதைத் திரும்பக் கொண்டு வரலாம்.\n\nWindows பணிப்பட்டியை மறைக்க “ஆம்” என்பதையோ, அதை வைத்துக்கொண்டு Dock ஐ அதன் அருகில் இயக்க “இல்லை” என்பதையோ தேர்ந்தெடுக்கவும்."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows பணிப்பட்டியை மறைத்து அதற்குப் பதிலாக Dock ஐப் பயன்படுத்தலாம்.\n\nOpenTaskbar மூடப்படும்போது Windows பணிப்பட்டியை மீட்க முயற்சிக்கும்; ஆனால் உறுதி இல்லை. அமைப்புகளில் “Windows பணிப்பட்டியை மீட்டெடு” மூலம் எப்போது வேண்டுமானாலும் மீட்டெடுக்கலாம். வழிமுறைகள்: docs/guides/troubleshooting.md.\n\nWindows பணிப்பட்டியை மறைக்க “ஆம்” என்பதையோ, அதை வைத்துக்கொண்டு Dock ஐ அதன் அருகில் இயக்க “இல்லை” என்பதையோ தேர்ந்தெடுக்கவும்."
     },
     "themes": {
         "FontDownloading": "{0} பதிவிறக்கப்படுகிறது…",

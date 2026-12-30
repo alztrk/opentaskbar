@@ -15,7 +15,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use opentaskbar_core::settings::{AppGroupDraft, validate_draft};
+use opentaskbar_core::settings::{AppGroupDraft, has_duplicate_group_name, validate_draft};
 use opentaskbar_core::text::fold_search_text;
 
 /// Where an editor entry came from.
@@ -102,6 +102,12 @@ pub struct GroupInfo {
     pub member_specs: Vec<String>,
 }
 
+/// Group ownership plus the settings locale used for display-name validation.
+pub(super) struct GroupContext<'a> {
+    pub(super) groups: &'a [GroupInfo],
+    pub(super) language: &'a str,
+}
+
 /// Direction of one grid focus move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavMove {
@@ -132,6 +138,10 @@ pub enum SelectionSummary {
 pub struct EditorModel {
     /// All entries, sorted for display (natural folded order).
     entries: Vec<Entry>,
+    /// Stored group ids and names used to validate a draft before saving.
+    groups: Vec<(String, String)>,
+    /// Persisted UI language used by settings' culture-aware group-name rule.
+    language: String,
     /// Position of each entry key in `entries`.
     entry_positions: HashMap<String, usize>,
     /// Indices into installed-app entries in display order, after filter and sort.
@@ -164,6 +174,7 @@ pub struct EditorModel {
 impl EditorModel {
     /// Model for creating a group, with optional preselected seed specs
     /// (an app's context menu opens the editor this way).
+    #[cfg(test)]
     pub fn for_create(
         entries: Vec<Entry>,
         groups: &[GroupInfo],
@@ -171,11 +182,40 @@ impl EditorModel {
         extra_label: impl Fn(&str) -> String,
         matches: impl Fn(&Entry, &str) -> bool,
     ) -> Self {
-        Self::new(None, "", entries, groups, seed_specs, extra_label, matches)
+        Self::for_create_with_language(
+            entries,
+            groups,
+            opentaskbar_core::i18n::language(),
+            seed_specs,
+            extra_label,
+            matches,
+        )
+    }
+
+    /// Create-mode constructor using the language saved in the Settings
+    /// snapshot rather than relying on a process-global locale.
+    pub fn for_create_with_language(
+        entries: Vec<Entry>,
+        groups: &[GroupInfo],
+        language: &str,
+        seed_specs: &[String],
+        extra_label: impl Fn(&str) -> String,
+        matches: impl Fn(&Entry, &str) -> bool,
+    ) -> Self {
+        Self::new(
+            None,
+            "",
+            entries,
+            GroupContext { groups, language },
+            seed_specs,
+            extra_label,
+            matches,
+        )
     }
 
     /// Model for editing an existing group: members are preselected and stay
     /// selectable, and the edited group never disables its own members.
+    #[cfg(test)]
     pub fn for_edit(
         group_id: &str,
         group_name: &str,
@@ -185,11 +225,36 @@ impl EditorModel {
         extra_label: impl Fn(&str) -> String,
         matches: impl Fn(&Entry, &str) -> bool,
     ) -> Self {
+        Self::for_edit_with_language(
+            group_id,
+            group_name,
+            member_specs,
+            entries,
+            GroupContext {
+                groups,
+                language: opentaskbar_core::i18n::language(),
+            },
+            extra_label,
+            matches,
+        )
+    }
+
+    /// Edit-mode constructor using the language saved in the Settings
+    /// snapshot rather than relying on a process-global locale.
+    pub(super) fn for_edit_with_language(
+        group_id: &str,
+        group_name: &str,
+        member_specs: &[String],
+        entries: Vec<Entry>,
+        context: GroupContext<'_>,
+        extra_label: impl Fn(&str) -> String,
+        matches: impl Fn(&Entry, &str) -> bool,
+    ) -> Self {
         Self::new(
             Some(group_id.to_owned()),
             group_name,
             entries,
-            groups,
+            context,
             member_specs,
             extra_label,
             matches,
@@ -202,11 +267,12 @@ impl EditorModel {
         group_id: Option<String>,
         group_name: &str,
         mut entries: Vec<Entry>,
-        groups: &[GroupInfo],
+        context: GroupContext<'_>,
         claimed_specs: &[String],
         extra_label: impl Fn(&str) -> String,
         matches: impl Fn(&Entry, &str) -> bool,
     ) -> Self {
+        let GroupContext { groups, language } = context;
         sort_entries(&mut entries);
         let mut selection_order = Vec::new();
         let mut submit_specs = HashMap::new();
@@ -270,6 +336,11 @@ impl EditorModel {
             .collect();
         let mut model = Self {
             entries,
+            groups: groups
+                .iter()
+                .map(|group| (group.id.clone(), group.name.clone()))
+                .collect(),
+            language: language.to_owned(),
             entry_positions,
             visible: Vec::new(),
             group_id,
@@ -317,7 +388,30 @@ impl EditorModel {
     /// [`opentaskbar_core::settings::GROUP_NAME_MAX_CHARS`] characters and at
     /// least one selected app.
     pub fn can_submit(&self) -> bool {
-        validate_draft(&self.submit()).is_ok()
+        let draft = self.submit();
+        validate_draft(&draft).is_ok()
+            && !has_duplicate_group_name(
+                &draft.name,
+                draft.group_id.as_deref(),
+                self.groups
+                    .iter()
+                    .map(|(id, name)| (id.as_str(), name.as_str())),
+                &self.language,
+            )
+    }
+
+    /// Whether the entered name conflicts with a different group. The view
+    /// uses this to show a localized explanation instead of silently disabling
+    /// Save.
+    pub fn has_duplicate_name(&self) -> bool {
+        has_duplicate_group_name(
+            &self.name,
+            self.group_id.as_deref(),
+            self.groups
+                .iter()
+                .map(|(id, name)| (id.as_str(), name.as_str())),
+            &self.language,
+        )
     }
 
     // ------------------------------------------------------------------
@@ -1069,6 +1163,65 @@ mod tests {
         // Empty name again after a valid one.
         model.set_name("");
         assert!(!model.can_submit());
+    }
+
+    #[test]
+    fn duplicate_group_name_blocks_submit_and_exposes_a_name_error() {
+        let groups = groups(&[("work", "Work", &["C:\\Apps\\other.exe"])]);
+        let mut model = EditorModel::for_create_with_language(
+            vec![installed("alpha", "Alpha App", "C:\\Apps\\alpha.exe")],
+            &groups,
+            "en-US",
+            &[],
+            extra_label,
+            spec_matcher,
+        );
+        model.toggle_visible(0);
+        model.set_name(" work ");
+        assert!(model.has_duplicate_name());
+        assert!(!model.can_submit());
+
+        let mut edit = EditorModel::for_edit_with_language(
+            "work",
+            "Work",
+            &specs(&["C:\\Apps\\other.exe"]),
+            vec![installed("other", "Other App", "C:\\Apps\\other.exe")],
+            GroupContext {
+                groups: &groups,
+                language: "en-US",
+            },
+            extra_label,
+            spec_matcher,
+        );
+        assert!(!edit.has_duplicate_name(), "an edit must exclude itself");
+        edit.set_name("WORK");
+        assert!(!edit.has_duplicate_name());
+    }
+
+    #[test]
+    fn duplicate_name_case_matching_follows_the_settings_language() {
+        let groups = groups(&[("existing", "i", &["C:\\Apps\\other.exe"])]);
+        let mut turkish = EditorModel::for_create_with_language(
+            vec![installed("alpha", "Alpha App", "C:\\Apps\\alpha.exe")],
+            &groups,
+            "tr-TR",
+            &[],
+            extra_label,
+            spec_matcher,
+        );
+        turkish.set_name("I");
+        assert!(!turkish.has_duplicate_name());
+
+        let mut english = EditorModel::for_create_with_language(
+            vec![installed("alpha", "Alpha App", "C:\\Apps\\alpha.exe")],
+            &groups,
+            "en-US",
+            &[],
+            extra_label,
+            spec_matcher,
+        );
+        english.set_name("I");
+        assert!(english.has_duplicate_name());
     }
 
     #[test]

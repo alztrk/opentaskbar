@@ -37,15 +37,7 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 - **Use your whole screen.** With the dock at the bottom, maximized windows end right at its top, even when the dock is shorter than the Windows taskbar, and follow it when you resize it.
 - **Use every screen.** Have a dock on each monitor, or use the optional strip at the top of the screen.
 - **Touch and pen work too.** Tap to open, long-press for the context menu, drag to reorder, two-finger pan and flick to scroll on the dock, the Dynamic Island and the flyouts. Pens act as precise contacts, including hover. The Settings window keeps the classic touch-as-mouse behavior.
-- **Never lose your taskbar.** If OpenTaskbar closes or crashes, the normal Windows taskbar comes back by itself. You can also restore it any time with `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Dock settings | Themes |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Dock settings" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Theme gallery" width="460" /> |
-
-</div>
+- **Taskbar recovery is best-effort.** OpenTaskbar attempts to restore the Windows taskbar when it closes or crashes, but restoration can fail. You can run `OpenTaskbar.exe --restore` at any time. If the taskbar stays hidden, see the [taskbar recovery guide](docs/guides/troubleshooting.md).
 
 ## Customize your dock
 

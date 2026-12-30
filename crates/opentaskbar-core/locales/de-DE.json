@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "Gruppe löschen",
     "AppGroupEditorDeleteConfirm": "Die Gruppe „{0}“ vom Dock entfernen? Ihre Apps bleiben auf dem Dock.",
     "AppGroupEditorSaveError": "Die Gruppe konnte nicht gespeichert werden. Versuche es erneut.",
+    "AppGroupEditorDuplicateName": "Eine Gruppe mit diesem Namen ist bereits vorhanden.",
     "AppGroupEditGroup": "Gruppe bearbeiten…",
     "AppGroupUngroup": "Gruppe auflösen",
     "AppGroupRemoveMember": "Aus Gruppe entfernen",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "Widget entfernen",
     "DockEditRemoveItem": "Entfernen: {0}",
     "TaskbarReplacementConsentTitle": "Windows-Taskleiste ersetzen?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar kann die Windows-Taskleiste ausblenden und stattdessen das Dock verwenden.\n\nDie Windows-Taskleiste wird automatisch wiederhergestellt, wenn OpenTaskbar beendet wird, und Sie können sie jederzeit in den Einstellungen mit „Windows-Taskleiste wiederherstellen“ zurückholen.\n\nWählen Sie „Ja“, um die Windows-Taskleiste auszublenden, oder „Nein“, um sie zu behalten und das Dock daneben auszuführen."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar kann die Windows-Taskleiste ausblenden und stattdessen das Dock verwenden.\n\nOpenTaskbar versucht, die Windows-Taskleiste beim Beenden wiederherzustellen; dies ist jedoch nicht garantiert. Sie können sie jederzeit in den Einstellungen mit „Windows-Taskleiste wiederherstellen“ zurückholen. Anleitung: docs/guides/troubleshooting.md.\n\nWählen Sie „Ja“, um die Windows-Taskleiste auszublenden, oder „Nein“, um sie zu behalten und das Dock daneben auszuführen."
   },
   "themes": {
     "FontDownloading": "{0} wird heruntergeladen…",

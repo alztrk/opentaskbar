@@ -4,7 +4,7 @@
 > Audit "hangi senaryoları test etmeliyiz?" sorusunu cevaplar; bu döküman "Windows gerçekte nasıl çalışıyor ve
 > Rust uygulaması hangi mekanizmalara dayanıyor?" sorusunu cevaplar.
 >
-> Uygulama Rust-only'dır: kök workspace `Cargo.toml` + `crates/{opentaskbar-core,opentaskbar-design,opentaskbar-shell,opentaskbar-settings,opentaskbar-ui,opentaskbar-widgets-ui,opentaskbar-platform,opentaskbar-widgets,opentaskbar-app}` + `tools/xtask`.
+> Uygulama Rust ile yazılmıştır; çökme kurtarma watchdog'u `tools/watchdog/watchdog.c` içindeki yerel C kodundan ayrı derlenip uygulamaya gömülür. Workspace: kök `Cargo.toml` + `crates/{opentaskbar-core,opentaskbar-design,opentaskbar-shell,opentaskbar-settings,opentaskbar-ui,opentaskbar-widgets-ui,opentaskbar-platform,opentaskbar-widgets,opentaskbar-app}` + `tools/xtask`.
 > Kaynaklar en sonda listelenmiştir. Belgelenmemiş davranışlar (`SetWindowBand`, `SHELLTRAYDATA` ofsetleri,
 > Win11 `TaskbarCreated` değişimi) her Windows sürüm yükseltmesinde yeniden doğrulanmalıdır.
 

@@ -37,15 +37,7 @@ OpenTaskbar menggantikan taskbar Windows dengan deretan ikon aplikasi yang menga
 - **Gunakan seluruh layar Anda.** Dengan dock di bawah, jendela yang dimaksimalkan berakhir tepat di atasnya, bahkan ketika dock lebih pendek dari taskbar Windows, dan mengikutinya saat Anda mengubah ukurannya.
 - **Gunakan setiap layar.** Pasang dock di setiap monitor, atau gunakan strip opsional di bagian atas layar.
 - **Sentuh dan pena juga berfungsi.** Ketuk untuk membuka, tekan lama untuk menu konteks, seret untuk menyusun ulang, geser dua jari dan ayunkan untuk menggulir pada dock, Dynamic Island dan flyout. Pena berfungsi sebagai kontak presisi, termasuk hover. Jendela Pengaturan tetap mempertahankan perilaku sentuh-sebagai-mouse yang klasik.
-- **Jangan pernah kehilangan taskbar Anda.** Jika OpenTaskbar ditutup atau crash, taskbar Windows yang normal kembali dengan sendirinya. Anda juga dapat memulihkannya kapan saja dengan `OpenTaskbar.exe --restore`.
-
-<div align="center">
-
-| Pengaturan dock | Tema |
-| :---: | :--- |
-| <img src="docs/guides/screenshots/settings-general.jpg" alt="Pengaturan dock" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Galeri tema" width="460" /> |
-
-</div>
+- **Pemulihan taskbar diupayakan, tetapi tidak dijamin.** OpenTaskbar mencoba memulihkan taskbar Windows saat ditutup atau crash, tetapi upaya itu dapat gagal. Anda dapat menjalankan `OpenTaskbar.exe --restore` kapan saja. Jika taskbar tetap tersembunyi, lihat [panduan pemulihan](docs/guides/troubleshooting.md).
 
 ## Sesuaikan dock Anda
 

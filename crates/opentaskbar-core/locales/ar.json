@@ -2568,6 +2568,7 @@
         "AppGroupEditorDelete": "حذف المجموعة",
         "AppGroupEditorDeleteConfirm": "هل تريد إزالة مجموعة «{0}» من الرصيف؟ ستبقى تطبيقاتها على الرصيف.",
         "AppGroupEditorSaveError": "تعذّر حفظ المجموعة. حاول مرة أخرى.",
+        "AppGroupEditorDuplicateName": "يوجد بالفعل مجموعة بهذا الاسم.",
         "AppGroupEditGroup": "تعديل المجموعة…",
         "AppGroupUngroup": "فك التجميع",
         "AppGroupRemoveMember": "إزالة من المجموعة",
@@ -2651,7 +2652,7 @@
         "DockEditRemoveWidget": "إزالة الأداة",
         "DockEditRemoveItem": "إزالة: {0}",
         "TaskbarReplacementConsentTitle": "استبدال شريط مهام Windows؟",
-        "TaskbarReplacementConsentMessage": "يمكن لـ OpenTaskbar إخفاء شريط مهام Windows واستخدام الرصيف بدلاً منه.\n\nيعود شريط مهام Windows تلقائياً عند خروج OpenTaskbar، ويمكنك استعادته في أي وقت عبر «استعادة شريط مهام Windows» في الإعدادات.\n\nاختر نعم لإخفاء شريط مهام Windows، أو لا للاحتفاظ به وتشغيل الرصيف بجانبه."
+        "TaskbarReplacementConsentMessage": "يمكن لـ OpenTaskbar إخفاء شريط مهام Windows واستخدام الرصيف بدلاً منه.\n\nيحاول OpenTaskbar استعادة شريط مهام Windows عند الإغلاق، لكن الاستعادة غير مضمونة. يمكنك استعادته في أي وقت من الإعدادات عبر «استعادة شريط مهام Windows». خطوات الاستعادة: docs/guides/troubleshooting.md.\n\nاختر نعم لإخفاء شريط مهام Windows، أو لا للاحتفاظ به وتشغيل الرصيف بجانبه."
     },
     "themes": {
         "FontDownloading": "جارٍ تنزيل {0}…",

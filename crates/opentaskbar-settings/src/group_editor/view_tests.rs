@@ -475,6 +475,34 @@ fn create_flow_names_selects_with_the_keyboard_and_saves(cx: &mut TestAppContext
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn duplicate_group_name_shows_an_actionable_error_and_blocks_save(cx: &mut TestAppContext) {
+    let settings = settings_with_media();
+    let path = temp_settings("duplicate-name", &settings);
+    let (view, cx) = open(cx, config(path.clone(), None, true), &settings, true);
+
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let model = view.model.as_mut().unwrap();
+            model.toggle_visible(0);
+            model.set_name(" media ");
+            assert!(model.has_duplicate_name());
+            assert!(!model.can_submit());
+            assert!(!view.can_submit());
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+
+    assert!(
+        cx.debug_bounds("app-group-duplicate-name-error").is_some(),
+        "the duplicate is explained beside the name field"
+    );
+    assert!(!read(cx, &view, EditorView::can_submit));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 #[gpui::test]
 fn escape_clears_the_search_first_and_then_cancels_without_saving(cx: &mut TestAppContext) {
     let settings = settings_with_media();

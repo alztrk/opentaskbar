@@ -2568,6 +2568,7 @@
     "AppGroupEditorDelete": "Delete group",
     "AppGroupEditorDeleteConfirm": "Remove the “{0}” group from the dock? Its apps stay on the dock.",
     "AppGroupEditorSaveError": "The group could not be saved. Try again.",
+    "AppGroupEditorDuplicateName": "A group with this name already exists.",
     "AppGroupEditGroup": "Edit group…",
     "AppGroupUngroup": "Ungroup",
     "AppGroupRemoveMember": "Remove from group",
@@ -2651,7 +2652,7 @@
     "DockEditRemoveWidget": "Remove widget",
     "DockEditRemoveItem": "Remove: {0}",
     "TaskbarReplacementConsentTitle": "Replace the Windows taskbar?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar can hide the Windows taskbar and use the dock in its place.\n\nThe Windows taskbar comes back automatically when OpenTaskbar exits, and you can bring it back at any time with \"Restore Windows taskbar\" in Settings.\n\nChoose Yes to hide the Windows taskbar, or No to keep it and run the dock next to it."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar can hide the Windows taskbar and use the dock in its place.\n\nOpenTaskbar tries to restore the Windows taskbar when it exits, but recovery is not guaranteed. You can restore it anytime in Settings with \"Restore Windows taskbar\". Recovery steps: docs/guides/troubleshooting.md.\n\nChoose Yes to hide the Windows taskbar, or No to keep it and run the dock next to it."
   },
   "themes": {
     "FontDownloading": "Downloading {0}…",

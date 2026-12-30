@@ -2086,6 +2086,12 @@ pub fn sync_from_settings(settings: &DockSettings) {
     sync_snapshot(settings, false);
 }
 
+/// Like [`sync_from_settings`], but resolves bundled and user theme packs under
+/// an explicit root instead of the current user's theme folder.
+pub fn sync_from_settings_at_root(settings: &DockSettings, theme_root: &std::path::Path) {
+    sync_snapshot_at_root(settings, false, theme_root);
+}
+
 /// Isolated preview variant of [`sync_from_settings`]: uses an explicit theme
 /// polarity, empty Windows accent palette (no HKCU registry read), empty theme
 /// pack overrides (no `%LOCALAPPDATA%\Themes` I/O), and no animated transition.
@@ -2114,6 +2120,10 @@ pub fn sync_from_settings_animated(settings: &DockSettings) {
 }
 
 fn sync_snapshot(settings: &DockSettings, animate: bool) {
+    sync_snapshot_at_root(settings, animate, &opentaskbar_core::paths::theme_root());
+}
+
+fn sync_snapshot_at_root(settings: &DockSettings, animate: bool, theme_root: &std::path::Path) {
     // Resolve everything outside the theme lock: registry reads and theme-pack
     // I/O must not run inside the one critical section.
     let dark = windows_palette::effective_is_dark(settings.theme);
@@ -2123,7 +2133,7 @@ fn sync_snapshot(settings: &DockSettings, animate: bool) {
     } else {
         AppTheme::Light
     };
-    let pack = active_pack_tokens(settings, effective);
+    let pack = active_pack_tokens(settings, effective, theme_root);
     let overrides = settings
         .extra
         .get("ThemeTokens")
@@ -2316,18 +2326,21 @@ fn pack_tokens_cached(root: &std::path::Path, id: &str, effective: AppTheme) -> 
 
 /// Widget tokens of the active theme pack, or an empty map when no pack (or an
 /// invalid/missing one) is selected. Installs bundled packs on demand.
-fn active_pack_tokens(settings: &DockSettings, effective: AppTheme) -> TokenMap {
+fn active_pack_tokens(
+    settings: &DockSettings,
+    effective: AppTheme,
+    theme_root: &std::path::Path,
+) -> TokenMap {
     let id = settings.theme_pack.trim();
     if id.is_empty() || !crate::theme_packs::is_safe_id(id) {
         return TokenMap::new();
     }
-    let root = opentaskbar_core::paths::theme_root();
     if crate::theme_packs::is_built_in_theme(id)
-        && let Err(error) = crate::theme_packs::install_bundled()
+        && let Err(error) = crate::theme_packs::install_bundled_into(theme_root)
     {
         report_pack_error(format!("Bundled themes could not be installed: {error}"));
     }
-    pack_tokens_cached(&root, id, effective)
+    pack_tokens_cached(theme_root, id, effective)
 }
 
 /// OS `SPI_GETCLIENTAREAANIMATION` preference, read directly here so the design
