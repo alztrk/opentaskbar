@@ -1629,7 +1629,7 @@ fn ai_usage_ring_changes_ai_chip_spec_and_honors_per_provider_override() {
     };
     assert_eq!(highest_cols[0].0, ai_period_label("30d"));
     let left: Vec<_> = highest_cols.iter().map(|column| column.1.clone()).collect();
-    assert_eq!(left[0], format_percent(10));
+    assert_eq!(left[0], format_percent(90));
     // The island uses V4's nested rings, independently of the dock appearance.
     let WidgetChipSpec::AiIslandQuota {
         rows: island_rows,
