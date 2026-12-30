@@ -219,6 +219,7 @@ pub fn searchable_row(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // the row's identity, accessibility state and geometry stay explicit
 fn searchable_row_with_height(
     id: &str,
     theme: &UiTheme,

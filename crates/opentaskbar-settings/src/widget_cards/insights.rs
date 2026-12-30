@@ -100,7 +100,7 @@ fn format_price_alert(alert: &PriceAlert) -> String {
         AlertDirection::Above => "FinancePriceAlertAbove",
         AlertDirection::Below => "FinancePriceAlertBelow",
     };
-    let price = format_price_threshold(&loc::language(), alert.price);
+    let price = format_price_threshold(loc::language(), alert.price);
     loc::t_fmt(key, &[&alert.symbol, &price])
 }
 
@@ -444,7 +444,7 @@ mod tests {
         assert_eq!(format_price_threshold("en-US", price), "1,234,567.5");
         assert_eq!(format_price_threshold("de-DE", price), "1.234.567,5");
         assert_eq!(format_price_threshold("hi-IN", price), "12,34,567.5");
-        assert_eq!(format_price_threshold("en-US", 0.0000001), "0.0000001");
+        assert_eq!(format_price_threshold("en-US", 0.000_000_1), "0.0000001");
         assert_eq!(format_price_threshold("de-DE", 1e-14), "0,00000000000001");
     }
 

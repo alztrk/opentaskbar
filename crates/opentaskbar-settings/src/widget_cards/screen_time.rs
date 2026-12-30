@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(notifications, 1);
         assert_eq!(
             super::notify_docks_after_screen_time_clear(Err::<u64, _>("write failed"), || {
-                notifications += 1
+                notifications += 1;
             }),
             Err("write failed")
         );

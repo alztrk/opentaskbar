@@ -143,7 +143,7 @@ impl SettingsView {
         let add_button = button(
             "gitstatus-add-repository",
             t,
-            loc::t(loc::Key::ActionAddNamed.arg(&s.repository)),
+            loc::t(loc::Key::ActionAddNamed.arg(s.repository)),
             ButtonVariant::Secondary,
             cx.listener(move |_, _, _, cx| {
                 run_modal_then(

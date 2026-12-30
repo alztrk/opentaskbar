@@ -540,15 +540,17 @@ mod exchange_switch_tests {
             extra_symbols_after_exchange_switch("NASDAQ", "BIST", &nasdaq_extras),
             ["THYAO", "ASELS"]
         );
-        assert!(
-            extra_symbols_after_exchange_switch("BIST", "NASDAQ", &["THYAO".to_owned()]).is_empty()
+        assert_eq!(
+            extra_symbols_after_exchange_switch("BIST", "NASDAQ", &["THYAO".to_owned()]),
+            Vec::<String>::new()
         );
         assert_eq!(
             extra_symbols_after_exchange_switch("NYSE", "NASDAQ", &nasdaq_extras),
             nasdaq_extras
         );
-        assert!(
-            extra_symbols_after_exchange_switch("LSE", "XETRA", &["VOD".to_owned()]).is_empty()
+        assert_eq!(
+            extra_symbols_after_exchange_switch("LSE", "XETRA", &["VOD".to_owned()]),
+            Vec::<String>::new()
         );
     }
 }

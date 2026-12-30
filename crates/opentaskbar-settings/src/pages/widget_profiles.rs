@@ -268,7 +268,7 @@ impl SettingsView {
             let apply_btn = button_with_state(
                 SharedString::from(apply_id),
                 t,
-                loc::t(loc::Key::ActionApplyNamed.arg(&loc::t(name_key))),
+                loc::t(loc::Key::ActionApplyNamed.arg(loc::t(name_key))),
                 ButtonVariant::Secondary,
                 can_apply,
                 cx.listener(move |this, _, _, cx| {

@@ -388,9 +388,9 @@ fn cache_render_image(
     let image =
         render().map(|pixels| Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)])))?;
     let _ = cache.set(image);
-    Ok(cache
+    cache
         .get()
-        .expect("OnceCell is set unless another initializer won"))
+        .ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
 }
 
 struct PreviewChip {
