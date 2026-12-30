@@ -6,6 +6,7 @@ use super::squeeze::Squeeze;
 use crate::dock::dcomp::*;
 use crate::dock::dynamic_island::SurfaceAtmosphere;
 use crate::widgets::{stats_column_layout, stats_row_layout, weather_show_range};
+use opentaskbar_core::settings::ClockAppearance;
 pub use opentaskbar_ui::atmosphere_motif::draw_atmosphere_motif;
 #[cfg(test)]
 pub(crate) use opentaskbar_ui::atmosphere_motif::draw_atmosphere_motif_with_progress;
@@ -14,6 +15,32 @@ use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D
 
 /// Opacity of the line between the pull request and issue counts.
 const PR_ISSUES_DIVIDER_ALPHA: f32 = 0.6;
+
+fn clock_surface_chrome(
+    spec: &WidgetChipSpec,
+    chrome: ChipChrome,
+    forced_colors: bool,
+) -> ChipChrome {
+    if !forced_colors
+        && matches!(
+            spec.body(),
+            WidgetChipSpec::Clock { appearance, .. }
+                if appearance.resolved() == opentaskbar_core::settings::ClockAppearance::Original
+        )
+    {
+        ChipChrome::Bare
+    } else {
+        chrome
+    }
+}
+
+fn clock_uses_emoji_face(
+    appearance: ClockAppearance,
+    is_island_chip: bool,
+    forced_colors: bool,
+) -> bool {
+    appearance.resolved() == ClockAppearance::Original && !is_island_chip && !forced_colors
+}
 
 /// The line between the two counts, a step quieter than the shared chip divider.
 /// High contrast keeps the shared divider unchanged.
@@ -1484,7 +1511,9 @@ impl DcompEngine {
         let icon = crate::widgets::widget_icons::resolve_widget_icon(id, settings, default_icon);
         let w_px = surface_px(width_dips, dpi);
         let h_px = surface_px(height_dips, dpi);
-        let card_style = ChipCardStyle::resolve_vertical_for_polarity(chrome, is_dark);
+        let system_colors = chip_system_colors();
+        let surface_chrome = clock_surface_chrome(spec, chrome, system_colors.is_some());
+        let card_style = ChipCardStyle::resolve_vertical_for_polarity(surface_chrome, is_dark);
         let clock_font = match spec.unstyled() {
             WidgetChipSpec::Clock { font, .. } => font.as_deref(),
             _ => None,
@@ -1504,7 +1533,6 @@ impl DcompEngine {
         let palette = design::active_palette(is_dark);
         let live = crate::widgets::LivePlatform::from_widget_id(id);
         let live_active = spec.dock_live_ambient(true).is_some();
-        let system_colors = chip_system_colors();
         let color = system_colors.map_or(color, |(ink, _)| ink);
         let text_primary = color_rgba(
             palette.text_primary.0,
@@ -1573,7 +1601,7 @@ impl DcompEngine {
                     )?;
                     dc.FillRoundedRectangle(&card_bounds, &fill);
                 } else if let Some(glass) = glass
-                    && chrome != ChipChrome::Bare
+                    && surface_chrome != ChipChrome::Bare
                 {
                     draw_chip_glass(dc, &card_bounds, glass, interaction)?;
                 }
@@ -1745,6 +1773,7 @@ impl DcompEngine {
         ) -> Result<R>,
     ) -> Result<R> {
         let ChipSkin { chrome, glass } = skin.into();
+        let is_island_chip = chrome == ChipChrome::Bare;
         // An expanded chip and its details share one card; the chip itself is painted at
         // its own width, so its controls stay where they are clicked.
         let card_width = width_dips;
@@ -1797,6 +1826,8 @@ impl DcompEngine {
                 _ => crate::widgets::chip_media_hint(),
             });
         let forced_colors = system_colors.is_some();
+        let surface_chrome = clock_surface_chrome(spec, chrome, forced_colors);
+        let surface_card_style = ChipCardStyle::resolve_for_polarity(surface_chrome, is_dark);
         let tone = super::ChipTone::new(system_colors);
         let dark_sky = is_dark || card_style.surface.background == SurfaceBackground::TrueBlack;
         let atmosphere = sky
@@ -1951,9 +1982,9 @@ impl DcompEngine {
                 height_dips - 1.0,
                 card_radius,
             );
-            let draw_card = |border: Option<Rgb>| -> Result<()> {
+        let draw_card = |border: Option<Rgb>| -> Result<()> {
                 draw_chip_card(
-                    &card_style,
+                    &surface_card_style,
                     dc,
                     card_width,
                     height_dips,
@@ -1964,14 +1995,14 @@ impl DcompEngine {
                     border_width_dips,
                 )?;
                 // System ink is only readable on the matching system background.
-                if chrome != ChipChrome::Bare
+                if surface_chrome != ChipChrome::Bare
                     && !live_active
                     && let Some((_, (r, g, b))) = system_colors
                 {
                     let brush = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 1.0), None)?;
                     dc.FillRoundedRectangle(&card_bounds, &brush);
                 } else if let Some(glass) = glass
-                    && chrome != ChipChrome::Bare
+                    && surface_chrome != ChipChrome::Bare
                     && !live_active
                 {
                     draw_chip_glass(dc, &card_bounds, glass, interaction)?;
@@ -3350,6 +3381,8 @@ impl DcompEngine {
                             &style_args,
                         )?;
                     } else {
+                    let use_emoji_clock =
+                        clock_uses_emoji_face(*appearance, is_island_chip, forced_colors);
                     let clock_family = font.as_deref();
                     let fmt_15_b_l = if clock_family.is_some() {
                         self.cached_text_format_for_family(
@@ -3418,11 +3451,19 @@ impl DcompEngine {
                     // ("11") made room for the sky motif and wide ones took it away,
                     // and the motif blinked in and out from one second to the next.
                     let steady_time = stable_clock_time(time);
-                    let clock_glyph = icons::named_glyph("Clock").unwrap_or("\u{E823}");
+                    let clock_glyph = if use_emoji_clock {
+                        opentaskbar_widgets_ui::clock_face_emoji(*hour, *minute)
+                    } else {
+                        icons::named_glyph("Clock").unwrap_or("\u{E823}")
+                    };
                     let draw_clock_glyph = |r: D2D_RECT_F, size: f32, col: Rgb, alpha: f32| -> Result<()> {
                         use crate::dock::dcomp::text::{fluent_glyph_format, text_ink_center_offset};
                         let (col, alpha) = system_colors.map_or((col, alpha), |(ink, _)| (ink, 1.0));
-                        let fmt = fluent_glyph_format(self, size)?;
+                        let fmt = if use_emoji_clock {
+                            self.cached_text_format_for_family(size, false, 0, Some("Segoe UI Emoji"))?
+                        } else {
+                            fluent_glyph_format(self, size)?
+                        };
                         let glyph: Vec<u16> = clock_glyph.encode_utf16().collect();
                         let layout = self.dwrite_factory.CreateTextLayout(
                             &glyph, &fmt, r.right - r.left, r.bottom - r.top,
@@ -3430,7 +3471,13 @@ impl DcompEngine {
                         let brush = dc.CreateSolidColorBrush(&color_rgba(col.0, col.1, col.2, alpha), None)?;
                         dc.DrawTextLayout(
                             Vector2 { X: r.left, Y: r.top + text_ink_center_offset(&layout) },
-                            &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE,
+                            &layout,
+                            &brush,
+                            if use_emoji_clock {
+                                windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT
+                            } else {
+                                D2D1_DRAW_TEXT_OPTIONS_NONE
+                            },
                         );
                         Ok(())
                     };
@@ -6777,6 +6824,79 @@ fn todo_badge_never_duplicates_or_overlaps_the_title() {
     assert_eq!(todo_badge_bounds(92.0, true, 56.0), None);
     let (left, right) = todo_badge_bounds(184.0, true, 56.0).unwrap();
     assert!(left - 8.0 >= 30.0 + 40.0 && right <= 184.0);
+}
+
+#[cfg(test)]
+#[test]
+fn original_clock_uses_transparent_surface_but_keeps_forced_colors() {
+    let spec =
+        crate::widgets::clock_chip_spec(&opentaskbar_core::settings::DockSettings::default());
+    assert_eq!(
+        clock_surface_chrome(&spec, ChipChrome::FrostedPill, false),
+        ChipChrome::Bare
+    );
+    assert_eq!(
+        clock_surface_chrome(&spec, ChipChrome::FrostedPill, true),
+        ChipChrome::FrostedPill
+    );
+}
+
+#[test]
+fn original_clock_uses_color_emoji_only_outside_islands_and_forced_colors() {
+    assert!(clock_uses_emoji_face(
+        ClockAppearance::Original,
+        false,
+        false
+    ));
+    assert!(!clock_uses_emoji_face(
+        ClockAppearance::Original,
+        false,
+        true
+    ));
+    assert!(!clock_uses_emoji_face(
+        ClockAppearance::Original,
+        true,
+        false
+    ));
+    assert!(!clock_uses_emoji_face(
+        ClockAppearance::AnalogDial,
+        false,
+        false
+    ));
+}
+
+#[test]
+fn original_clock_background_is_transparent_but_forced_colors_remain_opaque() {
+    let engine = DcompEngine::for_previews().expect("headless preview");
+    let spec =
+        crate::widgets::clock_chip_spec(&opentaskbar_core::settings::DockSettings::default());
+    let image = engine
+        .paint_widget_chip_surface(
+            &spec,
+            190.0,
+            38.0,
+            2.0,
+            true,
+            WidgetInteraction::Idle,
+            None,
+            1.0,
+            ChipChrome::FrostedPill,
+            &ChipPaintData::Live,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
+        .expect("transparent clock render");
+    assert_eq!(image.get_pixel(image.width() / 2, 1).0[3], 0);
+    assert!(image.pixels().any(|pixel| pixel.0[3] > 0));
+
+    let high_contrast = render_with_system_colors(&engine, &spec, true, TEST_CONTRAST_PAIR);
+    assert_eq!(
+        high_contrast
+            .get_pixel(high_contrast.width() / 2, high_contrast.height() / 4)
+            .0[3],
+        255
+    );
 }
 
 #[test]

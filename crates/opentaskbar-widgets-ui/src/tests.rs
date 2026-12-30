@@ -416,6 +416,51 @@ fn tooltip_cache_invalidates_on_settings_change() {
 }
 
 #[test]
+fn original_clock_emoji_tracks_each_half_hour_face() {
+    assert_eq!(crate::clock_face_emoji(0, 0), "🕛");
+    assert_eq!(crate::clock_face_emoji(12, 29), "🕛");
+    assert_eq!(crate::clock_face_emoji(0, 30), "🕧");
+    assert_eq!(crate::clock_face_emoji(3, 0), "🕒");
+    assert_eq!(crate::clock_face_emoji(15, 30), "🕞");
+    assert_eq!(crate::clock_face_emoji(23, 59), "🕦");
+}
+
+#[test]
+fn netspeed_tooltip_shows_rates_and_valid_session_totals() {
+    use opentaskbar_core::i18n as loc;
+
+    let mut runtime = WidgetRuntime::default();
+    runtime.net.rx_bps = Some(1_024);
+    runtime.net.tx_bps = Some(512);
+    runtime.net.session_rx = Some(1_048_576);
+    runtime.net.session_tx = Some(1_500_000_000);
+    let tooltip = runtime
+        .hover_tooltip("netspeed", None, &DockSettings::default())
+        .to_owned();
+
+    assert!(tooltip.contains("↓ 1 KB/s · ↑ 512 B/s"));
+    assert!(tooltip.contains(&loc::t(
+        loc::Key::NetworkReceivedTotal.arg(&telemetry::format_bytes(1_048_576))
+    )));
+    assert!(tooltip.contains(&loc::t(
+        loc::Key::NetworkSentTotal.arg(&telemetry::format_bytes(1_500_000_000))
+    )));
+}
+
+#[test]
+fn netspeed_tooltip_omits_totals_until_counters_are_valid() {
+    let mut runtime = WidgetRuntime::default();
+    runtime.net.rx_bps = Some(0);
+    runtime.net.tx_bps = Some(0);
+
+    let tooltip = runtime
+        .hover_tooltip("netspeed", None, &DockSettings::default())
+        .to_owned();
+
+    assert_eq!(tooltip.lines().count(), 1);
+}
+
+#[test]
 fn stats_flyout_lists_every_process_row() {
     let runtime = WidgetRuntime::default();
     if let Ok(mut top) = runtime.stats_top.lock() {
@@ -5557,11 +5602,22 @@ fn weather_flyout_renders_hourly_strip_daily_range_rows_and_failure_banner() {
             },
         ],
         forecast_days: vec![
-            ("Tue".to_owned(), "Rain".to_owned(), "16° / 23°".to_owned()),
-            ("Wed".to_owned(), "Clear".to_owned(), "15° / 25°".to_owned()),
+            (
+                "12/30 Tomorrow".to_owned(),
+                "Clear".to_owned(),
+                "15° / 25°".to_owned(),
+            ),
+            (
+                "12/31 Thu".to_owned(),
+                "Cloudy".to_owned(),
+                "14° / 22°".to_owned(),
+            ),
         ],
-        forecast_hi_lo_c: vec![(Some(23.0), Some(16.0)), (Some(25.0), Some(15.0))],
-        forecast_kinds: vec![telemetry::WeatherKind::Rain, telemetry::WeatherKind::Clear],
+        forecast_hi_lo_c: vec![(Some(25.0), Some(15.0)), (Some(22.0), Some(14.0))],
+        forecast_kinds: vec![
+            telemetry::WeatherKind::Clear,
+            telemetry::WeatherKind::Cloudy,
+        ],
         fetch_failed: true,
         last_fetch: Some(std::time::Instant::now()),
         ..Default::default()

@@ -499,7 +499,7 @@ fn gpu_counter_and_temperature_parsers() {
 }
 
 #[test]
-fn weather_forecast_parser_returns_three_days() {
+fn weather_forecast_parser_returns_three_upcoming_days() {
     let root = serde_json::json!({
       "daily": {
         "time": ["2026-11-26","2026-11-27","2026-11-28","2026-11-29"],

@@ -788,6 +788,16 @@ pub fn format_month_day_weekday(culture: &str, month: u32, day: u32, weekday: &s
     ]))
 }
 
+/// Localized month/day followed by the day label (Today, Tomorrow, or weekday).
+pub fn format_month_day_label(culture: &str, month: u32, day: u32, label: &str) -> String {
+    let date = format_month_day(culture, month, day, false);
+    loc::t(
+        loc::Key::CalendarFullDateFormat
+            .locale(culture)
+            .args(&[label, &date]),
+    )
+}
+
 /// Localized weekday name. `index` is 0 = Sunday .. 6 = Saturday (Win32 convention).
 pub fn weekday_name(index: u32) -> String {
     match index {
@@ -1114,25 +1124,9 @@ pub fn update_system_uptime_string(out: &mut String) -> bool {
     changed
 }
 
-/// `d`/`h`/`m` labels for whole uptime minutes (`secs / 60`); mathematically identical to
-/// deriving them from raw seconds because each component is constant within a minute.
+/// Formats whole uptime minutes as unbounded total hours and two-digit minutes.
 pub(crate) fn format_system_uptime(uptime_minutes: u64) -> String {
-    let (d, h, m) = (
-        uptime_minutes / 1440,
-        (uptime_minutes % 1440) / 60,
-        uptime_minutes % 60,
-    );
-    if d > 0 {
-        loc::t(loc::Key::StatsUptimeDaysFormat.args(&[
-            &d.to_string(),
-            &h.to_string(),
-            &m.to_string(),
-        ]))
-    } else if h > 0 {
-        loc::t(loc::Key::StatsUptimeHoursFormat.args(&[&h.to_string(), &m.to_string()]))
-    } else {
-        loc::t(loc::Key::StatsUptimeMinutesFormat.args(&[&m.to_string()]))
-    }
+    format!("{:02}:{:02}", uptime_minutes / 60, uptime_minutes % 60)
 }
 
 pub static RECYCLE_BIN_FULL: AtomicBool = AtomicBool::new(false);
