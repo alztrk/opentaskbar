@@ -183,7 +183,7 @@ fn prime_desktop_membership(
         requests
             .iter()
             .flat_map(|request| request.desktop_membership_targets.iter().copied()),
-        |hwnd, pid, in_snapshot| is_on_current_desktop_cached(hwnd, pid, in_snapshot),
+        is_on_current_desktop_cached,
     );
     Arc::new(membership)
 }

@@ -223,7 +223,9 @@ impl DockState {
     /// share a pass another monitor's dock triggered moments earlier.
     pub(crate) fn request_window_snapshot(&mut self, urgent: bool) -> bool {
         let (tx, rx) = mpsc::channel();
+        let (membership_tx, membership_rx) = mpsc::channel();
         self.window_snapshot_rx = Some(rx);
+        self.window_snapshot_membership_rx = Some(membership_rx);
         self.window_snapshot_in_flight = true;
         self.window_snapshot_dirty = false;
         let desktop_membership_targets = self
@@ -238,6 +240,7 @@ impl DockState {
             .unwrap_or_default();
         let queued = tracker::enumerate_windows_async_and_notify_with_desktop_membership(
             tx,
+            membership_tx,
             self.hwnd,
             WM_APP_WINDOW_SNAPSHOT,
             layout::window_snapshot_max_age(urgent),
@@ -245,6 +248,7 @@ impl DockState {
         );
         if !queued {
             self.window_snapshot_rx = None;
+            self.window_snapshot_membership_rx = None;
             self.window_snapshot_in_flight = false;
             self.window_snapshot_dirty = true;
         }
@@ -385,6 +389,12 @@ impl DockState {
             match rx.try_recv() {
                 Ok(windows) => {
                     snapshot_received = true;
+                    self.window_snapshot_membership = self
+                        .window_snapshot_membership_rx
+                        .as_ref()
+                        .and_then(|rx| rx.try_recv().ok())
+                        .unwrap_or_default();
+                    self.window_snapshot_membership_rx = None;
                     let stable = stabilize_window_snapshot(
                         &self.window_inventory,
                         &self.window_snapshot_previous,
@@ -412,6 +422,7 @@ impl DockState {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.window_snapshot_in_flight = false;
                     self.window_snapshot_rx = None;
+                    self.window_snapshot_membership_rx = None;
                     self.cancel_pending_show_desktop_snapshot();
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -452,7 +463,12 @@ impl DockState {
                 let in_snapshot = snapshot
                     .iter()
                     .any(|seen| seen.hwnd == window.hwnd && seen.pid == window.pid);
-                tracker::is_on_current_desktop_cached(window.hwnd, window.pid, in_snapshot)
+                self.window_snapshot_membership
+                    .get(&(window.hwnd, window.pid))
+                    .copied()
+                    .unwrap_or_else(|| {
+                        tracker::is_on_current_desktop_cached(window.hwnd, window.pid, in_snapshot)
+                    })
             });
         }
         if animate_closes {

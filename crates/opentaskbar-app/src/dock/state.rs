@@ -1637,6 +1637,10 @@ pub struct DockState {
     pub(crate) window_snapshot_previous: WindowSnapshot,
     /// Worker replies to `enumerate_windows_async`; the UI thread only drains them.
     pub(crate) window_snapshot_rx: Option<mpsc::Receiver<WindowSnapshot>>,
+    /// Exact membership answers from the same worker pass as the latest snapshot.
+    pub(crate) window_snapshot_membership_rx:
+        Option<mpsc::Receiver<tracker::DesktopMembershipSnapshot>>,
+    pub(crate) window_snapshot_membership: tracker::DesktopMembershipSnapshot,
     pub(crate) window_snapshot_in_flight: bool,
     /// A creation event arrived while an enumeration was already in flight.
     pub(crate) window_snapshot_dirty: bool,
@@ -2581,6 +2585,8 @@ impl DockState {
             window_inventory: initial_inventory.clone(),
             window_snapshot_previous: initial_inventory,
             window_snapshot_rx: None,
+            window_snapshot_membership_rx: None,
+            window_snapshot_membership: Arc::new(std::collections::HashMap::new()),
             window_snapshot_in_flight: false,
             window_snapshot_dirty: false,
             last_window_snapshot: None,

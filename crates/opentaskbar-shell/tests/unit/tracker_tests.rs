@@ -727,7 +727,10 @@ fn snapshot_worker_primes_retained_show_desktop_targets_off_snapshot() {
         },
     );
     assert_eq!(queried, [(1, 10, true), (2, 20, true), (3, 30, false)]);
-    assert_eq!(membership, HashMap::from([((1, 10), true), ((2, 20), true), ((3, 30), false)]));
+    assert_eq!(
+        membership,
+        HashMap::from([((1, 10), true), ((2, 20), true), ((3, 30), false)])
+    );
 }
 
 #[test]
@@ -735,9 +738,8 @@ fn snapshot_membership_covers_windows_past_the_shared_cache_limit() {
     let windows = (0..DESKTOP_MEMBERSHIP_CAPACITY + 17)
         .map(|hwnd| (hwnd, hwnd as u32 + 1))
         .collect::<Vec<_>>();
-    let membership = prime_desktop_membership_with(windows.iter().copied(), [], |hwnd, _, _| {
-        hwnd % 2 == 0
-    });
+    let membership =
+        prime_desktop_membership_with(windows.iter().copied(), [], |hwnd, _, _| hwnd % 2 == 0);
     assert_eq!(membership.len(), windows.len());
     for (hwnd, pid) in windows {
         assert_eq!(membership.get(&(hwnd, pid)), Some(&(hwnd % 2 == 0)));

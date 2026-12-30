@@ -2417,11 +2417,18 @@ impl DockState {
                     && candidate.visible()
                     && !candidate.minimized()
                     && (!scope.current_desktop_only
-                        || show_desktop_membership_allows(tracker::cached_desktop_membership(
-                            window.hwnd,
-                            window.pid,
-                            true,
-                        )))
+                        || show_desktop_membership_allows(
+                            self.window_snapshot_membership
+                                .get(&(window.hwnd, window.pid))
+                                .copied()
+                                .or_else(|| {
+                                    tracker::cached_desktop_membership(
+                                        window.hwnd,
+                                        window.pid,
+                                        true,
+                                    )
+                                }),
+                        ))
                     && (scope.all_monitors
                         || win32::is_window_on_monitor(window.hwnd, target_monitor))
             })
@@ -2662,11 +2669,18 @@ impl DockState {
             hidden.live()
                 && hidden.minimized()
                 && (!scope.current_desktop_only
-                    || show_desktop_membership_allows(tracker::cached_desktop_membership(
-                        hidden.hwnd,
-                        hidden.pid,
-                        snapshot.contains(&(hidden.hwnd, hidden.pid)),
-                    )))
+                    || show_desktop_membership_allows(
+                        self.window_snapshot_membership
+                            .get(&(hidden.hwnd, hidden.pid))
+                            .copied()
+                            .or_else(|| {
+                                tracker::cached_desktop_membership(
+                                    hidden.hwnd,
+                                    hidden.pid,
+                                    snapshot.contains(&(hidden.hwnd, hidden.pid)),
+                                )
+                            }),
+                    ))
         });
 
         let target_key = self.show_desktop_monitor_key(target_monitor);
