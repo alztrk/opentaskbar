@@ -267,6 +267,134 @@ fn xaml_start_present(lease: &TaskbarLease) -> bool {
         && lease.is_valid_primary()
 }
 
+const OVERFLOW_BUTTON_AUTOMATION_ID: &str = "SystemTrayIcon";
+
+/// Invokes the native Windows 11 tray-overflow chevron. The keyboard shortcut
+/// fallback belongs to the caller because it has to serialize injected keys
+/// with the dock's keyboard hook.
+pub(crate) fn invoke_overflow_button() -> bool {
+    let Some(lease) = try_acquire() else {
+        return false;
+    };
+    invoke_overflow_button_for_lease(lease)
+}
+
+fn invoke_overflow_button_for_lease(lease: TaskbarLease) -> bool {
+    use std::mem::ManuallyDrop;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::System::Variant::{
+        VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BSTR, VariantClear,
+    };
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationInvokePattern,
+        TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_InvokePatternId,
+    };
+    use windows::core::{BSTR, Interface};
+
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: this guard is created only after successful COM initialization.
+            unsafe { CoUninitialize() };
+        }
+    }
+    // SAFETY: this short-lived worker owns its COM apartment and all UIA interfaces.
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        return false;
+    }
+    let _apartment = Apartment;
+    // SAFETY: COM is initialized on this worker.
+    let Ok(automation): windows::core::Result<IUIAutomation> =
+        (unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return false;
+    };
+    let Ok(bounded) = automation.cast::<IUIAutomation2>() else {
+        return false;
+    };
+    // Bound calls into Explorer's accessibility provider before traversing it.
+    // SAFETY: `bounded` is a live interface in this worker's apartment.
+    if unsafe {
+        bounded.SetConnectionTimeout(500).is_err() || bounded.SetTransactionTimeout(500).is_err()
+    } {
+        return false;
+    }
+
+    let mut value = VARIANT {
+        Anonymous: VARIANT_0 {
+            Anonymous: ManuallyDrop::new(VARIANT_0_0 {
+                vt: VT_BSTR,
+                Anonymous: VARIANT_0_0_0 {
+                    bstrVal: ManuallyDrop::new(BSTR::from(OVERFLOW_BUTTON_AUTOMATION_ID)),
+                },
+                ..Default::default()
+            }),
+        },
+    };
+    // SAFETY: `value` owns its BSTR until it is cleared below.
+    let condition =
+        unsafe { automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &value) };
+    // SAFETY: `value` is initialized and has not yet been cleared.
+    let cleared = unsafe { VariantClear(&raw mut value) }.is_ok();
+    let Ok(condition) = condition else {
+        return false;
+    };
+    if !cleared || !lease.is_valid_primary() {
+        return false;
+    }
+    // SAFETY: the tray lease was revalidated and the UIA interfaces belong to
+    // this worker's apartment.
+    let Ok(root) = (unsafe {
+        automation.ElementFromHandle(windows::Win32::Foundation::HWND(
+            lease.hwnd as *mut core::ffi::c_void,
+        ))
+    }) else {
+        return false;
+    };
+    // SAFETY: the condition and root are live UIA interfaces in this apartment.
+    let Ok(elements) = (unsafe { root.FindAll(TreeScope_Descendants, &condition) }) else {
+        return false;
+    };
+    // SAFETY: `elements` is the array returned by UIA.
+    let Ok(length) = (unsafe { elements.Length() }) else {
+        return false;
+    };
+    (0..length.min(4)).any(|index| {
+        // SAFETY: property reads and pattern calls use elements returned by UIA.
+        unsafe {
+            let Ok(element) = elements.GetElement(index) else {
+                return false;
+            };
+            if !is_overflow_button_candidate(
+                element.CurrentProcessId().ok(),
+                lease.pid,
+                element.CurrentControlType().ok(),
+            ) || !lease.is_valid_primary()
+            {
+                return false;
+            }
+            let Ok(invoke): windows::core::Result<IUIAutomationInvokePattern> =
+                element.GetCurrentPatternAs(UIA_InvokePatternId)
+            else {
+                return false;
+            };
+            invoke.Invoke().is_ok()
+        }
+    })
+}
+
+fn is_overflow_button_candidate(
+    element_pid: Option<i32>,
+    shell_pid: u32,
+    control_type: Option<windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID>,
+) -> bool {
+    element_pid.and_then(|pid| u32::try_from(pid).ok()) == Some(shell_pid)
+        && control_type == Some(windows::Win32::UI::Accessibility::UIA_ButtonControlTypeId)
+}
+
 fn query_xaml_start(lease: TaskbarLease) -> bool {
     use std::mem::ManuallyDrop;
     use windows::Win32::System::Com::{

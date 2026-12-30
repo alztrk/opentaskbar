@@ -17,6 +17,19 @@ fn interactive_native_start_is_recognized() {
 }
 
 #[test]
+#[ignore = "requires an interactive Windows 11 desktop; opens and closes tray overflow"]
+fn interactive_overflow_chevron_invokes_and_closes() {
+    assert!(
+        invoke_overflow_button(),
+        "UIA did not invoke the native overflow chevron"
+    );
+    assert!(
+        invoke_overflow_button(),
+        "UIA did not invoke the chevron a second time to close overflow"
+    );
+}
+
+#[test]
 fn visible_tray_does_not_verify_missing_recorded_content() {
     let expected = START_CONTENT | TASK_LIST_CONTENT | TASK_BAND_CONTENT;
     assert!(!content_is_restored(expected, Some(START_CONTENT)));
@@ -100,6 +113,23 @@ fn lease_rejects_our_own_process_and_null_handles() {
     assert!(!ours.is_valid());
     let null = TaskbarLease { hwnd: 0, pid: 4 };
     assert!(!null.is_valid());
+}
+
+#[test]
+fn overflow_invoke_target_is_the_explorer_button() {
+    use windows::Win32::UI::Accessibility::UIA_ButtonControlTypeId;
+
+    assert!(is_overflow_button_candidate(
+        Some(4242),
+        4242,
+        Some(UIA_ButtonControlTypeId),
+    ));
+    assert!(!is_overflow_button_candidate(
+        Some(4243),
+        4242,
+        Some(UIA_ButtonControlTypeId),
+    ));
+    assert!(!is_overflow_button_candidate(Some(4242), 4242, None,));
 }
 
 #[test]

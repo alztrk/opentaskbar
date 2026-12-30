@@ -1749,8 +1749,13 @@ pub fn open_tray_overflow() {
             return;
         }
     }
-    // Trigger Explorer's native notification-area chevron via Win+B then Space.
+    // Invoke the real chevron first. Injected Win+B can be intercepted by this
+    // dock's own keyboard hook before Explorer receives the follow-up Space.
     spawn_shortcut(|| {
+        if native_tray::invoke_overflow_button() {
+            return;
+        }
+        // Windows 10 and older builds may not expose an invokable UIA chevron.
         let _injection = CHORD_INJECTION
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
