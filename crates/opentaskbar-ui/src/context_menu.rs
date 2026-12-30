@@ -33,6 +33,7 @@ use opentaskbar_platform::jumplist::broker::{
 };
 use opentaskbar_platform::monitors::MonitorInfo;
 
+use crate::chip_spec::ShellButton;
 use crate::menu::{self, BorderStyle, MenuEntry, MenuIcon};
 
 const MENU_SEARCH: u32 = 999;
@@ -62,6 +63,7 @@ const MENU_SCHEDULE_SHUTDOWN_PC: u32 = 1021;
 const MENU_TRAY_OVERFLOW: u32 = 1022;
 const MENU_EDIT_DOCK: u32 = 1023;
 const MENU_NEW_GROUP: u32 = 1024;
+const MENU_START_REMOVE: u32 = 1025;
 const MENU_GROUP_EDIT_BASE: u32 = 1040;
 const MENU_GROUP_EDIT_MAX: u32 = 5999;
 
@@ -117,9 +119,12 @@ const TV_MENU_PREV: u32 = 3001;
 const TV_MENU_NEXT: u32 = 3002;
 const TV_MENU_NEW: u32 = 3003;
 const TV_MENU_VIEW: u32 = 3004;
+const TV_MENU_REMOVE: u32 = 3005;
 
 const BIN_MENU_OPEN: u32 = 4001;
 const BIN_MENU_EMPTY: u32 = 4002;
+const BIN_MENU_REMOVE: u32 = 4003;
+const SEARCH_MENU_REMOVE: u32 = 4004;
 
 const STACK_MENU_OPEN: u32 = 4101;
 const STACK_MENU_ADD: u32 = 4102;
@@ -133,6 +138,7 @@ pub enum RecycleBinAction {
     None,
     Open,
     Empty,
+    Remove,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -404,6 +410,7 @@ pub fn show_widget_context_menu(
 pub enum ContextAction {
     None,
     Search,
+    RemoveShellButton(ShellButton),
     /// Applies the profile named `name`; `index` is only the menu-time position.
     ApplyProfile {
         index: usize,
@@ -495,6 +502,7 @@ pub enum TaskViewAction {
     NextDesktop,
     NewDesktop,
     TaskView,
+    Remove,
 }
 
 fn app_menu_add_group_action(id: u32, group_ids: &[String]) -> Option<AppContextAction> {
@@ -524,6 +532,7 @@ fn map_icon_style_action(id: u32) -> Option<AppContextAction> {
 fn map_context_action(id: u32) -> ContextAction {
     match id {
         MENU_SEARCH => ContextAction::Search,
+        MENU_START_REMOVE => ContextAction::RemoveShellButton(ShellButton::Start),
         // Positional ranges carry menu-time identities resolved in
         // `show_dock_context_menu_with_entries` against the displayed snapshot.
         MENU_PROFILE_APPLY_BASE..=MENU_PROFILE_APPLY_MAX
@@ -810,6 +819,10 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
     entries
 }
 
+fn shell_remove_menu_entry(id: u32) -> MenuEntry {
+    MenuEntry::destructive(id, MenuIcon::Trash, loc::t(loc::Key::WidgetRemove))
+}
+
 /// Power-user / system menu opened only on right-clicking the Windows Start logo.
 /// `scheduled_shutdown` is the pending scheduled-shutdown label (e.g.
 /// `ShutdownAt 23:30`), shown in place of the plain schedule entry.
@@ -886,6 +899,10 @@ pub fn show_start_context_menu(
         MenuIcon::Power,
         s.shut_down_computer,
     ));
+    entries.extend([
+        MenuEntry::Separator,
+        shell_remove_menu_entry(MENU_START_REMOVE),
+    ]);
     map_context_action(
         menu::show_popup_menu_with_anchor(
             hwnd,
@@ -896,6 +913,27 @@ pub fn show_start_context_menu(
         )
         .unwrap_or(0),
     )
+}
+
+pub fn show_search_context_menu(
+    hwnd: usize,
+    is_dark: bool,
+    settings: &DockSettings,
+    anchor: Option<crate::menu::MenuAnchor>,
+) -> bool {
+    let entries = search_context_menu_entries();
+    menu::show_popup_menu_with_anchor(
+        hwnd,
+        is_dark,
+        &entries,
+        BorderStyle::from_menu_settings(is_dark, settings),
+        anchor,
+    )
+    .is_some_and(|id| id == SEARCH_MENU_REMOVE)
+}
+
+fn search_context_menu_entries() -> Vec<MenuEntry> {
+    vec![shell_remove_menu_entry(SEARCH_MENU_REMOVE)]
 }
 
 /// Same dock menu with extra entries inserted into Group 1 (Quick System Access)
@@ -1671,23 +1709,10 @@ pub fn show_taskview_context_menu(
     settings: &DockSettings,
     anchor: Option<crate::menu::MenuAnchor>,
 ) -> TaskViewAction {
-    let [prev, next, new_desktop, task_view] = loc::t([
-        loc::Key::DesktopPrevious,
-        loc::Key::DesktopNext,
-        loc::Key::DesktopNew,
-        loc::Key::DesktopTaskView,
-    ]);
-    let entries = vec![
-        MenuEntry::item(TV_MENU_PREV, MenuIcon::ChevronLeft, prev),
-        MenuEntry::item(TV_MENU_NEXT, MenuIcon::ChevronRight, next),
-        MenuEntry::item(TV_MENU_NEW, MenuIcon::Plus, new_desktop),
-        MenuEntry::Separator,
-        MenuEntry::item(TV_MENU_VIEW, MenuIcon::Layers, task_view),
-    ];
     match menu::show_popup_menu_with_anchor(
         hwnd,
         is_dark,
-        &entries,
+        &taskview_context_menu_entries(),
         BorderStyle::from_menu_settings(is_dark, settings),
         anchor,
     )
@@ -1697,8 +1722,27 @@ pub fn show_taskview_context_menu(
         TV_MENU_NEXT => TaskViewAction::NextDesktop,
         TV_MENU_NEW => TaskViewAction::NewDesktop,
         TV_MENU_VIEW => TaskViewAction::TaskView,
+        TV_MENU_REMOVE => TaskViewAction::Remove,
         _ => TaskViewAction::None,
     }
+}
+
+fn taskview_context_menu_entries() -> Vec<MenuEntry> {
+    let [prev, next, new_desktop, task_view] = loc::t([
+        loc::Key::DesktopPrevious,
+        loc::Key::DesktopNext,
+        loc::Key::DesktopNew,
+        loc::Key::DesktopTaskView,
+    ]);
+    vec![
+        MenuEntry::item(TV_MENU_PREV, MenuIcon::ChevronLeft, prev),
+        MenuEntry::item(TV_MENU_NEXT, MenuIcon::ChevronRight, next),
+        MenuEntry::item(TV_MENU_NEW, MenuIcon::Plus, new_desktop),
+        MenuEntry::Separator,
+        MenuEntry::item(TV_MENU_VIEW, MenuIcon::Layers, task_view),
+        MenuEntry::Separator,
+        shell_remove_menu_entry(TV_MENU_REMOVE),
+    ]
 }
 
 pub fn show_recycle_bin_context_menu(
@@ -1707,7 +1751,24 @@ pub fn show_recycle_bin_context_menu(
     settings: &DockSettings,
     anchor: Option<crate::menu::MenuAnchor>,
 ) -> RecycleBinAction {
-    let entries = vec![
+    match menu::show_popup_menu_with_anchor(
+        hwnd,
+        is_dark,
+        &recycle_bin_context_menu_entries(),
+        BorderStyle::from_menu_settings(is_dark, settings),
+        anchor,
+    )
+    .unwrap_or(0)
+    {
+        BIN_MENU_OPEN => RecycleBinAction::Open,
+        BIN_MENU_EMPTY => RecycleBinAction::Empty,
+        BIN_MENU_REMOVE => RecycleBinAction::Remove,
+        _ => RecycleBinAction::None,
+    }
+}
+
+fn recycle_bin_context_menu_entries() -> Vec<MenuEntry> {
+    vec![
         MenuEntry::item(
             BIN_MENU_OPEN,
             MenuIcon::Folder,
@@ -1719,20 +1780,9 @@ pub fn show_recycle_bin_context_menu(
             MenuIcon::Trash,
             loc::t(loc::Key::EmptyRecycleBin),
         ),
-    ];
-    match menu::show_popup_menu_with_anchor(
-        hwnd,
-        is_dark,
-        &entries,
-        BorderStyle::from_menu_settings(is_dark, settings),
-        anchor,
-    )
-    .unwrap_or(0)
-    {
-        BIN_MENU_OPEN => RecycleBinAction::Open,
-        BIN_MENU_EMPTY => RecycleBinAction::Empty,
-        _ => RecycleBinAction::None,
-    }
+        MenuEntry::Separator,
+        shell_remove_menu_entry(BIN_MENU_REMOVE),
+    ]
 }
 
 fn folder_stack_menu_entries(folder_name: &str) -> Vec<MenuEntry> {

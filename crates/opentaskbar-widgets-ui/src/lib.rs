@@ -196,7 +196,7 @@ pub use chip_looks::{
     fill_personal_sample, fill_preview_look_sample, fill_quote_sample,
 };
 mod chips;
-pub use chips::clock_chip_spec;
+pub use chips::{clock_chip_spec, clock_face_emoji};
 mod crypto;
 mod currency;
 pub mod developer;

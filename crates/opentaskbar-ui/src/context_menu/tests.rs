@@ -473,6 +473,30 @@ fn screenshot_widget_context_menu_exposes_capture_modes() {
 }
 
 #[test]
+fn shell_button_remove_menu_entry_is_destructive_and_localized() {
+    for (entries, id) in [
+        (search_context_menu_entries(), SEARCH_MENU_REMOVE),
+        (taskview_context_menu_entries(), TV_MENU_REMOVE),
+        (recycle_bin_context_menu_entries(), BIN_MENU_REMOVE),
+    ] {
+        assert!(entries.iter().any(|entry| matches!(
+            entry,
+            MenuEntry::Item {
+                id: entry_id,
+                icon: MenuIcon::Trash,
+                destructive: true,
+                label,
+                ..
+            } if *entry_id == id && label == loc::t(loc::Key::WidgetRemove)
+        )));
+    }
+    assert_eq!(
+        map_context_action(MENU_START_REMOVE),
+        ContextAction::RemoveShellButton(ShellButton::Start)
+    );
+}
+
+#[test]
 fn widget_context_menu_exposes_open_settings_above_remove() {
     let settings = DockSettings::default();
     let entries = widget_menu_entries(
