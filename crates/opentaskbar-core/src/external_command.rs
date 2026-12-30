@@ -308,10 +308,17 @@ fn resolve_flyout_widget_id(raw: &str) -> Option<String> {
 pub enum CliAction {
     /// Print the supported command catalog as JSON and exit 0.
     ListCommands,
-    /// Forward/execute a parsed external command (or reject an invalid one).
+    /// Forward/execute a parsed external command from `--command` or a URI.
     Command(Result<ExternalCommand, ExternalCommandError>),
     /// Normal application startup (no external command arguments present).
     None,
+}
+
+/// Source of a parsed external command action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliActionSource {
+    Cli,
+    Uri,
 }
 
 /// Inspects CLI arguments for `--list-commands`, `--export-commands`, `--command <cmd>`,
@@ -322,35 +329,53 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    parse_cli_action_with_source(args).0
+}
+
+/// Parses a CLI action and reports whether an external command came from an
+/// explicit command-line flag or an `opentaskbar://` URI.
+#[must_use]
+pub fn parse_cli_action_with_source<I, S>(args: I) -> (CliAction, Option<CliActionSource>)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
 
     if items
         .iter()
         .any(|a| a == CLI_LIST_COMMANDS_ARG || a == CLI_EXPORT_COMMANDS_ARG)
     {
-        return CliAction::ListCommands;
+        return (CliAction::ListCommands, None);
     }
 
     let mut iter = items.iter();
     while let Some(arg) = iter.next() {
         if arg == CLI_COMMAND_ARG {
-            return match iter.next() {
-                Some(value) => CliAction::Command(parse_external_command(value)),
-                None => CliAction::Command(Err(ExternalCommandError::MissingArgument)),
+            let command = match iter.next() {
+                Some(value) => parse_external_command(value),
+                None => Err(ExternalCommandError::MissingArgument),
             };
+            return (CliAction::Command(command), Some(CliActionSource::Cli));
         }
         if let Some(value) = arg.strip_prefix("--command=") {
-            return CliAction::Command(parse_external_command(value));
+            return (
+                CliAction::Command(parse_external_command(value)),
+                Some(CliActionSource::Cli),
+            );
         }
         if arg
             .get(..URI_PREFIX.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(URI_PREFIX))
         {
-            return CliAction::Command(parse_external_command(arg));
+            return (
+                CliAction::Command(parse_external_command(arg)),
+                Some(CliActionSource::Uri),
+            );
         }
     }
 
-    CliAction::None
+    (CliAction::None, None)
 }
 
 /// Extracts `--settings-section <slug>` or `--settings-section=<slug>` from CLI arguments.
@@ -684,6 +709,26 @@ mod tests {
             CliAction::Command(Ok(ExternalCommand::OpenSettings {
                 section: Some(SettingsSection::Widgets)
             }))
+        );
+        assert_eq!(
+            parse_cli_action_with_source([
+                "--command",
+                "toggle-focus",
+                "opentaskbar://open-settings/widgets"
+            ]),
+            (
+                CliAction::Command(Ok(ExternalCommand::ToggleFocus)),
+                Some(CliActionSource::Cli)
+            )
+        );
+        assert_eq!(
+            parse_cli_action_with_source(["opentaskbar://open-settings/widgets"]),
+            (
+                CliAction::Command(Ok(ExternalCommand::OpenSettings {
+                    section: Some(SettingsSection::Widgets)
+                })),
+                Some(CliActionSource::Uri)
+            )
         );
         assert_eq!(
             parse_cli_action(["--command"]),
