@@ -361,18 +361,18 @@ pub fn convert(value: &Value, kind: TokenKind) -> Option<TokenValue> {
         },
         TokenKind::CornerRadius => parse_numbers(value).map(|n| {
             TokenValue::CornerRadius(CornerRadius {
-                top_left: n[0] as i32,
-                top_right: n[1] as i32,
-                bottom_right: n[2] as i32,
-                bottom_left: n[3] as i32,
+                top_left: n[0].round() as i32,
+                top_right: n[1].round() as i32,
+                bottom_right: n[2].round() as i32,
+                bottom_left: n[3].round() as i32,
             })
         }),
         TokenKind::Thickness => parse_numbers(value).map(|n| {
             TokenValue::Thickness(Thickness {
-                left: n[0] as i32,
-                top: n[1] as i32,
-                right: n[2] as i32,
-                bottom: n[3] as i32,
+                left: n[0].round() as i32,
+                top: n[1].round() as i32,
+                right: n[2].round() as i32,
+                bottom: n[3].round() as i32,
             })
         }),
         TokenKind::Double => match value {

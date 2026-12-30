@@ -77,6 +77,38 @@ fn bounds_and_problems_are_reported() {
 }
 
 #[test]
+fn fractional_radius_and_thickness_values_follow_shared_rounding() {
+    assert_eq!(
+        convert(&Value::from(1.9), TokenKind::CornerRadius),
+        Some(TokenValue::CornerRadius(CornerRadius::uniform(2)))
+    );
+    assert_eq!(
+        convert(&Value::from(1.9), TokenKind::Thickness),
+        Some(TokenValue::Thickness(Thickness::uniform(2)))
+    );
+
+    let two_values = Value::from("1.9, 2.6");
+    assert_eq!(
+        convert(&two_values, TokenKind::CornerRadius),
+        Some(TokenValue::CornerRadius(CornerRadius {
+            top_left: 2,
+            top_right: 3,
+            bottom_right: 2,
+            bottom_left: 3,
+        }))
+    );
+    assert_eq!(
+        convert(&two_values, TokenKind::Thickness),
+        Some(TokenValue::Thickness(Thickness {
+            left: 2,
+            top: 3,
+            right: 2,
+            bottom: 3,
+        }))
+    );
+}
+
+#[test]
 fn radial_gradient_and_short_hex_colors_parse() {
     let value: Value = serde_json::from_str(
             r##"{"type":"radial","stops":["#fff","Transparent"],"center":[0.5,0.75],"origin":[0.5,0.8],"radius":[0.6,0.6]}"##,
