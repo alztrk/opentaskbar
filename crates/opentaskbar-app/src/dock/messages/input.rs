@@ -1662,8 +1662,6 @@ impl DockState {
 
             // Multi-window clicks activate/cycle the app's windows directly.
             // Shift+click keeps the classic "launch a new instance" behaviour.
-            // With no visible window the app may still be tray-resident:
-            // wake that instance instead of executing the exe again.
             if shift || !self.activate_dock_windows(idx, &identities) {
                 let wake_tray = !shift
                     && identities.is_empty()

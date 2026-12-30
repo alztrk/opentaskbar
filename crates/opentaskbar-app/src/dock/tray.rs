@@ -2212,12 +2212,8 @@ fn has_running_process_exact(target_exe: &str) -> bool {
     })
 }
 
-/// Dock app-pin click for an app with no visible window: if the exact
-/// executable is already running with a tray icon, wake that instance
-/// through the tray activation route instead of executing the exe again
-/// (which some apps treat as a fresh start). Returns `false` when the pin
-/// cannot be tray-woken or the worker fails to spawn, so the caller launches
-/// normally.
+/// If the exact pinned executable is already tray-resident, wake it instead of
+/// starting a second copy. A cold launch still uses the original pin target.
 pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
     if !pins::can_attempt_tray_wake(launch_path) {
         return false;
@@ -2227,14 +2223,10 @@ pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
     if let Err(error) = std::thread::Builder::new()
         .name("opentaskbar-pin-wake".into())
         .spawn(move || {
-            // Resolve `.lnk` shortcuts off the UI thread so slow, offline, or
-            // network shortcuts never stall the dock window procedure.
             let Some(path) = pins::tray_wake_target_exe(&launch_path) else {
                 launch_app_from_owner(owner, launch_path);
                 return;
             };
-            // Fast path: a single visible live-observed tray icon for the exact
-            // normalized path needs no process scan or registry/window enumeration.
             let icons = live_tray::snapshot();
             let ambiguous_live = match classify_tray_wake_live_icon(&icons, &path) {
                 LiveTrayWakeMatch::Unique(icon) => {
@@ -2252,9 +2244,6 @@ pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
                         tray_version: icon.version,
                         registry_icon: None,
                     };
-                    // Open intent (None) restores a hidden frame window directly
-                    // before falling back to tray posts, and still launches if the
-                    // process exited after the snapshot.
                     let generation = next_activation_generation();
                     activate_background_app(owner, app, generation, point, None, None);
                     return;
@@ -2262,8 +2251,6 @@ pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
                 LiveTrayWakeMatch::Ambiguous => true,
                 LiveTrayWakeMatch::None => false,
             };
-            // Avoid full registry/window enumeration when no exact process is
-            // running or when the executable already has multiple visible icons.
             if !ambiguous_live
                 && has_running_process_exact(&path)
                 && let Some(app) = select_tray_wake_enumerated_app(
@@ -2275,10 +2262,6 @@ pub(super) fn try_wake_tray_resident(owner: usize, launch_path: &str) -> bool {
                 activate_background_app(owner, app, generation, point, None, None);
                 return;
             }
-            // Cold launch executes the original pin (shortcut included) so its
-            // working directory and launch semantics are kept. Never gate this
-            // on the shared tray-activation generation: clicking another pin
-            // must not silently drop this pin's launch.
             launch_app_from_owner(owner, launch_path);
         })
     {
@@ -4294,6 +4277,81 @@ mod tray_fix_tests {
         );
     }
 
+    fn live_wake_icon(exe_path: &str, pid: u32, uid: u32, hidden: bool) -> LiveTrayIcon {
+        LiveTrayIcon {
+            hwnd: 100,
+            uid,
+            guid: None,
+            callback_message: 0x8001,
+            version: Some(4),
+            tooltip: String::new(),
+            image: None,
+            hidden,
+            pid,
+            exe_path: exe_path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn tray_wake_live_match_requires_exact_visible_unique_path() {
+        let target = r"C:\Apps\WinAuth\app.exe";
+        assert_eq!(
+            classify_tray_wake_live_icon(
+                &[live_wake_icon(r"C:\Other\app.exe", 10, 1, false)],
+                target
+            ),
+            LiveTrayWakeMatch::None
+        );
+        assert_eq!(
+            classify_tray_wake_live_icon(&[live_wake_icon(target, 10, 1, true)], target),
+            LiveTrayWakeMatch::None
+        );
+        let normalized = [live_wake_icon(r"\\?\c:/apps/winauth/app.exe", 10, 1, false)];
+        assert!(matches!(
+            classify_tray_wake_live_icon(&normalized, target),
+            LiveTrayWakeMatch::Unique(icon) if icon.uid == 1
+        ));
+        let mixed_visibility = [
+            live_wake_icon(target, 10, 1, true),
+            live_wake_icon(target, 10, 2, false),
+        ];
+        assert!(matches!(
+            classify_tray_wake_live_icon(&mixed_visibility, target),
+            LiveTrayWakeMatch::Unique(icon) if icon.uid == 2
+        ));
+        let multiple_visible = [
+            live_wake_icon(target, 10, 1, false),
+            live_wake_icon(target, 10, 2, false),
+        ];
+        assert_eq!(
+            classify_tray_wake_live_icon(&multiple_visible, target),
+            LiveTrayWakeMatch::Ambiguous
+        );
+    }
+
+    #[test]
+    fn tray_wake_enumerated_match_requires_unique_exact_running_path() {
+        let target = r"C:\Apps\Notes\notes.exe";
+        let row = |exe_path: &str, pid: u32| BackgroundApp {
+            exe_path: exe_path.to_owned(),
+            pid,
+            ..Default::default()
+        };
+        assert!(
+            select_tray_wake_enumerated_app(vec![row(r"C:\Other\notes.exe", 10)], target).is_none()
+        );
+        assert!(select_tray_wake_enumerated_app(vec![row(target, 0)], target).is_none());
+        assert_eq!(
+            select_tray_wake_enumerated_app(vec![row(r"c:/apps/notes/notes.exe", 42)], target)
+                .map(|app| app.pid),
+            Some(42)
+        );
+        assert!(
+            select_tray_wake_enumerated_app(vec![row(target, 42), row(target, 42)], target)
+                .is_none()
+        );
+    }
+
     #[test]
     fn filter_and_deduplicate_drops_ghosts_and_prefers_valid_discord_entry() {
         let apps = vec![
@@ -4478,61 +4536,6 @@ mod tray_fix_tests {
         );
     }
 
-    fn live_wake_icon(exe_path: &str, pid: u32, uid: u32, hidden: bool) -> LiveTrayIcon {
-        LiveTrayIcon {
-            hwnd: 100,
-            uid,
-            guid: None,
-            callback_message: 0x8001,
-            version: Some(4),
-            tooltip: String::new(),
-            image: None,
-            hidden,
-            pid,
-            exe_path: exe_path.to_owned(),
-        }
-    }
-
-    #[test]
-    fn tray_wake_live_match_requires_exact_visible_unique_path() {
-        let target = r"C:\Apps\WinAuth\app.exe";
-        let other_dir = [live_wake_icon(r"C:\Other\app.exe", 10, 1, false)];
-        assert_eq!(
-            classify_tray_wake_live_icon(&other_dir, target),
-            LiveTrayWakeMatch::None
-        );
-
-        let hidden = [live_wake_icon(target, 10, 1, true)];
-        assert_eq!(
-            classify_tray_wake_live_icon(&hidden, target),
-            LiveTrayWakeMatch::None
-        );
-
-        let normalized = [live_wake_icon(r"\\?\c:/apps/winauth/app.exe", 10, 1, false)];
-        assert!(matches!(
-            classify_tray_wake_live_icon(&normalized, target),
-            LiveTrayWakeMatch::Unique(icon) if icon.uid == 1
-        ));
-
-        let mixed_visibility = [
-            live_wake_icon(target, 10, 1, true),
-            live_wake_icon(target, 10, 2, false),
-        ];
-        assert!(matches!(
-            classify_tray_wake_live_icon(&mixed_visibility, target),
-            LiveTrayWakeMatch::Unique(icon) if icon.uid == 2
-        ));
-
-        let multiple_visible = [
-            live_wake_icon(target, 10, 1, false),
-            live_wake_icon(target, 10, 2, false),
-        ];
-        assert_eq!(
-            classify_tray_wake_live_icon(&multiple_visible, target),
-            LiveTrayWakeMatch::Ambiguous
-        );
-    }
-
     #[test]
     fn filter_and_deduplicate_keeps_distinct_guids_with_same_process_uid_and_name() {
         let row = |guid: &str| BackgroundApp {
@@ -4577,31 +4580,5 @@ mod tray_fix_tests {
         };
         let merged = merge_live_and_registry_apps(vec![live], vec![registry]);
         assert_eq!(merged.len(), 2, "different GUIDs are different tray icons");
-    }
-
-    #[test]
-    fn tray_wake_enumerated_match_requires_unique_exact_running_path() {
-        let target = r"C:\Apps\Notes\notes.exe";
-        let row = |exe_path: &str, pid: u32, uid: u32| BackgroundApp {
-            exe_path: exe_path.to_owned(),
-            pid,
-            tray_uid: Some(uid),
-            ..Default::default()
-        };
-
-        assert!(
-            select_tray_wake_enumerated_app(vec![row(r"C:\Other\notes.exe", 10, 1)], target)
-                .is_none()
-        );
-        assert!(select_tray_wake_enumerated_app(vec![row(target, 0, 1)], target).is_none());
-        assert_eq!(
-            select_tray_wake_enumerated_app(vec![row(r"c:/apps/notes/notes.exe", 42, 7)], target,)
-                .map(|app| app.pid),
-            Some(42)
-        );
-        assert!(
-            select_tray_wake_enumerated_app(vec![row(target, 42, 1), row(target, 42, 2)], target,)
-                .is_none()
-        );
     }
 }
