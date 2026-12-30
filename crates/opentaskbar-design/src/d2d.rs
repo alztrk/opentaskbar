@@ -307,10 +307,14 @@ mod dc_renderer {
         timer: usize,
         _time: u32,
     ) {
-        unsafe {
-            KillTimer(hwnd, timer);
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-        }
+        fire_buffered_paint_retry(
+            || {
+                unsafe { KillTimer(hwnd, timer) };
+            },
+            || {
+                unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+            },
+        );
     }
 
     fn schedule_buffered_paint_retry(hwnd: HWND) {
@@ -331,6 +335,31 @@ mod dc_renderer {
         BUFFERED_PAINT_RETRIES.with(|retries| {
             retries.borrow_mut().remove(&hwnd);
         });
+    }
+
+    fn buffered_paint_cycle<T>(
+        target: &mut Option<T>,
+        create_target: impl FnOnce() -> Option<T>,
+        draw: impl FnOnce(&mut T) -> bool,
+        schedule_retry: impl FnOnce(),
+        clear_retry: impl FnOnce(),
+    ) -> bool {
+        if target.is_none() {
+            *target = create_target();
+        }
+        if target.as_mut().is_some_and(draw) {
+            clear_retry();
+            true
+        } else {
+            *target = None;
+            schedule_retry();
+            false
+        }
+    }
+
+    fn fire_buffered_paint_retry(cancel_timer: impl FnOnce(), invalidate: impl FnOnce()) {
+        cancel_timer();
+        invalidate();
     }
 
     impl DcD2d {
@@ -1532,29 +1561,26 @@ mod dc_renderer {
             let Ok(mut guard) = slot.try_borrow_mut() else {
                 return None;
             };
-            if guard.is_none() {
-                *guard = DcD2d::create();
-            }
-            let Some(d2d) = guard.as_mut() else {
-                return Some(false);
-            };
-            let win_rc = WinRect {
-                left: 0,
-                top: 0,
-                right: cw,
-                bottom: ch,
-            };
-            if unsafe { d2d.target.BindDC(WinHdc(mem_dc as _), &win_rc) }.is_err() {
-                *guard = None;
-                return Some(false);
-            }
-            unsafe { d2d.target.BeginDraw() };
-            draw(d2d, cw, ch);
-            if unsafe { d2d.target.EndDraw(None, None) }.is_err() {
-                *guard = None;
-                return Some(false);
-            }
-            Some(true)
+            Some(buffered_paint_cycle(
+                &mut guard,
+                DcD2d::create,
+                |d2d| {
+                    let win_rc = WinRect {
+                        left: 0,
+                        top: 0,
+                        right: cw,
+                        bottom: ch,
+                    };
+                    if unsafe { d2d.target.BindDC(WinHdc(mem_dc as _), &win_rc) }.is_err() {
+                        return false;
+                    }
+                    unsafe { d2d.target.BeginDraw() };
+                    draw(d2d, cw, ch);
+                    unsafe { d2d.target.EndDraw(None, None) }.is_ok()
+                },
+                || schedule_buffered_paint_retry(hwnd),
+                || clear_buffered_paint_retries(hwnd as usize),
+            ))
         });
 
         if result.is_none() {
@@ -1566,10 +1592,8 @@ mod dc_renderer {
         }
         if result != Some(true) {
             drop(paint);
-            schedule_buffered_paint_retry(hwnd);
             return;
         }
-        clear_buffered_paint_retries(hwnd as usize);
         #[cfg(feature = "testing")]
         PRESENTS.set(PRESENTS.get() + 1);
         if let Some(fg) = dcomp_fg {
@@ -1671,6 +1695,66 @@ mod dc_renderer {
             assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(750));
             assert_eq!(next_buffered_paint_retry(HWND_KEY), None);
             clear_buffered_paint_retries(HWND_KEY);
+            assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(50));
+            clear_buffered_paint_retries(HWND_KEY);
+        }
+
+        #[test]
+        fn failed_buffered_paint_invalidates_and_recreates_its_target() {
+            const HWND_KEY: usize = 0x4A10_0001;
+            clear_buffered_paint_retries(HWND_KEY);
+            let mut target = None;
+            let mut target_creations = 0;
+            let next_retry = std::cell::Cell::new(None);
+            let mut timer_cancelled = false;
+            let mut invalidations = 0;
+            let mut presents = 0;
+
+            let first = buffered_paint_cycle(
+                &mut target,
+                || {
+                    target_creations += 1;
+                    Some(target_creations)
+                },
+                |generation| {
+                    assert_eq!(*generation, 1);
+                    false
+                },
+                || next_retry.set(next_buffered_paint_retry(HWND_KEY)),
+                || clear_buffered_paint_retries(HWND_KEY),
+            );
+            assert!(!first);
+            assert_eq!(target, None, "a failed D2D target must be discarded");
+            assert_eq!(next_retry.get(), Some(50));
+
+            fire_buffered_paint_retry(|| timer_cancelled = true, || invalidations += 1);
+            assert!(timer_cancelled);
+            assert_eq!(invalidations, 1);
+
+            let second = buffered_paint_cycle(
+                &mut target,
+                || {
+                    target_creations += 1;
+                    Some(target_creations)
+                },
+                |generation| {
+                    assert_eq!(*generation, 2, "the next WM_PAINT creates a fresh target");
+                    true
+                },
+                || next_retry.set(next_buffered_paint_retry(HWND_KEY)),
+                || {
+                    next_retry.set(None);
+                    clear_buffered_paint_retries(HWND_KEY);
+                },
+            );
+            if second {
+                presents += 1;
+            }
+            assert!(second);
+            assert_eq!(target_creations, 2);
+            assert_eq!(target, Some(2));
+            assert_eq!(presents, 1);
+            assert_eq!(next_retry.get(), None);
             assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(50));
             clear_buffered_paint_retries(HWND_KEY);
         }
