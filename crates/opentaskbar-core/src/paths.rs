@@ -3,6 +3,7 @@
 //! Both builds write under `%LOCALAPPDATA%\OpenTaskbar`, including the same `log.txt`
 //! name. Users and support instructions therefore only ever see one diagnostics path.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// Folder name used by the reference build since v0.1.
@@ -27,10 +28,27 @@ fn from_base(base: &Path) -> PathBuf {
     base.join(APP_DATA_FOLDER_NAME)
 }
 
+fn shared_data_base(local_app_data: Option<&OsStr>, temp_dir: &Path) -> PathBuf {
+    local_app_data
+        .map(Path::new)
+        .filter(|path| {
+            let text = path.to_string_lossy();
+            !text.is_empty()
+                && path.is_absolute()
+                && !text.starts_with(r"\\")
+                && !text
+                    .split(['\\', '/'])
+                    .any(|component| matches!(component, "." | ".."))
+        })
+        .map_or_else(|| temp_dir.to_path_buf(), PathBuf::from)
+}
+
 /// `%LOCALAPPDATA%\OpenTaskbar`; falls back to `%TEMP%\OpenTaskbar` when the
-/// environment variable is absent (e.g. tests or a stripped-down service host).
+/// environment variable is absent, empty or invalid (e.g. tests or a stripped-down service host).
 pub fn shared_app_data_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA");
+    let temp_dir = std::env::temp_dir();
+    let base = shared_data_base(local_app_data.as_deref(), &temp_dir);
     from_base(&base)
 }
 

@@ -34,6 +34,10 @@ fn should_dismiss_widget_panel_on_backdrop_click(dropdown_open: bool) -> bool {
     !dropdown_open
 }
 
+fn widget_enable_switch_visible(available: bool, enabled: bool) -> bool {
+    available || enabled
+}
+
 fn widget_editor_heading_title(title: impl Into<SharedString>) -> impl IntoElement {
     div().flex_1().min_w_0().child(
         Typography::title(title)
@@ -655,10 +659,25 @@ impl SettingsView {
                 rows = self.render_general_widget_rows(t, cx);
             }
             WidgetEditor::Widget(id) => {
+                let available = widgets::registry::hardware_install_allowed(id);
+                let enabled = self.settings.is_widget_enabled(id);
                 heading = heading
                     .child(widget_card_icon(id, &self.settings, t, is_dark))
-                    .child(widget_editor_heading_title(widgets::widget_name(id)))
-                    .child(self.widget_enable_switch(id, true, t, cx));
+                    .child(widget_editor_heading_title(widgets::widget_name(id)));
+                if widget_enable_switch_visible(available, enabled) {
+                    heading = heading.child(self.widget_enable_switch(id, true, t, cx));
+                } else {
+                    rows.push(
+                        div()
+                            .w_full()
+                            .px(px(2.0))
+                            .py(px(10.0))
+                            .text_size(px(fonts::scaled_role_size(TypeRole::Metadata)))
+                            .text_color(rgba(t.text_secondary))
+                            .child(loc::t(loc::Key::WidgetUnavailable))
+                            .into_any_element(),
+                    );
+                }
                 body = body.child(self.widget_preview_stage(id, true, 1.0, t));
                 if widgets::custom_widgets::is_custom(id) {
                     rows.push(self.custom_widget_controls(id, t, cx));
@@ -875,6 +894,14 @@ mod tests {
     fn backdrop_click_yields_to_open_dropdown_before_dismissing_editor() {
         assert!(!should_dismiss_widget_panel_on_backdrop_click(true));
         assert!(should_dismiss_widget_panel_on_backdrop_click(false));
+    }
+
+    #[test]
+    fn unavailable_disabled_widget_has_no_enable_switch_but_enabled_widget_can_be_disabled() {
+        assert!(!widget_enable_switch_visible(false, false));
+        assert!(widget_enable_switch_visible(false, true));
+        assert!(widget_enable_switch_visible(true, false));
+        assert!(widget_enable_switch_visible(true, true));
     }
 
     #[test]

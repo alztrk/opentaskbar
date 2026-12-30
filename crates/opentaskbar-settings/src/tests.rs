@@ -5,8 +5,8 @@ use super::{
     gradient_stop_at, inspect_backup, persist_theme_tokens, read_density_override,
     reorder_gradient_stop, resolve_startup_toggle, safe_backup_path, settings_corner_radius,
     settings_layout_mode, settings_root_draws_border, settings_search, settings_window_background,
-    settings_window_options, weather_country_for, widget_glyph, write_density_override, zip_store,
-    zip_unstore,
+    settings_window_options, theme_entries, weather_country_for, widget_glyph,
+    write_density_override, zip_store, zip_unstore,
 };
 use gpui::{WindowBounds, px, size};
 use opentaskbar_core::i18n as loc;
@@ -498,6 +498,25 @@ fn backup_paths_reject_traversal() {
     assert!(safe_backup_path("../secret").is_none());
     assert!(safe_backup_path("C:\\secret").is_none());
     assert!(safe_backup_path("a/b/../../c").is_none());
+    for invalid in [
+        "theme/bad?.json",
+        "theme/bad*.json",
+        "theme/bad<name>.json",
+        "theme/bad|name.json",
+    ] {
+        assert!(
+            safe_backup_path(invalid).is_none(),
+            "Windows-invalid archive component must be rejected: {invalid}"
+        );
+        assert!(
+            theme_entries(&std::collections::BTreeMap::from([(
+                invalid.to_owned(),
+                Vec::new(),
+            )]))
+            .is_err(),
+            "production theme entry validation must reject {invalid}"
+        );
+    }
 
     let root = temp_theme_root("reject");
     let bytes = backup_with_themes(&[("../escape.json", b"escape")]);

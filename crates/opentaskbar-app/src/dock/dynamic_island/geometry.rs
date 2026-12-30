@@ -3081,12 +3081,18 @@ pub(crate) fn quick_tile_buttons(
     })
 }
 
-fn quick_grid_tiles(left: f32, right: f32, top: f32) -> [DipRect; 3] {
+fn quick_grid_tiles(
+    left: f32,
+    right: f32,
+    top: f32,
+    direction: opentaskbar_ui::direction::Direction,
+) -> [DipRect; 3] {
     let gap = 7.0;
     let width = ((right - left - gap * 2.0) / 3.0).max(1.0);
     std::array::from_fn(|index| {
         let l = left + index as f32 * (width + gap);
-        (l, top, l + width, top + 70.0)
+        let (l, r) = opentaskbar_ui::direction::mirror_span(direction, left, right, l, l + width);
+        (l, top, r, top + 70.0)
     })
 }
 
@@ -3114,6 +3120,24 @@ pub(crate) fn island_system_detail_layout(
     header_h: f32,
     total_h: f32,
     bottom_inset: f32,
+) -> IslandDetailLayout {
+    island_system_detail_layout_for_direction(
+        card,
+        width_dips,
+        header_h,
+        total_h,
+        bottom_inset,
+        opentaskbar_ui::direction::direction(),
+    )
+}
+
+pub(crate) fn island_system_detail_layout_for_direction(
+    card: &crate::widgets::island_system::SystemCard,
+    width_dips: f32,
+    header_h: f32,
+    total_h: f32,
+    bottom_inset: f32,
+    direction: opentaskbar_ui::direction::Direction,
 ) -> IslandDetailLayout {
     use crate::widgets::island_system::{COUNTDOWN_PRESETS, SystemCard, SystemSlider};
     let width = if width_dips.is_finite() {
@@ -3385,12 +3409,24 @@ pub(crate) fn island_system_detail_layout(
             } else {
                 let page_dot_size = 24.0;
                 let page_dot_gap = 8.0;
-                let page_dot_center_x = r - 12.0;
-                let page_right =
-                    (page_dot_center_x - page_dot_size * 0.5 - page_dot_gap).max(l + 120.0);
-                system.page_header = Some((l, y, page_right, y + 18.0));
+                let page_dot_center_x = if direction.is_rtl() {
+                    l + 12.0
+                } else {
+                    r - 12.0
+                };
+                let page_content_edge = if direction.is_rtl() {
+                    (page_dot_center_x + page_dot_size * 0.5 + page_dot_gap).min(r - 120.0)
+                } else {
+                    (page_dot_center_x - page_dot_size * 0.5 - page_dot_gap).max(l + 120.0)
+                };
+                let (page_content_left, page_content_right) = if direction.is_rtl() {
+                    (page_content_edge, r)
+                } else {
+                    (l, page_content_edge)
+                };
+                system.page_header = Some((page_content_left, y, page_content_right, y + 18.0));
                 y += 22.0;
-                let tiles = quick_grid_tiles(l, page_right, y);
+                let tiles = quick_grid_tiles(page_content_left, page_content_right, y, direction);
                 system.tiles.extend(tiles);
                 let page_dot_center_y = (y + panel.3) * 0.5;
                 system.page_dots = (0..3)
@@ -3411,18 +3447,10 @@ pub(crate) fn island_system_detail_layout(
                         for tile in tiles.iter().take(2) {
                             let main_right = tile.2 - split_width;
                             let (main_l, main_r) = opentaskbar_ui::direction::mirror_span(
-                                opentaskbar_ui::direction::direction(),
-                                tile.0,
-                                tile.2,
-                                tile.0,
-                                main_right,
+                                direction, tile.0, tile.2, tile.0, main_right,
                             );
                             let (more_l, more_r) = opentaskbar_ui::direction::mirror_span(
-                                opentaskbar_ui::direction::direction(),
-                                tile.0,
-                                tile.2,
-                                main_right,
-                                tile.2,
+                                direction, tile.0, tile.2, main_right, tile.2,
                             );
                             buttons.push((main_l, tile.1, main_r, tile.3));
                             buttons.push((more_l, tile.1, more_r, tile.3));
@@ -3438,18 +3466,23 @@ pub(crate) fn island_system_detail_layout(
                 if quick.page == crate::widgets::island_system::QuickSettingsPage::System
                     && quick.power_mode_supported
                 {
-                    system.section_headers.push((l, y, page_right, y + 18.0));
+                    system.section_headers.push((
+                        page_content_left,
+                        y,
+                        page_content_right,
+                        y + 18.0,
+                    ));
                     let mode_top = y + 24.0;
-                    let mode_width = ((page_right - l) / 3.0).max(1.0);
+                    let mode_width = ((page_content_right - page_content_left) / 3.0).max(1.0);
                     for index in 0..3 {
-                        let left = l + index as f32 * mode_width;
+                        let left = page_content_left + index as f32 * mode_width;
                         let (left, right) = opentaskbar_ui::direction::mirror_span(
-                            opentaskbar_ui::direction::direction(),
-                            l,
-                            page_right,
+                            direction,
+                            page_content_left,
+                            page_content_right,
                             left,
                             if index == 2 {
-                                page_right
+                                page_content_right
                             } else {
                                 left + mode_width
                             },
@@ -3464,8 +3497,8 @@ pub(crate) fn island_system_detail_layout(
                     let mut push_slider = |kind| {
                         system.sliders.push(IslandSliderLayout {
                             kind,
-                            label: (l, y, page_right, y + 18.0),
-                            track: (l, y + 22.0, page_right, y + 72.0),
+                            label: (page_content_left, y, page_content_right, y + 18.0),
+                            track: (page_content_left, y + 22.0, page_content_right, y + 72.0),
                         });
                         y += 86.0;
                     };
@@ -3485,7 +3518,7 @@ pub(crate) fn island_system_detail_layout(
                     }
                 }
                 if quick.page == crate::widgets::island_system::QuickSettingsPage::System {
-                    let rect = (l, y + 10.0, page_right, y + 44.0);
+                    let rect = (page_content_left, y + 10.0, page_content_right, y + 44.0);
                     system.settings_button = Some(rect);
                     buttons.push(rect);
                 }

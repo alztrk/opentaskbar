@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn process_image_query_retries_long_paths_with_a_bounded_buffer() {
+    let path = format!("C:\\{}", "nested\\".repeat(220));
+    let path_len = u32::try_from(path.encode_utf16().count()).unwrap();
+    let mut attempts = 0;
+    let found = query_image_path_with(|buffer, len| {
+        attempts += 1;
+        if buffer.len() < path_len as usize {
+            *len = path_len;
+            return ImagePathQueryResult::NeedsMore;
+        }
+        for (target, unit) in buffer.iter_mut().zip(path.encode_utf16()) {
+            *target = unit;
+        }
+        *len = path_len;
+        ImagePathQueryResult::Complete
+    });
+    assert_eq!(found.as_deref(), Some(path.as_str()));
+    assert_eq!(
+        attempts, 2,
+        "the image query should retry with more capacity"
+    );
+
+    let mut oversized_attempts = 0;
+    let oversized = query_image_path_with(|_, len| {
+        oversized_attempts += 1;
+        *len = u32::try_from(MAX_IMAGE_PATH_CAPACITY + 1).unwrap();
+        ImagePathQueryResult::NeedsMore
+    });
+    assert!(oversized.is_none(), "paths above the hard bound must fail");
+    assert_eq!(
+        oversized_attempts, 1,
+        "do not allocate above the hard bound"
+    );
+}
+
+#[test]
 fn tray_flyout_options_arm_external_native_menu_retention() {
     use crate::ui::flyout::FlyoutOptions;
     let default = FlyoutOptions::default();

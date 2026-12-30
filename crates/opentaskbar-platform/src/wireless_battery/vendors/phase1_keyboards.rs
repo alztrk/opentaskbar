@@ -362,6 +362,23 @@ fn by20_backoff_duration(failures: u32) -> Duration {
     Duration::from_secs(mins * 60)
 }
 
+fn record_by20_failure(backoff: &mut HashMap<String, BackoffState>, path_key: &str, now: Instant) {
+    let failures = backoff
+        .get(path_key)
+        .map_or(1, |state| state.failures.saturating_add(1));
+    let wait = by20_backoff_duration(failures);
+    if backoff.len() >= 64 && !backoff.contains_key(path_key) {
+        backoff.clear();
+    }
+    backoff.insert(
+        path_key.to_owned(),
+        BackoffState {
+            next_allowed: now + wait,
+            failures,
+        },
+    );
+}
+
 /// Strictly gates `3554:FA09` and `3554:FB40` 20-byte keyboards (17-byte devices remain CompX mice).
 pub fn is_by_20b_keyboard_collection(device: &HidDevice) -> bool {
     device.vid == BY20_VID
@@ -529,28 +546,38 @@ where
         }
         let path_key = device.path.to_ascii_lowercase();
 
+        if let Some(state) = backoff.get(&path_key)
+            && now < state.next_allowed
+        {
+            continue;
+        }
+
         // Confirmed Redragon UCAL K673 PRO (3554:FA09): listen passively for 13 0A 01 00 04 05
         // notifications without sending active writes (safe even when user is idle).
         if device.pid == BY20_FA09_PID && k673_confirmed.contains(&path_key) {
-            if let Some(mut io) = open_io(device, true)
-                && let Some((level, charging)) = listen_k673_push(&mut io, budget, cancel)
-            {
-                seen.insert(device.id("hid"));
-                let name = if device.product.trim().is_empty() {
-                    "Redragon UCAL K673 PRO".to_owned()
-                } else {
-                    device.product.trim().to_owned()
-                };
-                result.push(reading_with_meta(
-                    device.id("kbd24g"),
-                    name,
-                    percent_01(i32::from(level)),
-                    true,
-                    charging,
-                    BatterySource::Keyboard24gHid,
-                    WirelessDeviceKind::Keyboard,
-                    None,
-                ));
+            match open_io(device, true) {
+                Some(mut io) => {
+                    backoff.remove(&path_key);
+                    if let Some((level, charging)) = listen_k673_push(&mut io, budget, cancel) {
+                        seen.insert(device.id("hid"));
+                        let name = if device.product.trim().is_empty() {
+                            "Redragon UCAL K673 PRO".to_owned()
+                        } else {
+                            device.product.trim().to_owned()
+                        };
+                        result.push(reading_with_meta(
+                            device.id("kbd24g"),
+                            name,
+                            percent_01(i32::from(level)),
+                            true,
+                            charging,
+                            BatterySource::Keyboard24gHid,
+                            WirelessDeviceKind::Keyboard,
+                            None,
+                        ));
+                    }
+                }
+                None => record_by20_failure(backoff, &path_key, now),
             }
             continue;
         }
@@ -559,12 +586,8 @@ where
         if user_idle {
             continue;
         }
-        if let Some(state) = backoff.get(&path_key)
-            && now < state.next_allowed
-        {
-            continue;
-        }
         let Some(mut io) = open_io(device, false) else {
+            record_by20_failure(backoff, &path_key, now);
             continue;
         };
         let mut parsed = None;
@@ -635,20 +658,7 @@ where
             }
         }
 
-        let failures = backoff
-            .get(&path_key)
-            .map_or(1, |s| s.failures.saturating_add(1));
-        let wait = by20_backoff_duration(failures);
-        if backoff.len() >= 64 && !backoff.contains_key(&path_key) {
-            backoff.clear();
-        }
-        backoff.insert(
-            path_key,
-            BackoffState {
-                next_allowed: now + wait,
-                failures,
-            },
-        );
+        record_by20_failure(backoff, &path_key, now);
     }
     result
 }
@@ -1606,6 +1616,185 @@ mod tests {
         assert_eq!(active_res.len(), 1);
         assert_eq!(active_res[0].level_percent(), 73);
         assert!(active_res[0].is_charging);
+    }
+
+    #[test]
+    fn k1_by20_open_failures_enter_and_honor_per_path_backoff() {
+        let device = mock_dev(
+            BY20_VID,
+            BY20_FA09_PID,
+            BY20_USAGE_PAGE,
+            BY20_USAGE,
+            BY20_REPORT_LEN as u16,
+            BY20_REPORT_LEN as u16,
+            0,
+            r"\\?\hid#vid_3554&pid_fa09&mi_01#7&open-failure",
+            "AULA F75",
+        );
+        let cancel = AtomicBool::new(false);
+        let budget = Budget::new(2_000);
+        let mut seen = HashSet::new();
+        let mut backoff = HashMap::new();
+        let mut k673_paths = HashSet::new();
+        let now = Instant::now();
+        let path_key = device.path.to_ascii_lowercase();
+        let mut open_calls = 0;
+
+        let mut failed_open = |open_calls: &mut usize| {
+            probe_by20_with_io(
+                std::slice::from_ref(&device),
+                &cancel,
+                &budget,
+                &mut seen,
+                Some(1_000),
+                &mut backoff,
+                &mut k673_paths,
+                now,
+                |_, _| {
+                    *open_calls += 1;
+                    None::<MockBy20Io>
+                },
+            )
+        };
+        assert_eq!(failed_open(&mut open_calls), Vec::new());
+        assert_eq!(open_calls, 1);
+        let first = backoff.get(&path_key).expect("failed open is backed off");
+        assert_eq!(first.failures, 1);
+        assert_eq!(first.next_allowed, now + Duration::from_mins(5));
+
+        let before_deadline = now + Duration::from_mins(4) + Duration::from_secs(59);
+        let skipped = probe_by20_with_io(
+            std::slice::from_ref(&device),
+            &cancel,
+            &budget,
+            &mut seen,
+            Some(1_000),
+            &mut backoff,
+            &mut k673_paths,
+            before_deadline,
+            |_, _| {
+                open_calls += 1;
+                None::<MockBy20Io>
+            },
+        );
+        assert_eq!(skipped, Vec::new());
+        assert_eq!(open_calls, 1, "open must be skipped during the backoff");
+
+        let second_attempt = now + Duration::from_mins(5);
+        let retry = probe_by20_with_io(
+            std::slice::from_ref(&device),
+            &cancel,
+            &budget,
+            &mut seen,
+            Some(1_000),
+            &mut backoff,
+            &mut k673_paths,
+            second_attempt,
+            |_, _| {
+                open_calls += 1;
+                None::<MockBy20Io>
+            },
+        );
+        assert_eq!(retry, Vec::new());
+        assert_eq!(open_calls, 2, "open is retried once the deadline expires");
+        let second = backoff
+            .get(&path_key)
+            .expect("retry failure remains backed off");
+        assert_eq!(second.failures, 2);
+        assert_eq!(
+            second.next_allowed,
+            second_attempt + Duration::from_mins(10)
+        );
+    }
+
+    #[test]
+    fn k1_confirmed_k673_read_only_open_failure_uses_per_path_backoff() {
+        let device = mock_dev(
+            BY20_VID,
+            BY20_FA09_PID,
+            BY20_USAGE_PAGE,
+            BY20_USAGE,
+            BY20_REPORT_LEN as u16,
+            BY20_REPORT_LEN as u16,
+            0,
+            r"\\?\hid#vid_3554&pid_fa09&mi_01#7&k673-open-failure",
+            "Redragon UCAL K673 PRO",
+        );
+        let cancel = AtomicBool::new(false);
+        let budget = Budget::new(2_000);
+        let mut seen = HashSet::new();
+        let mut backoff = HashMap::new();
+        let mut k673_paths = HashSet::from([device.path.to_ascii_lowercase()]);
+        let path_key = device.path.to_ascii_lowercase();
+        let now = Instant::now();
+        let mut open_calls = 0;
+
+        let first = probe_by20_with_io(
+            std::slice::from_ref(&device),
+            &cancel,
+            &budget,
+            &mut seen,
+            Some(60_000),
+            &mut backoff,
+            &mut k673_paths,
+            now,
+            |_, read_only| {
+                assert!(read_only, "confirmed K673 uses a read-only open");
+                open_calls += 1;
+                None::<MockBy20Io>
+            },
+        );
+        assert_eq!(first, Vec::new());
+        assert_eq!(open_calls, 1);
+        assert_eq!(
+            backoff.get(&path_key).map(|state| state.next_allowed),
+            Some(now + Duration::from_mins(5))
+        );
+
+        let skipped = probe_by20_with_io(
+            std::slice::from_ref(&device),
+            &cancel,
+            &budget,
+            &mut seen,
+            Some(60_000),
+            &mut backoff,
+            &mut k673_paths,
+            now + Duration::from_mins(4) + Duration::from_secs(59),
+            |_, _| {
+                open_calls += 1;
+                None::<MockBy20Io>
+            },
+        );
+        assert_eq!(skipped, Vec::new());
+        assert_eq!(open_calls, 1, "read-only open is skipped during backoff");
+
+        let retry_at = now + Duration::from_mins(5);
+        let retry = probe_by20_with_io(
+            std::slice::from_ref(&device),
+            &cancel,
+            &budget,
+            &mut seen,
+            Some(60_000),
+            &mut backoff,
+            &mut k673_paths,
+            retry_at,
+            |_, read_only| {
+                assert!(read_only);
+                open_calls += 1;
+                Some(MockBy20Io {
+                    reply_4a: None,
+                    reply_05: None,
+                    pushes: VecDeque::new(),
+                    sent: 0,
+                })
+            },
+        );
+        assert_eq!(retry, Vec::new());
+        assert_eq!(open_calls, 2, "read-only open retries after the deadline");
+        assert!(
+            !backoff.contains_key(&path_key),
+            "successful open clears the previous open-failure backoff"
+        );
     }
 
     #[test]

@@ -440,27 +440,8 @@ fn production_settings_backup_round_trip_in_a_temp_directory() {
     );
 }
 
-/// Mirror of the production path guard plus a production-API check for the
-/// theme id validation used when backup themes are remapped.
-fn safe_theme_entry(name: &str) -> bool {
-    let path = std::path::Path::new(name);
-    !path.is_absolute()
-        && !name.contains('\\')
-        && !name.contains(':')
-        && !path
-            .components()
-            .any(|part| matches!(part, std::path::Component::ParentDir))
-        && path.extension().and_then(|ext| ext.to_str()) == Some("json")
-}
-
 #[test]
-fn backup_entries_reject_traversal_executables_and_unsafe_theme_ids() {
-    assert!(safe_theme_entry("theme/current.json"));
-    assert!(!safe_theme_entry("theme/../../evil.json"));
-    assert!(!safe_theme_entry("C:\\temp\\evil.json"));
-    assert!(!safe_theme_entry("theme/evil.exe"));
-    assert!(!safe_theme_entry("theme/payload.json.exe"));
-
+fn theme_pack_id_validation_rejects_unsafe_ids() {
     let mut settings = DockSettings {
         theme_pack: "catppuccin".to_owned(),
         ..DockSettings::default()
@@ -470,58 +451,6 @@ fn backup_entries_reject_traversal_executables_and_unsafe_theme_ids() {
     assert!(settings.validate().contains(&"ThemePackInvalid"));
     settings.theme_pack = "bad id".to_owned();
     assert!(settings.validate().contains(&"ThemePackInvalid"));
-
-    common::assert_source_has(
-        "crates/opentaskbar-settings/src/backup.rs",
-        &["fn safe_backup_path(", "ParentDir", "theme/"],
-    );
-    common::assert_source_has(
-        "crates/opentaskbar-core/src/settings/validate.rs",
-        &["fn is_safe_theme_id(", "ThemePackInvalid"],
-    );
-}
-
-/// Production bridge: `PreparedBackupImport` now stages every theme payload in a
-/// unique `.staging-*` folder, commits it, and removes the folder on success,
-/// write failure and target conflict. The app crate's own unit tests call that
-/// real API against a temp directory; this bridge keeps the source contract
-/// anchored from core and exercises the same cleanup on a local staging dir.
-#[test]
-fn production_import_cleans_staging_directory() {
-    common::assert_source_has(
-        "crates/opentaskbar-settings/src/backup.rs",
-        &[
-            "pub fn prepare(",
-            "fn commit_themes(",
-            "fn create_unique_dir(",
-            "create_unique_dir(root, THEME_STAGING_PREFIX)",
-            "impl Drop for PreparedBackupImport",
-            "impl Drop for ThemeCommit",
-            "remove_temp_dir(&staging,",
-            "remove_temp_dir(&self.staging,",
-            "std::fs::remove_dir_all(path)",
-        ],
-    );
-    common::assert_source_has(
-        "crates/opentaskbar-settings/src/tests.rs",
-        &[
-            "import_backup_stages_themes_and_cleans_staging_on_success",
-            "import_backup_cleans_staging_when_commit_fails",
-        ],
-    );
-
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("opentaskbar-staging-{unique}"));
-    let staging = root.join(".staging-1");
-    std::fs::create_dir_all(&staging).unwrap();
-    std::fs::write(staging.join("current.json"), b"{}").unwrap();
-    assert!(staging.exists());
-    std::fs::remove_dir_all(&staging).unwrap();
-    assert!(!staging.exists());
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// Settings → Export writes `save_to` output and Settings → Import reads it back

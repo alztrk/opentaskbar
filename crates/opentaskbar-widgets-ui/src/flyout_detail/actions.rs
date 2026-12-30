@@ -4840,22 +4840,36 @@ impl WidgetRuntime {
                                 LiveOutcome::Close
                             }
                             StorageEffect::ScanDrive(letter) => {
-                                spawn_drive_cleanup_scan(
+                                let started = spawn_drive_cleanup_scan(
                                     Arc::clone(&shared),
                                     letter,
                                     live_handle.clone(),
                                 );
-                                LiveOutcome::Update(next_spec)
+                                if started {
+                                    LiveOutcome::Update(next_spec)
+                                } else {
+                                    let guard = shared
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    LiveOutcome::Update(build_storage_gallery_spec(&guard, is_dark))
+                                }
                             }
                             StorageEffect::CleanDrive(letter, kinds) => {
-                                spawn_drive_cleanup_execute(
+                                let started = spawn_drive_cleanup_execute(
                                     Arc::clone(&shared),
                                     letter,
                                     kinds,
                                     live_handle.clone(),
                                     Arc::clone(&self.poll_snapshot),
                                 );
-                                LiveOutcome::Update(next_spec)
+                                if started {
+                                    LiveOutcome::Update(next_spec)
+                                } else {
+                                    let guard = shared
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    LiveOutcome::Update(build_storage_gallery_spec(&guard, is_dark))
+                                }
                             }
                         }
                     }

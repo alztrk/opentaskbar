@@ -21,7 +21,8 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use opentaskbar_shell::tracker::{self, RunningWindow};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WAIT_OBJECT_0,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow};
@@ -324,13 +325,56 @@ fn request_tray_snapshot(request: TraySnapshotRequest) -> bool {
     }
 }
 
+const INITIAL_IMAGE_PATH_CAPACITY: usize = 1024;
+const MAX_IMAGE_PATH_CAPACITY: usize = 32_768;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImagePathQueryResult {
+    Complete,
+    NeedsMore,
+    Failed,
+}
+
+fn query_image_path_with(
+    mut query: impl FnMut(&mut [u16], &mut u32) -> ImagePathQueryResult,
+) -> Option<String> {
+    let mut buf = vec![0u16; INITIAL_IMAGE_PATH_CAPACITY];
+    loop {
+        let mut len = u32::try_from(buf.len()).ok()?;
+        match query(&mut buf, &mut len) {
+            ImagePathQueryResult::Complete => {
+                let len = usize::try_from(len).ok()?;
+                if len == 0 || len > buf.len() {
+                    return None;
+                }
+                return Some(String::from_utf16_lossy(&buf[..len]));
+            }
+            ImagePathQueryResult::NeedsMore => {
+                let reported = usize::try_from(len).ok()?;
+                let doubled = buf.len().saturating_mul(2).min(MAX_IMAGE_PATH_CAPACITY);
+                let next = reported.max(doubled);
+                if next <= buf.len() || next > MAX_IMAGE_PATH_CAPACITY {
+                    return None;
+                }
+                buf.resize(next, 0);
+            }
+            ImagePathQueryResult::Failed => return None,
+        }
+    }
+}
+
 fn query_image_path(handle: HANDLE) -> Option<String> {
-    let mut buf = [0u16; 1024];
-    let mut len = buf.len() as u32;
-    // SAFETY: `handle` is a live process handle with query access and `buf` is a
-    // valid UTF-16 out buffer whose length is passed in `len`.
-    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) };
-    (ok != 0 && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    query_image_path_with(|buf, len| {
+        // SAFETY: `handle` is a live process handle with query access and `buf`
+        // is a valid UTF-16 out buffer whose length is passed in `len`.
+        if unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), len) } != 0 {
+            ImagePathQueryResult::Complete
+        } else if unsafe { GetLastError() } == ERROR_INSUFFICIENT_BUFFER {
+            ImagePathQueryResult::NeedsMore
+        } else {
+            ImagePathQueryResult::Failed
+        }
+    })
 }
 
 fn process_image_path(pid: u32) -> Option<String> {

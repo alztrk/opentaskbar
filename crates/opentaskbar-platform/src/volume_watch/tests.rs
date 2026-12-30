@@ -78,6 +78,31 @@ fn scalar_maps_to_rounded_clamped_percent() {
 }
 
 #[test]
+fn volume_read_requires_both_scalar_and_mute_to_succeed() {
+    // A failed getter must not be converted into a plausible zero/unmuted reading.
+    let level = VolumeLevel::from_scalar(0.42, true);
+    assert_eq!(
+        volume_level_from_reads(Ok::<f32, &str>(0.42), Ok::<bool, &str>(true)),
+        Some(level)
+    );
+    assert!(
+        volume_level_from_reads(
+            Err::<f32, &str>("scalar unavailable"),
+            Ok::<bool, &str>(false)
+        )
+        .is_none()
+    );
+    assert!(
+        volume_level_from_reads(Ok::<f32, &str>(0.42), Err::<bool, &str>("mute unavailable"))
+            .is_none()
+    );
+    assert_eq!(
+        volume_level_from_reads(Ok::<f32, &str>(0.42), Ok::<bool, &str>(true)),
+        Some(level)
+    );
+}
+
+#[test]
 fn pack_round_trips_level_and_mute() {
     for level in [
         VolumeLevel {

@@ -402,22 +402,35 @@ static BOOL HasTraversalComponent(LPCWSTR path) {
     return FALSE;
 }
 
+static BOOL IsValidSharedDataBase(LPCWSTR base) {
+    if (!base || base[0] == L'\0' || HasTraversalComponent(base)) return FALSE;
+    // Reject UNC roots, matching the watchdog's existing local-path safety policy.
+    if (base[0] == L'\\' && base[1] == L'\\') return FALSE;
+    BOOL drive_root = ((base[0] >= L'A' && base[0] <= L'Z') ||
+                       (base[0] >= L'a' && base[0] <= L'z')) &&
+                      base[1] == L':' &&
+                      (base[2] == L'\\' || base[2] == L'/');
+    return drive_root;
+}
+
+// Keep the native reader on the same root as Rust: use a valid, nonempty
+// LOCALAPPDATA override, falling back to the process temp directory otherwise.
+// Rust's std::env::temp_dir uses the same Windows temp lookup.
+static BOOL GetSharedDataBase(WCHAR *base, DWORD capacity) {
+    if (!base || capacity == 0) return FALSE;
+    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base, capacity);
+    if (length == 0 || length >= capacity || !IsValidSharedDataBase(base)) {
+        length = GetTempPathW(capacity, base);
+        if (length == 0 || length >= capacity) return FALSE;
+    }
+    return IsValidSharedDataBase(base);
+}
+
 static BOOL GetJournalPath(LPCWSTR fileName, WCHAR *path, DWORD capacity) {
     if (!fileName || !path || capacity == 0) return FALSE;
-    // Resolve LocalAppData through the Windows Shell API rather than the
-    // process environment block so a caller cannot redirect journal reads
-    // or deletes by spoofing LOCALAPPDATA.
     WCHAR localAppData[MAX_PATH] = {0};
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, SHGFP_TYPE_CURRENT, localAppData))) {
-        return FALSE;
-    }
-    if (localAppData[0] == L'\0' || HasTraversalComponent(localAppData)) {
-        return FALSE;
-    }
-    // Reject UNC paths and non-basename file names as defense-in-depth.
-    if (localAppData[0] == L'\\' && localAppData[1] == L'\\') {
-        return FALSE;
-    }
+    if (!GetSharedDataBase(localAppData, MAX_PATH)) return FALSE;
+    // Reject non-basename file names as defense-in-depth.
     if (wcschr(fileName, L'\\') != NULL || wcschr(fileName, L'/') != NULL ||
         HasTraversalComponent(fileName)) {
         return FALSE;

@@ -992,25 +992,66 @@ pub fn spawn_drive_cleanup_scan(
     shared: Arc<Mutex<StorageFlyoutState>>,
     letter: char,
     notify: LiveUpdateHandle,
+) -> bool {
+    spawn_drive_cleanup_scan_with(shared, letter, notify, |worker| {
+        std::thread::Builder::new()
+            .name("otb-storage-scan".to_owned())
+            .spawn(worker)
+            .map(|_| ())
+    })
+}
+
+fn scan_worker_start_failed(
+    shared: &Arc<Mutex<StorageFlyoutState>>,
+    letter: char,
+    notify: &LiveUpdateHandle,
 ) {
-    let _ = std::thread::Builder::new()
-        .name("otb-storage-scan".to_owned())
-        .spawn(move || {
-            let scan = telemetry::scan_drive_cleanup(letter);
-            if notify.is_closed() {
-                return;
+    let mut guard = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.phase == StorageCleanupPhase::Scanning
+        && guard.selected_drive_letter() == Some(letter.to_ascii_uppercase())
+    {
+        guard.phase = StorageCleanupPhase::Collapsed;
+        drop(guard);
+        notify.notify();
+    }
+}
+
+fn spawn_drive_cleanup_scan_with(
+    shared: Arc<Mutex<StorageFlyoutState>>,
+    letter: char,
+    notify: LiveUpdateHandle,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+) -> bool {
+    let failed_shared = Arc::clone(&shared);
+    let failed_notify = notify.clone();
+    let worker = Box::new(move || {
+        let scan = telemetry::scan_drive_cleanup(letter);
+        if notify.is_closed() {
+            return;
+        }
+        if let Ok(mut guard) = shared.lock() {
+            guard.scans.insert(scan.drive, scan.categories);
+            if guard.phase == StorageCleanupPhase::Scanning
+                && guard.selected_drive_letter() == Some(scan.drive)
+            {
+                guard.phase = StorageCleanupPhase::Checklist;
             }
-            if let Ok(mut guard) = shared.lock() {
-                guard.scans.insert(scan.drive, scan.categories);
-                if guard.phase == StorageCleanupPhase::Scanning
-                    && guard.selected_drive_letter() == Some(scan.drive)
-                {
-                    guard.phase = StorageCleanupPhase::Checklist;
-                }
-                drop(guard);
-                notify.notify();
-            }
-        });
+            drop(guard);
+            notify.notify();
+        }
+    });
+    match spawn(worker) {
+        Ok(()) => true,
+        Err(error) => {
+            opentaskbar_core::log::warn(format!(
+                "Storage cleanup scan worker failed to start: {error}"
+            ));
+            scan_worker_start_failed(&failed_shared, letter, &failed_notify);
+            false
+        }
+    }
 }
 
 /// Reads drives after a cleanup through the shared poll snapshot: the cleanup
@@ -1032,32 +1073,74 @@ pub fn spawn_drive_cleanup_execute(
     kinds: Vec<telemetry::CleanupCategoryKind>,
     notify: LiveUpdateHandle,
     snapshot: Arc<Mutex<WidgetPollSnapshot>>,
+) -> bool {
+    spawn_drive_cleanup_execute_with(shared, letter, kinds, notify, snapshot, |worker| {
+        std::thread::Builder::new()
+            .name("otb-storage-clean".to_owned())
+            .spawn(worker)
+            .map(|_| ())
+    })
+}
+
+fn cleanup_worker_start_failed(
+    shared: &Arc<Mutex<StorageFlyoutState>>,
+    letter: char,
+    notify: &LiveUpdateHandle,
 ) {
-    let _ = std::thread::Builder::new()
-        .name("otb-storage-clean".to_owned())
-        .spawn(move || {
-            let result = telemetry::clean_drive_categories(letter, &kinds);
-            // The cleanup changed free space, so the shared poll snapshot is
-            // invalidated and re-read through its own freshness check instead
-            // of a private disk scan: dock chips and island see the new values
-            // too, and a concurrent sample is reused.
-            let fresh_drives = drives_after_cleanup(&snapshot);
-            let fresh_scan = telemetry::scan_drive_cleanup(letter);
-            if let Ok(mut guard) = shared.lock() {
-                if !fresh_drives.is_empty() {
-                    guard.drives = fresh_drives;
-                }
-                guard.scans.insert(fresh_scan.drive, fresh_scan.categories);
-                guard.checked.clear();
-                guard.phase = StorageCleanupPhase::Done {
-                    drive: letter.to_ascii_uppercase(),
-                    freed_bytes: result.freed_bytes,
-                    skipped_files: result.skipped_files,
-                };
-                drop(guard);
-                notify.notify();
+    let mut guard = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.phase == StorageCleanupPhase::Cleaning
+        && guard.selected_drive_letter() == Some(letter.to_ascii_uppercase())
+    {
+        guard.reviewed = None;
+        guard.phase = StorageCleanupPhase::Checklist;
+        drop(guard);
+        notify.notify();
+    }
+}
+
+fn spawn_drive_cleanup_execute_with(
+    shared: Arc<Mutex<StorageFlyoutState>>,
+    letter: char,
+    kinds: Vec<telemetry::CleanupCategoryKind>,
+    notify: LiveUpdateHandle,
+    snapshot: Arc<Mutex<WidgetPollSnapshot>>,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+) -> bool {
+    let failed_shared = Arc::clone(&shared);
+    let failed_notify = notify.clone();
+    let worker = Box::new(move || {
+        let result = telemetry::clean_drive_categories(letter, &kinds);
+        // The cleanup changed free space, so the shared poll snapshot is
+        // invalidated and re-read through its own freshness check instead
+        // of a private disk scan: dock chips and island see the new values
+        // too, and a concurrent sample is reused.
+        let fresh_drives = drives_after_cleanup(&snapshot);
+        let fresh_scan = telemetry::scan_drive_cleanup(letter);
+        if let Ok(mut guard) = shared.lock() {
+            if !fresh_drives.is_empty() {
+                guard.drives = fresh_drives;
             }
-        });
+            guard.scans.insert(fresh_scan.drive, fresh_scan.categories);
+            guard.checked.clear();
+            guard.phase = StorageCleanupPhase::Done {
+                drive: letter.to_ascii_uppercase(),
+                freed_bytes: result.freed_bytes,
+                skipped_files: result.skipped_files,
+            };
+            drop(guard);
+            notify.notify();
+        }
+    });
+    match spawn(worker) {
+        Ok(()) => true,
+        Err(error) => {
+            opentaskbar_core::log::warn(format!("Storage cleanup worker failed to start: {error}"));
+            cleanup_worker_start_failed(&failed_shared, letter, &failed_notify);
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1348,6 +1431,66 @@ mod tests {
             apply_storage_click(&mut state, STORAGE_DRIVE_BASE + 1),
             StorageEffect::OpenDrive('D')
         );
+    }
+
+    #[test]
+    fn storage_worker_start_failures_restore_retryable_phases() {
+        let category = telemetry::CleanupCategory {
+            kind: telemetry::CleanupCategoryKind::TempFiles,
+            bytes: 42,
+            file_count: 1,
+        };
+        let mut state = StorageFlyoutState::new(vec![telemetry::DriveSpace {
+            letter: 'C',
+            free_gb: 20.0,
+            total_gb: 100.0,
+        }]);
+        let shared = Arc::new(Mutex::new(state.clone()));
+        let notify = LiveUpdateHandle::new();
+        shared.lock().unwrap().phase = StorageCleanupPhase::Scanning;
+
+        let scan_started =
+            spawn_drive_cleanup_scan_with(Arc::clone(&shared), 'C', notify.clone(), |_| {
+                Err(std::io::Error::other("injected scan spawn failure"))
+            });
+        assert!(!scan_started);
+        assert_eq!(shared.lock().unwrap().phase, StorageCleanupPhase::Collapsed);
+        assert_eq!(
+            apply_storage_click(&mut shared.lock().unwrap(), STORAGE_TOGGLE_CLEANUP),
+            StorageEffect::ScanDrive('C'),
+            "the failed scan can be retried"
+        );
+
+        state.scans.insert('C', vec![category.clone()]);
+        state.phase = StorageCleanupPhase::Checklist;
+        state.checked.insert(category.kind);
+        assert_eq!(
+            apply_storage_click(&mut state, STORAGE_REVIEW_CLEAN),
+            StorageEffect::None
+        );
+        assert_eq!(
+            apply_storage_click(&mut state, STORAGE_CONFIRM_CLEAN),
+            StorageEffect::CleanDrive('C', vec![category.kind])
+        );
+        let shared = Arc::new(Mutex::new(state));
+        let snapshot = Arc::new(Mutex::new(WidgetPollSnapshot::default()));
+        let cleanup_started = spawn_drive_cleanup_execute_with(
+            Arc::clone(&shared),
+            'C',
+            vec![category.kind],
+            notify,
+            snapshot,
+            |_| Err(std::io::Error::other("injected cleanup spawn failure")),
+        );
+        assert!(!cleanup_started);
+        let mut guard = shared.lock().unwrap();
+        assert_eq!(guard.phase, StorageCleanupPhase::Checklist);
+        assert!(guard.checked.contains(&category.kind));
+        assert_eq!(
+            apply_storage_click(&mut guard, STORAGE_REVIEW_CLEAN),
+            StorageEffect::None
+        );
+        assert_eq!(guard.phase, StorageCleanupPhase::Confirm);
     }
 
     /// Native offscreen PNG dump harness for Team A (`stats`, `netspeed`, `storage`)

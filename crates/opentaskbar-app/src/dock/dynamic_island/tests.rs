@@ -1152,6 +1152,129 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         opacity_label: "Opacity",
         opacity: 96,
     }));
+    for page in [
+        crate::widgets::island_system::QuickSettingsPage::Connectivity,
+        crate::widgets::island_system::QuickSettingsPage::DisplaySound,
+        crate::widgets::island_system::QuickSettingsPage::System,
+    ] {
+        let mut page_card = quick_card.clone();
+        let SystemCard::Quick(page_quick) = &mut page_card else {
+            unreachable!();
+        };
+        page_quick.page = page;
+        let ltr = island_system_detail_layout_for_direction(
+            &page_card,
+            360.0,
+            MEDIA_EXPANDED_HEADER_DIPS,
+            MEDIA_EXPANDED_HEADER_DIPS + page_card.expanded_height(),
+            island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+            opentaskbar_ui::direction::Direction::Ltr,
+        );
+        let rtl = island_system_detail_layout_for_direction(
+            &page_card,
+            360.0,
+            MEDIA_EXPANDED_HEADER_DIPS,
+            MEDIA_EXPANDED_HEADER_DIPS + page_card.expanded_height(),
+            island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+            opentaskbar_ui::direction::Direction::Rtl,
+        );
+        let ltr_system = ltr.system.as_ref().unwrap();
+        let rtl_system = rtl.system.as_ref().unwrap();
+        let rect_matches = |actual: (f32, f32, f32, f32), expected: (f32, f32, f32, f32)| {
+            [
+                actual.0 - expected.0,
+                actual.1 - expected.1,
+                actual.2 - expected.2,
+                actual.3 - expected.3,
+            ]
+            .into_iter()
+            .all(|delta| delta.abs() < 0.01)
+        };
+        let vertical_matches = |actual: (f32, f32, f32, f32), expected: (f32, f32, f32, f32)| {
+            (actual.1 - expected.1).abs() < 0.01 && (actual.3 - expected.3).abs() < 0.01
+        };
+        for (ltr_tile, rtl_tile) in ltr_system.tiles.iter().zip(&rtl_system.tiles) {
+            assert!(
+                (rtl_tile.0 - (ltr.panel.0 + ltr.panel.2 - ltr_tile.2)).abs() < 0.01,
+                "{page:?}"
+            );
+            assert!(
+                (rtl_tile.2 - (ltr.panel.0 + ltr.panel.2 - ltr_tile.0)).abs() < 0.01,
+                "{page:?}"
+            );
+            assert!(vertical_matches(*rtl_tile, *ltr_tile), "{page:?}");
+        }
+        for (ltr_dot, rtl_dot) in ltr_system.page_dots.iter().zip(&rtl_system.page_dots) {
+            assert!(
+                (rtl_dot.0 - (ltr.panel.0 + ltr.panel.2 - ltr_dot.2)).abs() < 0.01,
+                "{page:?}"
+            );
+            assert!(
+                (rtl_dot.2 - (ltr.panel.0 + ltr.panel.2 - ltr_dot.0)).abs() < 0.01,
+                "{page:?}"
+            );
+            assert!(vertical_matches(*rtl_dot, *ltr_dot), "{page:?}");
+        }
+        assert!(
+            ltr_system.page_dots[0].0 > ltr_system.tiles[2].2,
+            "LTR page dots must occupy inline end for {page:?}"
+        );
+        assert!(
+            rtl_system.page_dots[0].2 < rtl_system.tiles[0].0,
+            "RTL page dots must occupy inline end for {page:?}"
+        );
+        assert_eq!(
+            &ltr.buttons[ltr.buttons.len() - ltr_system.page_dots.len()..],
+            ltr_system.page_dots.as_slice()
+        );
+        assert_eq!(
+            &rtl.buttons[rtl.buttons.len() - rtl_system.page_dots.len()..],
+            rtl_system.page_dots.as_slice()
+        );
+        let tile_buttons = match page {
+            crate::widgets::island_system::QuickSettingsPage::Connectivity => {
+                for pair_index in [0, 2] {
+                    let (first, second) = (ltr.buttons[pair_index], ltr.buttons[pair_index + 1]);
+                    assert!(
+                        rect_matches(
+                            (first.0, first.1, second.2, first.3),
+                            ltr_system.tiles[pair_index / 2]
+                        ),
+                        "LTR split hit regions must match the painted tile"
+                    );
+                    let (first, second) = (rtl.buttons[pair_index], rtl.buttons[pair_index + 1]);
+                    assert!(
+                        rect_matches(
+                            (second.0, first.1, first.2, first.3),
+                            rtl_system.tiles[pair_index / 2]
+                        ),
+                        "RTL split hit regions must match the painted tile"
+                    );
+                }
+                assert!(rect_matches(ltr.buttons[4], ltr_system.tiles[2]));
+                assert!(rect_matches(rtl.buttons[4], rtl_system.tiles[2]));
+                5
+            }
+            crate::widgets::island_system::QuickSettingsPage::DisplaySound
+            | crate::widgets::island_system::QuickSettingsPage::System => {
+                for (button, tile) in ltr.buttons.iter().zip(&ltr_system.tiles) {
+                    assert!(
+                        rect_matches(*button, *tile),
+                        "LTR action index maps to its tile"
+                    );
+                }
+                for (button, tile) in rtl.buttons.iter().zip(&rtl_system.tiles) {
+                    assert!(
+                        rect_matches(*button, *tile),
+                        "RTL action index maps to its tile"
+                    );
+                }
+                3
+            }
+        };
+        assert!(tile_buttons <= ltr.buttons.len() - ltr_system.page_dots.len());
+        assert!(tile_buttons <= rtl.buttons.len() - rtl_system.page_dots.len());
+    }
     let quick_layout = island_system_detail_layout(
         &quick_card,
         360.0,

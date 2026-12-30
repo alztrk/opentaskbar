@@ -18,7 +18,7 @@ use windows::Win32::Media::Audio::{
     IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
-use windows::core::{BOOL, Interface, PCWSTR, Result, implement};
+use windows::core::{Interface, PCWSTR, Result, implement};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -53,6 +53,13 @@ impl VolumeLevel {
             muted: bits & 0x100 != 0,
         }
     }
+}
+
+fn volume_level_from_reads<ScalarError, MuteError>(
+    scalar: std::result::Result<f32, ScalarError>,
+    muted: std::result::Result<bool, MuteError>,
+) -> Option<VolumeLevel> {
+    Some(VolumeLevel::from_scalar(scalar.ok()?, muted.ok()?))
 }
 
 /// State shared between the Core Audio callback threads and the dock UI thread.
@@ -234,14 +241,18 @@ impl VolumeWatcher {
                 opentaskbar_core::log::warn(format!("Volume change notifications failed: {err}"));
                 return None;
             }
-            let level = VolumeLevel::from_scalar(
-                endpoint.GetMasterVolumeLevelScalar().unwrap_or(0.0),
-                endpoint.GetMute().is_ok_and(BOOL::as_bool),
-            );
-            (endpoint, level)
+            let scalar = endpoint.GetMasterVolumeLevelScalar();
+            let muted = endpoint.GetMute().map(windows::core::BOOL::as_bool);
+            if let Err(err) = &scalar {
+                opentaskbar_core::log::warn(format!("Default output volume read failed: {err}"));
+            }
+            if let Err(err) = &muted {
+                opentaskbar_core::log::warn(format!("Default output mute read failed: {err}"));
+            }
+            (endpoint, volume_level_from_reads(scalar, muted))
         };
         self.endpoint = Some(endpoint);
-        Some(level)
+        level
     }
 
     /// Newest reading for a queued level message; re-arms the next post.

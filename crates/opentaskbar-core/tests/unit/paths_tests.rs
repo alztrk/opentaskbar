@@ -1,4 +1,5 @@
 use super::*;
+use std::ffi::OsStr;
 
 #[test]
 fn all_shared_paths_live_under_the_reference_folder_name() {
@@ -44,5 +45,34 @@ fn all_shared_paths_live_under_the_reference_folder_name() {
     assert_eq!(
         shared_app_data_dir().file_name().unwrap(),
         APP_DATA_FOLDER_NAME
+    );
+}
+
+#[test]
+fn shared_data_base_uses_a_nonempty_override_and_falls_back_for_absent_or_empty_values() {
+    let temp = Path::new(r"C:\Temp");
+    assert_eq!(shared_data_base(None, temp), temp);
+    assert_eq!(shared_data_base(Some(OsStr::new("")), temp), temp);
+
+    let override_path = Path::new(r"D:\OpenTaskbarData");
+    assert_eq!(
+        shared_data_base(Some(override_path.as_os_str()), temp),
+        override_path
+    );
+    assert_eq!(
+        shared_data_base(Some(OsStr::new(r"relative\data")), temp),
+        temp
+    );
+    assert_eq!(
+        shared_data_base(Some(OsStr::new(r"C:\..\unsafe")), temp),
+        temp
+    );
+    assert_eq!(
+        shared_data_base(Some(OsStr::new(r"C:\.\unsafe")), temp),
+        temp
+    );
+    assert_eq!(
+        shared_data_base(Some(OsStr::new(r"\\server\share")), temp),
+        temp
     );
 }
