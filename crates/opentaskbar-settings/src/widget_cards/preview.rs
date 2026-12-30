@@ -387,7 +387,7 @@ fn cache_render_image(
     }
     let image =
         render().map(|pixels| Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)])))?;
-    let _ = cache.set(image);
+    let _set_result = cache.set(image);
     cache
         .get()
         .ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
@@ -2084,7 +2084,7 @@ fn with_preview_fixtures(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn chip_image_cache_retries_after_a_transient_render_failure() {
+    fn chip_image_cache_retries_after_a_transient_render_failure() -> windows::core::Result<()> {
         let cache = std::cell::OnceCell::new();
         let mut attempts = 0;
         let failed = super::cache_render_image(&cache, || {
@@ -2097,13 +2097,11 @@ mod tests {
         let rendered = super::cache_render_image(&cache, || {
             attempts += 1;
             Ok(image::RgbaImage::new(1, 1))
-        })
-        .expect("second render succeeds");
+        })?;
         assert_eq!(attempts, 2);
-        assert!(std::sync::Arc::ptr_eq(
-            rendered,
-            cache.get().expect("successful image cached")
-        ));
+        let cached = cache.get().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        assert!(std::sync::Arc::ptr_eq(rendered, cached));
+        Ok(())
     }
 
     use super::*;

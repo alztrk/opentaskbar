@@ -20,7 +20,7 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
+        let _cleanup_result = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -40,7 +40,7 @@ fn update_stamp_stops_matching_after_a_later_writer_commits() -> std::io::Result
     );
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let mut second_writer = None;
-    let (_, first_stamp) = settings::update_settings_with_stamp(&path, |_| {
+    let first_update = settings::update_settings_with_stamp(&path, |_| {
         second_writer = Some(std::thread::spawn(move || {
             started_tx.send(()).map_err(std::io::Error::other)?;
             settings::update_settings_with_stamp(&second_path, |_| {
@@ -49,18 +49,19 @@ fn update_stamp_stops_matching_after_a_later_writer_commits() -> std::io::Result
         }));
         started_rx.recv().map_err(std::io::Error::other)?;
         Ok::<_, std::io::Error>(Some(first))
-    })?
-    .ok_or_else(|| std::io::Error::other("first update returned no snapshot"))?;
+    })?;
+    let (_, first_stamp) =
+        first_update.ok_or_else(|| std::io::Error::other("first update returned no snapshot"))?;
     let first_stamp =
-        first_stamp.ok_or_else(|| std::io::Error::other("first update has no file stamp"))?;
+        first_stamp.ok_or_else(|| std::io::Error::other("first update returned no file stamp"))?;
     let second_update = second_writer
         .ok_or_else(|| std::io::Error::other("second writer was not started"))?
         .join()
         .map_err(|_| std::io::Error::other("second writer thread panicked"))??;
     let (_, second_stamp) =
         second_update.ok_or_else(|| std::io::Error::other("second update returned no snapshot"))?;
-    let second_stamp =
-        second_stamp.ok_or_else(|| std::io::Error::other("second update has no file stamp"))?;
+    let second_stamp = second_stamp
+        .ok_or_else(|| std::io::Error::other("second update returned no file stamp"))?;
 
     assert_ne!(first_stamp, second_stamp);
     assert!(!settings::settings_file_matches_stamp(&path, first_stamp));

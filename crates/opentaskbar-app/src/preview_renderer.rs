@@ -41,15 +41,13 @@ pub fn install_studio() {
 fn retryable_get_or_init<T, E>(
     cell: &OnceCell<T>,
     init: impl FnOnce() -> std::result::Result<T, E>,
-) -> std::result::Result<&T, E> {
+) -> std::result::Result<Option<&T>, E> {
     if let Some(value) = cell.get() {
-        return Ok(value);
+        return Ok(Some(value));
     }
     let value = init()?;
-    let _ = cell.set(value);
-    Ok(cell
-        .get()
-        .expect("OnceCell is set unless another initializer won"))
+    let _set_result = cell.set(value);
+    Ok(cell.get())
 }
 
 impl DockChipPreviewRenderer {
@@ -63,7 +61,8 @@ impl DockChipPreviewRenderer {
     /// The engine, with its cached text dropped when the user picked another font
     /// or size since the last preview.
     fn engine(&self) -> Result<&DcompEngine> {
-        let engine = retryable_get_or_init(&self.engine, DcompEngine::for_previews)?;
+        let engine = retryable_get_or_init(&self.engine, DcompEngine::for_previews)?
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let font = (
             opentaskbar_design::fonts::dwrite_ui_family(),
             opentaskbar_design::fonts::font_revision(),
@@ -669,7 +668,8 @@ mod tests {
     use opentaskbar_widgets::telemetry::BluetoothDeviceKind as Kind;
 
     #[test]
-    fn preview_engine_initialization_retries_after_a_transient_error() {
+    fn preview_engine_initialization_retries_after_a_transient_error()
+    -> std::result::Result<(), &'static str> {
         let cell = OnceCell::new();
         let mut attempts = 0;
         assert_eq!(
@@ -680,15 +680,14 @@ mod tests {
             Err("transient")
         );
         assert!(cell.get().is_none());
-        assert_eq!(
-            *retryable_get_or_init(&cell, || {
-                attempts += 1;
-                Ok::<_, &str>(17)
-            })
-            .expect("second attempt succeeds"),
-            17
-        );
+        let value = retryable_get_or_init(&cell, || {
+            attempts += 1;
+            Ok::<_, &str>(17)
+        })?
+        .ok_or("successful initialization left the cell empty")?;
+        assert_eq!(*value, 17);
         assert_eq!(attempts, 2);
+        Ok(())
     }
 
     fn paint_stats_dock_chip(

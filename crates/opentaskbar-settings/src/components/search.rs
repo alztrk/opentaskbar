@@ -221,29 +221,6 @@ pub fn searchable_row(
     accent: u32,
     close: DropdownSelectHandler,
 ) -> AnyElement {
-    searchable_row_with_height(
-        id,
-        theme,
-        opt_index,
-        opt,
-        is_active,
-        accent,
-        SEARCH_ROW_H_PX,
-        close,
-    )
-}
-
-#[allow(clippy::too_many_arguments)] // the row's identity, accessibility state and geometry stay explicit
-fn searchable_row_with_height(
-    id: &str,
-    theme: &UiTheme,
-    opt_index: usize,
-    opt: &DropdownOption,
-    is_active: bool,
-    accent: u32,
-    row_height: f32,
-    close: DropdownSelectHandler,
-) -> AnyElement {
     dropdown_option_row(
         &format!("sdd-opt-{id}"),
         theme,
@@ -251,7 +228,7 @@ fn searchable_row_with_height(
         opt,
         is_active,
         accent,
-        row_height,
+        SEARCH_ROW_H_PX,
         10.0,
         plainui::accessibility::SemanticRole::ListItem,
         Some(close),
@@ -664,15 +641,17 @@ pub fn searchable_dropdown_with_state(
                 continue;
             };
             let is_active = active_option_index == Some(opt_index);
-            menu_list = menu_list.child(searchable_row_with_height(
-                &id,
+            menu_list = menu_list.child(dropdown_option_row(
+                &format!("sdd-opt-{id}"),
                 theme,
                 opt_index,
                 opt,
                 is_active,
                 ring,
                 row_height,
-                on_close.clone(),
+                10.0,
+                plainui::accessibility::SemanticRole::ListItem,
+                Some(on_close.clone()),
             ));
         }
 

@@ -9,6 +9,14 @@
 )]
 use crate::*;
 
+pub type BrushPickerSnapshot = (
+    Hsv,
+    u8,
+    Vec<opentaskbar_design::tokens::Rgba>,
+    Vec<f64>,
+    usize,
+);
+
 pub const SETTINGS_ARG: &str = "--settings";
 pub const RELOAD_MSG_NAME: &str = "OpenTaskBarReloadSettings";
 
@@ -1046,14 +1054,6 @@ pub(crate) struct PlainInput {
     pub(crate) spec: PlainInputSpec,
 }
 
-pub(crate) type BrushSnapshot = (
-    Hsv,
-    u8,
-    Vec<opentaskbar_design::tokens::Rgba>,
-    Vec<f64>,
-    usize,
-);
-
 pub struct SettingsView {
     pub page: SettingsPage,
     pub(crate) selected_account_provider: &'static str,
@@ -1320,7 +1320,7 @@ pub struct SettingsView {
     // Shared Figma-style color & gradient brush picker modal state.
     pub brush_picker_open: bool,
     /// Brush state captured when the picker opened; Close restores it.
-    pub brush_snapshot: Option<BrushSnapshot>,
+    pub brush_snapshot: Option<BrushPickerSnapshot>,
     /// Drag offset of the movable picker card, in DIPs.
     pub brush_modal_offset: (f32, f32),
     /// Last pointer position while dragging the card header.
