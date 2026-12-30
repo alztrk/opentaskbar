@@ -22,7 +22,13 @@ fn xml_escaping_and_templates() {
 fn activation_argument_matches_update_forms() {
     assert!(handle_activation_argument("--update"));
     assert!(handle_activation_argument("action=update"));
+    assert!(handle_activation_argument("action=update&source=toast"));
+    assert!(handle_activation_argument("action=update?source=toast"));
     assert!(!handle_activation_argument("--settings"));
+    assert!(!handle_activation_argument("--updated"));
+    assert!(!handle_activation_argument("---update"));
+    assert!(!handle_activation_argument("action=updated"));
+    assert!(!handle_activation_argument("action=update-now"));
 }
 
 #[test]

@@ -262,8 +262,15 @@ pub fn active_toasts() -> Vec<ActiveToast> {
 
 /// Handles a toast activation CLI argument (`--update`, `action=update` or an update URL).
 pub fn handle_activation_argument(argument: &str) -> bool {
-    let normalized = argument.trim().trim_start_matches('-').to_ascii_lowercase();
-    normalized == "update" || normalized.starts_with("action=update")
+    let normalized = argument.trim().to_ascii_lowercase();
+    if matches!(normalized.as_str(), "update" | "--update") {
+        return true;
+    }
+    normalized
+        .strip_prefix("action=update")
+        .is_some_and(|suffix| {
+            suffix.is_empty() || suffix.starts_with('&') || suffix.starts_with('?')
+        })
 }
 
 #[cfg(test)]
