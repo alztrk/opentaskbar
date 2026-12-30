@@ -533,7 +533,9 @@ impl DockChipPreviewRenderer {
         options: crate::dock::dcomp::SystemSurfacePaintOptions,
     ) -> Result<image::RgbaImage> {
         let engine = self.engine()?;
-        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut preview_settings =
+            crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        preview_settings.animations_enabled = settings.animations_enabled;
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(
             &mut runtime,
@@ -583,7 +585,9 @@ impl DockChipPreviewRenderer {
         };
 
         let engine = self.engine()?;
-        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        let mut preview_settings =
+            crate::widgets::preview_fixtures::preview_studio_settings(settings);
+        preview_settings.animations_enabled = settings.animations_enabled;
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(
             &mut runtime,
@@ -1406,7 +1410,9 @@ mod tests {
             animations_enabled: false,
             ..DockSettings::default()
         };
-        let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+        let mut preview_settings =
+            crate::widgets::preview_fixtures::preview_studio_settings(&settings);
+        preview_settings.animations_enabled = false;
         let engine = renderer.engine().expect("DComp preview engine");
 
         for is_dark in [true, false] {
