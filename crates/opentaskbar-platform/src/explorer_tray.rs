@@ -33,8 +33,9 @@
 //! caller's framework callbacks and Dock fallback menu can run. If UIA times
 //! out before dispatch starts, the worker is cancelled before fallback; if
 //! dispatch already started, the caller suppresses its fallback to avoid a
-//! second menu. All UIA work happens on a short-lived MTA worker bounded by
-//! [`FORWARD_TIMEOUT`], so a hung Explorer can never freeze the dock.
+//! second menu. UIA discovery and dispatch happen on short-lived MTA workers.
+//! Activation waits use [`FORWARD_TIMEOUT`]; context-menu callbacks have a
+//! smaller budget so a slow Explorer falls back without freezing the flyout.
 #![cfg(windows)]
 
 use std::ffi::OsStr;
@@ -73,7 +74,11 @@ use crate::win32_helpers::{pt_in_rect, wide};
 
 /// Upper bound the caller waits for the UIA worker before falling back.
 pub const FORWARD_TIMEOUT: Duration = Duration::from_millis(2_500);
-/// UIA connection/transaction timeout, kept below [`FORWARD_TIMEOUT`].
+/// Keep the context-menu decision window short because it is called from the
+/// flyout input callback; slow Explorer UIA falls back to the Dock menu.
+const CONTEXT_MENU_FORWARD_TIMEOUT: Duration = Duration::from_millis(250);
+/// Bound individual UIA calls on their worker threads. A context-menu caller
+/// can cancel sooner without waiting for this timeout to elapse.
 const UIA_TIMEOUT_MS: u32 = 1_500;
 /// Minimum name length; exact non-Latin tooltips can be shorter.
 const MIN_KEY_CHARS: usize = 3;
@@ -1093,7 +1098,13 @@ fn find_and_forward(
 /// Uses bounded UI Automation requests and may reveal the native overflow
 /// once if the target is unavailable in the initial search.
 pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> ExplorerTrayForward {
-    forward_with_overflow_retry(target, TrayAction::ContextMenu, None, || true)
+    forward_with_overflow_retry(
+        target,
+        TrayAction::ContextMenu,
+        None,
+        CONTEXT_MENU_FORWARD_TIMEOUT,
+        || true,
+    )
 }
 
 /// Invokes the uniquely matched native Explorer notification icon.
@@ -1102,7 +1113,13 @@ pub fn forward_explorer_tray_primary_activation(
     source: POINT,
     is_current: impl Fn() -> bool + Send + Sync + 'static,
 ) -> ExplorerTrayForward {
-    forward_with_overflow_retry(target, TrayAction::Primary, Some(source), is_current)
+    forward_with_overflow_retry(
+        target,
+        TrayAction::Primary,
+        Some(source),
+        FORWARD_TIMEOUT,
+        is_current,
+    )
 }
 
 /// Forward an explicit double-click to Explorer's actual tray button. If the
@@ -1116,6 +1133,7 @@ pub fn forward_explorer_tray_double_click(
         target,
         TrayAction::DoubleClick(source),
         Some(source),
+        FORWARD_TIMEOUT,
         is_current,
     )
 }
@@ -1130,6 +1148,7 @@ fn forward_with_overflow_retry(
     target: &ExplorerTrayTarget<'_>,
     action: TrayAction,
     source: Option<POINT>,
+    timeout: Duration,
     is_current: impl Fn() -> bool + Send + Sync + 'static,
 ) -> ExplorerTrayForward {
     // A target without any matchable identity can never match in the taskbar
@@ -1141,7 +1160,7 @@ fn forward_with_overflow_retry(
     let Some(source) = source.or_else(current_cursor_pos) else {
         return ExplorerTrayForward::Unavailable;
     };
-    let deadline = Instant::now() + FORWARD_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let current = Arc::new(is_current);
     let check = Arc::clone(&current);
     let outcome =
@@ -1196,13 +1215,6 @@ fn forward_explorer_tray(
     if remaining.is_zero() {
         return ExplorerTrayForward::Unavailable;
     }
-    let Some(tray) = discover_explorer_tray() else {
-        return ExplorerTrayForward::Unavailable;
-    };
-    let remaining = remaining_forward_budget(deadline, Instant::now());
-    if remaining.is_zero() {
-        return ExplorerTrayForward::Unavailable;
-    }
     let dispatch_state = Arc::new(AtomicU8::new(FORWARD_PENDING));
     let worker_dispatch_state = Arc::clone(&dispatch_state);
     let target_pid = target.pid;
@@ -1215,18 +1227,26 @@ fn forward_explorer_tray(
     let spawned = std::thread::Builder::new()
         .name("opentaskbar-explorer-tray".to_owned())
         .spawn(move || {
-            let outcome = find_and_forward(
-                &tray,
-                IconTarget {
-                    keys: &keys,
-                    pid: target_pid,
-                    registration: &registration,
-                },
-                &worker_dispatch_state,
-                action,
-                source,
-                &is_current,
-            );
+            let outcome =
+                discover_explorer_tray().map_or(ExplorerTrayForward::Unavailable, |tray| {
+                    if !is_current()
+                        || worker_dispatch_state.load(Ordering::Acquire) != FORWARD_PENDING
+                    {
+                        return ExplorerTrayForward::Unavailable;
+                    }
+                    find_and_forward(
+                        &tray,
+                        IconTarget {
+                            keys: &keys,
+                            pid: target_pid,
+                            registration: &registration,
+                        },
+                        &worker_dispatch_state,
+                        action,
+                        source,
+                        &is_current,
+                    )
+                });
             // The caller may have stopped waiting; a closed channel is expected then.
             let _: Result<(), _> = sender.send(outcome);
         });

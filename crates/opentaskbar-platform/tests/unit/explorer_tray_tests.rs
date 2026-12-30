@@ -65,6 +65,19 @@ fn explorer_forward_retries_share_one_absolute_budget() {
 }
 
 #[test]
+fn context_menu_forward_uses_a_short_shared_budget() {
+    assert!(CONTEXT_MENU_FORWARD_TIMEOUT < FORWARD_TIMEOUT);
+
+    let start = Instant::now();
+    let deadline = start + CONTEXT_MENU_FORWARD_TIMEOUT;
+    assert_eq!(
+        remaining_forward_budget(deadline, start),
+        CONTEXT_MENU_FORWARD_TIMEOUT
+    );
+    assert!(remaining_forward_budget(deadline, deadline).is_zero());
+}
+
+#[test]
 fn short_localized_tray_tooltip_matches_its_exact_label() {
     let keys = MatchKeys::new(&target(Some("微信"), "Weixin", r"C:\Apps\Weixin.exe"));
     assert_eq!(keys.rank(" 微信"), Some(MatchRank::Tooltip));
