@@ -292,6 +292,56 @@ fn stale_settings_edge_is_replaced_by_the_anchor_geometry() {
         consistent_edge(DockEdge::Left, side, w, 144),
         DockEdge::Left
     );
+
+    let top_left = Anchor {
+        left: 0,
+        top: 0,
+        right: 60,
+        bottom: 40,
+    };
+    let top_right = Anchor {
+        left: 1860,
+        top: 0,
+        right: 1920,
+        bottom: 40,
+    };
+    assert_eq!(
+        consistent_edge(DockEdge::Bottom, top_left, w, 96),
+        DockEdge::Left
+    );
+    assert_eq!(
+        consistent_edge(DockEdge::Bottom, top_right, w, 96),
+        DockEdge::Right
+    );
+}
+
+#[test]
+fn unknown_dock_edge_uses_bottom_geometry_for_every_flyout() {
+    let anchor = Anchor {
+        left: 860,
+        top: 1000,
+        right: 920,
+        bottom: 1040,
+    };
+    let w = work();
+    assert_eq!(
+        consistent_edge(DockEdge::Unknown, anchor, w, 96),
+        DockEdge::Bottom
+    );
+    for (width, height) in [(640, 724), (640, 500), (420, 480)] {
+        assert_eq!(
+            compute_target(anchor, width, height, w, DockEdge::Unknown, 96),
+            compute_target(anchor, width, height, w, DockEdge::Bottom, 96)
+        );
+        assert_eq!(
+            compute_search_target(anchor, width, height, w, DockEdge::Unknown, 96),
+            compute_search_target(anchor, width, height, w, DockEdge::Bottom, 96)
+        );
+        assert_eq!(
+            compute_control_center_target(anchor, width, height, w, DockEdge::Unknown, 96),
+            compute_control_center_target(anchor, width, height, w, DockEdge::Bottom, 96)
+        );
+    }
 }
 
 #[test]
@@ -417,6 +467,9 @@ fn verified_open_needs_a_new_window() {
     assert!(open_is_verified(Some(7), Some(42)));
     assert!(!open_is_verified(Some(42), Some(42)));
     assert!(!open_is_verified(None, None));
+    assert!(!open_transition_is_verified(Some(42), Some(42), false));
+    assert!(open_transition_is_verified(Some(42), Some(42), true));
+    assert!(open_transition_is_verified(None, Some(42), false));
 }
 
 #[test]
@@ -474,11 +527,12 @@ fn pid_exe_cache_expires_at_two_seconds() {
 #[test]
 fn pid_exe_lookup_is_skipped_until_ttl_expires() {
     let pid = u32::MAX - 11; // test-only PID, never a real Start host
+    let creation_time = 42;
     let base = Instant::now();
     let calls = Cell::new(0);
     let exe = r"C:\Windows\SystemApps\StartMenuExperienceHost.exe".to_owned();
 
-    let hit = cached_process_exe_with(pid, base, |_| {
+    let hit = cached_process_exe_with(pid, creation_time, base, |_| {
         calls.set(calls.get() + 1);
         Some(exe.clone())
     });
@@ -487,17 +541,22 @@ fn pid_exe_lookup_is_skipped_until_ttl_expires() {
 
     // Still fresh: the lookup closure must not run at all (no OpenProcess /
     // QueryFullProcessImageNameW on the 200 ms anchor tick).
-    let hit = cached_process_exe_with(pid, base + Duration::from_millis(1999), |_| {
-        calls.set(calls.get() + 1);
-        None
-    });
+    let hit = cached_process_exe_with(
+        pid,
+        creation_time,
+        base + Duration::from_millis(1999),
+        |_| {
+            calls.set(calls.get() + 1);
+            None
+        },
+    );
     assert!(hit.is_some_and(|path| exe_is_start_host(&path)));
     assert_eq!(calls.get(), 1);
 
     // Expired: one fresh lookup, and a failure is cached as an empty string.
     let expired = base + PID_EXE_CACHE_TTL;
     assert!(
-        cached_process_exe_with(pid, expired, |_| {
+        cached_process_exe_with(pid, creation_time, expired, |_| {
             calls.set(calls.get() + 1);
             None
         })
@@ -505,10 +564,15 @@ fn pid_exe_lookup_is_skipped_until_ttl_expires() {
     );
     assert_eq!(calls.get(), 2);
     assert!(
-        cached_process_exe_with(pid, expired + Duration::from_millis(1), |_| {
-            calls.set(calls.get() + 1);
-            Some(exe)
-        })
+        cached_process_exe_with(
+            pid,
+            creation_time,
+            expired + Duration::from_millis(1),
+            |_| {
+                calls.set(calls.get() + 1);
+                Some(exe)
+            }
+        )
         .is_none()
     );
     assert_eq!(calls.get(), 2);
@@ -517,10 +581,28 @@ fn pid_exe_lookup_is_skipped_until_ttl_expires() {
 }
 
 #[test]
+fn pid_exe_cache_requeries_when_a_pid_is_reused() {
+    let pid = u32::MAX - 12;
+    let now = Instant::now();
+    let start = r"C:\Windows\SystemApps\StartMenuExperienceHost.exe".to_owned();
+    let unrelated = r"C:\Temp\unrelated.exe".to_owned();
+    let first = cached_process_exe_with(pid, 101, now, |_| Some(start.clone()));
+    assert!(first.is_some_and(|exe| exe_is_start_host(&exe)));
+    let mut calls = 0;
+    let second = cached_process_exe_with(pid, 202, now + Duration::from_millis(1), |_| {
+        calls += 1;
+        Some(unrelated.clone())
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(second.as_deref(), Some(unrelated.as_str()));
+    let _ = pid_exe_cache().lock().map(|mut cache| cache.remove(&pid));
+}
+
+#[test]
 fn pid_zero_never_reaches_the_lookup() {
     let calls = Cell::new(0);
     assert!(
-        cached_process_exe_with(0, Instant::now(), |_| {
+        cached_process_exe_with(0, 1, Instant::now(), |_| {
             calls.set(calls.get() + 1);
             Some("startmenuexperiencehost.exe".to_owned())
         })

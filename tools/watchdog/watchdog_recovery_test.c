@@ -13,6 +13,7 @@
 
 static HWND testTray;
 static HWND testSecondary;
+static DWORD testFlyoutIdentity;
 static int testDisplays = 1;
 static BOOL testVisible;
 static DWORD testCloaked;
@@ -92,7 +93,7 @@ static UINT_PTR test_appbar_message(DWORD message, const APPBARDATA *data) {
 #define EnumWindows(proc, arg) ((proc)(testTray, arg) && (!testSecondary || (proc)(testSecondary, arg)))
 #define ShowWindow(hwnd, cmd) test_show(hwnd)
 #define SetWindowPos(...) TRUE
-#define GetPropW(hwnd, name) NULL
+#define GetPropW(hwnd, name) ((HANDLE)(UINT_PTR)((hwnd) == (HWND)6 ? testFlyoutIdentity : 0))
 #define SetPropW(hwnd, name, value) FALSE
 #define OpenDesktopW(...) NULL
 #define SendMessageTimeoutW(...) 1
@@ -398,6 +399,23 @@ int main(void) {
         FALSE, "a short row must not borrow the next window handle");
     check_flyout_recovery("6 1 0 1040\n7 1 0 1040 generation=42 seq=2",
         TRUE, "verified legacy and metadata rows without a final newline");
+    testFlyoutIdentity = 731;
+    check_flyout_recovery("6 1 0 1040 identity=731\n", TRUE,
+        "matching flyout identity is recoverable");
+    testFlyoutIdentity = 732;
+    check_flyout_recovery("6 1 0 1040 identity=731\n", FALSE,
+        "recycled flyout identity retains the journal");
+    testFlyoutIdentity = 0;
+
+    char overLimit[512] = {0};
+    size_t used = 0;
+    for (int row = 0; row < 17; ++row) {
+        int written = snprintf(overLimit + used, sizeof(overLimit) - used,
+            "%d 1 0 1040\n", row + 6);
+        if (written < 0 || (size_t)written >= sizeof(overLimit) - used) return 2;
+        used += (size_t)written;
+    }
+    check_flyout_recovery(overLimit, FALSE, "a valid 17th flyout row retains the journal");
 
     char longRow[300] = "6 1 0 1040 ";
     size_t prefix = strlen(longRow);

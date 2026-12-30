@@ -21,7 +21,7 @@
 
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicI8, Ordering};
+use std::sync::atomic::{AtomicI8, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -183,6 +183,10 @@ struct VectorViewVtbl {
 /// -1 = unknown, 0 = off/disabled, 1 = on.
 static WIFI_STATE: AtomicI8 = AtomicI8::new(-1);
 static BLUETOOTH_STATE: AtomicI8 = AtomicI8::new(-1);
+static WIFI_SET_GENERATION: AtomicU64 = AtomicU64::new(0);
+static BLUETOOTH_SET_GENERATION: AtomicU64 = AtomicU64::new(0);
+static WIFI_SET_LOCK: Mutex<()> = Mutex::new(());
+static BLUETOOTH_SET_LOCK: Mutex<()> = Mutex::new(());
 static LAST_REFRESH: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 /// Coalesces fire-and-forget refresh requests so a UI click cannot pile up COM workers.
 static REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -542,6 +546,8 @@ fn request_access(statics: *mut c_void) -> bool {
 fn refresh_cache_in_apartment() -> bool {
     #[cfg(test)]
     REFRESH_CALLS.fetch_add(1, Ordering::Relaxed);
+    let wifi_generation = WIFI_SET_GENERATION.load(Ordering::Acquire);
+    let bluetooth_generation = BLUETOOTH_SET_GENERATION.load(Ordering::Acquire);
     {
         let Some(statics) = activate_statics() else {
             return false;
@@ -567,8 +573,20 @@ fn refresh_cache_in_apartment() -> bool {
             }
         }
         release(statics);
-        WIFI_STATE.store(wifi, Ordering::Relaxed);
-        BLUETOOTH_STATE.store(bluetooth, Ordering::Relaxed);
+        {
+            let _guard = WIFI_SET_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            if WIFI_SET_GENERATION.load(Ordering::Acquire) == wifi_generation {
+                WIFI_STATE.store(wifi, Ordering::Relaxed);
+            }
+        }
+        {
+            let _guard = BLUETOOTH_SET_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if BLUETOOTH_SET_GENERATION.load(Ordering::Acquire) == bluetooth_generation {
+                BLUETOOTH_STATE.store(bluetooth, Ordering::Relaxed);
+            }
+        }
         allowed
     }
 }
@@ -690,6 +708,60 @@ fn cache_toggle(kind_value: i32, on: bool) {
     cache_set(kind_value, if on { 1 } else { 0 });
 }
 
+fn generation_and_lock(kind_value: i32) -> Option<(&'static AtomicU64, &'static Mutex<()>)> {
+    match kind_value {
+        RADIO_KIND_WIFI => Some((&WIFI_SET_GENERATION, &WIFI_SET_LOCK)),
+        RADIO_KIND_BLUETOOTH => Some((&BLUETOOTH_SET_GENERATION, &BLUETOOTH_SET_LOCK)),
+        _ => None,
+    }
+}
+
+fn begin_set_request(kind_value: i32, on: Option<bool>) -> Option<u64> {
+    let (generation, lock) = generation_and_lock(kind_value)?;
+    let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let request = generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    if let Some(on) = on {
+        cache_toggle(kind_value, on);
+    }
+    Some(request)
+}
+
+/// A completion may publish only while it still owns this radio's request
+/// generation. The lock keeps the check and cache update atomic against a new
+/// optimistic write from the UI thread.
+fn finish_failed_set(kind_value: i32, request: u64, error: &'static str) -> bool {
+    let Some((generation, lock)) = generation_and_lock(kind_value) else {
+        return false;
+    };
+    let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    if generation.load(Ordering::Acquire) != request {
+        return false;
+    }
+    cache_set(kind_value, -1);
+    record_set_failure(error);
+    true
+}
+
+fn set_request_is_current(kind_value: i32, request: u64) -> bool {
+    let Some((generation, lock)) = generation_and_lock(kind_value) else {
+        return false;
+    };
+    let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    generation.load(Ordering::Acquire) == request
+}
+
+fn finish_blocking_set(kind_value: i32, request: u64, on: bool) -> bool {
+    let Some((generation, lock)) = generation_and_lock(kind_value) else {
+        return false;
+    };
+    let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    if generation.load(Ordering::Acquire) != request {
+        return false;
+    }
+    cache_toggle(kind_value, on);
+    true
+}
+
 /// Blocking variant for background callers and tests: performs the real WinRT
 /// toggle on a COM worker and joins it. Never call from the UI/hook thread.
 pub fn set_blocking(kind: &str, on: bool) -> bool {
@@ -697,9 +769,14 @@ pub fn set_blocking(kind: &str, on: bool) -> bool {
         return false;
     };
     let target = if on { RADIO_STATE_ON } else { RADIO_STATE_OFF };
+    let Some(request) = begin_set_request(kind_value, None) else {
+        return false;
+    };
     let changed = on_worker(move || set_in_apartment(kind_value, target)).unwrap_or(false);
     if changed {
-        cache_toggle(kind_value, on);
+        if !finish_blocking_set(kind_value, request, on) {
+            return true;
+        }
         refresh_async();
     }
     changed
@@ -732,9 +809,10 @@ pub fn set(kind: &str, on: bool) -> bool {
         *last = None;
     }
     let target = if on { RADIO_STATE_ON } else { RADIO_STATE_OFF };
-    // Update before spawning so the worker's failure rollback cannot race with
-    // an optimistic write from this thread.
-    cache_toggle(kind_value, on);
+    let Some(request) = begin_set_request(kind_value, Some(on)) else {
+        record_set_failure("RadioUnknownKind");
+        return false;
+    };
     let spawned = std::thread::Builder::new()
         .name("opentaskbar-radio-set".into())
         .spawn(move || {
@@ -744,20 +822,18 @@ pub fn set(kind: &str, on: bool) -> bool {
             }))
             .unwrap_or(false);
             if succeeded {
-                if should_refresh_after_set() {
+                if set_request_is_current(kind_value, request) && should_refresh_after_set() {
                     refresh_async();
                 }
             } else {
-                cache_set(kind_value, -1);
-                record_set_failure("RadioWriteFailed");
-                if should_refresh_after_set() {
+                let current = finish_failed_set(kind_value, request, "RadioWriteFailed");
+                if current && should_refresh_after_set() {
                     refresh_async();
                 }
             }
         });
     if spawned.is_err() {
-        cache_set(kind_value, -1);
-        record_set_failure("RadioWorkerFailed");
+        finish_failed_set(kind_value, request, "RadioWorkerFailed");
         return false;
     }
     true

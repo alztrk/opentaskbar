@@ -699,6 +699,11 @@ fn shell_hook_ranges_skip_object_destroy() {
     };
     assert!(covers(EVENT_OBJECT_CREATE));
     assert!(covers(EVENT_OBJECT_SHOW));
+    assert!(covers(0x8017), "DWM cloak events must be observed");
+    assert!(covers(0x8018), "DWM uncloak events must be observed");
+    assert!(event_invalidates_virtual_desktop_membership(0x8017, 0));
+    assert!(event_invalidates_virtual_desktop_membership(0x8018, 0));
+    assert!(!event_invalidates_virtual_desktop_membership(0x8017, 1));
 }
 
 #[test]

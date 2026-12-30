@@ -226,11 +226,22 @@ impl DockState {
         self.window_snapshot_rx = Some(rx);
         self.window_snapshot_in_flight = true;
         self.window_snapshot_dirty = false;
-        let queued = tracker::enumerate_windows_async_and_notify(
+        let desktop_membership_targets = self
+            .show_desktop_snapshot_pending
+            .filter(|request| request.scope.current_desktop_only)
+            .map(|_| {
+                self.show_desktop_hidden
+                    .iter()
+                    .map(|window| (window.hwnd, window.pid))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let queued = tracker::enumerate_windows_async_and_notify_with_desktop_membership(
             tx,
             self.hwnd,
             WM_APP_WINDOW_SNAPSHOT,
             layout::window_snapshot_max_age(urgent),
+            desktop_membership_targets,
         );
         if !queued {
             self.window_snapshot_rx = None;

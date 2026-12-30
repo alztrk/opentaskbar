@@ -1275,18 +1275,42 @@ pub(crate) fn send_chord(keys: &[u16]) -> bool {
     let _injection = CHORD_INJECTION
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if CHORDS_STOPPED.load(Ordering::Acquire) {
-        return false;
+    send_chord_locked(keys)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChordGate {
+    Stopped,
+    ReleaseHeld,
+    Ready,
+}
+
+fn chord_gate(stopped: bool, held_count: usize) -> ChordGate {
+    if stopped {
+        ChordGate::Stopped
+    } else if held_count != 0 {
+        ChordGate::ReleaseHeld
+    } else {
+        ChordGate::Ready
     }
-    // A prior failed synthetic UP is still owned. Release it before another
-    // chord can generate a duplicate DOWN, or decline this shortcut if UIPI
-    // continues to reject the release.
-    if modifiers::held_count() != 0 {
-        release_held_keys_locked();
-        if modifiers::held_count() != 0 {
-            log::warn("Deferring shell chord: a synthetic key-up is still pending.");
-            return false;
+}
+
+/// Called only with `CHORD_INJECTION` held, including by the tray-overflow
+/// worker, so shutdown and stale key-up recovery apply to every chord path.
+fn send_chord_locked(keys: &[u16]) -> bool {
+    match chord_gate(
+        CHORDS_STOPPED.load(Ordering::Acquire),
+        modifiers::held_count(),
+    ) {
+        ChordGate::Stopped => return false,
+        ChordGate::ReleaseHeld => {
+            release_held_keys_locked();
+            if modifiers::held_count() != 0 {
+                log::warn("Deferring shell chord: a synthetic key-up is still pending.");
+                return false;
+            }
         }
+        ChordGate::Ready => {}
     }
     inject_chord(keys)
 }
@@ -1730,9 +1754,9 @@ pub fn open_tray_overflow() {
         let _injection = CHORD_INJECTION
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if inject_chord(&[VK_LWIN, u16::from(b'B')]) {
+        if send_chord_locked(&[VK_LWIN, u16::from(b'B')]) {
             std::thread::sleep(std::time::Duration::from_millis(60));
-            inject_chord(&[VK_SPACE]);
+            send_chord_locked(&[VK_SPACE]);
         }
     });
 }

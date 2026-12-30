@@ -50,6 +50,15 @@ fn screen_capture_keeps_menu_open(hwnd: HWND) -> bool {
         || crate::win32::is_screen_capture_overlay_active_foreground()
 }
 
+fn arm_capture_recheck(pending: &mut bool, arm_timer: impl FnOnce() -> bool) -> bool {
+    *pending = true;
+    arm_timer()
+}
+
+fn capture_recheck_should_close(pending: bool, capture_overlay_active: bool) -> bool {
+    pending && !capture_overlay_active
+}
+
 pub fn menu_row_emphasis(
     index: usize,
     pointer_hover: Option<usize>,
@@ -392,6 +401,7 @@ pub fn show_popup_menu_at_point_with_sections_and_icons(
         submenus: Vec::new(),
         selected_id: None,
         done: AtomicBool::new(false),
+        capture_recheck_active: false,
         icon_rx: None,
     });
     let session_info = session.info();
@@ -955,13 +965,35 @@ unsafe extern "system" fn menu_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_CAPTURE_RECHECK => {
-            if !session_ptr.is_null()
-                && !screen_capture_keeps_menu_open(unsafe { GetForegroundWindow() })
-            {
+            if !session_ptr.is_null() {
                 // SAFETY: the session outlives this window procedure while the
                 // modal loop runs; ending it destroys the timer with the pane.
                 unsafe {
-                    (*session_ptr).done.store(true, Ordering::Release);
+                    let session = &mut *session_ptr;
+                    if capture_recheck_should_close(
+                        session.capture_recheck_active,
+                        screen_capture_keeps_menu_open(GetForegroundWindow()),
+                    ) {
+                        session.capture_recheck_active = false;
+                        session.done.store(true, Ordering::Release);
+                    }
+                }
+            }
+            0
+        }
+        WM_ACTIVATE if (wparam & 0xffff) != 0 && unsafe { !(*pane_ptr).is_submenu() } => {
+            if !session_ptr.is_null() {
+                // Timer creation can fail while a capture overlay owns focus.
+                // The menu is rechecked when focus returns as a no-timer fallback.
+                unsafe {
+                    let session = &mut *session_ptr;
+                    if capture_recheck_should_close(
+                        session.capture_recheck_active,
+                        screen_capture_keeps_menu_open(GetForegroundWindow()),
+                    ) {
+                        session.capture_recheck_active = false;
+                        session.done.store(true, Ordering::Release);
+                    }
                 }
             }
             0
@@ -976,7 +1008,12 @@ unsafe extern "system" fn menu_wnd_proc(
                         // of the capture; poll until it releases so the menu can
                         // close even though it receives no second focus message.
                         unsafe {
-                            SetTimer(hwnd, TIMER_CAPTURE_RECHECK, CAPTURE_RECHECK_MS, None);
+                            let session = &mut *session_ptr;
+                            let _ =
+                                arm_capture_recheck(&mut session.capture_recheck_active, || {
+                                    SetTimer(hwnd, TIMER_CAPTURE_RECHECK, CAPTURE_RECHECK_MS, None)
+                                        != 0
+                                });
                         }
                     } else {
                         unsafe {
@@ -994,7 +1031,12 @@ unsafe extern "system" fn menu_wnd_proc(
                 if !is_own {
                     if screen_capture_keeps_menu_open(other) {
                         unsafe {
-                            SetTimer(hwnd, TIMER_CAPTURE_RECHECK, CAPTURE_RECHECK_MS, None);
+                            let session = &mut *session_ptr;
+                            let _ =
+                                arm_capture_recheck(&mut session.capture_recheck_active, || {
+                                    SetTimer(hwnd, TIMER_CAPTURE_RECHECK, CAPTURE_RECHECK_MS, None)
+                                        != 0
+                                });
                         }
                     } else {
                         unsafe {
@@ -1006,5 +1048,24 @@ unsafe extern "system" fn menu_wnd_proc(
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod capture_recheck_tests {
+    use super::*;
+
+    #[test]
+    fn failed_capture_timer_still_rechecks_when_focus_returns() {
+        let mut pending = false;
+        assert!(!arm_capture_recheck(&mut pending, || false));
+        assert!(pending);
+        assert!(!capture_recheck_should_close(pending, true));
+        assert!(capture_recheck_should_close(pending, false));
+    }
+
+    #[test]
+    fn capture_recheck_does_not_close_an_unrelated_menu() {
+        assert!(!capture_recheck_should_close(false, false));
     }
 }

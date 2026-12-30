@@ -39,6 +39,8 @@ pub struct FlyoutPosition {
 pub struct JournalMeta {
     pub generation: u64,
     pub seq: u64,
+    /// Optional per-window token used to reject recycled HWNDs during recovery.
+    pub identity: Option<u32>,
 }
 
 /// The reference flyout kinds whose intent journal carries `generation`/`seq` tokens.
@@ -327,6 +329,19 @@ fn write_all_to_with_meta_inner(
             continue;
         }
         match meta {
+            Some(meta) if let Some(identity) = meta.identity => {
+                let _ = writeln!(
+                    content,
+                    "{} {} {} {} generation={} seq={} identity={}",
+                    position.handle,
+                    position.pid,
+                    position.left,
+                    position.top,
+                    meta.generation,
+                    meta.seq,
+                    identity
+                );
+            }
             Some(meta) => {
                 let _ = writeln!(
                     content,
@@ -406,11 +421,10 @@ pub(crate) fn read_for_recovery(path: &Path) -> Option<Vec<(FlyoutPosition, Jour
 
 fn read_positions(reader: impl io::Read) -> Option<Vec<(FlyoutPosition, JournalMeta)>> {
     let raw = read_bounded(reader).ok()?;
-    let positions = raw
-        .lines()
-        .take(MAX_ENTRIES)
-        .filter_map(parse_position_line)
-        .collect();
+    if raw.lines().take(MAX_ENTRIES + 1).count() > MAX_ENTRIES {
+        return None;
+    }
+    let positions = raw.lines().filter_map(parse_position_line).collect();
     Some(positions)
 }
 
@@ -421,7 +435,7 @@ fn parse_position_line(line: &str) -> Option<(FlyoutPosition, JournalMeta)> {
     let left = parse_signed(words.next()?)?;
     let top = parse_signed(words.next()?)?;
     let mut meta = JournalMeta::default();
-    let (mut saw_generation, mut saw_seq) = (false, false);
+    let (mut saw_generation, mut saw_seq, mut saw_identity) = (false, false, false);
     for word in words {
         let (key, value) = word.split_once('=')?;
         let number: u64 = parse_unsigned(value)?;
@@ -433,6 +447,14 @@ fn parse_position_line(line: &str) -> Option<(FlyoutPosition, JournalMeta)> {
             "seq" => {
                 meta.seq = number;
                 saw_seq = true;
+            }
+            "identity" => {
+                let identity = u32::try_from(number).ok()?;
+                if identity == 0 || saw_identity {
+                    return None;
+                }
+                meta.identity = Some(identity);
+                saw_identity = true;
             }
             _ => return None,
         }

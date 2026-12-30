@@ -72,6 +72,29 @@ fn set_is_non_blocking_and_rolls_back_optimistic_cache_on_failure() {
 }
 
 #[test]
+fn older_radio_failure_cannot_erase_a_newer_optimistic_request() {
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let older = begin_set_request(RADIO_KIND_WIFI, Some(true)).expect("known radio");
+    let newer = begin_set_request(RADIO_KIND_WIFI, Some(false)).expect("known radio");
+    assert_eq!(WIFI_STATE.load(Ordering::Relaxed), 0);
+
+    assert!(!finish_failed_set(
+        RADIO_KIND_WIFI,
+        older,
+        "RadioWriteFailed"
+    ));
+    assert_eq!(WIFI_STATE.load(Ordering::Relaxed), 0);
+    assert!(finish_failed_set(
+        RADIO_KIND_WIFI,
+        newer,
+        "RadioWriteFailed"
+    ));
+    assert_eq!(WIFI_STATE.load(Ordering::Relaxed), -1);
+}
+
+#[test]
 fn refresh_flag_is_cleared_when_the_worker_panics() {
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while REFRESH_IN_FLIGHT.load(Ordering::Acquire) && std::time::Instant::now() < deadline {

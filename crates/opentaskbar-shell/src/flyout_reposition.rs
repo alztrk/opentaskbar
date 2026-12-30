@@ -43,7 +43,7 @@ pub use geometry::{
 pub use input::{
     StartCloseResult, close_is_verified, close_search, close_start, esc_delivery, escape_inputs,
     escape_messages, open_fallback_needed, open_is_verified, open_start_via_syscommand,
-    target_ready_for_escape,
+    open_transition_is_verified, target_ready_for_escape,
 };
 pub use model::{Anchor, CORE_WINDOW_CLASS, EscDelivery, FlyoutKind, START_MENU_EXE};
 pub use state::{anchor_pending, is_anchored, is_enabled, mark_closed, mark_opened, set_enabled};

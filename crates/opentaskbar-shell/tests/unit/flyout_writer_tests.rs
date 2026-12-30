@@ -39,6 +39,7 @@ fn restore_moves_only_the_owned_test_window() {
         pid: std::process::id(),
         left: 40,
         top: 50,
+        identity: None,
     };
     assert!(!move_back(FlyoutPosition { pid: 0, ..position }));
     assert!(move_back(position));
@@ -46,6 +47,59 @@ fn restore_moves_only_the_owned_test_window() {
     // SAFETY: the test window is still alive.
     assert_ne!(unsafe { GetWindowRect(window.0, &raw mut rect) }, 0);
     assert_eq!((rect.left, rect.top), (40, 50));
+}
+
+#[test]
+fn same_pid_hwnd_reuse_is_rejected_by_the_window_identity_property() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+    struct Window(HWND);
+    impl Drop for Window {
+        fn drop(&mut self) {
+            // SAFETY: this test owns the hidden window on the current thread.
+            unsafe {
+                DestroyWindow(self.0);
+            }
+        }
+    }
+
+    let class = opentaskbar_core::wide("STATIC");
+    // SAFETY: create a hidden, unfocused window owned by this test.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            WS_POPUP,
+            10,
+            20,
+            30,
+            40,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    let _window = Window(hwnd);
+    let position = FlyoutPosition {
+        hwnd: hwnd as usize,
+        pid: std::process::id(),
+        left: 0,
+        top: 0,
+        identity: Some(123),
+    };
+
+    assert!(set_window_identity(position.hwnd, 123));
+    assert_eq!(position_owner_matches(position), Some(true));
+    assert!(set_window_identity(position.hwnd, 456));
+    assert_eq!(
+        position_owner_matches(position),
+        Some(false),
+        "a reused HWND in the same process has a new property token"
+    );
+    clear_window_identity(position.hwnd, 456);
 }
 
 #[test]
@@ -59,6 +113,25 @@ fn generation_only_advances_on_restore() {
     restore_from_journal();
     assert_eq!(generation(), before + 1);
     assert!(!is_current(before));
+}
+
+#[test]
+fn journal_generation_fences_stale_workers_and_pid_reuse() {
+    assert!(!remember_generation_is_current(4, 5));
+    assert!(remember_generation_is_current(5, 5));
+
+    let old_owner = FlyoutPosition {
+        hwnd: 77,
+        pid: 101,
+        left: 0,
+        top: 0,
+        identity: None,
+    };
+    assert_eq!(registry_owner_index(&[old_owner], 77, 101), Some(0));
+    assert!(
+        registry_owner_index(&[old_owner], 77, 202).is_none(),
+        "a different process reusing the HWND must not take the duplicate fast path"
+    );
 }
 
 #[test]
@@ -107,12 +180,14 @@ fn recovery_reader_accepts_extended_generation_lines() {
                 pid: 56,
                 left: -320,
                 top: 17,
+                identity: None,
             },
             FlyoutPosition {
                 hwnd: 9876,
                 pid: 42,
                 left: 10,
                 top: 20,
+                identity: None,
             },
         ]
     );
@@ -246,6 +321,7 @@ fn a_closed_flyout_window_leaves_nothing_to_restore() {
         pid: std::process::id(),
         left: 0,
         top: 0,
+        identity: None,
     };
     assert!(!still_owned(closed));
 }

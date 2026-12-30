@@ -9,6 +9,12 @@ use opentaskbar_core::settings::{
     ActiveIndicatorStyle, DockCornerStyle, DockShellStyle, GlassRimStyle, IconContainerStyle,
 };
 
+const POWER_MODE_WATCHER_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+pub(crate) fn power_mode_watcher_retry_due(now: Instant, retry_at: Option<Instant>) -> bool {
+    retry_at.is_none_or(|deadline| now >= deadline)
+}
+
 impl DockState {
     pub(crate) fn compute_target_fps(settings: &DockSettings, device_name: &str) -> u32 {
         // 0 parks the VSync producer at its condvar (DwmFlush when awake).
@@ -2075,20 +2081,32 @@ impl DockState {
             && self.settings.is_widget_enabled("powermode");
         let needed = (on_dock || on_island) && self.hwnd != 0;
         if needed && self.power_mode_watcher.is_none() {
-            let notify_cb = self.widget_runtime.power_mode_live_notify_cb();
-            if !self.is_secondary {
-                crate::dock::messages::set_power_mode_live_wakeup(Some(Arc::clone(&notify_cb)));
+            let now = Instant::now();
+            if power_mode_watcher_retry_due(now, self.power_mode_watcher_retry_at) {
+                self.power_mode_watcher_retry_at = Some(now + POWER_MODE_WATCHER_RETRY_DELAY);
+                let notify_cb = self.widget_runtime.power_mode_live_notify_cb();
+                if !self.is_secondary {
+                    crate::dock::messages::set_power_mode_live_wakeup(Some(Arc::clone(&notify_cb)));
+                }
+                self.power_mode_watcher = crate::platform::power_mode::PowerModeWatcher::start(
+                    self.hwnd,
+                    WM_APP_POWER_MODE_CHANGED,
+                    Some(notify_cb),
+                );
+                if self.power_mode_watcher.is_some() {
+                    self.power_mode_watcher_retry_at = None;
+                } else if !self.is_secondary {
+                    crate::dock::messages::set_power_mode_live_wakeup(None);
+                }
             }
-            self.power_mode_watcher = crate::platform::power_mode::PowerModeWatcher::start(
-                self.hwnd,
-                WM_APP_POWER_MODE_CHANGED,
-                Some(notify_cb),
-            );
         } else if !needed && self.power_mode_watcher.is_some() {
             self.power_mode_watcher = None;
+            self.power_mode_watcher_retry_at = None;
             if !self.is_secondary {
                 crate::dock::messages::set_power_mode_live_wakeup(None);
             }
+        } else if !needed {
+            self.power_mode_watcher_retry_at = None;
         }
     }
 
@@ -2435,6 +2453,9 @@ impl DockState {
         if dynamic_island::is_modal_flyout_active() {
             return false;
         }
+        if poll {
+            self.sync_power_mode_watcher();
+        }
         self.sync_chip_expand();
         // A newly enabled/removed widget changes the strip width; the window
         // must follow, or the pill stays clamped to the old window (bogus
@@ -2577,6 +2598,27 @@ impl DockState {
         }
         self.last_widget_refresh = Some(now);
         self.refresh_widgets_interaction()
+    }
+}
+
+#[cfg(test)]
+mod power_mode_watcher_retry_tests {
+    use super::*;
+
+    #[test]
+    fn failed_registration_is_retried_after_the_cooldown() {
+        let now = Instant::now();
+        let retry_at = Some(now + POWER_MODE_WATCHER_RETRY_DELAY);
+        assert!(!power_mode_watcher_retry_due(now, retry_at));
+        assert!(!power_mode_watcher_retry_due(
+            now + Duration::from_secs(4),
+            retry_at
+        ));
+        assert!(power_mode_watcher_retry_due(
+            now + POWER_MODE_WATCHER_RETRY_DELAY,
+            retry_at
+        ));
+        assert!(power_mode_watcher_retry_due(now, None));
     }
 }
 

@@ -3,12 +3,11 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)] // best-effort filesystem/registration cleanup
 #![allow(clippy::undocumented_unsafe_blocks)] // legacy Win32 wrappers; new unsafe blocks must carry SAFETY comments
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND as WinHwnd, PROPERTYKEY, RPC_E_CHANGED_MODE};
@@ -107,14 +106,14 @@ const DESKTOP_MEMBERSHIP_TTL: Duration = Duration::from_secs(10);
 /// Upper bound on cached HWNDs so a long session cannot grow the map forever.
 const DESKTOP_MEMBERSHIP_CAPACITY: usize = 512;
 
-/// Bumped when the active virtual desktop changes, so every thread-local
-/// membership cache re-queries on next use.
+/// Bumped when the active virtual desktop changes, so every cached membership
+/// answer is re-queried on the next worker snapshot.
 static DESKTOP_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-thread_local! {
-    static DESKTOP_MEMBERSHIP: RefCell<HashMap<(usize, u32), DesktopMembership>> =
-        RefCell::new(HashMap::new());
-}
+/// Shared with the dock UI thread so the enumeration worker can prime
+/// membership before Show Desktop consumes a fresh window snapshot.
+static DESKTOP_MEMBERSHIP: LazyLock<Mutex<HashMap<(usize, u32), DesktopMembership>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The user switched virtual desktops (`EVENT_SYSTEM_DESKTOPSWITCH`): answers
 /// cached for the previous desktop no longer describe the window set.
@@ -133,7 +132,7 @@ fn desktop_membership_is_fresh(
         && now.saturating_duration_since(entry.at) < DESKTOP_MEMBERSHIP_TTL
 }
 
-/// [`is_on_current_desktop`] memoized per HWND for the calling thread.
+/// [`is_on_current_desktop`] memoized per HWND across the worker and UI threads.
 ///
 /// `in_snapshot` states whether the latest worker enumeration contains the
 /// window. The worker snapshot is the only signal that the window set changed,
@@ -141,35 +140,72 @@ fn desktop_membership_is_fresh(
 /// cached answer: the window may have been moved between virtual desktops,
 /// which is otherwise only announced by [`invalidate_virtual_desktop_membership`].
 pub fn is_on_current_desktop_cached(hwnd: usize, pid: u32, in_snapshot: bool) -> bool {
+    cached_desktop_membership(hwnd, pid, in_snapshot).unwrap_or_else(|| {
+        let generation = DESKTOP_GENERATION.load(Ordering::Relaxed);
+        let now = Instant::now();
+        let on_current = is_on_current_desktop(hwnd);
+        if let Ok(mut map) = DESKTOP_MEMBERSHIP.lock() {
+            if map.len() >= DESKTOP_MEMBERSHIP_CAPACITY {
+                map.clear();
+            }
+            map.insert(
+                (hwnd, pid),
+                DesktopMembership {
+                    generation,
+                    present: in_snapshot,
+                    at: now,
+                    on_current,
+                },
+            );
+        }
+        on_current
+    })
+}
+
+/// Returns a fresh worker-primed membership answer without making a COM call.
+/// `None` means the caller should defer or use its documented unavailable fallback.
+pub fn cached_desktop_membership(hwnd: usize, pid: u32, in_snapshot: bool) -> Option<bool> {
     let generation = DESKTOP_GENERATION.load(Ordering::Relaxed);
     let now = Instant::now();
-    let key = (hwnd, pid);
-    let cached = DESKTOP_MEMBERSHIP.with(|cell| {
-        let map = cell.borrow();
-        map.get(&key)
+    DESKTOP_MEMBERSHIP.lock().ok().and_then(|map| {
+        map.get(&(hwnd, pid))
             .filter(|entry| desktop_membership_is_fresh(entry, generation, in_snapshot, now))
             .map(|entry| entry.on_current)
-    });
-    if let Some(on_current) = cached {
-        return on_current;
-    }
-    let on_current = is_on_current_desktop(hwnd);
-    DESKTOP_MEMBERSHIP.with(|cell| {
-        let mut map = cell.borrow_mut();
-        if map.len() >= DESKTOP_MEMBERSHIP_CAPACITY {
-            map.clear();
+    })
+}
+
+fn prime_desktop_membership(
+    snapshot: &[RunningWindow],
+    requests: &[SnapshotRequest],
+) -> DesktopMembershipSnapshot {
+    let membership = prime_desktop_membership_with(
+        snapshot.iter().map(|window| (window.hwnd, window.pid)),
+        requests
+            .iter()
+            .flat_map(|request| request.desktop_membership_targets.iter().copied()),
+        |hwnd, pid, in_snapshot| is_on_current_desktop_cached(hwnd, pid, in_snapshot),
+    );
+    Arc::new(membership)
+}
+
+fn prime_desktop_membership_with(
+    snapshot: impl IntoIterator<Item = (usize, u32)>,
+    targets: impl IntoIterator<Item = (usize, u32)>,
+    mut query: impl FnMut(usize, u32, bool) -> bool,
+) -> HashMap<(usize, u32), bool> {
+    let mut seen = HashSet::new();
+    let mut membership = HashMap::new();
+    for (hwnd, pid) in snapshot {
+        if seen.insert((hwnd, pid)) {
+            membership.insert((hwnd, pid), query(hwnd, pid, true));
         }
-        map.insert(
-            key,
-            DesktopMembership {
-                generation,
-                present: in_snapshot,
-                at: now,
-                on_current,
-            },
-        );
-    });
-    on_current
+    }
+    for (hwnd, pid) in targets {
+        if seen.insert((hwnd, pid)) {
+            membership.insert((hwnd, pid), query(hwnd, pid, false));
+        }
+    }
+    membership
 }
 
 /// Keep a failed desktop query distinct from a confirmed current desktop.
@@ -222,6 +258,9 @@ pub struct RunningWindow {
 /// consumes it. Cloning the handle never copies a window or its text; a stage
 /// that needs to mutate projects the list into its own buffer first.
 pub type WindowSnapshot = Arc<Vec<RunningWindow>>;
+
+/// Desktop-membership answers primed by the same worker pass as a window snapshot.
+pub type DesktopMembershipSnapshot = Arc<HashMap<(usize, u32), bool>>;
 
 /// Raw `DWMWA_CLOAKED` value (0 when the query failed). Kept separate from the
 /// boolean helper so the `CLOAKED_SHELL` virtual-desktop exception survives.
@@ -1104,7 +1143,9 @@ pub fn enumerate_windows() -> Vec<RunningWindow> {
 /// batch it belongs to and exits instead of parking.
 struct SnapshotRequest {
     reply: mpsc::Sender<WindowSnapshot>,
+    desktop_membership_reply: Option<mpsc::Sender<DesktopMembershipSnapshot>>,
     wake: Option<(usize, u32)>,
+    desktop_membership_targets: Vec<(usize, u32)>,
     /// Oldest enumeration pass this request accepts. `None` always forces a fresh
     /// pass (window creation/activation follow-ups); `Some` lets a periodic scan
     /// reuse a pass another monitor's dock just triggered.
@@ -1213,7 +1254,9 @@ pub fn stop_snapshot_worker(timeout: Duration) -> bool {
             worker,
             SnapshotRequest {
                 reply,
+                desktop_membership_reply: None,
                 wake: None,
+                desktop_membership_targets: Vec::new(),
                 max_age: None,
                 shutdown: true,
             },
@@ -1263,7 +1306,13 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
             }
             continue;
         };
+        // Prime membership before the UI sees the snapshot. Show Desktop and
+        // regular window projection can then filter without synchronous COM RPCs.
+        let desktop_membership = prime_desktop_membership(&snapshot, &batch);
         for request in batch {
+            if let Some(reply) = request.desktop_membership_reply {
+                let _ = reply.send(Arc::clone(&desktop_membership));
+            }
             if request.reply.send(Arc::clone(&snapshot)).is_ok()
                 && let Some((hwnd, message)) = request.wake
             {
@@ -1286,7 +1335,9 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
 pub fn enumerate_windows_async(tx: mpsc::Sender<WindowSnapshot>) {
     let _ = queue_snapshot(SnapshotRequest {
         reply: tx,
+        desktop_membership_reply: None,
         wake: None,
+        desktop_membership_targets: Vec::new(),
         max_age: None,
         shutdown: false,
     });
@@ -1305,7 +1356,30 @@ pub fn enumerate_windows_async_and_notify(
 ) -> bool {
     queue_snapshot(SnapshotRequest {
         reply: tx,
+        desktop_membership_reply: None,
         wake: Some((hwnd, message)),
+        desktop_membership_targets: Vec::new(),
+        max_age,
+        shutdown: false,
+    })
+}
+
+/// Like [`enumerate_windows_async_and_notify`], but also primes membership for
+/// retained HWND/PID pairs that are no longer present in the current snapshot.
+/// Those queries run on the enumeration worker before the UI receives its reply.
+pub fn enumerate_windows_async_and_notify_with_desktop_membership(
+    tx: mpsc::Sender<WindowSnapshot>,
+    desktop_membership_tx: mpsc::Sender<DesktopMembershipSnapshot>,
+    hwnd: usize,
+    message: u32,
+    max_age: Option<Duration>,
+    desktop_membership_targets: Vec<(usize, u32)>,
+) -> bool {
+    queue_snapshot(SnapshotRequest {
+        reply: tx,
+        desktop_membership_reply: Some(desktop_membership_tx),
+        wake: Some((hwnd, message)),
+        desktop_membership_targets,
         max_age,
         shutdown: false,
     })

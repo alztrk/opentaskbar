@@ -124,7 +124,7 @@ pub fn effect_pose(anim: &EventAnimation, jump: f32, t: f32) -> IconPose {
 
 /// How long all repeats of an event take, pauses included.
 pub fn event_total(anim: &EventAnimation, pause: Duration) -> Duration {
-    if anim.effect == IconEffect::None {
+    if matches!(anim.effect, IconEffect::None | IconEffect::Unknown) {
         return Duration::ZERO;
     }
     let play = Duration::from_millis(u64::from(anim.duration_ms.max(1).unsigned_abs()));

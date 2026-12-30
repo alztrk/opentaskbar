@@ -40,9 +40,9 @@ use super::model::{
     SEARCH_MONITOR_TIMEOUT, SEARCH_SETTLE_DELAY_MS, SEARCH_SETTLE_FRAMES, SEARCH_SETTLE_RETRIES,
 };
 use super::state::{
-    bump_generation, cancelled, clear_anchor_state, generation_for, is_enabled, mark_closed,
-    moved_canvas_origin, remember_moved_canvas, restore_moved_canvas_if_hidden, set_anchored,
-    token_is_current,
+    bump_generation, cancelled, clear_start_anchor_if_current, generation_for, is_enabled,
+    mark_closed, moved_canvas_origin, remember_moved_canvas, restore_moved_canvas_if_hidden,
+    set_anchored, token_is_current,
 };
 use crate::flyout_writer;
 
@@ -207,6 +207,9 @@ pub(crate) fn consistent_edge(
     work: Anchor,
     dpi: u32,
 ) -> DockEdge {
+    if configured == DockEdge::Unknown {
+        return DockEdge::Bottom;
+    }
     if anchor_fits_edge(configured, anchor, work, dpi) {
         return configured;
     }
@@ -239,9 +242,9 @@ impl Drop for PendingGuard {
 }
 
 /// Journals a settled original rect. The second sample prevents an entrance
-/// animation frame from being recorded; `flyout_writer::remember` enforces the
-/// minimum `100x100` size gate. Skips journaling if the worker was cancelled while
-/// waiting for the window to settle.
+/// animation frame from being recorded; `flyout_writer::remember_if_current`
+/// enforces the minimum `100x100` size gate and rechecks the writer generation
+/// while holding the journal lock.
 fn journal_original(
     kind: FlyoutKind,
     token: u64,
@@ -262,7 +265,9 @@ fn journal_original(
     } else {
         (rect.left, rect.top)
     };
-    flyout_writer::remember(hwnd, pid, left, top, width, height);
+    if !flyout_writer::remember_if_current(writer_token, hwnd, pid, left, top, width, height) {
+        return None;
+    }
     Some((left, top))
 }
 fn host_work_area(host: RECT) -> Anchor {
@@ -413,11 +418,7 @@ fn start_worker(
     }
     let still_current = {
         let _queue = reposition_queue(FlyoutKind::Start);
-        let still_current = !cancelled(FlyoutKind::Start, token, writer_token);
-        if still_current {
-            clear_anchor_state();
-        }
-        still_current
+        clear_start_anchor_if_current(token, writer_token)
     };
     if still_current {
         log::result("StartAnchor", "window-not-found", false, false, &[]);
@@ -1100,8 +1101,8 @@ fn finish_start_placement(
             return false;
         }
         ANCHOR_ATTEMPT.store(false, Ordering::Release);
-    } else {
-        clear_anchor_state();
+    } else if !clear_start_anchor_if_current(token, writer_token) {
+        return false;
     }
     let (pos, visible, detail) = match outcome {
         Ok((host, sample)) => {
@@ -1179,8 +1180,7 @@ fn monitor_while_open(
                 restore_moved_canvas_if_hidden();
             }
             let _queue = reposition_queue(FlyoutKind::Start);
-            if !cancelled(FlyoutKind::Start, token, writer_token) {
-                clear_anchor_state();
+            if clear_start_anchor_if_current(token, writer_token) {
                 log::info("StartAnchor cleared: Start window closed.");
             }
             return;

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use opentaskbar_core::wide;
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT, TRUE};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     COMPLEXREGION, GetMonitorInfoW, GetWindowRgnBox, HMONITOR, MONITOR_DEFAULTTONEAREST,
@@ -16,7 +16,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::ProcessStatus::EnumProcesses;
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -32,25 +32,33 @@ use super::model::{
 };
 use crate::flyout_writer;
 
-fn process_exe(pid: u32) -> Option<String> {
-    if pid == 0 {
-        return None;
-    }
-    // SAFETY: a limited-query handle is opened and closed within this block.
+fn process_exe_from_handle(handle: *mut std::ffi::c_void) -> Option<String> {
+    // SAFETY: the caller owns a live limited-query process handle.
     unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return None;
-        }
         let mut buffer = [0u16; 1024];
         let mut len = buffer.len() as u32;
         let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len);
-        CloseHandle(handle);
         (ok == TRUE && len > 0).then(|| String::from_utf16_lossy(&buffer[..len as usize]))
     }
 }
 
-pub(crate) fn pid_exe_cache() -> &'static Mutex<HashMap<u32, (String, Instant)>> {
+fn process_creation_time(handle: *mut std::ffi::c_void) -> Option<u64> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the caller owns a live limited-query process handle and provides
+    // writable FILETIME outputs.
+    let ok = unsafe {
+        GetProcessTimes(
+            handle,
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    } != 0;
+    ok.then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+pub(crate) fn pid_exe_cache() -> &'static Mutex<HashMap<u32, (u64, String, Instant)>> {
     PID_EXE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -73,6 +81,7 @@ fn non_empty_exe(exe: &str) -> Option<String> {
 /// preserving the old fail-closed behavior instead of propagating a panic.
 pub(crate) fn cached_process_exe_with(
     pid: u32,
+    creation_time: u64,
     now: Instant,
     lookup: impl FnOnce(u32) -> Option<String>,
 ) -> Option<String> {
@@ -81,7 +90,8 @@ pub(crate) fn cached_process_exe_with(
     }
     let cache = pid_exe_cache();
     if let Ok(guard) = cache.lock()
-        && let Some((exe, sampled_at)) = guard.get(&pid)
+        && let Some((cached_creation, exe, sampled_at)) = guard.get(&pid)
+        && *cached_creation == creation_time
         && cache_entry_fresh(*sampled_at, now, PID_EXE_CACHE_TTL)
     {
         return non_empty_exe(exe);
@@ -90,14 +100,33 @@ pub(crate) fn cached_process_exe_with(
     // this short window instead of reopening the process on every 200 ms tick.
     let exe = lookup(pid).unwrap_or_default();
     if let Ok(mut guard) = cache.lock() {
-        guard.retain(|_, (_, at)| cache_entry_fresh(*at, now, PID_EXE_CACHE_TTL));
-        guard.insert(pid, (exe.clone(), now));
+        guard.retain(|_, (_, _, at)| cache_entry_fresh(*at, now, PID_EXE_CACHE_TTL));
+        guard.insert(pid, (creation_time, exe.clone(), now));
     }
     non_empty_exe(&exe)
 }
 
 fn process_exe_cached(pid: u32) -> Option<String> {
-    cached_process_exe_with(pid, Instant::now(), process_exe)
+    if pid == 0 {
+        return None;
+    }
+    // Read lifetime identity and image path through the same handle, avoiding
+    // an identity/path mismatch if Windows reuses the PID between queries.
+    // SAFETY: the handle is closed before returning.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let creation_time = process_creation_time(handle);
+        let exe = creation_time.and_then(|creation_time| {
+            cached_process_exe_with(pid, creation_time, Instant::now(), |_| {
+                process_exe_from_handle(handle)
+            })
+        });
+        CloseHandle(handle);
+        exe
+    }
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {
@@ -311,7 +340,7 @@ pub(crate) fn window_belongs_to(hwnd: usize, exe_names: &[&str]) -> bool {
     if pid == 0 {
         return false;
     }
-    process_exe(pid).is_some_and(|exe| exe_name_matches(&exe, exe_names))
+    process_exe_cached(pid).is_some_and(|exe| exe_name_matches(&exe, exe_names))
 }
 
 /// Finds Search windows with the same PID check the journal writer uses. The

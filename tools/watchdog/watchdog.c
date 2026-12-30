@@ -438,10 +438,45 @@ static BOOL GetJournalPath(LPCWSTR fileName, WCHAR *path, DWORD capacity) {
     return _snwprintf_s(path, capacity, _TRUNCATE, L"%s\\OpenTaskbar\\%s", localAppData, fileName) >= 0;
 }
 
+static BOOL ParseFlyoutIdentity(const char *line, BOOL *present, DWORD *identity) {
+    const char *cursor = line;
+    *present = FALSE;
+    *identity = 0;
+    for (int field = 0; field < 4; ++field) {
+        while (*cursor && isspace((unsigned char)*cursor)) cursor++;
+        if (!*cursor) return FALSE;
+        while (*cursor && !isspace((unsigned char)*cursor)) cursor++;
+    }
+    while (*cursor) {
+        while (*cursor && isspace((unsigned char)*cursor)) cursor++;
+        if (!*cursor) break;
+        const char *start = cursor;
+        while (*cursor && !isspace((unsigned char)*cursor)) cursor++;
+        size_t length = (size_t)(cursor - start);
+        static const char prefix[] = "identity=";
+        if (length < sizeof(prefix) - 1 || memcmp(start, prefix, sizeof(prefix) - 1) != 0) {
+            continue;
+        }
+        if (*present || length == sizeof(prefix) - 1) return FALSE;
+        DWORD value = 0;
+        for (size_t i = sizeof(prefix) - 1; i < length; ++i) {
+            unsigned char digit = (unsigned char)start[i];
+            if (digit < '0' || digit > '9') return FALSE;
+            digit = (unsigned char)(digit - '0');
+            if (value > (MAXDWORD - digit) / 10) return FALSE;
+            value = value * 10 + digit;
+        }
+        if (!value) return FALSE;
+        *present = TRUE;
+        *identity = value;
+    }
+    return TRUE;
+}
+
 // Returns Start/Search/Control Center to the positions recorded before the dock anchored them. The journal is
 // atomic (written via flyout-positions.txt.tmp by BOTH the reference writer and Rust flyout_writer) and PID-checked
 // so a recycled HWND can never be moved by a stale entry. The four scanned fields are the shared wire format
-// "<hwnd> <pid> <left> <top>" with optional generation/seq tokens on the same line.
+// "<hwnd> <pid> <left> <top>"; optional identity tokens are checked against a window property.
 // The journal is deleted later only when every entry was restored: a not-yet-created HWND (shell flyout host
 // starts late) or a foreign owner keeps the only recovery clue for a later pass, matching flyout_writer.rs.
 static FlyoutRestoreStatus RestoreFlyoutPositions(void) {
@@ -456,7 +491,8 @@ static FlyoutRestoreStatus RestoreFlyoutPositions(void) {
     // cannot stop the next read or a short row consume the next window handle.
     FlyoutRestoreStatus status = FLYOUT_JOURNAL_CLEAN;
     char line[256];
-    for (int row = 0; row < 16 && fgets(line, sizeof(line), file); ++row) {
+    int row = 0;
+    for (; row < 16 && fgets(line, sizeof(line), file); ++row) {
         if (!strchr(line, '\n') && !feof(file)) {
             status = FLYOUT_JOURNAL_DEFERRED;
             break;
@@ -466,6 +502,12 @@ static FlyoutRestoreStatus RestoreFlyoutPositions(void) {
         int left, top;
         if (sscanf_s(line, "%llu %u %d %d", &handleValue, &processId, &left, &top) != 4 ||
             !handleValue || (UINT_PTR)handleValue != handleValue) continue;
+        BOOL hasIdentity;
+        DWORD identity;
+        if (!ParseFlyoutIdentity(line, &hasIdentity, &identity)) {
+            status = FLYOUT_JOURNAL_DEFERRED;
+            continue;
+        }
         HWND handle = (HWND)(UINT_PTR)handleValue;
         if (!IsWindow(handle)) {
             status = FLYOUT_JOURNAL_DEFERRED;
@@ -475,6 +517,10 @@ static FlyoutRestoreStatus RestoreFlyoutPositions(void) {
         DWORD actualProcessId = 0;
         GetWindowThreadProcessId(handle, &actualProcessId);
         if (actualProcessId != (DWORD)processId) {
+            if (status != FLYOUT_JOURNAL_DEFERRED) status = FLYOUT_JOURNAL_FOREIGN;
+            continue;
+        }
+        if (hasIdentity && (UINT_PTR)GetPropW(handle, L"OpenTaskbar.FlyoutJournalIdentity") != identity) {
             if (status != FLYOUT_JOURNAL_DEFERRED) status = FLYOUT_JOURNAL_FOREIGN;
             continue;
         }
@@ -488,6 +534,10 @@ static FlyoutRestoreStatus RestoreFlyoutPositions(void) {
             status = FLYOUT_JOURNAL_DEFERRED;
         }
     }
+    // A 17th row is outside the writer's supported cap. Do not treat the first
+    // 16 successful moves as a complete restore: retaining the journal lets a
+    // later recovery path handle the extra entry rather than silently deleting it.
+    if (row == 16 && fgetc(file) != EOF) status = FLYOUT_JOURNAL_DEFERRED;
     if (ferror(file)) status = FLYOUT_JOURNAL_DEFERRED;
     fclose(file);
     return status;

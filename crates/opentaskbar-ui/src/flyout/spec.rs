@@ -4,6 +4,32 @@
 #![allow(clippy::cast_lossless)]
 use crate::flyout::*;
 
+static LIVE_UPDATE_DELIVERY_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveUpdateDelivery {
+    Posted,
+    RetryArmed,
+    Failed,
+}
+
+fn deliver_live_update_with(
+    hwnd: usize,
+    post: impl FnOnce(usize) -> bool,
+    arm_retry: impl FnOnce(usize) -> bool,
+) -> LiveUpdateDelivery {
+    if hwnd == 0 {
+        return LiveUpdateDelivery::Failed;
+    }
+    if post(hwnd) {
+        LiveUpdateDelivery::Posted
+    } else if arm_retry(hwnd) {
+        LiveUpdateDelivery::RetryArmed
+    } else {
+        LiveUpdateDelivery::Failed
+    }
+}
+
 /// Minimum and maximum logical width bounds (DIP) for adaptive flyout sizing.
 ///
 /// Small flyouts (e.g. 280–360 DIP) keep their requested compact width while
@@ -383,8 +409,17 @@ impl LiveUpdateHandle {
         self.inner.pending.store(true, Ordering::SeqCst);
         let hwnd = self.inner.hwnd.load(Ordering::SeqCst);
         if hwnd != 0 && !self.inner.closed.load(Ordering::SeqCst) {
-            unsafe {
-                let _ = PostMessageW(hwnd as HWND, WM_APP_LIVE_UPDATE, 0, 0);
+            let delivery = deliver_live_update_with(
+                hwnd,
+                |hwnd| unsafe { PostMessageW(hwnd as HWND, WM_APP_LIVE_UPDATE, 0, 0) != 0 },
+                |hwnd| unsafe { SetTimer(hwnd as HWND, TIMER_LIVE_UPDATE_RETRY, 30, None) != 0 },
+            );
+            if delivery == LiveUpdateDelivery::Failed
+                && !LIVE_UPDATE_DELIVERY_FAILURE_LOGGED.swap(true, Ordering::Relaxed)
+            {
+                opentaskbar_core::log::warn(
+                    "Live flyout update could not be posted or scheduled for retry.",
+                );
             }
         }
     }
@@ -445,8 +480,17 @@ impl LiveUpdateHandle {
         }
         self.inner.hwnd.store(hwnd, Ordering::SeqCst);
         if self.inner.pending.load(Ordering::SeqCst) && hwnd != 0 {
-            unsafe {
-                let _ = PostMessageW(hwnd as HWND, WM_APP_LIVE_UPDATE, 0, 0);
+            let delivery = deliver_live_update_with(
+                hwnd,
+                |hwnd| unsafe { PostMessageW(hwnd as HWND, WM_APP_LIVE_UPDATE, 0, 0) != 0 },
+                |hwnd| unsafe { SetTimer(hwnd as HWND, TIMER_LIVE_UPDATE_RETRY, 30, None) != 0 },
+            );
+            if delivery == LiveUpdateDelivery::Failed
+                && !LIVE_UPDATE_DELIVERY_FAILURE_LOGGED.swap(true, Ordering::Relaxed)
+            {
+                opentaskbar_core::log::warn(
+                    "Pending live flyout update could not be posted or scheduled for retry.",
+                );
             }
         }
     }
@@ -571,4 +615,49 @@ pub unsafe extern "system" fn external_menu_hook(
         }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod live_update_delivery_tests {
+    use super::*;
+
+    #[test]
+    fn rejected_live_update_post_arms_the_one_shot_retry() {
+        let mut posted = 0;
+        let mut armed = 0;
+        let delivery = deliver_live_update_with(
+            42,
+            |_| {
+                posted += 1;
+                false
+            },
+            |_| {
+                armed += 1;
+                true
+            },
+        );
+        assert_eq!(delivery, LiveUpdateDelivery::RetryArmed);
+        assert_eq!((posted, armed), (1, 1));
+    }
+
+    #[test]
+    fn accepted_post_skips_the_retry_and_zero_hwnd_is_rejected() {
+        let mut armed = false;
+        assert_eq!(
+            deliver_live_update_with(
+                42,
+                |_| true,
+                |_| {
+                    armed = true;
+                    true
+                }
+            ),
+            LiveUpdateDelivery::Posted
+        );
+        assert!(!armed);
+        assert_eq!(
+            deliver_live_update_with(0, |_| true, |_| true),
+            LiveUpdateDelivery::Failed
+        );
+    }
 }

@@ -5456,6 +5456,21 @@ fn strength_and_repeat_scale_an_effect() {
         event_total(&event(IconEffect::None, 100), Duration::ZERO),
         Duration::ZERO
     );
+    let unknown = event(IconEffect::Unknown, 100);
+    assert_eq!(
+        event_total(&unknown, Duration::from_secs(2)),
+        Duration::ZERO
+    );
+    assert_eq!(
+        event_pose(
+            &unknown,
+            10.0,
+            Duration::from_secs(2),
+            Some(t0),
+            t0 + Duration::from_millis(1)
+        ),
+        None
+    );
 }
 
 /// Height of `key`'s mouse-over effect, `None` when it is not playing.

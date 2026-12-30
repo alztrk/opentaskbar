@@ -21,7 +21,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU32, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -29,17 +30,21 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    EnumWindows, GetPropW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    RemovePropW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetPropW,
+    SetWindowPos,
 };
 
 /// -1 = follow `DockSettings.extra["native_flyout_reposition"]`, 0/1 = override.
 static ENABLED_OVERRIDE: AtomicI8 = AtomicI8::new(-1);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry::new());
+static NEXT_WINDOW_IDENTITY: AtomicU32 = AtomicU32::new(1);
+static IDENTITY_WRITE_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
 
 const MAX_ENTRIES: usize = 16;
 const FLAG_NAME: &str = "native_flyout_reposition";
+const WINDOW_IDENTITY_PROPERTY: &str = "OpenTaskbar.FlyoutJournalIdentity";
 
 /// Exact executable file names of each shell flyout host. Shared with the
 /// reposition workers so discovery and journaling cannot drift apart.
@@ -59,6 +64,7 @@ pub struct FlyoutPosition {
     pub pid: u32,
     pub left: i32,
     pub top: i32,
+    pub identity: Option<u32>,
 }
 
 #[derive(Default)]
@@ -127,41 +133,137 @@ pub fn rect_is_journalable(width: i32, height: i32) -> bool {
 /// journal. No-op when `native_flyout_reposition` is off or the rect is a
 /// transient animation frame.
 pub fn remember(hwnd: usize, pid: u32, left: i32, top: i32, width: i32, height: i32) {
+    let _ = remember_if_current(generation(), hwnd, pid, left, top, width, height);
+}
+
+/// Records a settled position only while the caller's writer generation still
+/// owns the journal. The generation check is made under `REGISTRY`, the same
+/// lock restore uses to clear and snapshot entries.
+pub fn remember_if_current(
+    captured_generation: u64,
+    hwnd: usize,
+    pid: u32,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+) -> bool {
+    if !remember_generation_is_current(captured_generation, generation()) {
+        return false;
+    }
     if hwnd == 0 || pid == 0 || !rect_is_journalable(width, height) || !flag_enabled() {
-        return;
+        return true;
     }
     let Ok(mut registry) = REGISTRY.lock() else {
-        return;
+        return false;
     };
-    // Only the first position seen for a handle is trustworthy: after that the
-    // dock itself may already have moved it.
-    if registry
-        .positions
-        .iter()
-        .any(|position| position.hwnd == hwnd)
-    {
-        return;
+    if !remember_generation_is_current(captured_generation, generation()) {
+        return false;
     }
     prune_dead(&mut registry);
+    // Only the first position seen for a handle is trustworthy: after that the
+    // dock itself may already have moved it. Prune first so an HWND reused by a
+    // different PID cannot block the new flyout's recovery record.
+    if let Some(index) = registry_owner_index(&registry.positions, hwnd, pid) {
+        let position = registry.positions[index];
+        if position
+            .identity
+            .is_some_and(|identity| window_identity_matches(hwnd, identity))
+        {
+            return true;
+        }
+        registry.positions.remove(index);
+    }
+    let identity = next_window_identity(hwnd, pid);
+    if !set_window_identity(hwnd, identity) {
+        if !IDENTITY_WRITE_FAILURE_LOGGED.swap(true, Ordering::Relaxed) {
+            opentaskbar_core::log::warn(format!(
+                "Could not mark shell flyout {hwnd:#x} for safe recovery; skipping reposition."
+            ));
+        }
+        return false;
+    }
     registry.positions.push(FlyoutPosition {
         hwnd,
         pid,
         left,
         top,
+        identity: Some(identity),
     });
     persist(&registry);
+    true
+}
+
+fn remember_generation_is_current(captured: u64, current: u64) -> bool {
+    captured == current
+}
+
+fn registry_owner_index(positions: &[FlyoutPosition], hwnd: usize, pid: u32) -> Option<usize> {
+    positions
+        .iter()
+        .position(|position| position.hwnd == hwnd && position.pid == pid)
+}
+
+fn next_window_identity(hwnd: usize, pid: u32) -> u32 {
+    let clock = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u32;
+    let sequence = NEXT_WINDOW_IDENTITY.fetch_add(1, Ordering::Relaxed);
+    let identity =
+        clock ^ pid.rotate_left(7) ^ (hwnd as u32).rotate_left(13) ^ sequence.rotate_left(19);
+    identity.max(1)
+}
+
+fn window_identity_matches(hwnd: usize, identity: u32) -> bool {
+    current_window_identity(hwnd) == Some(identity)
+}
+
+fn current_window_identity(hwnd: usize) -> Option<u32> {
+    let name = opentaskbar_core::wide(WINDOW_IDENTITY_PROPERTY);
+    // SAFETY: the property name is nul-terminated and the HWND is checked by
+    // the caller before recovery operations.
+    let value = unsafe { GetPropW(hwnd as HWND, name.as_ptr()) as usize };
+    u32::try_from(value).ok().filter(|identity| *identity != 0)
+}
+
+fn owner_identity_matches(
+    recorded_pid: u32,
+    current_pid: u32,
+    recorded_identity: Option<u32>,
+    current_identity: Option<u32>,
+) -> bool {
+    recorded_pid == current_pid
+        && recorded_identity.is_none_or(|identity| current_identity == Some(identity))
+}
+
+fn set_window_identity(hwnd: usize, identity: u32) -> bool {
+    let name = opentaskbar_core::wide(WINDOW_IDENTITY_PROPERTY);
+    // SAFETY: the property name is nul-terminated; the value is an opaque,
+    // non-zero token and is never dereferenced.
+    unsafe {
+        SetPropW(
+            hwnd as HWND,
+            name.as_ptr(),
+            identity as usize as *mut core::ffi::c_void,
+        ) != 0
+    }
+}
+
+fn clear_window_identity(hwnd: usize, identity: u32) {
+    if window_identity_matches(hwnd, identity) {
+        let name = opentaskbar_core::wide(WINDOW_IDENTITY_PROPERTY);
+        // SAFETY: remove only our matching opaque property from a live HWND.
+        unsafe {
+            RemovePropW(hwnd as HWND, name.as_ptr());
+        }
+    }
 }
 
 fn prune_dead(registry: &mut Registry) {
-    registry.positions.retain(|position| {
-        // SAFETY: checking liveness/ownership of a previously observed window.
-        unsafe {
-            let hwnd = position.hwnd as HWND;
-            let mut current = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut current);
-            IsWindow(hwnd) != 0 && current == position.pid
-        }
-    });
+    registry
+        .positions
+        .retain(|position| position_owner_matches(*position) == Some(true));
 }
 
 fn persist(registry: &Registry) {
@@ -175,11 +277,19 @@ fn persist(registry: &Registry) {
     }
     let mut contents = String::new();
     for position in registry.positions.iter().take(MAX_ENTRIES) {
-        let _ = writeln!(
-            contents,
-            "{} {} {} {}",
-            position.hwnd, position.pid, position.left, position.top
-        );
+        if let Some(identity) = position.identity {
+            let _ = writeln!(
+                contents,
+                "{} {} {} {} identity={identity}",
+                position.hwnd, position.pid, position.left, position.top
+            );
+        } else {
+            let _ = writeln!(
+                contents,
+                "{} {} {} {}",
+                position.hwnd, position.pid, position.left, position.top
+            );
+        }
     }
     let tmp = temp_path(&path);
     if let Err(err) = fs::write(&tmp, contents) {
@@ -227,11 +337,12 @@ pub fn read() -> Vec<FlyoutPosition> {
 fn read_from(path: &Path) -> Option<Vec<FlyoutPosition>> {
     let positions = flyout_journal::read_for_recovery(path)?
         .into_iter()
-        .map(|(position, _)| FlyoutPosition {
+        .map(|(position, meta)| FlyoutPosition {
             hwnd: position.handle,
             pid: position.pid,
             left: position.left,
             top: position.top,
+            identity: meta.identity,
         })
         .collect();
     Some(positions)
@@ -245,9 +356,7 @@ fn move_back(position: FlyoutPosition) -> bool {
     // SAFETY: restoring position of a window we previously recorded, without
     // resize/Z-order/focus side effects.
     unsafe {
-        let mut pid = 0;
-        if GetWindowThreadProcessId(position.hwnd as HWND, &raw mut pid) == 0 || pid != position.pid
-        {
+        if position_owner_matches(position) != Some(true) {
             return false;
         }
         let requested = SetWindowPos(
@@ -260,13 +369,36 @@ fn move_back(position: FlyoutPosition) -> bool {
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         ) != 0;
         let mut rect = RECT::default();
-        pid = 0;
         requested
-            && GetWindowThreadProcessId(position.hwnd as HWND, &raw mut pid) != 0
-            && pid == position.pid
+            && position_owner_matches(position) == Some(true)
             && GetWindowRect(position.hwnd as HWND, &raw mut rect) != 0
             && rect.left == position.left
             && rect.top == position.top
+    }
+}
+
+fn position_owner_matches(position: FlyoutPosition) -> Option<bool> {
+    // SAFETY: read-only queries against the journaled HWND.
+    unsafe {
+        let hwnd = position.hwnd as HWND;
+        if IsWindow(hwnd) == 0 {
+            return None;
+        }
+        let mut current = 0u32;
+        if GetWindowThreadProcessId(hwnd, &raw mut current) == 0 {
+            return None;
+        }
+        if current != position.pid {
+            return Some(false);
+        }
+        Some(owner_identity_matches(
+            position.pid,
+            current,
+            position.identity,
+            position
+                .identity
+                .and_then(|_| current_window_identity(position.hwnd)),
+        ))
     }
 }
 
@@ -303,22 +435,21 @@ fn classify_disposition(outcomes: impl IntoIterator<Item = Option<bool>>) -> Jou
 fn restore_positions(positions: Vec<FlyoutPosition>) -> bool {
     let mut outcomes = Vec::with_capacity(positions.len());
     for position in positions {
-        // SAFETY: PID check prevents a recycled HWND from moving an unrelated app.
-        unsafe {
-            if IsWindow(position.hwnd as HWND) == 0 {
-                outcomes.push(None);
-                continue;
+        let outcome = match position_owner_matches(position) {
+            None => None,
+            Some(false) => Some(false),
+            Some(true) if move_back(position) => {
+                if let Some(identity) = position.identity {
+                    clear_window_identity(position.hwnd, identity);
+                }
+                Some(true)
             }
-            let mut current = 0u32;
-            GetWindowThreadProcessId(position.hwnd as HWND, &mut current);
-            if current != position.pid {
-                outcomes.push(Some(false));
-                continue;
-            }
-        }
-        // An asynchronous move may still be pending. Keep the journal until a
-        // subsequent observation confirms the requested position.
-        outcomes.push(move_back(position).then_some(true));
+            Some(true) => match position_owner_matches(position) {
+                Some(false) => Some(false),
+                None | Some(true) => None,
+            },
+        };
+        outcomes.push(outcome);
     }
     let disposition = classify_disposition(outcomes);
     if disposition == JournalDisposition::Restored {
@@ -355,10 +486,7 @@ pub fn restore() -> bool {
 
 /// Whether the recorded window still exists and belongs to the process it was recorded for.
 fn still_owned(position: FlyoutPosition) -> bool {
-    let mut pid = 0;
-    // SAFETY: read-only query with a valid out pointer; a dead handle returns 0.
-    let thread = unsafe { GetWindowThreadProcessId(position.hwnd as HWND, &raw mut pid) };
-    thread != 0 && pid == position.pid
+    position_owner_matches(position) == Some(true)
 }
 
 /// Recovery path for a hard kill: use only the journal, since the in-process

@@ -1200,6 +1200,18 @@ fn refresh_quick_wifi(scan: quick_network::WifiScan, radios: (bool, bool), reque
     }
 }
 
+fn publish_quick_wifi_disconnect_spawn_failure(
+    state: &mut QuickNetworkSnapshot,
+    request: u64,
+    current_request: u64,
+) -> bool {
+    if request != current_request {
+        return false;
+    }
+    state.message = Some(loc::t(loc::Key::QuickChangeFailed).to_owned());
+    true
+}
+
 fn start_quick_wifi_disconnect(update: flyout::LiveUpdateHandle, radios: (bool, bool)) {
     let request = {
         let mut state = quick_network_snapshot()
@@ -1209,34 +1221,60 @@ fn start_quick_wifi_disconnect(update: flyout::LiveUpdateHandle, radios: (bool, 
         state.message = None;
         state.expanded_wifi = None;
         state.wifi_status = None;
-        state.update = Some(update);
-        drop(state);
+        state.update = Some(update.clone());
         request
     };
-    std::thread::Builder::new()
-        .name("opentaskbar-quick-wifi-disc".to_owned())
-        .spawn(move || {
-            let disconnected = {
-                let _turn = QUICK_WIFI_TURN
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if QUICK_WIFI_REQUEST.load(Ordering::Acquire) != request {
-                    return;
-                }
-                quick_network::disconnect_wifi()
-            };
-            let scan = quick_network::scan_wifi();
-            if !disconnected {
-                let mut state = quick_network_snapshot()
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if QUICK_WIFI_REQUEST.load(Ordering::Acquire) == request {
-                    state.message = Some(loc::t(loc::Key::QuickChangeFailed).to_owned());
-                }
+    let failed_update = update.clone();
+    let worker = Box::new(move || {
+        let disconnected = {
+            let _turn = QUICK_WIFI_TURN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if QUICK_WIFI_REQUEST.load(Ordering::Acquire) != request {
+                return;
             }
-            refresh_quick_wifi(scan, radios, request);
-        })
-        .ok();
+            quick_network::disconnect_wifi()
+        };
+        let scan = quick_network::scan_wifi();
+        if !disconnected {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if QUICK_WIFI_REQUEST.load(Ordering::Acquire) == request {
+                state.message = Some(loc::t(loc::Key::QuickChangeFailed).to_owned());
+            }
+        }
+        refresh_quick_wifi(scan, radios, request);
+    });
+    let spawned = std::thread::Builder::new()
+        .name("opentaskbar-quick-wifi-disc".to_owned())
+        .spawn(worker);
+    if let Err(error) = spawned {
+        opentaskbar_core::log::warn(format!(
+            "Could not start Quick Settings Wi-Fi disconnect worker: {error}"
+        ));
+        let published = {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            publish_quick_wifi_disconnect_spawn_failure(
+                &mut state,
+                request,
+                QUICK_WIFI_REQUEST.load(Ordering::Acquire),
+            )
+        };
+        if published {
+            failed_update.notify();
+        }
+    }
+}
+
+fn refresh_quick_settings_radio_state(refresh: impl FnOnce()) {
+    refresh();
+}
+
+fn refresh_quick_settings_radio_state_on_open() {
+    refresh_quick_settings_radio_state(opentaskbar_platform::radio::refresh_async);
 }
 
 const WIFI_REFRESH: u32 = 306;
@@ -5651,6 +5689,7 @@ impl WidgetRuntime {
                 return false;
             }
             "quicksettings" => {
+                refresh_quick_settings_radio_state_on_open();
                 #[derive(Clone, Copy, PartialEq, Eq)]
                 enum QsView {
                     Home,
@@ -6344,6 +6383,28 @@ mod quick_wifi_tests {
             QuickWifiClick::NameRequired
         );
         assert_eq!(quick_wifi_click(None, "Attic"), QuickWifiClick::Nothing);
+    }
+
+    #[test]
+    fn quick_settings_open_requests_a_radio_refresh() {
+        let mut requested = false;
+        refresh_quick_settings_radio_state(|| requested = true);
+        assert!(requested);
+    }
+
+    #[test]
+    fn disconnect_worker_start_failure_keeps_a_visible_status_only_for_current_request() {
+        let mut state = QuickNetworkSnapshot::default();
+        assert!(!publish_quick_wifi_disconnect_spawn_failure(
+            &mut state, 6, 7
+        ));
+        assert!(state.message.is_none());
+
+        assert!(publish_quick_wifi_disconnect_spawn_failure(
+            &mut state, 7, 7
+        ));
+        let expected = loc::t(loc::Key::QuickChangeFailed);
+        assert_eq!(state.message.as_deref(), Some(expected));
     }
 
     #[test]

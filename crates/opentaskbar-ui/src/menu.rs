@@ -649,6 +649,7 @@ pub struct MenuSession {
     submenus: Vec<OpenSubmenu>,
     selected_id: Option<u32>,
     done: AtomicBool,
+    capture_recheck_active: bool,
     icon_rx: Option<std::sync::mpsc::Receiver<MenuIconUpdate>>,
 }
 

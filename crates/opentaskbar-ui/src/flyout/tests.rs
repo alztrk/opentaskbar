@@ -5,11 +5,12 @@ use super::{
     DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, Duration, FLYOUT_CLASS_NAME,
     FLYOUT_CLASS_STYLE, FlyoutBlock, FlyoutButton, FlyoutEdge, FlyoutOptions, FlyoutSpec, Instant,
     LiveEvent, LiveOutcome, MENU_CLASS_CACHE_TTL, MENU_CLASS_PROBE, MenuClassProbe, MetricTab,
-    POINT, RECT, REOPEN_SUPPRESSION_WINDOW, TrafficColumn, WM_APP_MENU_CANDIDATE, WmCloseAction,
-    anim_interval_for_fps, blend_rgb, block_height_px_for_width, calendar_weekday_order,
-    draw_gdi_text, flyout_available_height, flyout_origin, format_clock, is_native_menu_class,
-    layout_flyout, live_tick_allowed, live_tick_tag, pack_point, point_in_interactive_plot,
-    post_menu_candidate, preserve_calendar_navigation, record_closed, render_spec_to_bgra,
+    POINT, QuickTile, RECT, REOPEN_SUPPRESSION_WINDOW, TrafficColumn, WM_APP_MENU_CANDIDATE,
+    WmCloseAction, anim_interval_for_fps, blend_rgb, block_height_px_for_width,
+    calendar_weekday_order, draw_gdi_text, flyout_available_height, flyout_origin, format_clock,
+    is_native_menu_class, layout_flyout, live_tick_allowed, live_tick_tag, pack_point,
+    point_in_interactive_plot, post_menu_candidate, preserve_calendar_navigation,
+    quick_tile_origin_for_direction, quick_tile_split_x, record_closed, render_spec_to_bgra,
     resolve_live_outcome, should_suppress_reopen, stays_open_for_external_menu,
     suppression_window_hit, text_area_height_px, unpack_point, weekday_short_label,
     wm_close_action,
@@ -2342,6 +2343,41 @@ fn quick_settings_grid_split_tiles_emit_distinct_toggle_and_more_targets() {
         assert_eq!(pixels.len(), (w * h * 4) as usize);
         assert!(pixels.iter().any(|&b| b != 0));
     }
+}
+
+#[test]
+fn quick_settings_grid_mirrors_columns_and_split_halves_in_rtl() {
+    let tiles = [QuickTile {
+        id: 100,
+        more_id: Some(150),
+        glyph: 0xE701,
+        label: std::borrow::Cow::Borrowed("Wi-Fi"),
+        active: true,
+    }];
+    let ltr = quick_tile_origin_for_direction(
+        &tiles,
+        0,
+        (10, 20),
+        100,
+        6,
+        1.0,
+        crate::direction::Direction::Ltr,
+    );
+    let rtl = quick_tile_origin_for_direction(
+        &tiles,
+        0,
+        (10, 20),
+        100,
+        6,
+        1.0,
+        crate::direction::Direction::Rtl,
+    );
+    assert_eq!(ltr.0, 10);
+    assert_eq!(rtl.0, 222);
+    assert_eq!(quick_tile_split_x(10, 100, 38, false), 72);
+    assert_eq!(quick_tile_split_x(222, 100, 38, true), 260);
+    assert_eq!(quick_tile_split_x(10, 20, 38, false), 10);
+    assert_eq!(quick_tile_split_x(10, 20, 38, true), 30);
 }
 
 #[test]

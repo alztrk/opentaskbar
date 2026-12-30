@@ -27,7 +27,7 @@ use opentaskbar_core::dynamic_island::{
 };
 use opentaskbar_core::settings::{DockSettings, MonitorDockMode};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -36,7 +36,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -1143,22 +1144,66 @@ fn process_image_path(pid: u32) -> Option<String> {
     }
 }
 
+/// Reads process lifetime identity and, when it differs from the cached
+/// identity, its image path through the same handle so PID reuse cannot pair
+/// one process's creation time with another process's executable.
+fn process_capture_identity(
+    pid: u32,
+    cached_creation: Option<u64>,
+) -> Option<(u64, Option<String>)> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: limited-query process handle is closed on every return path.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        let got_times = GetProcessTimes(
+            handle,
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        ) != 0;
+        let creation = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        let path = if got_times && cached_creation != Some(creation) {
+            retry_process_image_path(INITIAL_PROCESS_IMAGE_PATH_CAPACITY, |buf| {
+                query_process_image_path_once(handle.cast(), buf)
+            })
+        } else {
+            None
+        };
+        CloseHandle(handle);
+        got_times.then_some((creation, path))
+    }
+}
+
 fn pid_is_screen_capture_exe(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
     thread_local! {
-        static LAST_CAPTURE_PID: std::cell::Cell<(u32, bool)> = const { std::cell::Cell::new((0, false)) };
+        static LAST_CAPTURE_PID: std::cell::Cell<(u32, u64, bool)> = const { std::cell::Cell::new((0, 0, false)) };
     }
-    if let Some(cached) = LAST_CAPTURE_PID.with(|cell| {
-        let (last_pid, is_cap) = cell.get();
-        (last_pid == pid).then_some(is_cap)
-    }) {
-        return cached;
+    let cached = LAST_CAPTURE_PID.with(std::cell::Cell::get);
+    let cached_creation = (cached.0 == pid).then_some(cached.1);
+    let Some((creation, path)) = process_capture_identity(pid, cached_creation) else {
+        return false;
+    };
+    if cached.0 == pid && cached.1 == creation {
+        return cached.2;
     }
-    let is_cap = process_image_path(pid).is_some_and(|path| is_screen_capture_exe(&path));
-    LAST_CAPTURE_PID.with(|cell| cell.set((pid, is_cap)));
+    let is_cap = path.is_some_and(|path| is_screen_capture_exe(&path));
+    LAST_CAPTURE_PID.with(|cell| cell.set((pid, creation, is_cap)));
     is_cap
+}
+
+#[cfg(test)]
+fn capture_cache_hit(cached: (u32, u64, bool), pid: u32, creation: u64) -> Option<bool> {
+    (cached.0 == pid && cached.1 == creation).then_some(cached.2)
 }
 
 thread_local! {
@@ -1929,6 +1974,18 @@ mod process_image_path_tests {
         });
         assert!(resolved.is_none());
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn capture_classification_cache_is_bound_to_process_creation_time() {
+        let cached = (77, 1001, true);
+        assert_eq!(capture_cache_hit(cached, 77, 1001), Some(true));
+        assert_eq!(
+            capture_cache_hit(cached, 77, 2002),
+            None,
+            "a reused PID must not inherit the previous process classification"
+        );
+        assert_eq!(capture_cache_hit(cached, 78, 1001), None);
     }
 }
 

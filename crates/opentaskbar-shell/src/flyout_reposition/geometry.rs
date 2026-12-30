@@ -78,16 +78,21 @@ pub fn edge_implied_by_anchor(anchor: Anchor, work: Anchor, dpi: u32) -> DockEdg
 #[must_use]
 pub fn anchor_fits_edge(edge: DockEdge, anchor: Anchor, work: Anchor, dpi: u32) -> bool {
     let distance = match edge {
-        DockEdge::Bottom | DockEdge::Unknown => edge_distance(
-            work.bottom,
-            anchor.top,
-            anchor.bottom,
-        )
-        .min(edge_distance(work.top, anchor.top, anchor.bottom)),
+        DockEdge::Bottom | DockEdge::Unknown => {
+            edge_distance(work.bottom, anchor.top, anchor.bottom)
+        }
         DockEdge::Left => edge_distance(work.left, anchor.left, anchor.right),
         DockEdge::Right => edge_distance(work.right, anchor.left, anchor.right),
     };
     distance <= i64::from(edge_band(dpi))
+}
+
+fn effective_edge(edge: DockEdge) -> DockEdge {
+    if edge == DockEdge::Unknown {
+        DockEdge::Bottom
+    } else {
+        edge
+    }
 }
 
 fn scale_px(dips: i32, dpi: u32) -> i32 {
@@ -156,11 +161,12 @@ fn place_dock_popup(placement: DockPopupPlacement) -> PlacementResult {
         width,
         height,
         work,
-        edge,
+        edge: configured_edge,
         dpi,
         gap_dips,
         bottom_alignment,
     } = placement;
+    let edge = effective_edge(configured_edge);
     let margin = scale_px(8, dpi);
     let gap = scale_px(
         if edge == DockEdge::Bottom {
@@ -264,6 +270,7 @@ pub fn compute_target(
     edge: DockEdge,
     dpi: u32,
 ) -> (i32, i32) {
+    let edge = effective_edge(edge);
     if is_full_screen_canvas(flyout_width, work.width()) {
         let panel_h = scale_px(724, dpi);
         let local_y = work.height() - panel_h - scale_px(12, dpi);
@@ -311,6 +318,7 @@ pub fn compute_search_target(
     edge: DockEdge,
     dpi: u32,
 ) -> (i32, i32) {
+    let edge = effective_edge(edge);
     let margin = scale_px(8, dpi);
     let placement_anchor = if edge == DockEdge::Bottom {
         Anchor {
@@ -349,6 +357,7 @@ pub fn compute_control_center_target(
     edge: DockEdge,
     dpi: u32,
 ) -> (i32, i32) {
+    let edge = effective_edge(edge);
     let visible = place_dock_popup(DockPopupPlacement {
         anchor,
         width: flyout_width,

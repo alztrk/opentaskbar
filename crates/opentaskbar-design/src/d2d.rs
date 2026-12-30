@@ -117,7 +117,7 @@ pub use dc_renderer::{
 mod dc_renderer {
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     use windows::Win32::Foundation::RECT as WinRect;
     use windows::Win32::Graphics::Direct2D::Common::{
@@ -149,10 +149,12 @@ mod dc_renderer {
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC,
-        CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, PAINTSTRUCT, SRCCOPY,
-        SelectObject,
+        CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, InvalidateRect,
+        PAINTSTRUCT, SRCCOPY, SelectObject,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, KillTimer, SetTimer, TIMERPROC,
+    };
 
     use crate::spatial_glass::DCompForeground;
     use crate::{fonts, icons};
@@ -264,10 +266,71 @@ mod dc_renderer {
 
     thread_local! {
         static DC_D2D: RefCell<Option<DcD2d>> = const { RefCell::new(None) };
+        static BUFFERED_PAINT_RETRIES: RefCell<HashMap<usize, u8>> = RefCell::new(HashMap::new());
         #[cfg(feature = "testing")]
         static UPLOADS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
         #[cfg(feature = "testing")]
         static PRESENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    const BUFFERED_PAINT_RETRY_TIMER: usize = 0xD2D0;
+    const MAX_BUFFERED_PAINT_RETRIES: u8 = 3;
+    static BUFFERED_PAINT_RETRY_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+    fn buffered_paint_retry_delay_ms(attempt: u8) -> Option<u32> {
+        match attempt {
+            1 => Some(50),
+            2 => Some(200),
+            3 => Some(750),
+            _ => None,
+        }
+    }
+
+    fn next_buffered_paint_retry(hwnd: usize) -> Option<u32> {
+        BUFFERED_PAINT_RETRIES.with(|retries| {
+            let mut retries = retries.borrow_mut();
+            if !retries.contains_key(&hwnd) && retries.len() >= 16 {
+                retries.clear();
+            }
+            let attempt = retries.entry(hwnd).or_default();
+            if *attempt >= MAX_BUFFERED_PAINT_RETRIES {
+                return None;
+            }
+            *attempt += 1;
+            buffered_paint_retry_delay_ms(*attempt)
+        })
+    }
+
+    unsafe extern "system" fn buffered_paint_retry_proc(
+        hwnd: HWND,
+        _message: u32,
+        timer: usize,
+        _time: u32,
+    ) {
+        unsafe {
+            KillTimer(hwnd, timer);
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+        }
+    }
+
+    fn schedule_buffered_paint_retry(hwnd: HWND) {
+        let Some(delay) = next_buffered_paint_retry(hwnd as usize) else {
+            return;
+        };
+        let callback: TIMERPROC = Some(buffered_paint_retry_proc);
+        // SAFETY: the timer belongs to this live window and invokes a static
+        // callback on its owning UI thread. Failure is bounded by the attempt cap.
+        if unsafe { SetTimer(hwnd, BUFFERED_PAINT_RETRY_TIMER, delay, callback) } == 0
+            && !BUFFERED_PAINT_RETRY_FAILURE_LOGGED.swap(true, Ordering::Relaxed)
+        {
+            opentaskbar_core::log::warn("Could not arm the bounded Direct2D paint recovery timer.");
+        }
+    }
+
+    fn clear_buffered_paint_retries(hwnd: usize) {
+        BUFFERED_PAINT_RETRIES.with(|retries| {
+            retries.borrow_mut().remove(&hwnd);
+        });
     }
 
     impl DcD2d {
@@ -1455,6 +1518,8 @@ mod dc_renderer {
         if buffer.as_ref().map(|b| b.size) != Some((cw, ch)) {
             // SAFETY: `screen_hdc` came from `BeginPaint` above on this thread.
             let Some(next) = (unsafe { DibBuffer::new(screen_hdc, cw, ch) }) else {
+                drop(paint);
+                schedule_buffered_paint_retry(hwnd);
                 return;
             };
             *buffer = Some(next);
@@ -1500,8 +1565,11 @@ mod dc_renderer {
             return;
         }
         if result != Some(true) {
+            drop(paint);
+            schedule_buffered_paint_retry(hwnd);
             return;
         }
+        clear_buffered_paint_retries(hwnd as usize);
         #[cfg(feature = "testing")]
         PRESENTS.set(PRESENTS.get() + 1);
         if let Some(fg) = dcomp_fg {
@@ -1585,6 +1653,27 @@ mod dc_renderer {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn buffered_paint_retry_uses_bounded_backoff() {
+            assert_eq!(buffered_paint_retry_delay_ms(1), Some(50));
+            assert_eq!(buffered_paint_retry_delay_ms(2), Some(200));
+            assert_eq!(buffered_paint_retry_delay_ms(3), Some(750));
+            assert_eq!(buffered_paint_retry_delay_ms(4), None);
+        }
+
+        #[test]
+        fn buffered_paint_retry_state_stops_after_three_failures_and_resets_on_success() {
+            const HWND_KEY: usize = 0x1234_5678;
+            BUFFERED_PAINT_RETRIES.with(|retries| retries.borrow_mut().remove(&HWND_KEY));
+            assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(50));
+            assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(200));
+            assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(750));
+            assert_eq!(next_buffered_paint_retry(HWND_KEY), None);
+            clear_buffered_paint_retries(HWND_KEY);
+            assert_eq!(next_buffered_paint_retry(HWND_KEY), Some(50));
+            clear_buffered_paint_retries(HWND_KEY);
+        }
 
         #[test]
         fn text_alignment_resolves_logical_edges_per_direction() {

@@ -1759,6 +1759,7 @@ pub struct DockState {
     /// Main dock only: Core Audio push notifications for the default output volume.
     pub(crate) volume_watcher: Option<crate::platform::volume_watch::VolumeWatcher>,
     pub(crate) power_mode_watcher: Option<crate::platform::power_mode::PowerModeWatcher>,
+    pub(crate) power_mode_watcher_retry_at: Option<Instant>,
     /// ShrinkPriority compaction factor per widget while the dock overflows.
     pub(crate) widget_shrink: HashMap<String, f32>,
     /// Current ambient-mode dim level (`1.0` = full opacity).
@@ -2786,6 +2787,7 @@ impl DockState {
             session_notifications_registered: false,
             volume_watcher: None,
             power_mode_watcher: None,
+            power_mode_watcher_retry_at: None,
             session_locked: session_suspension().0,
             display_off: session_suspension().1,
             shell_hook_registered: false,

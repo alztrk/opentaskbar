@@ -38,7 +38,8 @@ pub(crate) const CONTROL_CENTER_CLASS: &str = "ControlCenterWindow";
 /// failure sentinel; a failed lookup keeps returning `false` just like the
 /// uncached code, but no longer retries the process query on the next tick.
 pub(crate) const PID_EXE_CACHE_TTL: Duration = Duration::from_secs(2);
-pub(crate) static PID_EXE_CACHE: OnceLock<Mutex<HashMap<u32, (String, Instant)>>> = OnceLock::new();
+pub(crate) type PidExeCacheEntry = (u64, String, Instant);
+pub(crate) static PID_EXE_CACHE: OnceLock<Mutex<HashMap<u32, PidExeCacheEntry>>> = OnceLock::new();
 /// Which native shell flyout a reposition worker owns. Each kind has its own
 /// generation, mirroring the reference per-surface `CancellationTokenSource`: opening
 /// Search must not cancel an in-flight Start worker (and vice versa).

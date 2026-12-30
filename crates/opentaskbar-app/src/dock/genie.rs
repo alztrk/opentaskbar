@@ -736,6 +736,13 @@ impl ShowDesktopScope {
 pub(crate) struct ShowDesktopRequest {
     pub(crate) monitor: usize,
     pub(crate) scope: ShowDesktopScope,
+    pub(crate) restore_existing: bool,
+}
+
+fn show_desktop_membership_allows(cached: Option<bool>) -> bool {
+    // The worker caches `true` when the COM manager is unavailable. A missing
+    // cache entry instead means this HWND has not been checked off the UI thread.
+    cached == Some(true)
 }
 
 /// Identity of one window hidden by Show Desktop. The PID alone cannot rule
@@ -2409,7 +2416,12 @@ impl DockState {
                 candidate.live()
                     && candidate.visible()
                     && !candidate.minimized()
-                    && (!scope.current_desktop_only || tracker::is_on_current_desktop(window.hwnd))
+                    && (!scope.current_desktop_only
+                        || show_desktop_membership_allows(tracker::cached_desktop_membership(
+                            window.hwnd,
+                            window.pid,
+                            true,
+                        )))
                     && (scope.all_monitors
                         || win32::is_window_on_monitor(window.hwnd, target_monitor))
             })
@@ -2576,10 +2588,16 @@ impl DockState {
         self.show_desktop_snapshot_force_refresh = false;
     }
 
-    fn queue_show_desktop_snapshot(&mut self, target_monitor: usize, scope: ShowDesktopScope) {
+    fn queue_show_desktop_snapshot(
+        &mut self,
+        target_monitor: usize,
+        scope: ShowDesktopScope,
+        restore_existing: bool,
+    ) {
         self.show_desktop_snapshot_pending = Some(ShowDesktopRequest {
             monitor: target_monitor,
             scope,
+            restore_existing,
         });
         if self.window_snapshot_in_flight {
             // The current reply may have been captured before the click. Keep
@@ -2617,7 +2635,11 @@ impl DockState {
         let Some(request) = self.show_desktop_snapshot_pending.take() else {
             return;
         };
-        self.start_show_desktop_minimize(request.monitor, request.scope);
+        if request.restore_existing {
+            self.start_show_desktop_restore(request.monitor, request.scope);
+        } else {
+            self.start_show_desktop_minimize(request.monitor, request.scope);
+        }
     }
 
     fn start_show_desktop_minimize(&mut self, target_monitor: usize, scope: ShowDesktopScope) {
@@ -2628,6 +2650,48 @@ impl DockState {
         self.show_desktop_restoring = false;
         self.show_desktop_foreground = foreground_window_identity();
         self.start_show_desktop_next();
+    }
+
+    fn start_show_desktop_restore(&mut self, target_monitor: usize, scope: ShowDesktopScope) {
+        let snapshot: std::collections::HashSet<_> = self
+            .window_snapshot_previous
+            .iter()
+            .map(|window| (window.hwnd, window.pid))
+            .collect();
+        self.show_desktop_hidden.retain(|hidden| {
+            hidden.live()
+                && hidden.minimized()
+                && (!scope.current_desktop_only
+                    || show_desktop_membership_allows(tracker::cached_desktop_membership(
+                        hidden.hwnd,
+                        hidden.pid,
+                        snapshot.contains(&(hidden.hwnd, hidden.pid)),
+                    )))
+        });
+
+        let target_key = self.show_desktop_monitor_key(target_monitor);
+        let current_matches_target = !self.show_desktop_hidden.is_empty()
+            && (self.show_desktop_restore_monitor_key == target_key
+                || (self.show_desktop_restore_all_monitors && scope.all_monitors));
+        if !self.show_desktop_hidden.is_empty() && !current_matches_target {
+            self.stash_show_desktop_restore_state();
+        }
+        if !self.show_desktop_hidden.is_empty() || !self.show_desktop_pending.is_empty() {
+            self.show_desktop_pending = std::mem::take(&mut self.show_desktop_hidden);
+            self.show_desktop_restoring = true;
+            if let Some(foreground) = self.show_desktop_foreground
+                && let Some(index) = self
+                    .show_desktop_pending
+                    .iter()
+                    .position(|hidden| hidden.matches(foreground.0, foreground.1))
+            {
+                let hidden = self.show_desktop_pending.remove(index);
+                self.show_desktop_pending.insert(0, hidden);
+            }
+            self.start_show_desktop_next();
+        } else {
+            self.queue_show_desktop_snapshot(target_monitor, scope, false);
+        }
     }
 
     /// Toggles Show Desktop on the clicked monitor. The default mode only
@@ -2722,11 +2786,15 @@ impl DockState {
         }
         supersede_activation();
         self.cancel_genie(true);
-        self.show_desktop_hidden.retain(|hidden| {
-            hidden.live()
-                && hidden.minimized()
-                && (!scope.current_desktop_only || tracker::is_on_current_desktop(hidden.hwnd))
-        });
+        self.adopt_show_desktop_restore_state(target_monitor, scope);
+        if scope.current_desktop_only && !self.show_desktop_hidden.is_empty() {
+            self.queue_show_desktop_snapshot(target_monitor, scope, true);
+            return;
+        }
+        if !scope.current_desktop_only {
+            self.show_desktop_hidden
+                .retain(|hidden| hidden.live() && hidden.minimized());
+        }
         let target_key = self.show_desktop_monitor_key(target_monitor);
         let current_matches_target = !self.show_desktop_hidden.is_empty()
             && (self.show_desktop_restore_monitor_key == target_key
@@ -2734,7 +2802,6 @@ impl DockState {
         if !self.show_desktop_hidden.is_empty() && !current_matches_target {
             self.stash_show_desktop_restore_state();
         }
-        self.adopt_show_desktop_restore_state(target_monitor, scope);
         if !self.show_desktop_hidden.is_empty() || !self.show_desktop_pending.is_empty() {
             self.show_desktop_pending = std::mem::take(&mut self.show_desktop_hidden);
             self.show_desktop_restoring = true;
@@ -2754,7 +2821,7 @@ impl DockState {
             return;
         }
 
-        self.queue_show_desktop_snapshot(target_monitor, scope);
+        self.queue_show_desktop_snapshot(target_monitor, scope, false);
     }
 
     fn resolve_window_bounds_and_monitor(&self, window: Window) -> Option<(RECT, RECT)> {
@@ -4715,6 +4782,13 @@ mod tests {
         let dock = ShowDesktopScope::for_dock(&settings);
         assert_eq!(dock.all_monitors, settings.show_desktop_all_monitors);
         assert_eq!(dock.current_desktop_only, settings.current_desktop_only);
+    }
+
+    #[test]
+    fn show_desktop_uses_worker_membership_and_keeps_unavailable_fallback() {
+        assert!(show_desktop_membership_allows(Some(true)));
+        assert!(!show_desktop_membership_allows(Some(false)));
+        assert!(!show_desktop_membership_allows(None));
     }
 
     #[test]

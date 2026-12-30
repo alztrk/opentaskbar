@@ -22,6 +22,8 @@ struct MovedCanvas {
 
 static MOVED_CANVAS: Mutex<Option<MovedCanvas>> = Mutex::new(None);
 static RESTORE_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Serializes Start generation changes with the final anchor-state publication.
+static START_GENERATION_COMMIT: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MovedCanvasRestore {
@@ -124,7 +126,14 @@ pub(crate) fn generation_for(kind: FlyoutKind) -> u64 {
 }
 /// Advances one flyout's generation and returns the freshly captured token.
 pub(crate) fn bump_generation(kind: FlyoutKind) -> u64 {
-    GENERATION[kind.index()].fetch_add(1, Ordering::AcqRel) + 1
+    if kind == FlyoutKind::Start {
+        let _guard = START_GENERATION_COMMIT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        GENERATION[kind.index()].fetch_add(1, Ordering::AcqRel) + 1
+    } else {
+        GENERATION[kind.index()].fetch_add(1, Ordering::AcqRel) + 1
+    }
 }
 /// A worker stops when a newer request for *its* flyout arrives or when
 /// `flyout_writer` restores/clears the journal (its generation is bumped on
@@ -136,7 +145,22 @@ pub(crate) fn cancelled(kind: FlyoutKind, token: u64, writer_token: u64) -> bool
 /// worker in the meantime. The final `cancelled` check happens immediately
 /// before the state stores so a stale worker cannot win a race.
 pub(crate) fn set_anchored(hwnd: usize, token: u64, writer_token: u64) -> bool {
-    if cancelled(FlyoutKind::Start, token, writer_token) || !is_valid_hwnd(hwnd) {
+    publish_start_anchor(hwnd, token, writer_token, is_valid_hwnd)
+}
+
+fn publish_start_anchor(
+    hwnd: usize,
+    token: u64,
+    writer_token: u64,
+    validate: impl FnOnce(usize) -> bool,
+) -> bool {
+    if cancelled(FlyoutKind::Start, token, writer_token) || !validate(hwnd) {
+        return false;
+    }
+    let _guard = START_GENERATION_COMMIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cancelled(FlyoutKind::Start, token, writer_token) {
         return false;
     }
     ANCHORED_HWND.store(hwnd, Ordering::Release);
@@ -144,6 +168,18 @@ pub(crate) fn set_anchored(hwnd: usize, token: u64, writer_token: u64) -> bool {
     ANCHORED.store(true, Ordering::Release);
     true
 }
+
+pub(crate) fn clear_start_anchor_if_current(token: u64, writer_token: u64) -> bool {
+    let _guard = START_GENERATION_COMMIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cancelled(FlyoutKind::Start, token, writer_token) {
+        return false;
+    }
+    clear_anchor_state();
+    true
+}
+
 pub(crate) fn clear_anchor_state() {
     ANCHORED.store(false, Ordering::Release);
     ANCHOR_VALID.store(false, Ordering::Release);
@@ -230,7 +266,10 @@ impl Drop for CloseSessionGuard {
 /// verification window is in progress. Returns the new generation so callers
 /// can pass it to a verification worker.
 pub(crate) fn invalidate_anchor() -> u64 {
-    let token = bump_generation(FlyoutKind::Start);
+    let _guard = START_GENERATION_COMMIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let token = GENERATION[FlyoutKind::Start.index()].fetch_add(1, Ordering::AcqRel) + 1;
     clear_anchor_state();
     token
 }
@@ -319,5 +358,60 @@ mod moved_canvas_tests {
             saved = None;
         }
         assert_eq!(saved, None);
+    }
+}
+
+#[cfg(test)]
+mod anchor_generation_tests {
+    use super::*;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn generation_change_during_hwnd_validation_blocks_anchor_publication() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_anchor_state();
+        let token = generation_for(FlyoutKind::Start);
+        let writer_token = flyout_writer::generation();
+        let (validated_tx, validated_rx) = std::sync::mpsc::channel();
+        let (continue_tx, continue_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            publish_start_anchor(0x1234, token, writer_token, |hwnd| {
+                assert_eq!(hwnd, 0x1234);
+                validated_tx.send(()).expect("test receiver is alive");
+                continue_rx.recv().expect("test sender is alive");
+                true
+            })
+        });
+
+        validated_rx
+            .recv()
+            .expect("validation reached the commit boundary");
+        bump_generation(FlyoutKind::Start);
+        continue_tx.send(()).expect("worker is waiting");
+        assert!(!worker.join().expect("anchor worker completes"));
+        assert!(!ANCHORED.load(Ordering::Acquire));
+        clear_anchor_state();
+    }
+
+    #[test]
+    fn stale_generation_cannot_clear_a_newer_anchor() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_anchor_state();
+        let old_token = generation_for(FlyoutKind::Start);
+        let writer_token = flyout_writer::generation();
+        bump_generation(FlyoutKind::Start);
+        ANCHORED_HWND.store(0x5678, Ordering::Release);
+        ANCHOR_VALID.store(true, Ordering::Release);
+        ANCHORED.store(true, Ordering::Release);
+
+        assert!(!clear_start_anchor_if_current(old_token, writer_token));
+        assert!(ANCHORED.load(Ordering::Acquire));
+        assert_eq!(ANCHORED_HWND.load(Ordering::Acquire), 0x5678);
+        clear_anchor_state();
     }
 }

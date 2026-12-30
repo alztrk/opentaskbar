@@ -716,6 +716,35 @@ fn desktop_membership_cache_is_dropped_on_generation_or_presence_change() {
 }
 
 #[test]
+fn snapshot_worker_primes_retained_show_desktop_targets_off_snapshot() {
+    let mut queried = Vec::new();
+    let membership = prime_desktop_membership_with(
+        [(1, 10), (2, 20)],
+        [(2, 20), (3, 30)],
+        |hwnd, pid, in_snapshot| {
+            queried.push((hwnd, pid, in_snapshot));
+            hwnd != 3
+        },
+    );
+    assert_eq!(queried, [(1, 10, true), (2, 20, true), (3, 30, false)]);
+    assert_eq!(membership, HashMap::from([((1, 10), true), ((2, 20), true), ((3, 30), false)]));
+}
+
+#[test]
+fn snapshot_membership_covers_windows_past_the_shared_cache_limit() {
+    let windows = (0..DESKTOP_MEMBERSHIP_CAPACITY + 17)
+        .map(|hwnd| (hwnd, hwnd as u32 + 1))
+        .collect::<Vec<_>>();
+    let membership = prime_desktop_membership_with(windows.iter().copied(), [], |hwnd, _, _| {
+        hwnd % 2 == 0
+    });
+    assert_eq!(membership.len(), windows.len());
+    for (hwnd, pid) in windows {
+        assert_eq!(membership.get(&(hwnd, pid)), Some(&(hwnd % 2 == 0)));
+    }
+}
+
+#[test]
 fn toggle_foreground_bridges_a_null_foreground_with_the_last_known_app() {
     assert_eq!(
         super::toggle_foreground(0x10, 0x20),

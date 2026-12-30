@@ -2041,6 +2041,16 @@ impl FlyoutState<'_> {
         }
     }
 
+    pub(crate) fn dispatch_live_update(&mut self) {
+        if let Some(ref handle) = self.live_update {
+            handle.clear_pending();
+        }
+        if live_tick_allowed(self.closing, self.on_live.is_some()) {
+            self.dispatch_live(LiveEvent::Update);
+        }
+        self.restore_tray_layer(false);
+    }
+
     fn dismiss_on_blur(&self) -> bool {
         // Explorer's notification overflow remains open when a tray icon
         // activates an app and transfers focus. Outside clicks dismiss it.
@@ -2913,14 +2923,18 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             state.dispatch_live_tick();
             0
         }
+        WM_TIMER if wparam == TIMER_LIVE_UPDATE_RETRY => {
+            unsafe {
+                KillTimer(hwnd, TIMER_LIVE_UPDATE_RETRY);
+            }
+            state.dispatch_live_update();
+            0
+        }
         WM_APP_LIVE_UPDATE => {
-            if let Some(ref handle) = state.live_update {
-                handle.clear_pending();
+            unsafe {
+                KillTimer(hwnd, TIMER_LIVE_UPDATE_RETRY);
             }
-            if live_tick_allowed(state.closing, state.on_live.is_some()) {
-                state.dispatch_live(LiveEvent::Update);
-            }
-            state.restore_tray_layer(false);
+            state.dispatch_live_update();
             0
         }
         WM_TIMER if wparam == TIMER_DISMISS => {

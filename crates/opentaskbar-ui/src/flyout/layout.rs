@@ -1398,21 +1398,57 @@ pub fn quick_tile_origin(
     col_gap: i32,
     dpi: f32,
 ) -> (i32, i32) {
+    quick_tile_origin_for_direction(
+        tiles,
+        index,
+        (pad, top),
+        tile_w,
+        col_gap,
+        dpi,
+        crate::direction::direction(),
+    )
+}
+
+pub(crate) fn quick_tile_origin_for_direction(
+    tiles: &[QuickTile],
+    index: usize,
+    origin: (i32, i32),
+    tile_w: i32,
+    col_gap: i32,
+    dpi: f32,
+    direction: crate::direction::Direction,
+) -> (i32, i32) {
     let s = |v: f32| (v * dpi).round() as i32;
-    let cols = QUICK_GRID_COLS as i32;
     let row_gap = s(QUICK_GRID_ROW_GAP_DIPS);
     let tile_h = s(QUICK_TILE_HEIGHT_DIPS);
-    let col = (index as i32) % cols;
-    let row = (index as i32) / cols;
+    let col =
+        crate::direction::grid_col(direction, index % QUICK_GRID_COLS, QUICK_GRID_COLS) as i32;
+    let row = (index / QUICK_GRID_COLS) as i32;
     (
-        pad + col * (tile_w + col_gap),
-        top + row * (tile_h + row_gap)
+        origin.0 + col * (tile_w + col_gap),
+        origin.1
+            + row * (tile_h + row_gap)
             + tiles
                 .chunks(QUICK_GRID_COLS)
                 .take(row as usize)
                 .map(|r| quick_row_extra(r, tile_w, dpi))
                 .sum::<i32>(),
     )
+}
+
+pub(crate) fn quick_tile_split_x(left: i32, tile_w: i32, more_w: i32, rtl: bool) -> i32 {
+    let right = left.saturating_add(tile_w.max(0));
+    let tile_w = tile_w.max(0);
+    let more_w = if tile_w < 26 {
+        tile_w
+    } else {
+        more_w.max(0).min(tile_w - 26)
+    };
+    if rtl {
+        left.saturating_add(more_w)
+    } else {
+        right.saturating_sub(more_w)
+    }
 }
 
 /// Vertical advance (physical px) of a `BrightnessSlider` row, shared by
@@ -2843,14 +2879,25 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     let button_bottom = top + s(QUICK_TILE_BUTTON_DIPS);
                     match tile.more_id {
                         Some(more) => {
-                            let split = (left + tile_w - more_w).max(left);
+                            let split = quick_tile_split_x(
+                                left,
+                                tile_w,
+                                more_w,
+                                crate::direction::direction().is_rtl(),
+                            );
+                            let (main_left, main_right, more_left, more_right) =
+                                if crate::direction::direction().is_rtl() {
+                                    (split, left + tile_w, left, split)
+                                } else {
+                                    (left, split, split, left + tile_w)
+                                };
                             targets.push(HitTarget::click(
                                 tile.id,
-                                rect_i32(left, top, split, button_bottom),
+                                rect_i32(main_left, top, main_right, button_bottom),
                             ));
                             targets.push(HitTarget::click(
                                 more,
-                                rect_i32(split, top, left + tile_w, button_bottom),
+                                rect_i32(more_left, top, more_right, button_bottom),
                             ));
                         }
                         None => {

@@ -3507,7 +3507,6 @@ impl FlyoutState<'_> {
                             quick_settings_grid_metrics_px(tiles, content_w, dpi);
                         let tile_wf = tile_w as f32;
                         let btn_h = sf(QUICK_TILE_BUTTON_DIPS);
-                        let more_w = sf(QUICK_TILE_MORE_W_DIPS);
                         let tile_r = btn_h * 0.5;
                         let active_fill = team_b_ctx.accent_color(pal.accent, 1.0);
                         let active_hover = team_b_ctx.accent_color(pal.accent, 0.86);
@@ -3551,7 +3550,18 @@ impl FlyoutState<'_> {
                             let icon_fg = if tile.active { active_fg } else { text_fg };
 
                             if tile.more_id.is_some() {
-                                let split_x = (r - more_w).max(l + sf(26.0));
+                                let rtl = crate::direction::direction().is_rtl();
+                                let split_x = quick_tile_split_x(
+                                    left_px,
+                                    tile_w,
+                                    s(QUICK_TILE_MORE_W_DIPS),
+                                    rtl,
+                                ) as f32;
+                                let (main_left, main_right, more_left, more_right) = if rtl {
+                                    (split_x, r, l, split_x)
+                                } else {
+                                    (l, split_x, split_x, r)
+                                };
                                 if tile.active && !active_needs_outline {
                                     d2d.fill_rrect(l, t, r, b, tile_r, base_fill);
                                 } else {
@@ -3568,9 +3578,9 @@ impl FlyoutState<'_> {
                                 }
                                 if main_hot {
                                     d2d.fill_rrect(
-                                        l + 1.0,
+                                        main_left + 1.0,
                                         t + 1.0,
-                                        split_x,
+                                        main_right,
                                         b - 1.0,
                                         tile_r - 1.0,
                                         if tile.active {
@@ -3585,9 +3595,9 @@ impl FlyoutState<'_> {
                                 }
                                 if more_hot {
                                     d2d.fill_rrect(
-                                        split_x,
+                                        more_left,
                                         t + 1.0,
-                                        r - 1.0,
+                                        more_right - 1.0,
                                         b - 1.0,
                                         tile_r - 1.0,
                                         if tile.active {
@@ -3610,10 +3620,15 @@ impl FlyoutState<'_> {
                                 );
                                 let ch =
                                     char::from_u32(u32::from(tile.glyph)).unwrap_or('\u{E713}');
-                                d2d.draw_glyph(ch, d2d_rect(l, t, split_x, b), sf(22.0), icon_fg);
+                                d2d.draw_glyph(
+                                    ch,
+                                    d2d_rect(main_left, t, main_right, b),
+                                    sf(22.0),
+                                    icon_fg,
+                                );
                                 d2d.draw_glyph(
                                     '\u{E76C}',
-                                    d2d_rect(split_x, t, r, b),
+                                    d2d_rect(more_left, t, more_right, b),
                                     sf(13.0),
                                     icon_fg,
                                 );

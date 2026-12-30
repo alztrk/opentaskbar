@@ -111,14 +111,29 @@ pub fn register_popup_class(
             ..unsafe { std::mem::zeroed() }
         };
         // SAFETY: `wc` is a fully initialized WNDCLASSEXW and `class_name` outlives the call.
-        unsafe {
+        let result = unsafe {
             if RegisterClassExW(&wc) == 0 {
-                const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
-                debug_assert_eq!(GetLastError(), ERROR_CLASS_ALREADY_EXISTS);
+                Err(GetLastError())
+            } else {
+                Ok(())
             }
+        };
+        if popup_class_registration_succeeded(result) {
+            registered.borrow_mut().insert(name);
+        } else {
+            let error = match result {
+                Ok(()) => 0,
+                Err(error) => error,
+            };
+            opentaskbar_core::log::warn(format!(
+                "Could not register popup window class {name:?} (Win32 error {error})."
+            ));
         }
-        registered.borrow_mut().insert(name);
     });
+}
+
+fn popup_class_registration_succeeded(result: Result<(), u32>) -> bool {
+    matches!(result, Ok(()) | Err(1410))
 }
 
 /// Receives one message for a nested loop, preserving shutdown for the outer loop.
@@ -157,6 +172,13 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_QUIT,
     };
+
+    #[test]
+    fn popup_class_registration_failure_is_retryable() {
+        assert!(popup_class_registration_succeeded(Ok(())));
+        assert!(popup_class_registration_succeeded(Err(1410)));
+        assert!(!popup_class_registration_succeeded(Err(5)));
+    }
 
     #[test]
     fn nested_loop_propagates_quit_with_its_exit_code() {

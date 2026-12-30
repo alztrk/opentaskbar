@@ -181,6 +181,19 @@ fn entry_count_is_capped() {
 }
 
 #[test]
+fn recovery_defers_an_over_limit_journal_instead_of_dropping_rows() {
+    let path = test_path("over-limit");
+    let mut contents = String::new();
+    for handle in 1..=MAX_ENTRIES + 1 {
+        std::fmt::Write::write_fmt(&mut contents, format_args!("{handle} 1 10 20\n"))
+            .expect("writing to a String cannot fail");
+    }
+    fs::write(&path, contents).unwrap();
+    assert_eq!(read_for_recovery(&path), None);
+    clear_from(&path);
+}
+
+#[test]
 fn kind_records_format_and_parse_all_three_reference_lines() {
     for (line, kind, generation, seq) in [
         ("START generation=42 seq=7", FlyoutKind::Start, 42, 7),
@@ -265,6 +278,7 @@ fn position_journal_meta_is_backward_compatible() {
     let meta = JournalMeta {
         generation: 11,
         seq: 29,
+        identity: None,
     };
     write_all_to_with_meta(&path, &[*position], meta);
     let text = fs::read_to_string(&path).unwrap();
@@ -278,6 +292,29 @@ fn position_journal_meta_is_backward_compatible() {
     // Rewriting with the legacy writer restores the shipped format exactly.
     write_all_to(&path, &[*position]);
     assert_eq!(fs::read_to_string(&path).unwrap(), "1234 56 -320 17\n");
+    clear_from(&path);
+}
+
+#[test]
+fn journal_window_identity_round_trips_with_recovery_metadata() {
+    let path = test_path("identity");
+    let position = FlyoutPosition {
+        handle: 1234,
+        pid: 56,
+        left: -320,
+        top: 17,
+    };
+    let meta = JournalMeta {
+        generation: 11,
+        seq: 29,
+        identity: Some(731),
+    };
+    write_all_to_with_meta(&path, &[position], meta);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "1234 56 -320 17 generation=11 seq=29 identity=731\n"
+    );
+    assert_eq!(read_from_with_meta(&path), vec![(position, meta)]);
     clear_from(&path);
 }
 

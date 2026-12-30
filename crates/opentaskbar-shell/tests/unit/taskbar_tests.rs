@@ -95,6 +95,14 @@ fn empty_chord_is_rejected_without_injecting_keys() {
 }
 
 #[test]
+fn every_shortcut_path_obeys_shutdown_and_held_key_gates() {
+    assert_eq!(chord_gate(false, 0), ChordGate::Ready);
+    assert_eq!(chord_gate(false, 1), ChordGate::ReleaseHeld);
+    assert_eq!(chord_gate(true, 0), ChordGate::Stopped);
+    assert_eq!(chord_gate(true, 1), ChordGate::Stopped);
+}
+
+#[test]
 fn win_key_is_marked_extended() {
     assert!(is_extended_key(VK_LWIN));
     assert!(is_extended_key(VK_RWIN));

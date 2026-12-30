@@ -152,7 +152,8 @@ fn production_radio_set_spawns_a_detached_worker_and_polls_completion() {
         "UI thread must never block on a worker join"
     );
     assert!(
-        ui_set.contains("cache_toggle("),
+        ui_set.contains("begin_set_request(kind_value, Some(on))")
+            && body_of("fn begin_set_request(").contains("cache_toggle(kind_value, on)"),
         "the chip must flip optimistically before the worker finishes"
     );
     assert!(

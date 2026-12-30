@@ -152,12 +152,27 @@ pub fn open_is_verified(before: Option<usize>, found: Option<usize>) -> bool {
     found.is_some() && found != before
 }
 
-fn wait_for_open(timeout: Duration) -> bool {
+#[must_use]
+pub fn open_transition_is_verified(
+    before: Option<usize>,
+    found: Option<usize>,
+    observed_absent: bool,
+) -> bool {
+    found.is_some() && (found != before || observed_absent)
+}
+
+fn wait_for_open(before: Option<usize>, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
+    let mut observed_absent = before.is_none();
     loop {
         // Start can reuse a previously cloaked HWND. Discovery only returns
-        // visible, uncloaked windows, so visibility verifies this open.
-        if open_is_verified(None, find_start_window()) {
+        // visible, uncloaked windows, so an absent-to-visible transition also
+        // verifies a reused handle.
+        let found = find_start_window();
+        if found.is_none() {
+            observed_absent = true;
+        }
+        if open_transition_is_verified(before, found, observed_absent) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -343,24 +358,30 @@ pub fn close_search(hwnd: usize) -> bool {
 /// Verification of a shell open, moved off the UI thread. It only logs and may
 /// inject the `VK_LWIN` fallback: the UNCLOAKED hook is the sole owner of
 /// `mark_opened()`, and a generation change means that hook already took over.
-fn verify_open_worker(owner_hwnd: usize, posted: bool, token: u64, writer_token: u64) {
+fn verify_open_worker(
+    owner_hwnd: usize,
+    before: Option<usize>,
+    posted: bool,
+    token: u64,
+    writer_token: u64,
+) {
     if cancelled(FlyoutKind::Start, token, writer_token) {
         return;
     }
-    let mut verified = posted && wait_for_open(Duration::from_millis(220));
+    let mut verified = posted && wait_for_open(before, Duration::from_millis(220));
     if open_fallback_needed(posted, verified) {
         if cancelled(FlyoutKind::Start, token, writer_token) {
             return;
         }
         // Posting to a secondary tray can succeed even when Explorer ignores
         // the command. Recheck visibility immediately before the fallback.
-        if find_start_window().is_some() {
+        if open_transition_is_verified(before, find_start_window(), false) {
             verified = true;
         } else {
             if !crate::taskbar::send_chord(&[VK_LWIN]) {
                 log::warn("StartAnchor VK_LWIN fallback could not inject a chord.");
             }
-            verified = wait_for_open(Duration::from_millis(260));
+            verified = wait_for_open(before, Duration::from_millis(260));
         }
     }
     if verified {
@@ -376,13 +397,37 @@ fn verify_open_worker(owner_hwnd: usize, posted: bool, token: u64, writer_token:
     }
 }
 
+fn open_start_worker(owner_hwnd: usize, token: u64, writer_token: u64) {
+    if cancelled(FlyoutKind::Start, token, writer_token) {
+        return;
+    }
+    let before = find_start_window();
+    if cancelled(FlyoutKind::Start, token, writer_token) {
+        return;
+    }
+    let target_hwnd = crate::native_tray::for_window(owner_hwnd)
+        .map(|lease| lease.hwnd)
+        .filter(|hwnd| *hwnd != 0);
+    // SAFETY: a parameterless system command posted to a validated shell tray.
+    let posted = target_hwnd.is_some_and(|target| unsafe {
+        PostMessageW(target as HWND, WM_SYSCOMMAND, SC_TASKLIST as usize, 0) == TRUE
+    });
+    if !posted {
+        log::warn(format!(
+            "StartAnchor SC_TASKLIST post failed for target {target_hwnd:?} (owner {owner_hwnd:#x})."
+        ));
+    }
+    verify_open_worker(owner_hwnd, before, posted, token, writer_token);
+}
+
 /// Opens Start by posting `SC_TASKLIST` to Explorer's real `Shell_TrayWnd`
 /// on the clicked display. The verification worker uses the Windows key when
 /// no validated shell tray is available.
 ///
-/// **Non-blocking**: it returns the post result immediately. The old UI-thread
-/// `find_start_window()` scan and both verification waits now run in
-/// [`verify_open_worker`]. `mark_opened()` is never called here, it belongs
+/// **Non-blocking**: the worker captures the pre-trigger Start HWND before
+/// posting the toggle, then verifies a new or absent-to-visible window. The
+/// pre-trigger lookup and both verification waits stay off the UI thread.
+/// `mark_opened()` is never called here, it belongs
 /// exclusively to the UNCLOAKED hook, which fires *before* the new anchor
 /// worker captures its token. That removes the double generation bump which
 /// used to cancel the fresh worker.
@@ -395,25 +440,11 @@ pub fn open_start_via_syscommand(owner_hwnd: usize) -> bool {
     }
     let token = invalidate_anchor();
     let writer_token = flyout_writer::generation();
-    // Address the tray on the clicked display when Explorer exposes one.
-    // SC_TASKLIST handling on secondary trays is Windows-version dependent.
-    let target_hwnd = crate::native_tray::for_window(owner_hwnd)
-        .map(|lease| lease.hwnd)
-        .filter(|hwnd| *hwnd != 0);
-    // SAFETY: a parameterless system command posted to a validated window.
-    let posted = target_hwnd.is_some_and(|target| unsafe {
-        PostMessageW(target as HWND, WM_SYSCOMMAND, SC_TASKLIST as usize, 0) == TRUE
-    });
-    if !posted {
-        log::warn(format!(
-            "StartAnchor SC_TASKLIST post failed for target {target_hwnd:?} (owner {owner_hwnd:#x})."
-        ));
-    }
     let spawned = thread::Builder::new()
         .name("opentaskbar-start-verify".into())
-        .spawn(move || verify_open_worker(owner_hwnd, posted, token, writer_token));
+        .spawn(move || open_start_worker(owner_hwnd, token, writer_token));
     if spawned.is_err() {
         log::error("StartAnchor could not spawn its open verification worker.");
     }
-    posted
+    spawned.is_ok()
 }
