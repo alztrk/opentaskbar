@@ -45,7 +45,6 @@ fn publish_social_result(
 ) -> bool {
     testing.remove(wid);
     if started_generation != current_generation {
-        status.remove(wid);
         return false;
     }
     status.insert(wid, result);
@@ -3493,12 +3492,17 @@ impl SettingsView {
                         if this.isolated_preview {
                             return;
                         }
-                        widgets::telemetry::clear_dpapi_secret(secret_key);
-                        this.social_secret_buffers.remove(wid);
-                        this.social_secret_selections.remove(wid);
                         bump_social_test_generation(cx.entity_id().as_u64(), wid);
-                        this.social_test_status.remove(wid);
-                        notify_docks_reload();
+                        if apply_secret_clear_result(
+                            widgets::telemetry::clear_dpapi_secret(secret_key),
+                            wid,
+                            loc::t(loc::Key::ErrorCredentialClearFailed).to_owned(),
+                            &mut this.social_secret_buffers,
+                            &mut this.social_secret_selections,
+                            &mut this.social_test_status,
+                        ) {
+                            notify_docks_reload();
+                        }
                         cx.notify();
                     }),
                 ));
@@ -3599,6 +3603,31 @@ mod tests {
         assert_eq!(
             status.get("social_x").map(|(ok, msg)| (*ok, msg.as_str())),
             Some((false, "current failure"))
+        );
+    }
+
+    #[test]
+    fn stale_social_completion_preserves_secret_clear_failure() {
+        let mut testing = HashSet::from(["social_x"]);
+        let mut status = HashMap::from([(
+            "social_x",
+            (false, "Could not clear the saved credential.".to_owned()),
+        )]);
+
+        assert!(!publish_social_result(
+            &mut testing,
+            &mut status,
+            "social_x",
+            1,
+            2,
+            (true, "old success".to_owned()),
+        ));
+        assert!(testing.is_empty());
+        assert_eq!(
+            status
+                .get("social_x")
+                .map(|(ok, message)| (*ok, message.as_str())),
+            Some((false, "Could not clear the saved credential."))
         );
     }
 

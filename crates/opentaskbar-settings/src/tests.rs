@@ -4532,3 +4532,50 @@ fn icon_appearance_search_catalog_pairs_with_rendered_rows_and_descriptions() {
         assert_eq!(hits[0].section, loc::t("SectionIconAppearance"));
     }
 }
+
+#[gpui::test]
+fn button_with_accessible_label_keeps_ellipsis_visual_but_names_its_action(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::{ButtonVariant, UiTheme};
+    use gpui::prelude::*;
+    use gpui::{div, px};
+    use plainui::accessibility::{SemanticRole, accessibility_tree};
+
+    struct ButtonHost {
+        theme: UiTheme,
+    }
+
+    impl gpui::Render for ButtonHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .w(px(200.0))
+                .child(crate::components::button_with_accessible_label(
+                    "custom-ticker-edit-test",
+                    &self.theme,
+                    "...",
+                    loc::t(loc::Key::StockMarketEditTicker.locale("en-US")),
+                    ButtonVariant::Secondary,
+                    |_, _, _| {},
+                ))
+        }
+    }
+
+    let (_, cx) = cx.add_window_view(|_, _| ButtonHost {
+        theme: UiTheme::new(false),
+    });
+    cx.run_until_parked();
+
+    let expected = loc::t(loc::Key::StockMarketEditTicker.locale("en-US"));
+    let tree = cx.update(|window, _| accessibility_tree(window.window_handle().window_id()));
+    assert!(
+        tree.iter().any(|node| {
+            node.info.role == SemanticRole::Button && node.info.name.as_deref() == Some(expected)
+        }),
+        "the ellipsis-only visual must expose the localized edit action name"
+    );
+}

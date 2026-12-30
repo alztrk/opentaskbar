@@ -2,6 +2,25 @@
 use crate::components::{WIDGET_ICON_GLYPH, WIDGET_ICON_SLOT};
 use crate::*;
 
+pub(crate) fn apply_secret_clear_result(
+    cleared: bool,
+    wid: &'static str,
+    error_message: String,
+    buffers: &mut HashMap<&'static str, String>,
+    selections: &mut HashMap<&'static str, std::ops::Range<usize>>,
+    status: &mut HashMap<&'static str, (bool, String)>,
+) -> bool {
+    if cleared {
+        buffers.remove(wid);
+        selections.remove(wid);
+        status.remove(wid);
+        true
+    } else {
+        status.insert(wid, (false, error_message));
+        false
+    }
+}
+
 /// Ring colour of a style card's radio dot plus, while selected, its fill and check glyph.
 pub(crate) fn style_check_colors(selected: bool, t: &UiTheme) -> (u32, Option<(u32, u32)>) {
     if selected {
@@ -734,6 +753,62 @@ fn system_cmd_exe() -> Option<std::path::PathBuf> {
         .join("System32")
         .join("cmd.exe");
     candidate.is_file().then_some(candidate)
+}
+
+#[cfg(test)]
+mod secret_clear_tests {
+    use super::apply_secret_clear_result;
+    use std::collections::HashMap;
+
+    #[test]
+    fn failed_secret_clear_keeps_input_and_reports_error() {
+        let mut buffers = HashMap::from([("provider", "staged-key".to_owned())]);
+        let mut selections = HashMap::from([("provider", 2..6)]);
+        let mut status = HashMap::new();
+
+        let changed = apply_secret_clear_result(
+            false,
+            "provider",
+            "Could not clear the saved credential.".to_owned(),
+            &mut buffers,
+            &mut selections,
+            &mut status,
+        );
+
+        assert!(!changed);
+        assert_eq!(
+            buffers.get("provider").map(String::as_str),
+            Some("staged-key")
+        );
+        assert_eq!(selections.get("provider"), Some(&(2..6)));
+        assert_eq!(
+            status
+                .get("provider")
+                .map(|(ok, message)| (*ok, message.as_str())),
+            Some((false, "Could not clear the saved credential."))
+        );
+    }
+
+    #[test]
+    fn successful_secret_clear_removes_input_selection_and_status() {
+        let mut buffers = HashMap::from([("provider", "staged-key".to_owned())]);
+        let mut selections = HashMap::from([("provider", 2..6)]);
+        let mut status = HashMap::from([("provider", (false, "old error".to_owned()))]);
+
+        let changed = apply_secret_clear_result(
+            true,
+            "provider",
+            "unused".to_owned(),
+            &mut buffers,
+            &mut selections,
+            &mut status,
+        );
+
+        assert!(changed);
+        assert!(!buffers.contains_key("provider"));
+        assert!(!selections.contains_key("provider"));
+        assert!(!status.contains_key("provider"));
+    }
 }
 
 #[cfg(test)]

@@ -23,6 +23,17 @@ use opentaskbar_core::i18n as loc;
 use opentaskbar_design::tokens::ShadowLayer;
 use opentaskbar_design::{self, fonts, gpui_rgba};
 
+/// Namespace component ids and thread-local caches by their owning SettingsView.
+pub(crate) fn settings_view_control_id(view_id: u64, control_id: &str) -> SharedString {
+    SharedString::from(format!("settings-view-{view_id}-{control_id}"))
+}
+
+/// Releases thread-local control state once a Settings window is closed.
+pub(crate) fn clear_settings_view_control_state(view_id: u64) {
+    dropdown::clear_view_control_state(view_id);
+    search::clear_view_control_state(view_id);
+}
+
 /// Translate shared logical shadow geometry into GPUI's surface representation.
 pub(crate) fn shadow_layer(color: gpui::Hsla, layer: ShadowLayer) -> gpui::BoxShadow {
     gpui::BoxShadow {
@@ -865,8 +876,8 @@ impl SearchDebounce {
     }
 }
 
-/// UI-thread state for one virtualized picker. Keyed by element id so the city
-/// and country pickers never share a scroll offset or debounce window.
+/// UI-thread state for one virtualized picker. Keys are scoped by SettingsView
+/// so matching element ids in separate preview windows never share state.
 #[derive(Default)]
 struct VirtualList {
     debounce: SearchDebounce,

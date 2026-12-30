@@ -240,10 +240,11 @@ impl SettingsView {
                 },
                 cx,
             ))
-            .child(button(
+            .child(crate::components::button_with_accessible_label(
                 "stockmarket-ticker-custom",
                 t,
                 "...",
+                loc::t(loc::Key::StockMarketEditTicker),
                 ButtonVariant::Secondary,
                 cx.listener(|this, _, window, cx| this.edit_stock_market_symbol(window, cx)),
             ));

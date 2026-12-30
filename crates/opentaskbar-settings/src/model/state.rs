@@ -214,6 +214,7 @@ impl SettingsView {
             disabled_hint_focus.insert(id, hint_focus);
         }
         let window_id = window_id_u64(window);
+        let view_id = cx.entity_id().as_u64();
         let _ = set_window_focus_modality(window_id, InputModality::Pointer, cx);
         cx.on_window_closed(move |app, _| {
             if !app
@@ -222,6 +223,7 @@ impl SettingsView {
                 .any(|open| open.window_id().as_u64() == window_id)
             {
                 remove_window_focus_modality(window_id, app);
+                crate::components::clear_settings_view_control_state(view_id);
             }
         })
         .detach();

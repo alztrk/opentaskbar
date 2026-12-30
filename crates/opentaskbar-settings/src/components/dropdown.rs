@@ -270,17 +270,16 @@ pub(super) fn accessible_trigger_with_semantics(
 /// and searchable variants aligned.
 pub(super) const MENU_WIDTH: f32 = 260.0;
 
-/// One open dropdown menu: its highlighted row and scroll position. Only one
-/// dropdown is open at a time (`SettingsView::open_dropdown` is a single slot),
-/// so a single entry covers every menu on the page.
+/// Highlight and scroll state for each open dropdown. SettingsView opens at
+/// most one menu per view; a map keeps simultaneous windows independent.
 struct OpenMenu {
-    id: String,
     active: usize,
     scroll: gpui::ScrollHandle,
 }
 
 thread_local! {
-    static OPEN_MENU: RefCell<Option<OpenMenu>> = const { RefCell::new(None) };
+    static OPEN_MENU: RefCell<std::collections::HashMap<String, OpenMenu>> =
+        RefCell::new(std::collections::HashMap::new());
 }
 
 /// Returns the highlighted row and scroll handle of the open `id` menu,
@@ -288,26 +287,21 @@ thread_local! {
 fn open_menu(id: &str, selected: usize) -> (usize, gpui::ScrollHandle, bool) {
     OPEN_MENU.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let just_opened = !matches!(slot.as_ref(), Some(menu) if menu.id == id);
-        if just_opened {
-            *slot = Some(OpenMenu {
-                id: id.to_owned(),
-                active: selected,
-                scroll: gpui::ScrollHandle::new(),
-            });
-        }
-        let Some(menu) = slot.as_ref() else {
-            return (selected, gpui::ScrollHandle::new(), just_opened);
-        };
+        let just_opened = !slot.contains_key(id);
+        let menu = slot.entry(id.to_owned()).or_insert_with(|| OpenMenu {
+            active: selected,
+            scroll: gpui::ScrollHandle::new(),
+        });
         (menu.active, menu.scroll.clone(), just_opened)
     })
 }
 
 fn close_menu(id: &str) {
     OPEN_MENU.with(|slot| {
-        if slot.borrow().as_ref().is_some_and(|menu| menu.id == id) {
-            *slot.borrow_mut() = None;
-        }
+        slot.borrow_mut().remove(id);
+    });
+    OPEN_TRIGGER_FOCUS.with(|slot| {
+        slot.borrow_mut().remove(&format!("dd-trig-{id}"));
     });
 }
 
@@ -316,7 +310,7 @@ fn close_menu(id: &str) {
 fn move_active(id: &str, len: usize, key: &str) -> usize {
     OPEN_MENU.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let Some(menu) = slot.as_mut().filter(|menu| menu.id == id) else {
+        let Some(menu) = slot.get_mut(id) else {
             return 0;
         };
         menu.active = match key {
@@ -330,40 +324,49 @@ fn move_active(id: &str, len: usize, key: &str) -> usize {
 }
 
 fn active_scroll_handle(id: &str) -> Option<gpui::ScrollHandle> {
-    OPEN_MENU.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .filter(|menu| menu.id == id)
-            .map(|menu| menu.scroll.clone())
-    })
+    OPEN_MENU.with(|slot| slot.borrow().get(id).map(|menu| menu.scroll.clone()))
 }
 
-/// Highlighted row of the open menu, read live so key handlers never act on a
+/// Highlighted row of one open menu, read live so key handlers never act on a
 /// value captured at render time.
-fn active_index() -> usize {
-    OPEN_MENU.with(|slot| slot.borrow().as_ref().map_or(0, |menu| menu.active))
+fn active_index(id: &str) -> usize {
+    OPEN_MENU.with(|slot| slot.borrow().get(id).map_or(0, |menu| menu.active))
 }
 
 thread_local! {
-    /// Focus handle of the trigger whose menu is open, so closing the menu can
-    /// hand keyboard focus back to it. Only one dropdown is open at a time.
-    static OPEN_TRIGGER_FOCUS: RefCell<Option<(String, gpui::FocusHandle)>> =
-        const { RefCell::new(None) };
+    /// Focus handles are keyed by the view-scoped trigger id because preview
+    /// windows may render identical dropdown ids in the same GPUI process.
+    static OPEN_TRIGGER_FOCUS: RefCell<std::collections::HashMap<String, gpui::FocusHandle>> =
+        RefCell::new(std::collections::HashMap::new());
 }
 
 fn remember_trigger_focus(trigger_id: &str, focus: &gpui::FocusHandle) {
     OPEN_TRIGGER_FOCUS.with(|slot| {
-        *slot.borrow_mut() = Some((trigger_id.to_owned(), focus.clone()));
+        slot.borrow_mut()
+            .insert(trigger_id.to_owned(), focus.clone());
     });
 }
 
 fn restore_trigger_focus(trigger_id: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
     OPEN_TRIGGER_FOCUS.with(|slot| {
-        if let Some((id, focus)) = slot.borrow().as_ref()
-            && id == trigger_id
-        {
+        if let Some(focus) = slot.borrow_mut().remove(trigger_id) {
             focus.focus(window, cx);
         }
+    });
+}
+
+pub(super) fn clear_view_control_state(view_id: u64) {
+    let prefix = format!("settings-view-{view_id}-");
+    OPEN_MENU.with(|slot| {
+        slot.borrow_mut().retain(|id, _| !id.starts_with(&prefix));
+    });
+    OPEN_TRIGGER_FOCUS.with(|slot| {
+        slot.borrow_mut().retain(|id, _| {
+            ["dd-trig-", "sdd-trig-"].iter().all(|trigger_prefix| {
+                !id.strip_prefix(trigger_prefix)
+                    .is_some_and(|control_id| control_id.starts_with(&prefix))
+            })
+        });
     });
 }
 
@@ -842,12 +845,12 @@ pub fn dropdown_with_semantics(
                             cx.refresh_windows();
                         }
                         "enter" => {
-                            let active = active_index();
+                            let active = active_index(&key_id);
                             // Close first: the option handler may also close
                             // the dropdown, and toggling afterwards would
                             // reopen it.
-                            key_toggle(window, cx);
                             restore_trigger_focus(&format!("dd-trig-{key_id}"), window, cx);
+                            key_toggle(window, cx);
                             if let Some(handler) = handlers.get(active) {
                                 handler(window, cx);
                             }
@@ -880,8 +883,8 @@ pub fn dropdown_with_semantics(
                 let on_escape = move |_: &crate::CloseWidgetPanel,
                                       window: &mut gpui::Window,
                                       cx: &mut gpui::App| {
-                    escape_toggle(window, cx);
                     restore_trigger_focus(&format!("dd-trig-{escape_id}"), window, cx);
+                    escape_toggle(window, cx);
                     cx.stop_propagation();
                 };
                 let mut info =
@@ -895,7 +898,7 @@ pub fn dropdown_with_semantics(
                 info.name = Some(crate::a11y::scoped_name().unwrap_or_else(|| menu_name.clone()));
                 // The highlighted row is the menu's value, so assistive
                 // technology follows arrow-key movement.
-                info.value_text = labels.get(active_index()).cloned();
+                info.value_text = labels.get(active_index(&menu_id)).cloned();
                 let menu_element = apply_focus_ring(
                     menu_list
                         .track_focus(&focus)
@@ -1063,5 +1066,30 @@ mod tests {
         let open_menu = trigger_accessibility(true, true);
         assert_eq!(open_menu.role, Some(SemanticRole::Button));
         assert_eq!(open_menu.expanded, Some(true));
+    }
+
+    #[test]
+    fn menu_navigation_isolated_by_view_and_dropdown_id() {
+        let first_view = crate::components::settings_view_control_id(101, "same-id");
+        let second_view = crate::components::settings_view_control_id(202, "same-id");
+        let second_dropdown = crate::components::settings_view_control_id(101, "other-id");
+
+        assert_eq!(open_menu(&first_view, 2).0, 2);
+        assert_eq!(open_menu(&second_view, 4).0, 4);
+        assert_eq!(open_menu(&second_dropdown, 1).0, 1);
+        assert_eq!(move_active(&first_view, 6, "down"), 3);
+        assert_eq!(active_index(&first_view), 3);
+        assert_eq!(active_index(&second_view), 4);
+        assert_eq!(active_index(&second_dropdown), 1);
+        assert!(active_scroll_handle(&first_view).is_some());
+        assert!(active_scroll_handle(&second_view).is_some());
+
+        close_menu(&first_view);
+        assert!(active_scroll_handle(&first_view).is_none());
+        assert_eq!(active_index(&second_view), 4);
+
+        clear_view_control_state(202);
+        assert!(active_scroll_handle(&second_view).is_none());
+        assert!(active_scroll_handle(&second_dropdown).is_some());
     }
 }

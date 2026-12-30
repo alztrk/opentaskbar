@@ -47,6 +47,20 @@ thread_local! {
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+pub(super) fn clear_view_control_state(view_id: u64) {
+    let prefix = format!("settings-view-{view_id}-");
+    SEARCH_LISTS.with(|lists| {
+        lists
+            .borrow_mut()
+            .retain(|id, _| !id.as_ref().starts_with(&prefix));
+    });
+    SEARCH_WHEEL_RESIDUALS.with(|residuals| {
+        residuals
+            .borrow_mut()
+            .retain(|id, _| !id.as_ref().starts_with(&prefix));
+    });
+}
+
 /// Indices of options matching every whitespace-separated query token.
 pub fn filter_dropdown_options(options: &[DropdownOption], query: &str) -> Vec<usize> {
     let tokens: Vec<String> = fold_search_text(query.trim())
@@ -690,6 +704,7 @@ pub fn searchable_dropdown_with_state(
 
 #[cfg(test)]
 mod search_geometry_tests {
+    use super::{SEARCH_LISTS, SEARCH_WHEEL_RESIDUALS, clear_view_control_state};
     use super::{scroll_top_for_active, search_menu_geometry, visible_row_range};
 
     #[test]
@@ -704,5 +719,52 @@ mod search_geometry_tests {
         assert!(large.menu_height <= 240.0);
         assert_eq!(scroll_top_for_active(4, 0, large.viewport_rows), 1);
         assert_eq!(visible_row_range(20, 0, large.viewport_rows, 0), 0..4);
+    }
+
+    #[test]
+    fn searchable_picker_scroll_state_isolated_by_view_and_removed_on_close() {
+        let first_view = super::super::settings_view_control_id(301, "same-id");
+        let second_view = super::super::settings_view_control_id(302, "same-id");
+        SEARCH_LISTS.with(|lists| {
+            lists.borrow_mut().insert(
+                first_view.clone(),
+                super::super::VirtualList {
+                    scroll_top: 3,
+                    ..Default::default()
+                },
+            );
+            lists.borrow_mut().insert(
+                second_view.clone(),
+                super::super::VirtualList {
+                    scroll_top: 7,
+                    ..Default::default()
+                },
+            );
+        });
+        SEARCH_WHEEL_RESIDUALS.with(|residuals| {
+            residuals.borrow_mut().insert(first_view.clone(), 0.25);
+            residuals.borrow_mut().insert(second_view.clone(), -0.5);
+        });
+
+        SEARCH_LISTS.with(|lists| {
+            let lists = lists.borrow();
+            assert_eq!(lists[&first_view].scroll_top, 3);
+            assert_eq!(lists[&second_view].scroll_top, 7);
+        });
+        SEARCH_WHEEL_RESIDUALS.with(|residuals| {
+            let residuals = residuals.borrow();
+            assert_eq!(residuals[&first_view], 0.25);
+            assert_eq!(residuals[&second_view], -0.5);
+        });
+
+        clear_view_control_state(301);
+        SEARCH_LISTS.with(|lists| {
+            assert!(!lists.borrow().contains_key(&first_view));
+            assert!(lists.borrow().contains_key(&second_view));
+        });
+        SEARCH_WHEEL_RESIDUALS.with(|residuals| {
+            assert!(!residuals.borrow().contains_key(&first_view));
+            assert!(residuals.borrow().contains_key(&second_view));
+        });
     }
 }

@@ -57,6 +57,7 @@ pub fn button_with_state(
         id,
         theme,
         label,
+        None,
         ButtonConfig {
             variant,
             enabled,
@@ -82,11 +83,36 @@ pub fn button_with_focus(
         id,
         theme,
         label,
+        None,
         ButtonConfig {
             variant,
             enabled,
             size: ButtonSize::Default,
             focus_handle: Some(focus_handle),
+            focused: false,
+        },
+        on_click,
+    )
+}
+
+pub(crate) fn button_with_accessible_label(
+    id: impl Into<gpui::ElementId>,
+    theme: &UiTheme,
+    label: impl Into<SharedString>,
+    accessible_label: impl Into<SharedString>,
+    variant: ButtonVariant,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    button_with_metrics(
+        id,
+        theme,
+        label,
+        Some(accessible_label.into()),
+        ButtonConfig {
+            variant,
+            enabled: true,
+            size: ButtonSize::Default,
+            focus_handle: None,
             focused: false,
         },
         on_click,
@@ -111,6 +137,7 @@ fn button_with_metrics(
     id: impl Into<gpui::ElementId>,
     theme: &UiTheme,
     label: impl Into<SharedString>,
+    accessible_label: Option<SharedString>,
     config: ButtonConfig,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -195,6 +222,9 @@ fn button_with_metrics(
                 .opacity(BUTTON_ACTIVE_OPACITY)
         })
         .on_click(on_click);
+    if let Some(accessible_label) = accessible_label {
+        button = button.accessible_label(accessible_label);
+    }
     if let Some(handle) = focus_handle {
         button = button.focus_handle(handle);
     }

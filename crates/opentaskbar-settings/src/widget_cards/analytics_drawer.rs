@@ -46,7 +46,6 @@ fn publish_analytics_result(
 ) -> bool {
     testing.remove(wid);
     if started_generation != current_generation {
-        status.remove(wid);
         return false;
     }
     status.insert(wid, result);
@@ -348,12 +347,17 @@ impl SettingsView {
                         if this.isolated_preview {
                             return;
                         }
-                        widgets::telemetry::clear_dpapi_secret(secret_key);
-                        this.analytics_secret_buffers.remove(wid);
-                        this.analytics_secret_selections.remove(wid);
                         bump_analytics_generation(cx.entity_id().as_u64(), wid);
-                        this.analytics_test_status.remove(wid);
-                        notify_docks_reload();
+                        if apply_secret_clear_result(
+                            widgets::telemetry::clear_dpapi_secret(secret_key),
+                            wid,
+                            loc::t(loc::Key::ErrorCredentialClearFailed).to_owned(),
+                            &mut this.analytics_secret_buffers,
+                            &mut this.analytics_secret_selections,
+                            &mut this.analytics_test_status,
+                        ) {
+                            notify_docks_reload();
+                        }
                         cx.notify();
                     }),
                 ));
@@ -444,6 +448,31 @@ mod tests {
                 .get("dev_plausible")
                 .map(|(ok, msg)| (*ok, msg.as_str())),
             Some((true, "current success"))
+        );
+    }
+
+    #[test]
+    fn stale_analytics_completion_preserves_secret_clear_failure() {
+        let mut testing = HashSet::from(["dev_plausible"]);
+        let mut status = HashMap::from([(
+            "dev_plausible",
+            (false, "Could not clear the saved credential.".to_owned()),
+        )]);
+
+        assert!(!publish_analytics_result(
+            &mut testing,
+            &mut status,
+            "dev_plausible",
+            1,
+            2,
+            (true, "old success".to_owned()),
+        ));
+        assert!(testing.is_empty());
+        assert_eq!(
+            status
+                .get("dev_plausible")
+                .map(|(ok, message)| (*ok, message.as_str())),
+            Some((false, "Could not clear the saved credential."))
         );
     }
 }

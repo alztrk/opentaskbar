@@ -81,18 +81,26 @@ impl SettingsView {
     ) -> gpui::Div {
         let id = id.into();
         let is_open = self.open_dropdown.as_deref() == Some(id.as_str());
+        let control_id = crate::components::settings_view_control_id(cx.entity_id().as_u64(), &id);
         let entity = cx.entity().downgrade();
         let toggle_id = id.clone();
-        dropdown_with_state(id, t, is_open, enabled, options, move |_win, app| {
-            let _ = entity.update(app, |this, cx| {
-                if this.open_dropdown.as_deref() == Some(toggle_id.as_str()) {
-                    this.open_dropdown = None;
-                } else {
-                    this.open_dropdown = Some(toggle_id.clone());
-                }
-                cx.notify();
-            });
-        })
+        dropdown_with_state(
+            control_id,
+            t,
+            is_open,
+            enabled,
+            options,
+            move |_win, app| {
+                let _ = entity.update(app, |this, cx| {
+                    if this.open_dropdown.as_deref() == Some(toggle_id.as_str()) {
+                        this.open_dropdown = None;
+                    } else {
+                        this.open_dropdown = Some(toggle_id.clone());
+                    }
+                    cx.notify();
+                });
+            },
+        )
     }
 
     pub(crate) fn make_dropdown_labeled(
@@ -118,10 +126,11 @@ impl SettingsView {
     ) -> gpui::Div {
         let id = id.into();
         let is_open = self.open_dropdown.as_deref() == Some(id.as_str());
+        let control_id = crate::components::settings_view_control_id(cx.entity_id().as_u64(), &id);
         let entity = cx.entity().downgrade();
         let toggle_id = id.clone();
         crate::components::dropdown_labeled_with_state(
-            id,
+            control_id,
             t,
             is_open,
             enabled,
@@ -1195,6 +1204,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let entity = cx.entity().downgrade();
+        let control_id = crate::components::settings_view_control_id(cx.entity_id().as_u64(), id);
         let toggle_id = id.to_owned();
         let toggle_focus = focus.clone();
         let on_toggle: DropdownSelectHandler = std::rc::Rc::new(move |window, app| {
@@ -1279,7 +1289,7 @@ impl SettingsView {
         };
 
         searchable_dropdown_with_state(
-            id,
+            control_id,
             t,
             self.open_dropdown.as_deref() == Some(id),
             enabled,
