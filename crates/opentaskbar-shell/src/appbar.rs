@@ -13,6 +13,8 @@
 #![allow(clippy::undocumented_unsafe_blocks)] // legacy Win32 wrappers; new unsafe blocks must carry SAFETY comments
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -583,12 +585,33 @@ pub fn unregister(hwnd: usize, reason: &str) -> usize {
     send(ABM_REMOVE, &mut data, reason)
 }
 
-/// Repeats a removal that did not reach the shell, right before the window is
-/// destroyed: afterwards this process can no longer release the reservation.
-/// Bounded; each attempt waits at most for the liveness probe of [`send`].
-pub fn remove_before_destroy(mut remove: impl FnMut() -> usize) -> bool {
-    const ATTEMPTS: u32 = 3;
-    (0..ATTEMPTS).any(|_| remove() != 0)
+const REMOVE_BEFORE_DESTROY_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Runs the final AppBar removal off the UI thread. The shell call has no
+/// timeout and may block after the liveness probe succeeds, so the caller waits
+/// only for a bounded result and can still destroy its window during shutdown.
+pub fn remove_before_destroy(remove: impl FnMut() -> usize + Send + 'static) -> bool {
+    remove_before_destroy_with(remove, |result| {
+        result.recv_timeout(REMOVE_BEFORE_DESTROY_TIMEOUT).ok()
+    })
+}
+
+fn remove_before_destroy_with(
+    mut remove: impl FnMut() -> usize + Send + 'static,
+    wait: impl FnOnce(Receiver<bool>) -> Option<bool>,
+) -> bool {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new()
+        .name("opentaskbar-appbar-remove".to_owned())
+        .spawn(move || {
+            const ATTEMPTS: u32 = 3;
+            let removed = (0..ATTEMPTS).any(|_| remove() != 0);
+            let _receiver_timed_out = sender.send(removed).is_err();
+        });
+    if spawned.is_err() {
+        return false;
+    }
+    wait(receiver).unwrap_or(false)
 }
 
 #[cfg(test)]

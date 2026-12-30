@@ -1782,7 +1782,9 @@ fn mirror_dock_registers_and_releases_its_own_appbar() {
         "opentaskbar_shell::appbar::register(hwnd_val, 0, reason)",
         "opentaskbar_shell::appbar::set_position_pinned(",
         "let reason = SECONDARY_DOCK_APPBAR;",
-        "opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason)",
+        "let removal_reason = appbar_reason.clone();",
+        "remove_before_destroy(move ||",
+        "unregister(removal_hwnd, &removal_reason)",
     ] {
         assert!(src.contains(needle), "mirror dock must contain {needle:?}");
     }

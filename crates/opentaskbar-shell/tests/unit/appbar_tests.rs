@@ -114,20 +114,52 @@ fn spy_yield_guard_refcounts_nested_calls_without_hwnd() {
 }
 
 #[test]
-fn a_removal_before_destroy_is_repeated_but_bounded() {
-    let mut calls = 0;
-    assert!(remove_before_destroy(|| {
-        calls += 1;
-        usize::from(calls == 2)
-    }));
-    assert_eq!(calls, 2, "a landed removal ends the retries");
+fn a_removal_before_destroy_is_repeated_until_it_lands() {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let worker_calls = std::sync::Arc::clone(&calls);
+    assert!(remove_before_destroy_with(
+        move || {
+            let call = worker_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            usize::from(call == 2)
+        },
+        |result| result.recv().ok(),
+    ));
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 
-    let mut calls = 0;
-    assert!(!remove_before_destroy(|| {
-        calls += 1;
-        0
-    }));
-    assert_eq!(calls, 3, "a hung shell must not block the exit");
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let worker_calls = std::sync::Arc::clone(&calls);
+    assert!(!remove_before_destroy_with(
+        move || {
+            worker_calls.fetch_add(1, Ordering::Relaxed);
+            0
+        },
+        |result| result.recv().ok(),
+    ));
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn a_slow_shell_removal_does_not_hold_the_teardown_caller() {
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+    let result = remove_before_destroy_with(
+        move || {
+            assert!(started_tx.send(()).is_ok());
+            assert!(release_rx.recv().is_ok());
+            assert!(finished_tx.send(()).is_ok());
+            1
+        },
+        move |_result| {
+            started_rx.recv().ok()?;
+            None
+        },
+    );
+    assert!(!result);
+    release_tx.send(()).expect("worker remains available");
+    finished_rx
+        .recv()
+        .expect("the detached removal finishes after teardown continues");
 }
 
 #[test]

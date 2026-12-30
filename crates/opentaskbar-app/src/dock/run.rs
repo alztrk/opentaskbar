@@ -3900,14 +3900,16 @@ pub fn run(
                 if !rebuilding || shutdown_requested() {
                     (*ptr).finish_show_desktop_for_shutdown();
                 }
+                let appbar_reason = (*ptr).appbar_reason.to_owned();
+                let removal_reason = appbar_reason.clone();
+                let removal_hwnd = hwnd as usize;
                 if (*ptr).appbar_registered
-                    && !opentaskbar_shell::appbar::remove_before_destroy(|| {
-                        opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason)
+                    && !opentaskbar_shell::appbar::remove_before_destroy(move || {
+                        opentaskbar_shell::appbar::unregister(removal_hwnd, &removal_reason)
                     })
                 {
                     opentaskbar_core::log::warn(format!(
-                        "The {} work-area reservation could not be removed.",
-                        (*ptr).appbar_reason
+                        "The {appbar_reason} work-area reservation could not be removed."
                     ));
                 }
                 if (*ptr).shell_hook_registered {
