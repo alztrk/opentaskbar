@@ -9,6 +9,7 @@
 use crate::design::spatial_glass::GlassRect;
 use crate::dock::badge_motion::BadgePose;
 use crate::dock::dcomp::color_rgba;
+use crate::dock::wake_scheduler::WakeSource;
 use crate::dock::*;
 use opentaskbar_core::settings::DockShellStyle;
 use opentaskbar_ui::chip_look::TailAction;
@@ -20,9 +21,38 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowPos,
-    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_MOUSEACTIVATE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer,
+    SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_MOUSEACTIVATE, WS_EX_LAYERED,
+    WS_EX_TRANSPARENT,
 };
+
+fn sync_hover_intent_arm(
+    armed_for: &mut Option<String>,
+    id: &str,
+    arm: impl FnOnce() -> bool,
+    disarm: impl FnOnce(),
+) -> bool {
+    if armed_for.as_deref() == Some(id) {
+        return true;
+    }
+    if armed_for.take().is_some() {
+        disarm();
+    }
+    if arm() {
+        *armed_for = Some(id.to_owned());
+        true
+    } else {
+        false
+    }
+}
+
+fn update_hover_intent_retry(retry_for: &mut Option<String>, id: &str) -> bool {
+    if retry_for.as_deref() == Some(id) {
+        return false;
+    }
+    *retry_for = Some(id.to_owned());
+    true
+}
 
 pub(super) fn mosaic_binding_changed(bound: (&str, bool, u64), current: (&str, bool, u64)) -> bool {
     bound != current
@@ -295,6 +325,7 @@ impl DockState {
         let apps_rect = to_pixels(apps_span);
         let tray_rect = tray_span.map(to_pixels);
         let glass_animating = self.is_animating() || self.resize_drag.is_some();
+        let mut glass_look_wait_ms = None;
         if let Some(glass) = &mut self.spatial_glass {
             #[cfg(nui_counters)]
             let material_started = std::time::Instant::now();
@@ -316,14 +347,40 @@ impl DockState {
             #[cfg(nui_counters)]
             crate::dock::dcomp::counters::record_material_update(material_started.elapsed());
             if let Some(wait) = glass.pending_look() {
-                let wait = wait.as_millis() as u32 + 1;
-                // SAFETY: a one-shot timer on this dock's own window; arming it
-                // again only moves it.
-                unsafe { SetTimer(self.hwnd as HWND, TIMER_GLASS_LOOK, wait, None) };
+                glass_look_wait_ms = Some(
+                    u32::try_from(wait.as_millis())
+                        .unwrap_or(u32::MAX)
+                        .saturating_add(1)
+                        .max(1),
+                );
             }
             // The hover light only moves composition properties (offset +
             // intensity); the sheen surface itself is never re-rasterized.
             self.glass_light.apply(glass);
+        }
+        if let Some(wait_ms) = glass_look_wait_ms {
+            let mut scheduler_retry_needed = false;
+            let hwnd = self.hwnd as HWND;
+            let timer_armed = crate::dock::wake_scheduler::arm_timer_or_fallback(
+                || unsafe { SetTimer(hwnd, TIMER_GLASS_LOOK, wait_ms, None) != 0 },
+                || {
+                    self.wakes.set_at(
+                        WakeSource::GlassLook,
+                        Instant::now() + Duration::from_millis(u64::from(wait_ms)),
+                    );
+                    scheduler_retry_needed = true;
+                },
+            );
+            if timer_armed && self.wakes.contains(WakeSource::GlassLook) {
+                self.wakes.cancel(WakeSource::GlassLook);
+                scheduler_retry_needed = true;
+            }
+            if scheduler_retry_needed {
+                self.arm_wake_timer();
+            }
+        } else if self.wakes.contains(WakeSource::GlassLook) {
+            self.wakes.cancel(WakeSource::GlassLook);
+            self.arm_wake_timer();
         }
         if self.settings.dock_shell_style == DockShellStyle::Bare {
             self.pill.hide();
@@ -3411,25 +3468,55 @@ impl DockState {
     }
 
     pub(crate) fn arm_hover_intent(&mut self, id: &str) {
-        if self.hover_intent_armed_for.as_deref() == Some(id) {
-            return;
+        let armed = sync_hover_intent_arm(
+            &mut self.hover_intent_armed_for,
+            id,
+            || unsafe {
+                SetTimer(
+                    self.hwnd as HWND,
+                    TIMER_HOVER_INTENT,
+                    HOVER_INTENT_MS as u32,
+                    None,
+                ) != 0
+            },
+            || unsafe {
+                KillTimer(self.hwnd as HWND, TIMER_HOVER_INTENT);
+            },
+        );
+        if armed {
+            self.hover_intent_retry_for = None;
+            if self.wakes.contains(WakeSource::WidgetFlyoutHover) {
+                self.wakes.cancel(WakeSource::WidgetFlyoutHover);
+                self.arm_wake_timer();
+            }
+        } else {
+            if update_hover_intent_retry(&mut self.hover_intent_retry_for, id) {
+                self.wakes.set_at(
+                    WakeSource::WidgetFlyoutHover,
+                    Instant::now() + Duration::from_millis(HOVER_INTENT_MS),
+                );
+            }
+            if self.wakes.contains(WakeSource::WidgetFlyoutHover) {
+                self.arm_wake_timer();
+            }
         }
-        unsafe {
-            SetTimer(
-                self.hwnd as HWND,
-                TIMER_HOVER_INTENT,
-                HOVER_INTENT_MS as u32,
-                None,
-            );
-        }
-        self.hover_intent_armed_for = Some(id.to_owned());
     }
 
     pub(crate) fn disarm_hover_intent(&mut self) {
+        self.hover_intent_retry_for = None;
+        let mut changed = false;
         if self.hover_intent_armed_for.take().is_some() {
             unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_HOVER_INTENT);
             }
+            changed = true;
+        }
+        if self.wakes.contains(WakeSource::WidgetFlyoutHover) {
+            self.wakes.cancel(WakeSource::WidgetFlyoutHover);
+            changed = true;
+        }
+        if changed {
+            self.arm_wake_timer();
         }
     }
 
@@ -3715,6 +3802,54 @@ fn vertical_chip_repaints_use_the_cell_width_and_widget_extent() {
     assert_eq!(paint.surface_size(60.0), (40.0, 60.0));
     paint.vertical_settings = None;
     assert_eq!(paint.surface_size(60.0), (60.0, 40.0));
+}
+
+#[test]
+fn failed_widget_hover_timer_arm_remains_retryable() {
+    let mut armed_for = None;
+    assert!(!sync_hover_intent_arm(
+        &mut armed_for,
+        "weather",
+        || false,
+        || panic!("there was no previous timer to disarm"),
+    ));
+    assert_eq!(armed_for, None);
+
+    assert!(sync_hover_intent_arm(
+        &mut armed_for,
+        "weather",
+        || true,
+        || panic!("there was no previous timer to disarm"),
+    ));
+    assert_eq!(armed_for.as_deref(), Some("weather"));
+
+    let mut old_timer_disarmed = false;
+    assert!(!sync_hover_intent_arm(
+        &mut armed_for,
+        "calendar",
+        || false,
+        || old_timer_disarmed = true,
+    ));
+    assert!(old_timer_disarmed);
+    assert_eq!(armed_for, None);
+
+    let mut retry_for = None;
+    assert!(update_hover_intent_retry(&mut retry_for, "weather"));
+    let started_at = Instant::now();
+    let mut wakes = crate::dock::wake_scheduler::WakeScheduler::default();
+    wakes.set_at(
+        WakeSource::WidgetFlyoutHover,
+        started_at + Duration::from_millis(HOVER_INTENT_MS),
+    );
+    assert!(!update_hover_intent_retry(&mut retry_for, "weather"));
+    assert_eq!(
+        wakes.next_deadline(crate::dock::wake_scheduler::WakeBatch::only(
+            WakeSource::WidgetFlyoutHover
+        )),
+        Some(started_at + Duration::from_millis(HOVER_INTENT_MS))
+    );
+    assert!(update_hover_intent_retry(&mut retry_for, "calendar"));
+    assert_eq!(retry_for.as_deref(), Some("calendar"));
 }
 
 #[cfg(test)]

@@ -204,8 +204,11 @@ impl DynamicIslandWindow {
             wave_rect: None,
             modal_paused: false,
             suspended: false,
-            visibility_interval_ms: VISIBILITY_INTERVAL_MS,
+            visibility_interval_ms: None,
+            visibility_fallback: None,
             overlay_deadline: None,
+            auto_close_deadline: None,
+            hover_expand_deadline: None,
             paused_overlay_ms: None,
             chrome_node,
             chrome_surface: None,
@@ -320,10 +323,7 @@ impl DynamicIslandWindow {
         });
 
         let ptr = (&mut *boxed as *mut Self) as isize;
-        unsafe {
-            set_window_long_ptr(hwnd, GWLP_USERDATA, ptr);
-            SetTimer(hwnd, TIMER_VISIBILITY, VISIBILITY_INTERVAL_MS, None);
-        }
+        set_window_long_ptr(hwnd, GWLP_USERDATA, ptr);
         // The island lives on the dock UI thread: let the dock's `WH_MOUSE_LL`
         // hook route wheel notches here as well.
         crate::dock::register_island_wheel_hwnd(hwnd_val);
@@ -393,6 +393,7 @@ impl DynamicIslandWindow {
             DragAcceptFiles(self.hwnd as HWND, 0);
             if !settings.dynamic_island_hover_expand() {
                 KillTimer(self.hwnd as HWND, TIMER_HOVER_EXPAND);
+                self.hover_expand_deadline = None;
             }
         }
         // Theme, font, colour or style may have changed: every cached surface is stale.
@@ -465,17 +466,7 @@ impl DynamicIslandWindow {
         self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
         self.position_window();
         self.render_all();
-        self.visibility_interval_ms = self.desired_visibility_interval_ms();
-        if !self.suspended {
-            unsafe {
-                SetTimer(
-                    self.hwnd as HWND,
-                    TIMER_VISIBILITY,
-                    self.visibility_interval_ms,
-                    None,
-                );
-            }
-        }
+        self.retune_visibility_timer();
         self.refresh_visibility();
     }
 

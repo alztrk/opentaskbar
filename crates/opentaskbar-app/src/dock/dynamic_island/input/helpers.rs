@@ -1,7 +1,79 @@
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 #![allow(clippy::cast_lossless, clippy::map_unwrap_or)]
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::dock::dynamic_island::suspension::{TimedState, discard_suspended_overlays};
 use crate::dock::dynamic_island::*;
+
+static TIMER_ARM_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+static VISIBILITY_FALLBACK_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn arm_dynamic_island_timer(hwnd: HWND, id: usize, interval_ms: u32) -> bool {
+    let armed = unsafe { SetTimer(hwnd, id, interval_ms, None) } != 0;
+    if !armed && !TIMER_ARM_FAILURE_LOGGED.swap(true, Ordering::Relaxed) {
+        opentaskbar_core::log::warn(
+            "A Dynamic Island timer could not be armed; later state updates will retry.",
+        );
+    }
+    armed
+}
+
+pub(super) fn sync_periodic_timer(
+    armed: &mut bool,
+    wanted: bool,
+    arm: impl FnOnce() -> bool,
+    disarm: impl FnOnce(),
+) {
+    if wanted {
+        if !*armed {
+            *armed = arm();
+        }
+    } else if *armed {
+        disarm();
+        *armed = false;
+    }
+}
+
+fn sync_interval_timer(
+    armed_interval_ms: &mut Option<u32>,
+    wanted_interval_ms: u32,
+    arm: impl FnOnce(u32) -> bool,
+) {
+    if *armed_interval_ms != Some(wanted_interval_ms) && arm(wanted_interval_ms) {
+        *armed_interval_ms = Some(wanted_interval_ms);
+    }
+}
+
+fn schedule_visibility_fallback(
+    fallback: &mut Option<crate::dock::wake_scheduler::WakeFallback>,
+    hwnd: HWND,
+    interval_ms: u32,
+) {
+    if fallback.is_none() {
+        *fallback = crate::dock::wake_scheduler::WakeFallback::new_for_timer(TIMER_VISIBILITY);
+    }
+    if let Some(fallback) = fallback {
+        fallback.schedule(hwnd, Duration::from_millis(u64::from(interval_ms.max(1))));
+    } else if !VISIBILITY_FALLBACK_FAILURE_LOGGED.swap(true, Ordering::Relaxed) {
+        opentaskbar_core::log::error(
+            "Dynamic Island visibility timer failed and its threadpool fallback was unavailable.",
+        );
+    }
+}
+
+fn deadline_due(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|deadline| now >= deadline)
+}
+
+pub(super) fn arm_deadline_timer(
+    deadline: &mut Option<Instant>,
+    now: Instant,
+    interval_ms: u32,
+    arm: impl FnOnce(u32) -> bool,
+) -> bool {
+    *deadline = Some(now + Duration::from_millis(u64::from(interval_ms)));
+    arm(interval_ms)
+}
 
 fn compact_slide_needed(unified: bool, distance: usize, from: f32, to: f32) -> bool {
     !unified && distance <= 1 && from != to
@@ -39,6 +111,41 @@ fn changing_pages_closes_a_focused_clock_note_drawer() {
     assert!(!page_change_hides_clock_drawer(1, 2, false, false));
 }
 
+#[test]
+fn failed_dynamic_island_timer_arms_remain_retryable() {
+    let mut armed = false;
+    sync_periodic_timer(&mut armed, true, || false, || {});
+    assert!(
+        !armed,
+        "failed timer creation must not claim an active timer"
+    );
+    sync_periodic_timer(&mut armed, true, || true, || {});
+    assert!(armed, "a later state update can recover the timer");
+    sync_periodic_timer(&mut armed, false, || true, || {});
+    assert!(!armed);
+
+    let mut interval = None;
+    sync_interval_timer(&mut interval, 8000, |_| false);
+    assert_eq!(interval, None);
+    sync_interval_timer(&mut interval, 8000, |_| true);
+    assert_eq!(interval, Some(8000));
+
+    sync_interval_timer(&mut interval, 1000, |_| false);
+    assert_eq!(interval, Some(8000), "keep the last successful cadence");
+    sync_interval_timer(&mut interval, 1000, |_| true);
+    assert_eq!(interval, Some(1000));
+}
+
+#[test]
+fn failed_one_shot_arms_keep_their_expiry_deadline() {
+    let now = Instant::now();
+    let mut deadline = None;
+    assert!(!arm_deadline_timer(&mut deadline, now, 500, |_| false));
+    assert_eq!(deadline, Some(now + Duration::from_millis(500)));
+    assert!(!deadline_due(deadline, now));
+    assert!(deadline_due(deadline, now + Duration::from_millis(500)));
+}
+
 impl DynamicIslandWindow {
     /// `true` while the visible page needs a 1 s refresh.
     pub(crate) fn needs_fast_tick(&mut self) -> bool {
@@ -68,17 +175,14 @@ impl DynamicIslandWindow {
         }
         self.update_waveform_timer();
         let wanted = self.needs_fast_tick();
-        if wanted == self.fast_tick {
-            return;
-        }
-        self.fast_tick = wanted;
-        unsafe {
-            if wanted {
-                SetTimer(self.hwnd as HWND, TIMER_WIDGETS, 1000, None);
-            } else {
+        sync_periodic_timer(
+            &mut self.fast_tick,
+            wanted,
+            || arm_dynamic_island_timer(self.hwnd as HWND, TIMER_WIDGETS, 1000),
+            || unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_WIDGETS);
-            }
-        }
+            },
+        );
     }
 
     pub(crate) fn anim_interval_ms(&self) -> u32 {
@@ -493,6 +597,8 @@ impl DynamicIslandWindow {
             morph_anim: &mut self.morph_anim,
         }
         .settle();
+        self.auto_close_deadline = None;
+        self.hover_expand_deadline = None;
         if reset_capsule {
             self.apply_capsule_transform(1.0, 1.0, 1.0, Instant::now());
         }
@@ -509,6 +615,10 @@ impl DynamicIslandWindow {
         unsafe {
             KillTimer(self.hwnd as HWND, TIMER_VISIBILITY);
         }
+        if let Some(fallback) = &self.visibility_fallback {
+            fallback.cancel_pending();
+        }
+        self.visibility_interval_ms = None;
         if let Some(services) = self.services.as_mut() {
             services.hud.reset();
             services.notifications.suspend();
@@ -539,14 +649,7 @@ impl DynamicIslandWindow {
             self.pressed_overlay_btn = None;
             self.on_geometry_changed();
         }
-        unsafe {
-            SetTimer(
-                self.hwnd as HWND,
-                TIMER_VISIBILITY,
-                self.visibility_interval_ms,
-                None,
-            );
-        }
+        self.retune_visibility_timer();
         self.modal_paused = true;
         // With a flyout still open the timers come back when it closes.
         if self.flyout_open || is_modal_flyout_active() {
@@ -563,10 +666,9 @@ impl DynamicIslandWindow {
         if let Some(ms) = self.paused_overlay_ms.take()
             && self.active_overlay.is_some()
         {
-            self.overlay_deadline = Some(Instant::now() + Duration::from_millis(u64::from(ms)));
-            unsafe {
-                SetTimer(self.hwnd as HWND, TIMER_OVERLAY, ms, None);
-            }
+            arm_deadline_timer(&mut self.overlay_deadline, Instant::now(), ms, |interval| {
+                arm_dynamic_island_timer(self.hwnd as HWND, TIMER_OVERLAY, interval)
+            });
         }
         if self.is_visible
             && let Some(pt) = cursor_pos()
@@ -614,20 +716,31 @@ impl DynamicIslandWindow {
     /// wakes it back up without waiting for the next tick.
     pub(crate) fn retune_visibility_timer(&mut self) {
         let wanted = self.desired_visibility_interval_ms();
-        if wanted == self.visibility_interval_ms {
-            return;
-        }
-        self.visibility_interval_ms = wanted;
         if self.suspended {
             return;
         }
-        unsafe {
-            SetTimer(self.hwnd as HWND, TIMER_VISIBILITY, wanted, None);
-        }
+        let hwnd = self.hwnd as HWND;
+        let interval_ms = &mut self.visibility_interval_ms;
+        let fallback = &mut self.visibility_fallback;
+        sync_interval_timer(interval_ms, wanted, |interval| {
+            if arm_dynamic_island_timer(hwnd, TIMER_VISIBILITY, interval) {
+                if let Some(fallback) = fallback {
+                    fallback.cancel_pending();
+                }
+                true
+            } else {
+                schedule_visibility_fallback(fallback, hwnd, interval);
+                false
+            }
+        });
     }
 
     pub(crate) fn refresh_visibility(&mut self) {
+        if self.suspended {
+            return;
+        }
         self.refresh_visibility_now();
+        self.update_fast_tick();
         self.retune_visibility_timer();
     }
 
@@ -676,6 +789,16 @@ impl DynamicIslandWindow {
                     return;
                 }
             }
+        }
+        let now = Instant::now();
+        if deadline_due(self.overlay_deadline, now) {
+            self.on_overlay_timer();
+        }
+        if deadline_due(self.hover_expand_deadline, now) {
+            self.on_hover_expand_timer();
+        }
+        if deadline_due(self.auto_close_deadline, now) {
+            self.on_auto_close_timer();
         }
 
         // Only DesktopOnly uses foreground state. The other modes can skip the

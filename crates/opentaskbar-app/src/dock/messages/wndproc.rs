@@ -567,14 +567,24 @@ unsafe extern "system" fn dock_wnd_proc(
             if wparam != 0 {
                 HOTKEYS_SUSPENDED.set(true);
                 unregister_global_hotkeys(hwnd);
-                unsafe {
-                    SetTimer(hwnd, TIMER_HOTKEY_CAPTURE, 2000, None);
-                }
+                state.wakes.cancel(WakeSource::HotkeyCapture);
+                crate::dock::wake_scheduler::arm_timer_or_fallback(
+                    || unsafe { SetTimer(hwnd, TIMER_HOTKEY_CAPTURE, 2000, None) != 0 },
+                    || {
+                        state.wakes.set_at(
+                            WakeSource::HotkeyCapture,
+                            Instant::now() + Duration::from_secs(2),
+                        );
+                    },
+                );
+                state.arm_wake_timer();
             } else {
                 HOTKEYS_SUSPENDED.set(false);
                 unsafe {
                     let _ = KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
                 }
+                state.wakes.cancel(WakeSource::HotkeyCapture);
+                state.arm_wake_timer();
                 register_global_hotkeys(hwnd, &state.settings);
             }
         }
@@ -1578,19 +1588,16 @@ unsafe extern "system" fn dock_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_HOTKEY_CAPTURE => {
-            HOTKEYS_SUSPENDED.set(false);
-            unsafe {
-                let _ = KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
-            }
-            if HOTKEY_OWNER.get() == state.hwnd {
-                register_global_hotkeys(hwnd, &state.settings);
-            }
+            state.finish_hotkey_capture();
+            state.arm_wake_timer();
             0
         }
         WM_TIMER if wparam == TIMER_GLASS_LOOK => {
             // SAFETY: the timer belongs to this dock window.
             unsafe { KillTimer(hwnd, TIMER_GLASS_LOOK) };
+            state.wakes.cancel(WakeSource::GlassLook);
             state.update_visuals();
+            state.arm_wake_timer();
             0
         }
         WM_TIMER if wparam == TIMER_SIZE_SETTLE => {
@@ -3832,8 +3839,30 @@ impl DockState {
         if due.contains(WakeSource::WidgetExpand) {
             self.tick_chip_expand();
         }
+        if due.contains(WakeSource::GlassLook) {
+            self.update_visuals();
+        }
+        if due.contains(WakeSource::HotkeyCapture) {
+            self.finish_hotkey_capture();
+        }
         self.wakes.end_arm_batch();
         self.arm_wake_timer();
+        if due.contains(WakeSource::WidgetFlyoutHover) {
+            self.tick_widget_hover();
+            self.open_pending_hover_flyout();
+        }
+    }
+
+    fn finish_hotkey_capture(&mut self) {
+        HOTKEYS_SUSPENDED.set(false);
+        // SAFETY: stopping this dock's own recovery timer.
+        unsafe {
+            KillTimer(self.hwnd as HWND, TIMER_HOTKEY_CAPTURE);
+        }
+        self.wakes.cancel(WakeSource::HotkeyCapture);
+        if HOTKEY_OWNER.get() == self.hwnd {
+            register_global_hotkeys(self.hwnd as HWND, &self.settings);
+        }
     }
 
     fn tick_poll(&mut self) {
@@ -4020,26 +4049,31 @@ impl DockState {
                 self.update_visuals();
             }
             WM_TIMER if wparam == TIMER_SCHEDULER && !self.is_suspended() => {
-                // The tray flyout nested loop only serves the poll source; other
-                // deadlines stay queued for the main loop.
+                // The tray flyout nested loop serves polling plus hotkey-capture
+                // recovery; other visual deadlines stay queued for the main loop.
                 let now = Instant::now();
-                let poll_only = WakeBatch::only(WakeSource::Poll);
+                let allowed = WakeBatch::only(WakeSource::Poll).with(WakeSource::HotkeyCapture);
                 if self
                     .wakes
-                    .next_deadline(poll_only)
+                    .next_deadline(allowed)
                     .is_some_and(|deadline| deadline <= now)
                 {
-                    self.wakes.take_due_allowing(now, poll_only);
-                    let slots_changed = self.sync_slots(true);
-                    let tray_changed = self.sync_live_tray_icons();
-                    self.request_tray_refresh_if_stale(Instant::now());
-                    if slots_changed || tray_changed {
-                        self.update_visuals();
+                    let due = self.wakes.take_due_allowing(now, allowed);
+                    if due.contains(WakeSource::Poll) {
+                        let slots_changed = self.sync_slots(true);
+                        let tray_changed = self.sync_live_tray_icons();
+                        self.request_tray_refresh_if_stale(Instant::now());
+                        if slots_changed || tray_changed {
+                            self.update_visuals();
+                        }
+                        self.wakes
+                            .set_at(WakeSource::Poll, now + poll_interval(self.target_hidden));
                     }
-                    self.wakes
-                        .set_at(WakeSource::Poll, now + poll_interval(self.target_hidden));
+                    if due.contains(WakeSource::HotkeyCapture) {
+                        self.finish_hotkey_capture();
+                    }
                 }
-                self.arm_wake_timer_allowing(poll_only);
+                self.arm_wake_timer_allowing(allowed);
             }
             _ if message == SHELLHOOK_MSG.load(Ordering::Relaxed) => {
                 self.handle_shell_hook(wparam, lparam as usize);

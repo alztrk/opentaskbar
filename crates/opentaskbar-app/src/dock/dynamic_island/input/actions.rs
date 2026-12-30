@@ -2,6 +2,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::single_match_else)]
+use super::helpers::{arm_deadline_timer, arm_dynamic_island_timer, sync_periodic_timer};
 use crate::dock::dynamic_island::*;
 
 /// Builds a smooth Volume HUD event immediately for wheel and hardware-key adjustments
@@ -352,8 +353,6 @@ impl DynamicIslandWindow {
             self.overlay_max_width(),
         );
         let duration = overlay.duration_ms(&self.settings);
-        self.overlay_deadline =
-            duration.map(|ms| Instant::now() + Duration::from_millis(u64::from(ms.max(500))));
         let geometry_changed =
             self.active_overlay.is_none() || self.overlay_layout.as_ref() != Some(&layout);
         self.overlay_layout = Some(layout);
@@ -361,11 +360,16 @@ impl DynamicIslandWindow {
         self.hovered_overlay_btn = None;
         self.pressed_overlay_btn = None;
         self.overlay_key.clear();
-        // SAFETY: `self.hwnd` is this island's live window.
-        unsafe {
-            if let Some(ms) = duration {
-                SetTimer(self.hwnd as HWND, TIMER_OVERLAY, ms.max(500), None);
-            } else {
+        if let Some(ms) = duration {
+            arm_deadline_timer(
+                &mut self.overlay_deadline,
+                Instant::now(),
+                ms.max(500),
+                |interval| arm_dynamic_island_timer(self.hwnd as HWND, TIMER_OVERLAY, interval),
+            );
+        } else {
+            self.overlay_deadline = None;
+            unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_OVERLAY);
             }
         }
@@ -422,18 +426,13 @@ impl DynamicIslandWindow {
 
     pub(crate) fn on_overlay_timer(&mut self) {
         if self.pointer_inside && self.active_overlay.is_some() {
-            self.overlay_deadline =
-                Some(Instant::now() + Duration::from_millis(u64::from(OVERLAY_HOVER_RECHECK_MS)));
             // Never yank a pill away from under the pointer; look again shortly.
-            // SAFETY: `self.hwnd` is this island's live window.
-            unsafe {
-                SetTimer(
-                    self.hwnd as HWND,
-                    TIMER_OVERLAY,
-                    OVERLAY_HOVER_RECHECK_MS,
-                    None,
-                );
-            }
+            arm_deadline_timer(
+                &mut self.overlay_deadline,
+                Instant::now(),
+                OVERLAY_HOVER_RECHECK_MS,
+                |interval| arm_dynamic_island_timer(self.hwnd as HWND, TIMER_OVERLAY, interval),
+            );
             return;
         }
         self.finish_overlay();
@@ -634,22 +633,17 @@ impl DynamicIslandWindow {
             && self.settings.media_waveform_enabled()
             && self.waveform_slot_visible()
             && self.runtime.get().is_media_playing();
-        if wanted == self.waveform_timer {
-            return;
-        }
-        self.waveform_timer = wanted;
-        // SAFETY: `self.hwnd` is this island's live window.
-        unsafe {
-            if wanted {
-                SetTimer(
-                    self.hwnd as HWND,
-                    TIMER_WAVEFORM,
-                    WAVEFORM_INTERVAL_MS,
-                    None,
-                );
-            } else {
+        let was_armed = self.waveform_timer;
+        sync_periodic_timer(
+            &mut self.waveform_timer,
+            wanted,
+            || arm_dynamic_island_timer(self.hwnd as HWND, TIMER_WAVEFORM, WAVEFORM_INTERVAL_MS),
+            || unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_WAVEFORM);
-            }
+            },
+        );
+        if was_armed == self.waveform_timer {
+            return;
         }
         if !wanted {
             self.waveform_bars = [0; 4];
@@ -814,15 +808,23 @@ impl DynamicIslandWindow {
     }
 
     pub(crate) fn arm_auto_close(&mut self) {
-        let delay = self.auto_close_delay_ms();
-        // SAFETY: `self.hwnd` is this island's live window.
-        unsafe {
-            if let Some(ms) = delay {
-                SetTimer(self.hwnd as HWND, TIMER_AUTO_CLOSE, ms, None);
-            } else {
+        if let Some(ms) = self.auto_close_delay_ms() {
+            self.arm_auto_close_after(ms);
+        } else {
+            self.auto_close_deadline = None;
+            unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_AUTO_CLOSE);
             }
         }
+    }
+
+    fn arm_auto_close_after(&mut self, delay_ms: u32) {
+        arm_deadline_timer(
+            &mut self.auto_close_deadline,
+            Instant::now(),
+            delay_ms,
+            |interval| arm_dynamic_island_timer(self.hwnd as HWND, TIMER_AUTO_CLOSE, interval),
+        );
     }
 
     pub(crate) fn on_auto_close_timer(&mut self) {
@@ -830,6 +832,7 @@ impl DynamicIslandWindow {
         unsafe {
             KillTimer(self.hwnd as HWND, TIMER_AUTO_CLOSE);
         }
+        self.auto_close_deadline = None;
         if self.pointer_inside
             || self.pinned
             || self.flyout_open
@@ -854,14 +857,7 @@ impl DynamicIslandWindow {
             ) {
                 // Let the detail panel finish its collapse before removing its content or
                 // hiding the island, so pointer exit does not make it snap shut.
-                unsafe {
-                    SetTimer(
-                        self.hwnd as HWND,
-                        TIMER_AUTO_CLOSE,
-                        CLOSE_AFTER_MORPH_MS,
-                        None,
-                    );
-                }
+                self.arm_auto_close_after(CLOSE_AFTER_MORPH_MS);
                 return;
             }
         }
@@ -874,7 +870,10 @@ impl DynamicIslandWindow {
         // SAFETY: `self.hwnd` is this island's live window.
         unsafe {
             KillTimer(self.hwnd as HWND, TIMER_AUTO_CLOSE);
+            KillTimer(self.hwnd as HWND, TIMER_HOVER_EXPAND);
         }
+        self.auto_close_deadline = None;
+        self.hover_expand_deadline = None;
         let presentation = self.current_presentation();
         let hover_expand = match presentation {
             // The slim capsule always grows to Full on hover.
@@ -888,10 +887,14 @@ impl DynamicIslandWindow {
         };
         if hover_expand {
             let delay = self.settings.dynamic_island_hover_delay_ms();
-            // SAFETY: `self.hwnd` is this island's live window.
-            unsafe {
-                SetTimer(self.hwnd as HWND, TIMER_HOVER_EXPAND, delay, None);
-            }
+            arm_deadline_timer(
+                &mut self.hover_expand_deadline,
+                Instant::now(),
+                delay,
+                |interval| {
+                    arm_dynamic_island_timer(self.hwnd as HWND, TIMER_HOVER_EXPAND, interval)
+                },
+            );
         }
         // Page indicators appear on hover.
         self.chrome_key.clear();
@@ -905,6 +908,7 @@ impl DynamicIslandWindow {
         unsafe {
             KillTimer(self.hwnd as HWND, TIMER_HOVER_EXPAND);
         }
+        self.hover_expand_deadline = None;
         if !self.pointer_inside || self.pointer_down || self.flyout_open {
             return;
         }
@@ -930,6 +934,7 @@ impl DynamicIslandWindow {
             unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_AUTO_CLOSE);
             }
+            self.auto_close_deadline = None;
             if self.idle_mode != DynamicIslandIdleMode::Full {
                 self.revealed = true;
             }

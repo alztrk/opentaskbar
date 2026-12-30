@@ -1,4 +1,4 @@
-//! One coalesced USER timer for the dock's periodic UI wake sources.
+//! One coalesced USER timer for the dock's UI wake sources.
 //!
 //! Each dock window owns several independent periodic activities (widget
 //! refresh, close watching, the seconds clock). Giving each its own Win32 timer
@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     KillTimer, PostMessageW, SetCoalescableTimer, SetTimer, WM_TIMER,
 };
 
-/// Periodic UI work driven by the coalesced timer.
+/// UI work and recovery deadlines driven by the coalesced timer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WakeSource {
     Widgets,
@@ -34,10 +34,16 @@ pub(crate) enum WakeSource {
     WidgetRotation,
     /// A chip expands under a resting pointer or collapses after it.
     WidgetExpand,
+    /// Spatial-glass look changes after its animation settles.
+    GlassLook,
+    /// Recovery from a Settings hotkey-capture suspension.
+    HotkeyCapture,
+    /// Opens a widget flyout after its hover-intent delay.
+    WidgetFlyoutHover,
 }
 
 impl WakeSource {
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         match self {
             Self::Widgets => 1 << 0,
             Self::WindowClose => 1 << 1,
@@ -46,6 +52,9 @@ impl WakeSource {
             Self::ClockHand => 1 << 4,
             Self::WidgetRotation => 1 << 5,
             Self::WidgetExpand => 1 << 6,
+            Self::GlassLook => 1 << 7,
+            Self::HotkeyCapture => 1 << 8,
+            Self::WidgetFlyoutHover => 1 << 9,
         }
     }
 
@@ -55,7 +64,12 @@ impl WakeSource {
         match self {
             Self::Widgets | Self::WidgetRotation => Duration::from_millis(250),
             Self::WindowClose | Self::Poll => Duration::from_millis(50),
-            Self::ClockSecond | Self::ClockHand | Self::WidgetExpand => Duration::ZERO,
+            Self::ClockSecond
+            | Self::ClockHand
+            | Self::WidgetExpand
+            | Self::GlassLook
+            | Self::HotkeyCapture
+            | Self::WidgetFlyoutHover => Duration::ZERO,
         }
     }
 
@@ -63,16 +77,20 @@ impl WakeSource {
     const fn tolerance(self) -> Tolerance {
         match self {
             Self::Widgets | Self::Poll | Self::WidgetRotation => Tolerance::Background,
-            Self::WindowClose | Self::ClockSecond | Self::ClockHand | Self::WidgetExpand => {
-                Tolerance::Exact
-            }
+            Self::WindowClose
+            | Self::ClockSecond
+            | Self::ClockHand
+            | Self::WidgetExpand
+            | Self::GlassLook
+            | Self::HotkeyCapture
+            | Self::WidgetFlyoutHover => Tolerance::Exact,
         }
     }
 }
 
 /// The sources a wake may run, as a small bit set (no allocation on the UI thread).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct WakeBatch(u8);
+pub(crate) struct WakeBatch(u16);
 
 impl WakeBatch {
     pub(crate) fn contains(self, source: WakeSource) -> bool {
@@ -80,11 +98,15 @@ impl WakeBatch {
     }
 
     pub(crate) const fn all() -> Self {
-        Self(u8::MAX)
+        Self(u16::MAX)
     }
 
     pub(crate) const fn only(source: WakeSource) -> Self {
         Self(source.bit())
+    }
+
+    pub(crate) const fn with(self, source: WakeSource) -> Self {
+        Self(self.0 | source.bit())
     }
 
     const fn allows(self, source: WakeSource) -> bool {
@@ -131,7 +153,7 @@ pub(crate) struct ArmPlan {
 }
 
 /// Deadline list for one window: at most one entry per source, ascending by
-/// deadline. Tiny (7 entries at most), so a sorted `Vec` beats a heap.
+/// deadline. Tiny (10 entries at most), so a sorted `Vec` beats a heap.
 #[derive(Default)]
 pub(crate) struct WakeScheduler {
     entries: Vec<Wake>,
@@ -357,9 +379,19 @@ impl WakeScheduler {
     }
 }
 
-/// Delivers `WM_TIMER` through a threadpool timer when the USER timer cannot be
-/// armed (handle quota, invalid window timer). The posted message reuses the
-/// normal timer dispatch, so the scheduler keeps serving deadlines instead of
+/// Runs a fallback action only when the primary timer arm fails.
+pub(crate) fn arm_timer_or_fallback(arm: impl FnOnce() -> bool, fallback: impl FnOnce()) -> bool {
+    if arm() {
+        true
+    } else {
+        fallback();
+        false
+    }
+}
+
+/// Delivers its configured `WM_TIMER` through a threadpool timer when the USER
+/// timer cannot be armed (handle quota, invalid window timer). The posted message
+/// reuses the normal timer dispatch, so its owner keeps serving deadlines instead
 /// stopping after a single failure. One timer object is reused; each deadline
 /// schedules at most one delivery, and a successful arm simply leaves the next
 /// posted tick to the existing stale-timer guard.
@@ -371,6 +403,7 @@ pub(crate) struct WakeFallback {
 struct WakeFallbackContext {
     /// Window to post to; zero while cancelled or torn down.
     hwnd: AtomicIsize,
+    timer_id: usize,
     /// Set once by `cancel`: the fallback is never re-armed after shutdown.
     cancelled: AtomicBool,
 }
@@ -389,10 +422,10 @@ unsafe extern "system" fn wake_fallback_callback(
     }
     let hwnd = context.hwnd.load(Ordering::Acquire);
     if hwnd != 0 {
-        // SAFETY: posting to the scheduler's own window; a destroyed window
+        // SAFETY: posting to the owned window; a destroyed window
         // makes PostMessage fail without side effects.
         unsafe {
-            PostMessageW(hwnd as HWND, WM_TIMER, super::TIMER_SCHEDULER, 0);
+            PostMessageW(hwnd as HWND, WM_TIMER, context.timer_id, 0);
         }
     }
 }
@@ -401,8 +434,14 @@ impl WakeFallback {
     /// Creates the reusable fallback timer, or `None` when the threadpool
     /// timer itself cannot be created.
     pub(crate) fn new() -> Option<Self> {
+        Self::new_for_timer(super::TIMER_SCHEDULER)
+    }
+
+    /// Creates a fallback that posts the given owned window-timer id.
+    pub(crate) fn new_for_timer(timer_id: usize) -> Option<Self> {
         let context = Box::new(WakeFallbackContext {
             hwnd: AtomicIsize::new(0),
+            timer_id,
             cancelled: AtomicBool::new(false),
         });
         // SAFETY: the callback only reads `context`, which the returned value
@@ -446,7 +485,13 @@ impl WakeFallback {
     pub(crate) fn cancel(&self) {
         self.context.cancelled.store(true, Ordering::Release);
         self.context.hwnd.store(0, Ordering::Release);
-        // SAFETY: cancels this timer; a running callback sees `cancelled`.
+        self.cancel_pending();
+    }
+
+    /// Cancels the current one-shot without preventing a later schedule.
+    pub(crate) fn cancel_pending(&self) {
+        // SAFETY: cancels this timer; a callback already in flight is safe because
+        // the owning value keeps its context alive until Drop waits for callbacks.
         unsafe {
             SetThreadpoolTimer(self.timer, std::ptr::null(), 0, 0);
         }
@@ -521,12 +566,16 @@ mod tests {
             WakeSource::WindowClose,
             WakeSource::ClockSecond,
             WakeSource::Poll,
+            WakeSource::ClockHand,
             WakeSource::WidgetRotation,
             WakeSource::WidgetExpand,
+            WakeSource::GlassLook,
+            WakeSource::HotkeyCapture,
+            WakeSource::WidgetFlyoutHover,
         ];
         let bits = sources
             .iter()
-            .fold(0_u8, |bits, source| bits | source.bit());
+            .fold(0_u16, |bits, source| bits | source.bit());
         assert_eq!(bits.count_ones() as usize, sources.len());
 
         let now = Instant::now();
@@ -671,5 +720,37 @@ mod tests {
         // A cancelled fallback refuses further scheduling.
         fallback.schedule(std::ptr::null_mut(), Duration::from_millis(5));
         drop(fallback);
+    }
+
+    #[test]
+    fn wake_fallback_posts_its_configured_timer_id() {
+        let fallback = WakeFallback::new_for_timer(0xD2D1).expect("threadpool timer");
+        assert_eq!(fallback.context.timer_id, 0xD2D1);
+    }
+
+    #[test]
+    fn timer_arm_failure_uses_fallback_and_a_later_success_does_not() {
+        let mut fallbacks = 0;
+        assert!(!arm_timer_or_fallback(|| false, || fallbacks += 1,));
+        assert_eq!(fallbacks, 1);
+        assert!(arm_timer_or_fallback(|| true, || fallbacks += 1,));
+        assert_eq!(fallbacks, 1);
+    }
+
+    #[test]
+    fn recovery_deadlines_are_independent_and_due_in_order() {
+        let now = Instant::now();
+        let mut wakes = WakeScheduler::default();
+        wakes.set_at(WakeSource::GlassLook, now + Duration::from_millis(80));
+        wakes.set_at(WakeSource::HotkeyCapture, now + Duration::from_secs(2));
+
+        let first = wakes.take_due(now + Duration::from_millis(80));
+        assert!(first.contains(WakeSource::GlassLook));
+        assert!(!first.contains(WakeSource::HotkeyCapture));
+        assert!(wakes.contains(WakeSource::HotkeyCapture));
+
+        let second = wakes.take_due(now + Duration::from_secs(2));
+        assert!(second.contains(WakeSource::HotkeyCapture));
+        assert!(!wakes.contains(WakeSource::GlassLook));
     }
 }

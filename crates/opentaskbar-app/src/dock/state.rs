@@ -1846,6 +1846,9 @@ pub struct DockState {
     pub(crate) hovered_widget_sub: Option<u8>,
     /// Widget whose 350 ms hover-intent timer is currently armed.
     pub(crate) hover_intent_armed_for: Option<String>,
+    /// Widget whose hover deadline is being driven by the scheduler fallback
+    /// after its USER timer could not be created.
+    pub(crate) hover_intent_retry_for: Option<String>,
     /// Hover intent fired; the rich flyout is opened on the next message-loop step.
     pub(crate) hover_flyout_pending: Option<String>,
     /// A flyout owns the UI thread; hover must not arm/open a second one.
@@ -2727,6 +2730,7 @@ impl DockState {
             hovered_widget: None,
             hovered_widget_sub: None,
             hover_intent_armed_for: None,
+            hover_intent_retry_for: None,
             hover_flyout_pending: None,
             hover_flyout_open: false,
             hover_capture_id: None,

@@ -759,6 +759,7 @@ impl DynamicIslandWindow {
             unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_HOVER_EXPAND);
             }
+            self.hover_expand_deadline = None;
             self.hovered_overlay_btn = None;
             self.chrome_key.clear();
             self.overlay_key.clear();

@@ -451,8 +451,12 @@ pub struct DynamicIslandWindow {
     pub(crate) suspended: bool,
     /// Current cadence of `TIMER_VISIBILITY`; re-armed by `retune_visibility_timer`
     /// whenever the island's pointer/activity state changes what the tick must notice.
-    pub(crate) visibility_interval_ms: u32,
+    pub(crate) visibility_interval_ms: Option<u32>,
+    /// Threadpool fallback used only while the USER visibility timer cannot be armed.
+    pub(crate) visibility_fallback: Option<crate::dock::wake_scheduler::WakeFallback>,
     pub(crate) overlay_deadline: Option<Instant>,
+    pub(crate) auto_close_deadline: Option<Instant>,
+    pub(crate) hover_expand_deadline: Option<Instant>,
     pub(crate) paused_overlay_ms: Option<u32>,
     pub(crate) chrome_node: VisualNode,
     /// Long-lived texture behind `chrome_node`, reused across resize frames.
