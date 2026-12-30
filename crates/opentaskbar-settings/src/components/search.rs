@@ -5,6 +5,35 @@ use plainui::semantic::SemanticColor;
 use plainui::style::{Style, StyleOverflow};
 use plainui::tokens::{TextSize, Weight};
 
+// Search field + bottom margin, vertical menu padding and border.
+const SEARCH_MENU_CHROME_PX: f32 = 42.0;
+const SEARCH_MENU_ROW_GAP_PX: f32 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SearchMenuGeometry {
+    row_height: f32,
+    viewport_rows: usize,
+    menu_height: f32,
+}
+
+fn search_menu_geometry(row_height: f32) -> SearchMenuGeometry {
+    let row_height = if row_height.is_finite() {
+        row_height.max(1.0)
+    } else {
+        SEARCH_ROW_H_PX
+    };
+    let available_rows =
+        (POPOVER_MAX_H - SEARCH_MENU_CHROME_PX) / (row_height + SEARCH_MENU_ROW_GAP_PX);
+    let viewport_rows = (available_rows.floor() as usize).clamp(1, SEARCH_VIEWPORT_ROWS);
+    SearchMenuGeometry {
+        row_height,
+        viewport_rows,
+        menu_height: (viewport_rows as f32 * (row_height + SEARCH_MENU_ROW_GAP_PX)
+            + SEARCH_MENU_CHROME_PX)
+            .min(POPOVER_MAX_H),
+    }
+}
+
 /// Case- and accent-insensitive fold used by the searchable pickers.
 ///
 /// The shared core implementation folds Turkish dotted/dotless `i` together, strips
@@ -92,7 +121,33 @@ pub fn scroll_top_from_wheel_accumulated(
     if delta_px == 0.0 || !delta_px.is_finite() {
         return clamp_scroll_top(scroll_top, len, viewport);
     }
-    let total = *pending_rows - delta_px / SEARCH_ROW_H_PX;
+    scroll_top_from_wheel_accumulated_with_height(
+        scroll_top,
+        pending_rows,
+        delta_px,
+        len,
+        viewport,
+        SEARCH_ROW_H_PX,
+    )
+}
+
+fn scroll_top_from_wheel_accumulated_with_height(
+    scroll_top: usize,
+    pending_rows: &mut f32,
+    delta_px: f32,
+    len: usize,
+    viewport: usize,
+    row_height: f32,
+) -> usize {
+    if delta_px == 0.0 || !delta_px.is_finite() {
+        return clamp_scroll_top(scroll_top, len, viewport);
+    }
+    let row_height = if row_height.is_finite() {
+        row_height.max(1.0)
+    } else {
+        SEARCH_ROW_H_PX
+    };
+    let total = *pending_rows - delta_px / row_height;
     let whole = total.trunc() as isize;
     *pending_rows = total - whole as f32;
     clamp_scroll_top((scroll_top as isize + whole).max(0) as usize, len, viewport)
@@ -152,6 +207,28 @@ pub fn searchable_row(
     accent: u32,
     close: DropdownSelectHandler,
 ) -> AnyElement {
+    searchable_row_with_height(
+        id,
+        theme,
+        opt_index,
+        opt,
+        is_active,
+        accent,
+        SEARCH_ROW_H_PX,
+        close,
+    )
+}
+
+fn searchable_row_with_height(
+    id: &str,
+    theme: &UiTheme,
+    opt_index: usize,
+    opt: &DropdownOption,
+    is_active: bool,
+    accent: u32,
+    row_height: f32,
+    close: DropdownSelectHandler,
+) -> AnyElement {
     dropdown_option_row(
         &format!("sdd-opt-{id}"),
         theme,
@@ -159,7 +236,7 @@ pub fn searchable_row(
         opt,
         is_active,
         accent,
-        SEARCH_ROW_H_PX,
+        row_height,
         10.0,
         plainui::accessibility::SemanticRole::ListItem,
         Some(close),
@@ -330,6 +407,13 @@ pub fn searchable_dropdown_with_state(
     let mut wrap = div().relative().flex_shrink_0().child(trigger);
 
     if open {
+        let geometry = search_menu_geometry(fonts::control_min_height(
+            SEARCH_ROW_H_PX,
+            CONTROL_FONT_SIZE,
+            4.0,
+        ));
+        let row_height = geometry.row_height;
+        let viewport_rows = geometry.viewport_rows;
         // Virtualized filter + debounce: recompute on every query change, then
         // reuse the cached index list once the query settles. Only the visible
         // slice below is ever turned into GPUI elements.
@@ -361,16 +445,15 @@ pub fn searchable_dropdown_with_state(
             // scroll would snap straight back to row zero.
             if !slot.user_scrolled {
                 slot.scroll_top =
-                    scroll_top_for_active(state.active, slot.scroll_top, SEARCH_VIEWPORT_ROWS);
+                    scroll_top_for_active(state.active, slot.scroll_top, viewport_rows);
             }
-            slot.scroll_top =
-                clamp_scroll_top(slot.scroll_top, slot.cached.len(), SEARCH_VIEWPORT_ROWS);
+            slot.scroll_top = clamp_scroll_top(slot.scroll_top, slot.cached.len(), viewport_rows);
             (
                 slot.cached.clone(),
                 visible_row_range(
                     slot.cached.len(),
                     slot.scroll_top,
-                    SEARCH_VIEWPORT_ROWS,
+                    viewport_rows,
                     SEARCH_OVERSCAN_ROWS,
                 ),
                 slot.scroll_top,
@@ -384,54 +467,51 @@ pub fn searchable_dropdown_with_state(
         let input_close = on_close.clone();
         let wheel_id = id.clone();
         let key_scroll_id = id.clone();
-        let key_handler =
-            move |event: &KeyDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
-                match event.keystroke.key.as_str() {
-                    "escape" => {
-                        input_close(window, cx);
-                        cx.stop_propagation();
-                    }
-                    "enter" => {
-                        if let Some(handler) = &active_handler {
-                            handler(window, cx);
-                        }
-                        input_close(window, cx);
-                        cx.stop_propagation();
-                    }
-                    "up" | "down" => {
-                        // The owning entity moves `active`; here we only keep the
-                        // virtual window paged so the new active row stays visible.
-                        on_key_down(event, window, cx);
-                        let len = SEARCH_LISTS.with(|lists| {
-                            lists
-                                .borrow()
-                                .get(&key_scroll_id)
-                                .map_or(0, |slot| slot.cached.len())
-                        });
-                        let next_active = read_active(cx).min(len.saturating_sub(1));
-                        SEARCH_LISTS.with(|lists| {
-                            if let Some(slot) = lists.borrow_mut().get_mut(&key_scroll_id) {
-                                // Keyboard navigation resumes following the active
-                                // row after a wheel-driven offset.
-                                slot.user_scrolled = false;
-                                SEARCH_WHEEL_RESIDUALS.with(|r| {
-                                    r.borrow_mut().remove(&key_scroll_id);
-                                });
-                                slot.scroll_top = clamp_scroll_top(
-                                    scroll_top_for_active(
-                                        next_active,
-                                        slot.scroll_top,
-                                        SEARCH_VIEWPORT_ROWS,
-                                    ),
-                                    slot.cached.len(),
-                                    SEARCH_VIEWPORT_ROWS,
-                                );
-                            }
-                        });
-                    }
-                    _ => on_key_down(event, window, cx),
+        let key_handler = move |event: &KeyDownEvent,
+                                window: &mut gpui::Window,
+                                cx: &mut gpui::App| {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    input_close(window, cx);
+                    cx.stop_propagation();
                 }
-            };
+                "enter" => {
+                    if let Some(handler) = &active_handler {
+                        handler(window, cx);
+                    }
+                    input_close(window, cx);
+                    cx.stop_propagation();
+                }
+                "up" | "down" => {
+                    // The owning entity moves `active`; here we only keep the
+                    // virtual window paged so the new active row stays visible.
+                    on_key_down(event, window, cx);
+                    let len = SEARCH_LISTS.with(|lists| {
+                        lists
+                            .borrow()
+                            .get(&key_scroll_id)
+                            .map_or(0, |slot| slot.cached.len())
+                    });
+                    let next_active = read_active(cx).min(len.saturating_sub(1));
+                    SEARCH_LISTS.with(|lists| {
+                        if let Some(slot) = lists.borrow_mut().get_mut(&key_scroll_id) {
+                            // Keyboard navigation resumes following the active
+                            // row after a wheel-driven offset.
+                            slot.user_scrolled = false;
+                            SEARCH_WHEEL_RESIDUALS.with(|r| {
+                                r.borrow_mut().remove(&key_scroll_id);
+                            });
+                            slot.scroll_top = clamp_scroll_top(
+                                scroll_top_for_active(next_active, slot.scroll_top, viewport_rows),
+                                slot.cached.len(),
+                                viewport_rows,
+                            );
+                        }
+                    });
+                }
+                _ => on_key_down(event, window, cx),
+            }
+        };
 
         let caret = FocusCaret {
             id: SharedString::from(format!("sdd-caret-{id}")),
@@ -477,7 +557,7 @@ pub fn searchable_dropdown_with_state(
             .relative()
             .w(px(super::dropdown::MENU_WIDTH))
             // Fixed viewport: only the virtualized slice exists in the tree.
-            .h(px(SEARCH_MENU_H))
+            .h(px(geometry.menu_height))
             .overflow_hidden()
             .p(px(4.0))
             .rounded(px(POPOVER_RADIUS))
@@ -486,7 +566,7 @@ pub fn searchable_dropdown_with_state(
             .border_color(rgba(theme.border))
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(SEARCH_MENU_ROW_GAP_PX));
 
         let mut menu_list = menu_base
             .id(SharedString::from(format!("sdd-menu-{id}")))
@@ -496,7 +576,7 @@ pub fn searchable_dropdown_with_state(
             // dispatch wheel events to the popover even though its body is drawn
             // deferred with a prepaint-only offset.
             .on_scroll(move |event, _window, cx| {
-                let delta_px: f32 = event.delta.pixel_delta(px(SEARCH_ROW_H_PX)).y.into();
+                let delta_px: f32 = event.delta.pixel_delta(px(row_height)).y.into();
                 if delta_px == 0.0 {
                     return;
                 }
@@ -504,12 +584,13 @@ pub fn searchable_dropdown_with_state(
                     if let Some(slot) = lists.borrow_mut().get_mut(&wheel_id) {
                         let mut residual = SEARCH_WHEEL_RESIDUALS
                             .with(|r| r.borrow().get(&wheel_id).copied().unwrap_or(0.0));
-                        slot.scroll_top = scroll_top_from_wheel_accumulated(
+                        slot.scroll_top = scroll_top_from_wheel_accumulated_with_height(
                             slot.scroll_top,
                             &mut residual,
                             delta_px,
                             slot.cached.len(),
-                            SEARCH_VIEWPORT_ROWS,
+                            viewport_rows,
+                            row_height,
                         );
                         SEARCH_WHEEL_RESIDUALS.with(|r| {
                             r.borrow_mut().insert(wheel_id.clone(), residual);
@@ -568,21 +649,22 @@ pub fn searchable_dropdown_with_state(
                 continue;
             };
             let is_active = active_option_index == Some(opt_index);
-            menu_list = menu_list.child(searchable_row(
+            menu_list = menu_list.child(searchable_row_with_height(
                 &id,
                 theme,
                 opt_index,
                 opt,
                 is_active,
                 ring,
+                row_height,
                 on_close.clone(),
             ));
         }
 
-        if filtered.len() > SEARCH_VIEWPORT_ROWS {
-            let track = SEARCH_MENU_H - 46.0;
-            let thumb = (track * SEARCH_VIEWPORT_ROWS as f32 / filtered.len() as f32).max(16.0);
-            let fraction = scroll_top as f32 / (filtered.len() - SEARCH_VIEWPORT_ROWS) as f32;
+        if filtered.len() > viewport_rows {
+            let track = geometry.menu_height - 46.0;
+            let thumb = (track * viewport_rows as f32 / filtered.len() as f32).max(16.0);
+            let fraction = scroll_top as f32 / (filtered.len() - viewport_rows) as f32;
             menu_list = menu_list.child(
                 div()
                     .absolute()
@@ -603,4 +685,23 @@ pub fn searchable_dropdown_with_state(
     }
 
     wrap
+}
+
+#[cfg(test)]
+mod search_geometry_tests {
+    use super::{scroll_top_for_active, search_menu_geometry, visible_row_range};
+
+    #[test]
+    fn large_control_fonts_reduce_the_virtual_viewport_without_clipping_rows() {
+        let default = search_menu_geometry(30.0);
+        assert_eq!(default.viewport_rows, 6);
+        assert_eq!(default.menu_height, 234.0);
+
+        let large = search_menu_geometry(41.0);
+        assert_eq!(large.viewport_rows, 4);
+        assert_eq!(large.menu_height, 214.0);
+        assert!(large.menu_height <= 240.0);
+        assert_eq!(scroll_top_for_active(4, 0, large.viewport_rows), 1);
+        assert_eq!(visible_row_range(20, 0, large.viewport_rows, 0), 0..4);
+    }
 }

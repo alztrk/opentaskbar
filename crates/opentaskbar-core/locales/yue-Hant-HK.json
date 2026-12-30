@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "加入小工具",
         "WidgetGroupRemoveMember": "由群組移除 {0}",
         "WidgetGroupInterval": "每隔",
+        "WidgetGroupIntervalAccessible": "{0} 的輪換間隔",
+        "ActionApplyNamed": "套用{0}",
+        "ActionRemoveNamed": "移除{0}",
+        "ActionClearNamed": "清除{0}",
+        "ActionAddNamed": "新增{0}",
+        "EmailDisconnectPartial": "部分電郵帳戶已中斷連接，但其餘帳戶無法移除。",
+        "StockMarketExtrasClearedForExchange": "更改交易所後已移除不相容的額外股票代號。",
         "WidgetGroupManual": "手動",
         "WidgetGroupNeedsTwo": "最少加入兩個已經喺 Dock 嘅小工具。",
         "WidgetPresetsTitle": "現成設定檔",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "移除小工具",
         "DockEditRemoveItem": "移除：{0}",
         "TaskbarReplacementConsentTitle": "取代 Windows 工作列？",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隱藏 Windows 工作列，並用 Dock 代替。\n\nOpenTaskbar 結束時，Windows 工作列會自動返嚟；你亦可以隨時喺設定用「還原 Windows 工作列」叫佢返嚟。\n\n揀「是」就會隱藏 Windows 工作列；揀「否」就會保留佢，Dock 就喺佢隔離運行。開始、搜尋同快速設定開啟時，亦會移去 Dock 隔離。"
+        "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隱藏 Windows 工作列，並用 Dock 代替。\n\nOpenTaskbar 結束時，Windows 工作列會自動返嚟；你亦可以隨時喺設定用「還原 Windows 工作列」叫佢返嚟。\n\n揀「是」就會隱藏 Windows 工作列；揀「否」就會保留佢，Dock 就喺佢隔離運行。"
     },
     "themes": {
         "FontDownloading": "下載緊 {0}…",

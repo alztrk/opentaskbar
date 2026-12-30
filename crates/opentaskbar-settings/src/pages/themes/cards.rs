@@ -117,7 +117,7 @@ impl SettingsView {
             None => self.settings.theme_pack.trim().is_empty(),
             Some(pack_id) => self.settings.theme_pack.eq_ignore_ascii_case(pack_id),
         };
-        let card_id = id.as_deref().unwrap_or("windows-default").to_owned();
+        let card_id = theme_card_element_key(id.as_deref());
         let active_border = if active { t.accent } else { t.border };
 
         let apply_id = id.clone();
@@ -357,8 +357,27 @@ impl SettingsView {
     }
 }
 
+fn theme_card_element_key(id: Option<&str>) -> String {
+    id.map_or_else(
+        || "theme-system-default".to_owned(),
+        |pack_id| format!("theme-pack-{pack_id}"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn system_default_theme_card_identity_cannot_collide_with_pack_ids() {
+        assert_ne!(
+            super::theme_card_element_key(None),
+            super::theme_card_element_key(Some("windows-default"))
+        );
+        assert_eq!(
+            super::theme_card_element_key(Some("windows-default")),
+            "theme-pack-windows-default"
+        );
+    }
+
     use super::*;
     use opentaskbar_design::tokens::{Gradient, GradientStop, Rgba};
 

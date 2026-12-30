@@ -583,6 +583,12 @@ pub fn reset_display_dock_horizontal_position(settings: &mut DockSettings, devic
 /// Computes the dock preview bar's proportional span along its edge using the shared
 /// dock width policy (`full_width_active`, `DockShellStyle::FullWidthBar`, and
 /// `settings::effective_width`) without starting any renderer.
+fn monitor_preview_settings(settings: &DockSettings, device: &str) -> DockSettings {
+    let mut scoped = settings.clone();
+    scoped.apply_monitor_dock_profile(device);
+    scoped
+}
+
 pub fn preview_dock_bar_fraction(
     settings: &DockSettings,
     monitor: &MonitorInfo,
@@ -890,9 +896,13 @@ impl SettingsView {
 
         let canvas_w = preview_stage_width(content_width, t.border_width);
         let layout = compute_monitor_layout(monitors, canvas_w, PREVIEW_MAX_CANVAS_H);
-        let dock_edge = effective_edge(&self.settings);
+        let selected_settings = selected_idx
+            .and_then(|index| monitors.get(index))
+            .map(|mon| monitor_preview_settings(&self.settings, mon.settings_id()))
+            .unwrap_or_else(|| self.settings.clone());
+        let dock_edge = effective_edge(&selected_settings);
         let is_horizontal_dock = !matches!(dock_edge, DockEdge::Left | DockEdge::Right);
-        let dock_full_width = opentaskbar_ui::layout::themed_full_width_active(&self.settings);
+        let dock_full_width = opentaskbar_ui::layout::themed_full_width_active(&selected_settings);
 
         let mut canvas = div()
             .relative()
@@ -910,6 +920,11 @@ impl SettingsView {
             .collect();
         for rect in layout.rects {
             let mon = &monitors[rect.index];
+            let device = mon.settings_id().to_owned();
+            let monitor_settings = monitor_preview_settings(&self.settings, &device);
+            let monitor_edge = effective_edge(&monitor_settings);
+            let monitor_full_width =
+                opentaskbar_ui::layout::themed_full_width_active(&monitor_settings);
             let is_selected = selected_idx == Some(rect.index);
             let dock_role = snapshot.dock_roles[rect.index];
             // In follow-mouse mode the runtime owns a single moving HWND: show it once
@@ -928,7 +943,6 @@ impl SettingsView {
             let capsule_left = ISLAND_TRACK_INSET
                 + (rect.width - capsule_w - ISLAND_TRACK_INSET * 2.0).max(0.0) * ratio;
 
-            let device = mon.settings_id().to_owned();
             let id = SharedString::from(format!("display-tile-{}", rect.index));
             let focus = self.switch_focus_handle(&id.clone().into(), cx);
             let frame = apply_focus_ring(
@@ -1255,13 +1269,13 @@ impl SettingsView {
                     MonitorDockRole::Secondary => t.line_strong,
                     MonitorDockRole::None => 0,
                 };
-                let frac = preview_dock_bar_fraction(&self.settings, mon, dock_edge);
-                match dock_edge {
+                let frac = preview_dock_bar_fraction(&monitor_settings, mon, monitor_edge);
+                match monitor_edge {
                     DockEdge::Bottom | DockEdge::Unknown => {
-                        let dock_draggable = !dock_full_width;
+                        let dock_draggable = !monitor_full_width;
                         let bar_w = (rect.width * frac)
                             .clamp(18.0, (rect.width - DOCK_TRACK_INSET * 2.0).max(10.0));
-                        let dock_ratio = if dock_full_width {
+                        let dock_ratio = if monitor_full_width {
                             0.5
                         } else {
                             self.settings.effective_dock_horizontal_ratio(&device)
@@ -2788,6 +2802,29 @@ mod tests {
             dpi_scale: 1.0,
             is_primary: primary,
         }
+    }
+
+    #[test]
+    fn monitor_preview_width_uses_selected_profile_not_global_width() {
+        let monitor = preview_monitor(2, 1920, 0, 3840, 1080, false);
+        let device = monitor.settings_id();
+        let mut settings = DockSettings {
+            dock_width_mode: DockWidthMode::Pixels,
+            dock_width_pixels: 500,
+            ..DockSettings::default()
+        };
+        let profile = settings.monitor_dock_profile_mut(device);
+        profile.width_mode = Some(DockWidthMode::Pixels);
+        profile.width_pixels = Some(900);
+
+        let global = preview_dock_bar_fraction(&settings, &monitor, DockEdge::Bottom);
+        let scoped = monitor_preview_settings(&settings, device);
+        let selected = preview_dock_bar_fraction(&scoped, &monitor, DockEdge::Bottom);
+        assert!(
+            selected > global + 0.15,
+            "{selected} should reflect the profile"
+        );
+        assert!((selected - 900.0 / 1920.0).abs() < 0.001);
     }
 
     /// The stage element must render at exactly the width its rect layout is

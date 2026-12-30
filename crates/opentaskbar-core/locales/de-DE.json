@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Widget hinzufügen",
     "WidgetGroupRemoveMember": "{0} aus der Gruppe entfernen",
     "WidgetGroupInterval": "Wechseln alle",
+    "WidgetGroupIntervalAccessible": "Wechselintervall für {0}",
+    "ActionApplyNamed": "{0} anwenden",
+    "ActionRemoveNamed": "{0} entfernen",
+    "ActionClearNamed": "{0} leeren",
+    "ActionAddNamed": "{0} hinzufügen",
+    "EmailDisconnectPartial": "Einige E-Mail-Konten wurden getrennt, andere konnten nicht entfernt werden.",
+    "StockMarketExtrasClearedForExchange": "Nicht kompatible zusätzliche Ticker wurden nach dem Börsenwechsel entfernt.",
     "WidgetGroupManual": "Manuell",
     "WidgetGroupNeedsTwo": "Fügen Sie mindestens zwei Widgets hinzu, die auf dem Dock sind.",
     "WidgetPresetsTitle": "Fertige Profile",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Widget entfernen",
     "DockEditRemoveItem": "Entfernen: {0}",
     "TaskbarReplacementConsentTitle": "Windows-Taskleiste ersetzen?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar kann die Windows-Taskleiste ausblenden und stattdessen das Dock verwenden.\n\nDie Windows-Taskleiste wird automatisch wiederhergestellt, wenn OpenTaskbar beendet wird, und Sie können sie jederzeit in den Einstellungen mit „Windows-Taskleiste wiederherstellen“ zurückholen.\n\nWählen Sie „Ja“, um die Windows-Taskleiste auszublenden, oder „Nein“, um sie zu behalten und das Dock daneben auszuführen. Start, Suche und Schnelleinstellungen werden beim Öffnen ebenfalls neben das Dock verschoben."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar kann die Windows-Taskleiste ausblenden und stattdessen das Dock verwenden.\n\nDie Windows-Taskleiste wird automatisch wiederhergestellt, wenn OpenTaskbar beendet wird, und Sie können sie jederzeit in den Einstellungen mit „Windows-Taskleiste wiederherstellen“ zurückholen.\n\nWählen Sie „Ja“, um die Windows-Taskleiste auszublenden, oder „Nein“, um sie zu behalten und das Dock daneben auszuführen."
   },
   "themes": {
     "FontDownloading": "{0} wird heruntergeladen…",

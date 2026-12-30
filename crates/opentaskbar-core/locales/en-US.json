@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Add widget",
     "WidgetGroupRemoveMember": "Remove {0} from the group",
     "WidgetGroupInterval": "Change every",
+    "WidgetGroupIntervalAccessible": "Rotation interval for {0}",
+    "ActionApplyNamed": "Apply {0}",
+    "ActionRemoveNamed": "Remove {0}",
+    "ActionClearNamed": "Clear {0}",
+    "ActionAddNamed": "Add {0}",
+    "EmailDisconnectPartial": "Some email accounts were disconnected, but others could not be removed.",
+    "StockMarketExtrasClearedForExchange": "Incompatible extra tickers were removed after changing the exchange.",
     "WidgetGroupManual": "Manually",
     "WidgetGroupNeedsTwo": "Add at least two widgets that are on the dock.",
     "WidgetPresetsTitle": "Ready-made profiles",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Remove widget",
     "DockEditRemoveItem": "Remove: {0}",
     "TaskbarReplacementConsentTitle": "Replace the Windows taskbar?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar can hide the Windows taskbar and use the dock in its place.\n\nThe Windows taskbar comes back automatically when OpenTaskbar exits, and you can bring it back at any time with \"Restore Windows taskbar\" in Settings.\n\nChoose Yes to hide the Windows taskbar, or No to keep it and run the dock next to it. Start, Search and Quick Settings will also move next to the dock when they open."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar can hide the Windows taskbar and use the dock in its place.\n\nThe Windows taskbar comes back automatically when OpenTaskbar exits, and you can bring it back at any time with \"Restore Windows taskbar\" in Settings.\n\nChoose Yes to hide the Windows taskbar, or No to keep it and run the dock next to it."
   },
   "themes": {
     "FontDownloading": "Downloading {0}…",

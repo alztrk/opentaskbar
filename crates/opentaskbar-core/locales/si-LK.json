@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "විජට් එකතු කරන්න",
         "WidgetGroupRemoveMember": "{0} කණ්ඩායමෙන් ඉවත් කරන්න",
         "WidgetGroupInterval": "මෙපමණ කාලයකට වරක් මාරු කරන්න",
+        "WidgetGroupIntervalAccessible": "{0} සඳහා මාරුවීමේ කාල පරතරය",
+        "ActionApplyNamed": "{0} යොදන්න",
+        "ActionRemoveNamed": "{0} ඉවත් කරන්න",
+        "ActionClearNamed": "{0} හිස් කරන්න",
+        "ActionAddNamed": "{0} එක් කරන්න",
+        "EmailDisconnectPartial": "සමහර ඊමේල් ගිණුම් විසන්ධි කළ නමුත් අනෙක්වා ඉවත් කළ නොහැකි විය.",
+        "StockMarketExtrasClearedForExchange": "හුවමාරුව වෙනස් කිරීමෙන් පසු නොගැළපෙන අමතර ටිකර් ඉවත් කරන ලදී.",
         "WidgetGroupManual": "අතින්",
         "WidgetGroupNeedsTwo": "Dock මත ඇති අවම වශයෙන් විජට් දෙකක් එකතු කරන්න.",
         "WidgetPresetsTitle": "සූදානම් පැතිකඩ",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "විජට් ඉවත් කරන්න",
         "DockEditRemoveItem": "ඉවත් කරන්න: {0}",
         "TaskbarReplacementConsentTitle": "Windows කාර්ය තීරුව ප්‍රතිස්ථාපනය කරන්නද?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar හට Windows කාර්ය තීරුව සඟවා එහි තැනට Dock භාවිත කළ හැක.\n\nOpenTaskbar පිටවන විට Windows කාර්ය තීරුව ස්වයංක්‍රීයව ආපසු එයි, ඕනෑම වේලාවක සැකසීම් තුළ \"Windows කාර්ය තීරුව ප්‍රතිස්ථාපනය කරන්න\" සමඟ එය නැවත ගෙන ඒමට හැක.\n\nWindows කාර්ය තීරුව සැඟවීමට ඔව් ද, එය තබාගෙන එය අසල Dock ක්‍රියාත්මක කිරීමට නැහැ ද තෝරන්න. විවෘත වන විට Start, සෙවුම සහ ඉක්මන් සැකසීම් ද Dock අසලට මාරු වේ."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar හට Windows කාර්ය තීරුව සඟවා එහි තැනට Dock භාවිත කළ හැක.\n\nOpenTaskbar පිටවන විට Windows කාර්ය තීරුව ස්වයංක්‍රීයව ආපසු එයි, ඕනෑම වේලාවක සැකසීම් තුළ \"Windows කාර්ය තීරුව ප්‍රතිස්ථාපනය කරන්න\" සමඟ එය නැවත ගෙන ඒමට හැක.\n\nWindows කාර්ය තීරුව සැඟවීමට ඔව් ද, එය තබාගෙන එය අසල Dock ක්‍රියාත්මක කිරීමට නැහැ ද තෝරන්න."
     },
     "themes": {
         "FontDownloading": "{0} බාගත කරමින්…",

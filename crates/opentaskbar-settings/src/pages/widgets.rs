@@ -513,7 +513,11 @@ impl SettingsView {
                 .filter(|w| w.category == cat)
                 // Keep existing checklist pins editable while new users get one Notes card.
                 .filter(|w| {
-                    w.id.as_ref() != "stickynotes" || self.settings.is_widget_enabled("stickynotes")
+                    widget_card_visible_for_search(
+                        w.id.as_ref(),
+                        self.settings.is_widget_enabled(w.id.as_ref()),
+                        entries.is_some() && matches.contains(w.id.as_ref()),
+                    )
                 })
                 .filter(|w| entries.is_none() || matches.contains(w.id.as_ref()))
                 .filter(|w| {
@@ -634,6 +638,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self.widget_panel.as_ref()?;
+        let dialog_name = match &panel.editor {
+            WidgetEditor::General => loc::t(loc::Key::WidgetGeneralSettings).to_owned(),
+            WidgetEditor::Widget(id) => widgets::widget_name(id),
+        };
         let mut heading = div()
             .w_full()
             .flex_shrink_0()
@@ -785,6 +793,8 @@ impl SettingsView {
                         .id("widget-panel-card")
                         .track_focus(&self.widget_panel_focus)
                         .tab_group()
+                        .role(gpui::Role::Dialog)
+                        .aria_label(dialog_name)
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .w(px(fonts::scaled_size(565.0).max(565.0)))
                         .max_w(window.viewport_size().width - px(28.0))
@@ -806,8 +816,34 @@ impl SettingsView {
     }
 }
 
+fn widget_card_visible_for_search(id: &str, enabled: bool, matched_query: bool) -> bool {
+    id != "stickynotes" || enabled || matched_query
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn matching_search_reveals_disabled_sticky_notes_card() {
+        assert!(!super::widget_card_visible_for_search(
+            "stickynotes",
+            false,
+            false
+        ));
+        assert!(super::widget_card_visible_for_search(
+            "stickynotes",
+            false,
+            true
+        ));
+        assert!(super::widget_card_visible_for_search(
+            "stickynotes",
+            true,
+            false
+        ));
+        assert!(super::widget_card_visible_for_search(
+            "weather", false, false
+        ));
+    }
+
     use super::*;
 
     #[test]

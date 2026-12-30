@@ -123,20 +123,51 @@ fn parse_brand_logo(data: &str) -> Option<std::sync::Arc<BrandLogo>> {
         max_y = max_y.max(y);
     };
     use opentaskbar_design::brand_paths::PathOp;
+    let mut current = None;
+    let mut subpath_start = None;
     for op in &ops {
         match *op {
-            PathOp::MoveTo(x, y) | PathOp::LineTo(x, y) => grow(x, y),
+            PathOp::MoveTo(x, y) => {
+                grow(x, y);
+                current = Some((x, y));
+                subpath_start = current;
+            }
+            PathOp::LineTo(x, y) => {
+                grow(x, y);
+                current = Some((x, y));
+            }
             PathOp::CubicTo(x1, y1, x2, y2, x, y) => {
                 grow(x1, y1);
                 grow(x2, y2);
                 grow(x, y);
+                current = Some((x, y));
             }
             PathOp::QuadTo(x1, y1, x, y) => {
                 grow(x1, y1);
                 grow(x, y);
+                current = Some((x, y));
             }
-            PathOp::ArcTo { x, y, .. } => grow(x, y),
-            PathOp::Close => {}
+            PathOp::ArcTo {
+                rx,
+                ry,
+                rot,
+                large,
+                sweep,
+                x,
+                y,
+            } => {
+                if let Some(start) = current {
+                    for (arc_x, arc_y) in
+                        arc_bounds_points(start, (x, y), rx, ry, rot, large, sweep)
+                    {
+                        grow(arc_x, arc_y);
+                    }
+                } else {
+                    grow(x, y);
+                }
+                current = Some((x, y));
+            }
+            PathOp::Close => current = subpath_start,
         }
     }
     if !(min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite()) {
@@ -152,6 +183,105 @@ fn parse_brand_logo(data: &str) -> Option<std::sync::Arc<BrandLogo>> {
         width,
         height,
     }))
+}
+
+fn arc_bounds_points(
+    start: (f32, f32),
+    end: (f32, f32),
+    rx: f32,
+    ry: f32,
+    rotation_deg: f32,
+    large_arc: bool,
+    sweep: bool,
+) -> Vec<(f32, f32)> {
+    use std::f64::consts::{PI, TAU};
+
+    let (x1, y1) = (f64::from(start.0), f64::from(start.1));
+    let (x2, y2) = (f64::from(end.0), f64::from(end.1));
+    let (mut rx, mut ry) = (f64::from(rx.abs()), f64::from(ry.abs()));
+    let phi = f64::from(rotation_deg).to_radians().rem_euclid(TAU);
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let fallback = vec![end];
+    if ![x1, y1, x2, y2, rx, ry, phi].iter().all(|v| v.is_finite())
+        || rx <= f64::EPSILON
+        || ry <= f64::EPSILON
+        || start == end
+    {
+        return fallback;
+    }
+
+    let dx = (x1 - x2) * 0.5;
+    let dy = (y1 - y2) * 0.5;
+    let x1_prime = cos_phi * dx + sin_phi * dy;
+    let y1_prime = -sin_phi * dx + cos_phi * dy;
+    let lambda = x1_prime.powi(2) / rx.powi(2) + y1_prime.powi(2) / ry.powi(2);
+    if lambda > 1.0 {
+        let scale = lambda.sqrt();
+        rx *= scale;
+        ry *= scale;
+    }
+
+    let denominator = rx.powi(2) * y1_prime.powi(2) + ry.powi(2) * x1_prime.powi(2);
+    if denominator <= f64::EPSILON {
+        return fallback;
+    }
+    let numerator = (rx.powi(2) * ry.powi(2) - denominator).max(0.0);
+    let sign = if large_arc == sweep { -1.0 } else { 1.0 };
+    let coefficient = sign * (numerator / denominator).sqrt();
+    let center_x_prime = coefficient * rx * y1_prime / ry;
+    let center_y_prime = coefficient * -ry * x1_prime / rx;
+    let center_x = cos_phi * center_x_prime - sin_phi * center_y_prime + (x1 + x2) * 0.5;
+    let center_y = sin_phi * center_x_prime + cos_phi * center_y_prime + (y1 + y2) * 0.5;
+
+    let u = (
+        (x1_prime - center_x_prime) / rx,
+        (y1_prime - center_y_prime) / ry,
+    );
+    let v = (
+        (-x1_prime - center_x_prime) / rx,
+        (-y1_prime - center_y_prime) / ry,
+    );
+    let start_angle = u.1.atan2(u.0);
+    let mut delta_angle = (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1);
+    if !sweep && delta_angle > 0.0 {
+        delta_angle -= TAU;
+    } else if sweep && delta_angle < 0.0 {
+        delta_angle += TAU;
+    }
+
+    let on_arc = |angle: f64| {
+        let distance = if delta_angle >= 0.0 {
+            (angle - start_angle).rem_euclid(TAU)
+        } else {
+            (start_angle - angle).rem_euclid(TAU)
+        };
+        distance <= delta_angle.abs() + 1e-10
+    };
+    let point_at = |angle: f64| {
+        let (sin, cos) = angle.sin_cos();
+        (
+            center_x + rx * cos_phi * cos - ry * sin_phi * sin,
+            center_y + rx * sin_phi * cos + ry * cos_phi * sin,
+        )
+    };
+    let mut points = vec![start, end];
+    let x_extreme = (-ry * sin_phi).atan2(rx * cos_phi);
+    let y_extreme = (ry * cos_phi).atan2(rx * sin_phi);
+    for angle in [x_extreme, x_extreme + PI, y_extreme, y_extreme + PI] {
+        if on_arc(angle) {
+            let point = point_at(angle);
+            if point.0.is_finite()
+                && point.1.is_finite()
+                && point.0 >= f64::from(f32::MIN)
+                && point.0 <= f64::from(f32::MAX)
+                && point.1 >= f64::from(f32::MIN)
+                && point.1 <= f64::from(f32::MAX)
+            {
+                points.push((point.0 as f32, point.1 as f32));
+            }
+        }
+    }
+    points
 }
 
 const MAX_PATH_DATA_CACHE: usize = 64;
@@ -736,5 +866,38 @@ mod widget_card_icon_tests {
         assert!(parse_brand_logo("").is_none());
         assert!(parse_brand_logo("not valid path data").is_none());
         assert!(cached_path_logo("").is_none());
+    }
+
+    #[test]
+    fn arc_bounds_include_rotated_and_large_arc_extrema() {
+        let arc = arc_bounds_points((0.0, 0.0), (100.0, 0.0), 100.0, 100.0, 0.0, false, true);
+        let min_y = arc
+            .iter()
+            .map(|point| point.1)
+            .fold(f32::INFINITY, f32::min);
+        let max_y = arc
+            .iter()
+            .map(|point| point.1)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_y - min_y > 10.0, "small arc has non-endpoint height");
+
+        let rotated = arc_bounds_points((0.0, 0.0), (80.0, 30.0), 90.0, 20.0, 45.0, true, false);
+        let rotated_min = rotated
+            .iter()
+            .fold((f32::INFINITY, f32::INFINITY), |min, p| {
+                (min.0.min(p.0), min.1.min(p.1))
+            });
+        let rotated_max = rotated
+            .iter()
+            .fold((f32::NEG_INFINITY, f32::NEG_INFINITY), |max, p| {
+                (max.0.max(p.0), max.1.max(p.1))
+            });
+        assert!(rotated_max.0 - rotated_min.0 > 80.0);
+        assert!(rotated_max.1 - rotated_min.1 > 30.0);
+
+        assert_eq!(
+            arc_bounds_points((1.0, 2.0), (3.0, 4.0), 0.0, 12.0, 0.0, false, true),
+            vec![(3.0, 4.0)]
+        );
     }
 }

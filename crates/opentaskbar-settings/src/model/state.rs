@@ -638,6 +638,7 @@ impl SettingsView {
             brush_angle: 90.0,
             brush_stops: GradientSpec::from_endpoints(brush_color.darken(0.35), brush_color, 90.0)
                 .stops,
+            brush_positions: vec![0.0, 1.0],
             brush_selected_stop: 0,
             brush_hex: brush_color.hex(),
             brush_hex_selection: 0..0,
@@ -1789,10 +1790,11 @@ impl SettingsView {
         if self.brush_picker_open {
             // Close cancels: put the brush back the way it was when the card
             // opened, so the live PlainUI picker never leaks a half-made edit.
-            if let Some((hsv, alpha, stops, selected)) = self.brush_snapshot.take() {
+            if let Some((hsv, alpha, stops, positions, selected)) = self.brush_snapshot.take() {
                 self.brush_hsv = hsv;
                 self.brush_alpha = alpha;
                 self.brush_stops = stops;
+                self.brush_positions = positions;
                 self.brush_selected_stop = selected;
                 self.brush_hex = hsv.to_rgba(alpha).hex();
             }

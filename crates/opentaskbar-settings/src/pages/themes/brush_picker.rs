@@ -253,6 +253,10 @@ fn color_bar(
     .into_any_element()
 }
 
+fn brush_target_supports_alpha(target: BrushPickerTarget) -> bool {
+    target != BrushPickerTarget::DynamicIslandBackground
+}
+
 impl SettingsView {
     /// Shared Figma-style floating Color & Gradient Brush Picker modal (used by both
     /// `ThemeBrushPicker` tokens and surface border colors).
@@ -414,7 +418,7 @@ impl SettingsView {
             active_color.b,
             0,
         );
-        let bars = div()
+        let mut bars = div()
             .w_full()
             .flex()
             .flex_col()
@@ -431,8 +435,9 @@ impl SettingsView {
                 Some(loc::t(loc::Key::ColorHue).into()),
                 self.switch_focus_handle(&gpui::ElementId::from("figma-hue-slider"), cx),
                 cx.entity().downgrade(),
-            ))
-            .child(color_bar(
+            ));
+        if brush_target_supports_alpha(self.brush_picker_target) {
+            bars = bars.child(color_bar(
                 "figma-alpha-bar",
                 "figma-alpha-slider",
                 t,
@@ -445,6 +450,7 @@ impl SettingsView {
                 self.switch_focus_handle(&gpui::ElementId::from("figma-alpha-slider"), cx),
                 cx.entity().downgrade(),
             ));
+        }
 
         // Match the popup menus: their surface token at the configured menu
         // opacity, the menu border settings and a soft elevation shadow, so the
@@ -600,18 +606,20 @@ impl SettingsView {
 
         // Gradient stop strip + stop add/remove + angle slider (when Gradient is selected)
         if is_gradient {
-            // Evenly spaced editor stops: the picker format has no per-stop
-            // positions, so the strip and the markers share `index / (n - 1)`.
             let stops: Vec<opentaskbar_design::tokens::Rgba> = match self.brush_stops.len() {
                 0 => vec![active_color, active_color],
                 1 => vec![self.brush_stops[0], self.brush_stops[0]],
                 _ => self.brush_stops.clone(),
             };
+            let positions = normalized_stop_positions(&self.brush_positions, stops.len());
             let strip_bounds: Rc<Cell<Option<SvFieldRect>>> = Rc::new(Cell::new(None));
             let prepaint_bounds = strip_bounds.clone();
             let down_bounds = strip_bounds.clone();
             let move_bounds = strip_bounds;
             let paint_stops = stops.clone();
+            let paint_positions = positions.clone();
+            let down_positions = positions.clone();
+            let move_positions = positions.clone();
             let stop_count = stops.len();
             let strip_focus =
                 self.switch_focus_handle(&gpui::ElementId::from("figma-gradient-strip"), cx);
@@ -634,7 +642,7 @@ impl SettingsView {
                         prepaint_bounds.set(Some(SvFieldRect::from_bounds(bounds)));
                     },
                     move |bounds, (), window, _| {
-                        paint_gradient_strip(bounds, &paint_stops, window);
+                        paint_gradient_strip(bounds, &paint_stops, &paint_positions, window);
                     },
                 )
                 .size_full(),
@@ -649,7 +657,7 @@ impl SettingsView {
                 } else {
                     BRUSH_TRACK_DIP * 0.25
                 };
-                let left = strip_stop_center(index, stop_count) - marker_w * 0.5;
+                let left = strip_stop_center(index, &positions) - marker_w * 0.5;
                 strip = strip.child(
                     div()
                         .absolute()
@@ -703,7 +711,8 @@ impl SettingsView {
                     MouseButton::Left,
                     cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                         if let Some(rect) = down_bounds.get() {
-                            let target = strip_stop_at(f32::from(ev.position.x), rect, stop_count);
+                            let target =
+                                strip_stop_at(f32::from(ev.position.x), rect, &down_positions);
                             this.select_brush_stop(target, cx);
                         }
                     }),
@@ -712,7 +721,7 @@ impl SettingsView {
                     if ev.dragging()
                         && let Some(rect) = move_bounds.get()
                     {
-                        let target = strip_stop_at(f32::from(ev.position.x), rect, stop_count);
+                        let target = strip_stop_at(f32::from(ev.position.x), rect, &move_positions);
                         let from = this.brush_selected_stop;
                         this.move_brush_stop(from, target, cx);
                     }
@@ -1206,27 +1215,60 @@ fn sv_field_hsv_continuous(
     Some(Hsv::new(hue, saturation, value))
 }
 
-/// Centre of stop `index` of `count` on the strip track, clamped so the
-/// handle stays fully inside it. [`strip_stop_at`] is its exact inverse.
-fn strip_stop_center(index: usize, count: usize) -> f32 {
-    let fraction = if count <= 1 {
-        0.0
-    } else {
-        index as f64 / (count - 1) as f64
-    };
-    let half = BRUSH_TRACK_DIP * 0.5;
-    (fraction as f32 * BAR_TRACK_W).clamp(half, (BAR_TRACK_W - half).max(half))
+fn normalized_stop_positions(positions: &[f64], count: usize) -> Vec<f64> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let valid = positions.len() == count && positions.iter().all(|position| position.is_finite());
+    let mut previous = 0.0;
+    (0..count)
+        .map(|index| {
+            let even = if count <= 1 {
+                0.0
+            } else {
+                index as f64 / (count - 1) as f64
+            };
+            let position = if valid {
+                positions[index].clamp(0.0, 1.0)
+            } else {
+                even
+            }
+            .max(previous);
+            previous = position;
+            position
+        })
+        .collect()
 }
 
-/// Nearest stop index for a pointer x inside the strip canvas `rect` - the
-/// inverse of [`strip_stop_center`] over the same track.
-fn strip_stop_at(pointer_x: f32, rect: SvFieldRect, count: usize) -> usize {
-    if count <= 1 || !pointer_x.is_finite() || !rect.width.is_finite() || rect.width <= 0.0 {
+/// Centre of one stop marker on the strip's usable track.
+fn strip_stop_center(index: usize, positions: &[f64]) -> f32 {
+    let fraction = positions.get(index).copied().unwrap_or(0.0) as f32;
+    let half = BRUSH_TRACK_DIP * 0.5;
+    half + fraction * (BAR_TRACK_W - 2.0 * half).max(0.0)
+}
+
+/// Nearest authored stop for a pointer x inside the strip canvas `rect`.
+fn strip_stop_at(pointer_x: f32, rect: SvFieldRect, positions: &[f64]) -> usize {
+    if positions.len() <= 1
+        || !pointer_x.is_finite()
+        || !rect.width.is_finite()
+        || rect.width <= 0.0
+    {
         return 0;
     }
     let half = BRUSH_TRACK_DIP * 0.5;
     let center = (pointer_x - rect.origin_x).clamp(half, (rect.width - half).max(half));
-    gradient_stop_at(f64::from(center / rect.width), count)
+    let track = (rect.width - 2.0 * half).max(1.0);
+    let fraction = f64::from((center - half) / track).clamp(0.0, 1.0);
+    positions
+        .iter()
+        .enumerate()
+        .min_by(|(_, left), (_, right)| {
+            (*left - fraction)
+                .abs()
+                .total_cmp(&(*right - fraction).abs())
+        })
+        .map_or(0, |(index, _)| index)
 }
 
 /// Paints the continuous SV field: a white→hue saturation ramp with a
@@ -1259,10 +1301,11 @@ fn paint_sv_field(bounds: gpui::Bounds<gpui::Pixels>, field_hue: f64, window: &m
     ));
 }
 
-/// Paints evenly spaced gradient stops as continuous linear segments.
+/// Paints the authored gradient stops as continuous linear segments.
 fn paint_gradient_strip(
     bounds: gpui::Bounds<gpui::Pixels>,
     stops: &[opentaskbar_design::tokens::Rgba],
+    positions: &[f64],
     window: &mut Window,
 ) {
     let width = f32::from(bounds.size.width);
@@ -1270,31 +1313,68 @@ fn paint_gradient_strip(
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return;
     }
-    let origin_x = f32::from(bounds.origin.x);
-    let origin_y = f32::from(bounds.origin.y);
     match stops {
         [] => {}
         [only] => window.paint_quad(gpui::fill(bounds, rgba(only.with_alpha(255).to_gpui()))),
         _ => {
-            let segments = (stops.len() - 1) as f32;
+            let positions = normalized_stop_positions(positions, stops.len());
+            if positions[0] > 0.0 {
+                paint_gradient_segment(bounds, 0.0, positions[0], stops[0], stops[0], window);
+            }
             for (index, pair) in stops.windows(2).enumerate() {
-                let x0 = origin_x + width * index as f32 / segments;
-                let x1 = origin_x + width * (index + 1) as f32 / segments;
-                let segment = gpui::Bounds::new(
-                    gpui::point(px(x0), px(origin_y)),
-                    gpui::size(px(x1 - x0), px(height)),
+                paint_gradient_segment(
+                    bounds,
+                    positions[index],
+                    positions[index + 1],
+                    pair[0],
+                    pair[1],
+                    window,
                 );
-                window.paint_quad(gpui::fill(
-                    segment,
-                    gpui::linear_gradient(
-                        90.0,
-                        gpui::linear_color_stop(rgba(pair[0].to_gpui()), 0.0),
-                        gpui::linear_color_stop(rgba(pair[1].to_gpui()), 1.0),
-                    ),
-                ));
+            }
+            let last = stops.len() - 1;
+            if positions[last] < 1.0 {
+                paint_gradient_segment(
+                    bounds,
+                    positions[last],
+                    1.0,
+                    stops[last],
+                    stops[last],
+                    window,
+                );
             }
         }
     }
+}
+
+fn paint_gradient_segment(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    start: f64,
+    end: f64,
+    start_color: opentaskbar_design::tokens::Rgba,
+    end_color: opentaskbar_design::tokens::Rgba,
+    window: &mut Window,
+) {
+    if end <= start {
+        return;
+    }
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let origin_x = f32::from(bounds.origin.x);
+    let origin_y = f32::from(bounds.origin.y);
+    let x0 = origin_x + width * start as f32;
+    let x1 = origin_x + width * end as f32;
+    let segment = gpui::Bounds::new(
+        gpui::point(px(x0), px(origin_y)),
+        gpui::size(px(x1 - x0), px(height)),
+    );
+    window.paint_quad(gpui::fill(
+        segment,
+        gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(rgba(start_color.to_gpui()), 0.0),
+            gpui::linear_color_stop(rgba(end_color.to_gpui()), 1.0),
+        ),
+    ));
 }
 
 /// Maps a window-space pointer position inside the SV field bounds to a clamped
@@ -1346,6 +1426,18 @@ fn sv_field_hsv_at(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dynamic_island_background_picker_does_not_expose_discarded_alpha() {
+        use super::brush_target_supports_alpha;
+        use crate::BrushPickerTarget;
+
+        assert!(!brush_target_supports_alpha(
+            BrushPickerTarget::DynamicIslandBackground
+        ));
+        assert!(brush_target_supports_alpha(BrushPickerTarget::ThemeToken));
+        assert!(brush_target_supports_alpha(BrushPickerTarget::WidgetGlass));
+    }
+
     use super::{
         SV_FIELD_COLS, SV_FIELD_H, SV_FIELD_ROWS, SV_FIELD_W, SvFieldRect, brush_preset_label,
         sv_field_cell_at, sv_field_hsv_at, sv_field_hue,
@@ -1356,6 +1448,43 @@ mod tests {
         assert_eq!(brush_preset_label(0x3B, 0x82, 0xF6), "#3B82F6");
         assert_eq!(brush_preset_label(0xF4, 0xF4, 0xF5), "#F4F4F5");
     }
+
+    #[test]
+    fn gradient_strip_markers_and_hit_testing_use_authored_positions() {
+        use super::{
+            BAR_TRACK_W, STRIP_H, normalized_stop_positions, strip_stop_at, strip_stop_center,
+        };
+
+        let positions = normalized_stop_positions(&[0.0, 0.2, 1.0], 3);
+        let rect = SvFieldRect {
+            origin_x: 40.0,
+            origin_y: 80.0,
+            width: BAR_TRACK_W,
+            height: STRIP_H,
+        };
+        let first = strip_stop_center(0, &positions);
+        let middle = strip_stop_center(1, &positions);
+        let last = strip_stop_center(2, &positions);
+        assert!(middle - first < (last - first) * 0.5);
+        for (index, center) in [first, middle, last].into_iter().enumerate() {
+            assert_eq!(
+                strip_stop_at(rect.origin_x + center, rect, &positions),
+                index
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_or_decreasing_stop_positions_are_normalized_for_painting() {
+        use super::normalized_stop_positions;
+
+        assert_eq!(
+            normalized_stop_positions(&[0.0, 0.8, 0.2], 3),
+            vec![0.0, 0.8, 0.8]
+        );
+        assert_eq!(normalized_stop_positions(&[f64::NAN], 2), vec![0.0, 1.0]);
+    }
+
     use crate::field_cell_hsv;
     use opentaskbar_design::brush::Hsv;
     use opentaskbar_design::tokens::Rgba;

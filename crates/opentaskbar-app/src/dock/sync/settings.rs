@@ -14,6 +14,13 @@ struct NativeBarRefresh {
     sync_controls: bool,
 }
 
+pub(crate) fn reload_after_save(saved: bool, reload: impl FnOnce()) -> bool {
+    if saved {
+        reload();
+    }
+    saved
+}
+
 fn native_bar_refresh(
     is_secondary: bool,
     replacement_enabled: bool,
@@ -26,15 +33,6 @@ fn native_bar_refresh(
         reserve_strip: sync_controls && !appbar_managed,
         sync_controls,
     }
-}
-
-/// Identity of the settings file as last written by this dock: length plus
-/// modification time. A reload compares it before reusing the saved snapshot;
-/// any other writer changes at least one of the two.
-fn settings_file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
-    std::fs::metadata(path)
-        .ok()
-        .map(|metadata| (metadata.len(), metadata.modified().ok()))
 }
 
 /// Find a visible maximized application on this monitor, even when another
@@ -323,7 +321,7 @@ impl DockState {
                 }
             }
         }
-        let merged = settings::update_settings(path, |latest| {
+        let (merged, stamp) = settings::update_settings_with_stamp(path, |latest| {
             let merged = match latest {
                 Ok(latest) if latest != self.settings_baseline => {
                     settings::merge_edited_settings(&self.settings_baseline, &edited, latest)
@@ -353,9 +351,7 @@ impl DockState {
         // Only a successful write becomes the new baseline: on failure memory and
         // disk still agree on the old baseline, so the next attempt re-merges.
         self.settings_baseline = merged;
-        // The reload that follows a save can apply this snapshot instead of
-        // reading the same bytes back, as long as no other writer touched the file.
-        self.saved_settings_stamp = settings_file_stamp(path);
+        self.saved_settings_stamp = stamp;
         Ok(())
     }
 
@@ -363,11 +359,8 @@ impl DockState {
         // Display/DPI changes rebuild the docks with a fresh monitor snapshot.
         // Ordinary live edits can arrive every 33 ms; reuse that snapshot here.
         let path = settings::settings_path();
-        // A save by this dock already put the merged snapshot into the baseline.
-        // Applying it directly avoids a second read and two JSON parses; the
-        // stamp check keeps a concurrent writer's newer file authoritative.
         if let Some(stamp) = self.saved_settings_stamp.take()
-            && settings_file_stamp(&path) == Some(stamp)
+            && settings::settings_file_matches_stamp(&path, stamp)
             && !crate::dock::monitors::migrate_reloaded_monitor_bindings(
                 &path,
                 &mut self.settings_baseline,
@@ -375,8 +368,7 @@ impl DockState {
             )
         {
             self.settings_unreadable = None;
-            let saved = self.settings_baseline.clone();
-            self.apply_settings_snapshot(saved);
+            self.apply_settings_snapshot(self.settings_baseline.clone());
             return;
         }
         let mut loaded = settings::load_with_recovery(&path);
@@ -1108,25 +1100,25 @@ mod monitor_appbar_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::settings_file_stamp;
+    use super::reload_after_save;
 
     #[test]
-    fn settings_file_stamp_tracks_file_changes() {
-        let dir = std::env::temp_dir().join(format!(
-            "otb-settings-stamp-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.json");
-        std::fs::write(&path, b"{}").unwrap();
-        let first = settings_file_stamp(&path).expect("stamp after write");
-        assert_eq!(first.0, 2);
-        // A different length is always detected.
-        std::fs::write(&path, b"{\"a\":1}").unwrap();
-        let changed = settings_file_stamp(&path).expect("stamp after change");
-        assert_ne!(first.0, changed.0);
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(settings_file_stamp(&path).is_none());
+    fn failed_settings_write_does_not_reload_and_undo_the_live_edit() {
+        let mut focus_mode = true;
+        let mut reloads = 0;
+        let result = reload_after_save(false, || {
+            reloads += 1;
+            focus_mode = false;
+        });
+        assert!(!result);
+        assert!(focus_mode);
+        assert_eq!(reloads, 0);
+    }
+
+    #[test]
+    fn successful_settings_write_runs_the_live_reload() {
+        let mut reloads = 0;
+        assert!(reload_after_save(true, || reloads += 1));
+        assert_eq!(reloads, 1);
     }
 }

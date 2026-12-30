@@ -680,9 +680,10 @@ pub fn settings_root_draws_border(glass_rim_active: bool) -> bool {
 }
 
 /// Sizes the Settings dialog to a responsive percentage of the target monitor's
-/// work area (72% width × 80% height, clamped between `WIN_W×WIN_H` and
-/// `MAX_WIN_W×MAX_WIN_H`) while still shrinking to fit small/high-DPI work areas.
-/// `work` is in DIP.
+/// work area (72% width × 80% height). The normal design range is
+/// `WIN_W×WIN_H` through `MAX_WIN_W×MAX_WIN_H`; if the work area cannot fit that
+/// minimum, the dialog shrinks to the available area and its fixed window minimum
+/// follows the fitted initial size. `work` is in DIP.
 pub fn fit_settings_size(work: Option<gpui::Size<gpui::Pixels>>) -> gpui::Size<gpui::Pixels> {
     pub(crate) const MARGIN: f32 = 16.0;
     pub(crate) const FLOOR_W: f32 = 360.0;
@@ -1311,7 +1312,13 @@ pub struct SettingsView {
     // Shared Figma-style color & gradient brush picker modal state.
     pub brush_picker_open: bool,
     /// Brush state captured when the picker opened; Close restores it.
-    pub brush_snapshot: Option<(Hsv, u8, Vec<opentaskbar_design::tokens::Rgba>, usize)>,
+    pub brush_snapshot: Option<(
+        Hsv,
+        u8,
+        Vec<opentaskbar_design::tokens::Rgba>,
+        Vec<f64>,
+        usize,
+    )>,
     /// Drag offset of the movable picker card, in DIPs.
     pub brush_modal_offset: (f32, f32),
     /// Last pointer position while dragging the card header.
@@ -1327,6 +1334,7 @@ pub struct SettingsView {
     pub brush_alpha: u8,
     pub brush_angle: f64,
     pub brush_stops: Vec<opentaskbar_design::tokens::Rgba>,
+    pub brush_positions: Vec<f64>,
     pub brush_selected_stop: usize,
     pub brush_hex: String,
     /// UTF-16 caret/selection of the HEX field, edited by the shared text primitives.

@@ -1013,6 +1013,18 @@ mod tests {
         assert_eq!(selection.value_text.as_deref(), Some("Standard"));
         assert!(selection.read_only);
 
+        let interval = trigger_semantics(
+            DropdownSemantics::Selection,
+            SharedString::from("30 seconds"),
+            Some(SharedString::from("Rotation interval for Group 2")),
+        );
+        assert_eq!(interval.role, SemanticRole::ComboBox);
+        assert_eq!(
+            interval.name.as_deref(),
+            Some("Rotation interval for Group 2")
+        );
+        assert_eq!(interval.value_text.as_deref(), Some("30 seconds"));
+
         // Inside an unnamed row a selection keeps the visible value as its name.
         let unlabeled = trigger_semantics(
             DropdownSemantics::Selection,

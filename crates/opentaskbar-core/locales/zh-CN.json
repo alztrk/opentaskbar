@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "添加小组件",
     "WidgetGroupRemoveMember": "从分组中移除{0}",
     "WidgetGroupInterval": "更换间隔",
+    "WidgetGroupIntervalAccessible": "{0} 的轮换间隔",
+    "ActionApplyNamed": "应用{0}",
+    "ActionRemoveNamed": "移除{0}",
+    "ActionClearNamed": "清除{0}",
+    "ActionAddNamed": "添加{0}",
+    "EmailDisconnectPartial": "部分电子邮件账户已断开连接，但其他账户无法删除。",
+    "StockMarketExtrasClearedForExchange": "更改交易所后已移除不兼容的额外股票代码。",
     "WidgetGroupManual": "手动",
     "WidgetGroupNeedsTwo": "请至少添加两个已在程序坞上的小组件。",
     "WidgetPresetsTitle": "现成配置",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "移除小组件",
     "DockEditRemoveItem": "移除：{0}",
     "TaskbarReplacementConsentTitle": "要替换 Windows 任务栏吗？",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隐藏 Windows 任务栏，并用程序坞代替它。\n\n退出 OpenTaskbar 时，Windows 任务栏会自动恢复；你也可以随时在设置中使用“还原 Windows 任务栏”将其恢复。\n\n选择“是”隐藏 Windows 任务栏，或选择“否”保留它并同时使用程序坞。开始菜单、搜索和快速设置打开时也会移动到程序坞旁边。"
+    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隐藏 Windows 任务栏，并用程序坞代替它。\n\n退出 OpenTaskbar 时，Windows 任务栏会自动恢复；你也可以随时在设置中使用“还原 Windows 任务栏”将其恢复。\n\n选择“是”隐藏 Windows 任务栏，或选择“否”保留它并同时使用程序坞。"
   },
   "themes": {
     "FontDownloading": "正在下载 {0}…",

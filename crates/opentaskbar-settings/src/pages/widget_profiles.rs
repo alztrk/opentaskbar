@@ -268,7 +268,7 @@ impl SettingsView {
             let apply_btn = button_with_state(
                 SharedString::from(apply_id),
                 t,
-                loc::t(loc::Key::Apply),
+                loc::t(loc::Key::ActionApplyNamed.arg(&loc::t(name_key))),
                 ButtonVariant::Secondary,
                 can_apply,
                 cx.listener(move |this, _, _, cx| {
@@ -339,7 +339,7 @@ impl SettingsView {
                 ..ButtonStyleOverride::default()
             })
             .style(Style::new().rounded(6.0))
-            .accessible_label(loc::t(loc::Key::WidgetGroupRemove))
+            .accessible_label(loc::t(loc::Key::ActionRemoveNamed.arg(&title)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_dropdown = None;
                 if remove_widget_group(&mut this.settings, group_index) {
@@ -447,11 +447,15 @@ impl SettingsView {
                     }
                 })
                 .collect();
-            let interval_dropdown = self.make_dropdown(
-                format!("widget-group-interval-{group_index}"),
-                t,
-                interval_options,
-                cx,
+            let interval_name = loc::t(loc::Key::WidgetGroupIntervalAccessible.arg(&title));
+            let interval_dropdown = crate::a11y::name_scope(
+                SharedString::from(interval_name),
+                self.make_dropdown(
+                    format!("widget-group-interval-{group_index}"),
+                    t,
+                    interval_options,
+                    cx,
+                ),
             );
 
             let mut controls = div()

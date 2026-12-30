@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Widget toevoegen",
     "WidgetGroupRemoveMember": "{0} uit de groep halen",
     "WidgetGroupInterval": "Wisselen elke",
+    "WidgetGroupIntervalAccessible": "Wisselinterval voor {0}",
+    "ActionApplyNamed": "{0} toepassen",
+    "ActionRemoveNamed": "{0} verwijderen",
+    "ActionClearNamed": "{0} wissen",
+    "ActionAddNamed": "{0} toevoegen",
+    "EmailDisconnectPartial": "Sommige e-mailaccounts zijn losgekoppeld, maar andere konden niet worden verwijderd.",
+    "StockMarketExtrasClearedForExchange": "Niet-compatibele extra tickers zijn na het wijzigen van de beurs verwijderd.",
     "WidgetGroupManual": "Handmatig",
     "WidgetGroupNeedsTwo": "Voeg minstens twee widgets toe die op het dock staan.",
     "WidgetPresetsTitle": "Kant-en-klare profielen",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Widget verwijderen",
     "DockEditRemoveItem": "Verwijderen: {0}",
     "TaskbarReplacementConsentTitle": "Windows-taakbalk vervangen?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar kan de Windows-taakbalk verbergen en het dock in plaats daarvan gebruiken.\n\nDe Windows-taakbalk komt automatisch terug wanneer OpenTaskbar wordt afgesloten, en je kunt hem op elk moment terughalen met \"Windows-taakbalk herstellen\" in Instellingen.\n\nKies Ja om de Windows-taakbalk te verbergen, of Nee om hem te houden en het dock ernaast te gebruiken. Start, Zoeken en Snelle instellingen verplaatsen zich bij het openen ook naast het dock."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar kan de Windows-taakbalk verbergen en het dock in plaats daarvan gebruiken.\n\nDe Windows-taakbalk komt automatisch terug wanneer OpenTaskbar wordt afgesloten, en je kunt hem op elk moment terughalen met \"Windows-taakbalk herstellen\" in Instellingen.\n\nKies Ja om de Windows-taakbalk te verbergen, of Nee om hem te houden en het dock ernaast te gebruiken."
   },
   "themes": {
     "FontDownloading": "{0} downloaden…",

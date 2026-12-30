@@ -100,8 +100,24 @@ fn format_price_alert(alert: &PriceAlert) -> String {
         AlertDirection::Above => "FinancePriceAlertAbove",
         AlertDirection::Below => "FinancePriceAlertBelow",
     };
-    let price = alert.price.to_string();
+    let price = format_price_threshold(&loc::language(), alert.price);
     loc::t_fmt(key, &[&alert.symbol, &price])
+}
+
+fn format_price_threshold(locale: &str, price: f64) -> String {
+    let raw = price.to_string();
+    let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => match exponent.parse::<i32>() {
+            Ok(exponent) => (mantissa, exponent),
+            Err(_) => (raw.as_str(), 0),
+        },
+        None => (raw.as_str(), 0),
+    };
+    let mantissa_decimals = mantissa
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len() as i32);
+    let decimals = (mantissa_decimals - exponent).max(0) as usize;
+    opentaskbar_core::l10n_format::format_number(locale, price, decimals)
 }
 
 fn add_price_alert(
@@ -403,7 +419,9 @@ impl SettingsView {
                 .size(PlainButtonSize::Md)
                 .disabled(!writable)
                 .style_override(crate::plainui_theme::secondary_button_override(t))
-                .accessible_label(loc::t("FinancePriceAlertRemove"))
+                .accessible_label(loc::t(
+                    loc::Key::ActionRemoveNamed.arg(&format_price_alert(alert)),
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if remove_price_alert(&mut this.settings, &target) {
                         this.insight_status = None;
@@ -419,6 +437,16 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn price_alert_thresholds_follow_locale_decimal_and_grouping_rules() {
+        let price = 1_234_567.5;
+        assert_eq!(format_price_threshold("en-US", price), "1,234,567.5");
+        assert_eq!(format_price_threshold("de-DE", price), "1.234.567,5");
+        assert_eq!(format_price_threshold("hi-IN", price), "12,34,567.5");
+        assert_eq!(format_price_threshold("en-US", 0.0000001), "0.0000001");
+        assert_eq!(format_price_threshold("de-DE", 1e-14), "0,00000000000001");
+    }
 
     #[test]
     fn every_insight_has_search_entry_and_en_us_keys() {

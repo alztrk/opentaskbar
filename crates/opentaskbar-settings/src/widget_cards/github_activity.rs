@@ -84,7 +84,7 @@ impl SettingsView {
         button(
             SharedString::from(id),
             t,
-            loc::t(loc::Key::AiUsageApiKeyClear),
+            loc::t(loc::Key::ActionRemoveNamed.arg(&item)),
             ButtonVariant::DangerSubtle,
             cx.listener(move |this, _, _, cx| {
                 let mut entries = get(&this.settings);

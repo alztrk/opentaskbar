@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Dodaj widżet",
     "WidgetGroupRemoveMember": "Usuń {0} z grupy",
     "WidgetGroupInterval": "Zmieniaj co",
+    "WidgetGroupIntervalAccessible": "Interwał zmiany dla {0}",
+    "ActionApplyNamed": "Zastosuj: {0}",
+    "ActionRemoveNamed": "Usuń: {0}",
+    "ActionClearNamed": "Wyczyść: {0}",
+    "ActionAddNamed": "Dodaj: {0}",
+    "EmailDisconnectPartial": "Niektóre konta e-mail zostały odłączone, ale pozostałych nie udało się usunąć.",
+    "StockMarketExtrasClearedForExchange": "Nieobsługiwane dodatkowe symbole usunięto po zmianie giełdy.",
     "WidgetGroupManual": "Ręcznie",
     "WidgetGroupNeedsTwo": "Dodaj co najmniej dwa widżety, które są na doku.",
     "WidgetPresetsTitle": "Gotowe profile",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Usuń widżet",
     "DockEditRemoveItem": "Usuń: {0}",
     "TaskbarReplacementConsentTitle": "Zastąpić pasek zadań Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar może ukryć pasek zadań Windows i używać zamiast niego doku.\n\nPasek zadań Windows wraca automatycznie po zamknięciu OpenTaskbar, a w każdej chwili możesz go przywrócić opcją „Przywróć pasek zadań Windows” w Ustawieniach.\n\nWybierz Tak, aby ukryć pasek zadań Windows, lub Nie, aby go zachować i używać doku obok niego. Start, Wyszukiwanie i Szybkie ustawienia również przesuną się obok doka po otwarciu."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar może ukryć pasek zadań Windows i używać zamiast niego doku.\n\nPasek zadań Windows wraca automatycznie po zamknięciu OpenTaskbar, a w każdej chwili możesz go przywrócić opcją „Przywróć pasek zadań Windows” w Ustawieniach.\n\nWybierz Tak, aby ukryć pasek zadań Windows, lub Nie, aby go zachować i używać doku obok niego."
   },
   "themes": {
     "FontDownloading": "Pobieranie {0}…",

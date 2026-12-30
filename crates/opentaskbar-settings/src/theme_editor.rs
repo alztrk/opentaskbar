@@ -33,11 +33,7 @@ pub fn field_cell_hsv(hue: f64, col: usize, row: usize, cols: usize, rows: usize
 }
 
 /// Reorders a gradient stop and returns its new index (bounded by the stop count).
-pub fn reorder_gradient_stop(
-    stops: &mut Vec<opentaskbar_design::tokens::Rgba>,
-    from: usize,
-    to: usize,
-) -> usize {
+pub fn reorder_gradient_stop<T>(stops: &mut Vec<T>, from: usize, to: usize) -> usize {
     let len = stops.len();
     if len == 0 {
         return 0;
@@ -135,6 +131,7 @@ pub fn brush_to_json_with_positions(spec: &BrushSpec, positions: Option<&[f64]>)
 pub fn radial_brush_to_json(
     gradient: &opentaskbar_design::tokens::RadialGradient,
     stops: &[opentaskbar_design::tokens::Rgba],
+    positions: Option<&[f64]>,
 ) -> Value {
     let mut colors: Vec<String> = stops
         .iter()
@@ -146,16 +143,34 @@ pub fn radial_brush_to_json(
         .first()
         .cloned()
         .unwrap_or_else(|| opentaskbar_design::tokens::Rgba::new(0, 0, 0, 0).hex());
+    let mut positions = positions
+        .filter(|positions| positions.len() == colors.len())
+        .map(<[f64]>::to_vec);
     while colors.len() < 2 {
         colors.push(fill.clone());
+        if let Some(positions) = &mut positions {
+            positions.push(100.0);
+        }
     }
-    json!({
-        "type": "radial",
-        "stops": colors,
-        "center": [gradient.center.0, gradient.center.1],
-        "origin": [gradient.origin.0, gradient.origin.1],
-        "radius": [gradient.radius.0, gradient.radius.1],
-    })
+    let mut object = serde_json::Map::new();
+    object.insert("type".to_owned(), json!("radial"));
+    object.insert("stops".to_owned(), json!(colors));
+    if let Some(positions) = positions {
+        object.insert("positions".to_owned(), json!(positions));
+    }
+    object.insert(
+        "center".to_owned(),
+        json!([gradient.center.0, gradient.center.1]),
+    );
+    object.insert(
+        "origin".to_owned(),
+        json!([gradient.origin.0, gradient.origin.1]),
+    );
+    object.insert(
+        "radius".to_owned(),
+        json!([gradient.radius.0, gradient.radius.1]),
+    );
+    Value::Object(object)
 }
 
 /// Persists manual token overrides under `extra["ThemeTokens"]` and applies them to the
@@ -217,5 +232,51 @@ mod tests {
         ));
         let value = brush_to_json_with_positions(&spec, Some(&[0.0, 50.0, 100.0]));
         assert!(value.get("positions").is_none());
+    }
+
+    #[test]
+    fn radial_brush_positions_survive_serialization() {
+        let gradient = opentaskbar_design::tokens::RadialGradient {
+            stops: vec![
+                opentaskbar_design::tokens::GradientStop {
+                    color: Rgba::from_rgb(1, 2, 3),
+                    position: 0.0,
+                },
+                opentaskbar_design::tokens::GradientStop {
+                    color: Rgba::from_rgb(4, 5, 6),
+                    position: 0.2,
+                },
+                opentaskbar_design::tokens::GradientStop {
+                    color: Rgba::from_rgb(7, 8, 9),
+                    position: 1.0,
+                },
+            ],
+            center: (0.4, 0.5),
+            origin: (0.2, 0.3),
+            radius: (0.6, 0.7),
+        };
+        let value = radial_brush_to_json(
+            &gradient,
+            &[
+                Rgba::from_rgb(9, 8, 7),
+                Rgba::from_rgb(4, 5, 6),
+                Rgba::from_rgb(7, 8, 9),
+            ],
+            Some(&[0.0, 20.0, 100.0]),
+        );
+        let parsed = opentaskbar_design::widget_pack::parse_brush(&value)
+            .expect("radial brush with stop positions parses");
+        let TokenValue::RadialGradient(parsed) = parsed else {
+            panic!("expected radial gradient");
+        };
+        assert_eq!(
+            parsed
+                .stops
+                .iter()
+                .map(|stop| stop.position)
+                .collect::<Vec<_>>(),
+            vec![0.0, 0.2, 1.0]
+        );
+        assert_eq!(parsed.stops[0].color, Rgba::from_rgb(9, 8, 7));
     }
 }

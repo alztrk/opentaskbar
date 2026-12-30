@@ -505,6 +505,7 @@ impl SettingsView {
             BrushMode::Gradient => {
                 if self.brush_stops.len() < 2 {
                     self.brush_stops = vec![current, current];
+                    self.brush_positions = vec![0.0, 1.0];
                 }
                 self.brush_selected_stop = self.brush_selected_stop.min(self.brush_stops.len() - 1);
                 if let Some(stop) = self.brush_stops.get_mut(self.brush_selected_stop) {
@@ -531,7 +532,17 @@ impl SettingsView {
         }
         let color = self.brush_active_color();
         let at = (self.brush_selected_stop + 1).min(self.brush_stops.len());
+        if self.brush_positions.len() != self.brush_stops.len() {
+            self.brush_positions = evenly_spaced_brush_positions(self.brush_stops.len());
+        }
+        let position = match (at.checked_sub(1), self.brush_positions.get(at).copied()) {
+            (Some(previous), Some(next)) => (self.brush_positions[previous] + next) * 0.5,
+            (Some(previous), None) => (self.brush_positions[previous] + 1.0) * 0.5,
+            (None, Some(next)) => next * 0.5,
+            (None, None) => 0.5,
+        };
         self.brush_stops.insert(at, color);
+        self.brush_positions.insert(at, position.clamp(0.0, 1.0));
         self.brush_selected_stop = at;
         self.publish_brush_color(color, true);
         cx.notify();
@@ -543,6 +554,9 @@ impl SettingsView {
         }
         let at = self.brush_selected_stop.min(self.brush_stops.len() - 1);
         self.brush_stops.remove(at);
+        if at < self.brush_positions.len() {
+            self.brush_positions.remove(at);
+        }
         self.brush_selected_stop = at.saturating_sub(1);
         if let Some(stop) = self.brush_stops.get(self.brush_selected_stop).copied() {
             self.publish_brush_color(stop, true);
@@ -551,10 +565,8 @@ impl SettingsView {
     }
 
     /// Loads a complete token brush into the picker. Gradients keep every stop
-    /// (up to the shared cap) and their direction, converted from the theme
-    /// angle convention to the picker's. The picker's even-spacing format has
-    /// no per-stop positions, so authored positions are not carried through
-    /// it; the theme-pack layer itself is never rewritten.
+    /// (up to the shared cap), authored position and direction, converted from
+    /// the theme angle convention to the picker's.
     pub(crate) fn load_brush_token(
         &mut self,
         value: Option<&opentaskbar_design::tokens::TokenValue>,
@@ -568,26 +580,19 @@ impl SettingsView {
         let gradient_angle = value
             .and_then(opentaskbar_design::theme::token_gradient_angle)
             .map(theme_to_picker_angle);
-        let (color, stops, mode, angle) = match value {
+        let (color, stops, positions, mode, angle) = match value {
             Some(TokenValue::Solid(color) | TokenValue::Color(color)) => (
                 *color,
                 vec![*color, *color],
+                vec![0.0, 1.0],
                 BrushMode::Solid,
                 self.brush_angle,
             ),
             Some(TokenValue::Gradient(gradient)) => {
-                let mut stops: Vec<_> = gradient
-                    .stops
-                    .iter()
-                    .take(MAX_GRADIENT_STOPS)
-                    .map(|stop| stop.color)
-                    .collect();
+                let (stops, positions) = picker_gradient_stop_state(&gradient.stops, fallback);
                 let first = stops.first().copied().unwrap_or(fallback);
-                while stops.len() < 2 {
-                    stops.push(first);
-                }
                 let angle = gradient_angle.unwrap_or(self.brush_angle);
-                (first, stops, BrushMode::Gradient, angle)
+                (first, stops, positions, BrushMode::Gradient, angle)
             }
             Some(TokenValue::RadialGradient(gradient)) => {
                 // The picker edits linear brushes only: edit the representative
@@ -596,6 +601,7 @@ impl SettingsView {
                 (
                     first,
                     vec![first, first],
+                    vec![0.0, 1.0],
                     BrushMode::Solid,
                     self.brush_angle,
                 )
@@ -603,6 +609,7 @@ impl SettingsView {
             _ => (
                 fallback,
                 vec![fallback, fallback],
+                vec![0.0, 1.0],
                 BrushMode::Solid,
                 self.brush_angle,
             ),
@@ -610,6 +617,7 @@ impl SettingsView {
         self.brush_mode = mode;
         self.brush_angle = angle;
         self.brush_stops = stops;
+        self.brush_positions = positions;
         self.brush_selected_stop = 0;
         self.brush_hsv = Hsv::from(color);
         self.brush_alpha = color.a;
@@ -650,21 +658,22 @@ impl SettingsView {
                     }
                     stops
                 };
-            return Some(radial_brush_to_json(gradient, &stops));
+            let positions: Vec<_> = gradient
+                .stops
+                .iter()
+                .map(|stop| stop.position * 100.0)
+                .collect();
+            return Some(radial_brush_to_json(gradient, &stops, Some(&positions)));
         }
-        // The picker edits colours per stop index; when the stop count is
-        // unchanged the authored positions still line up and are carried
-        // through. Adding/removing a stop drops them (even spacing).
         let positions: Option<Vec<f64>> = match current {
             Some(opentaskbar_design::tokens::TokenValue::Gradient(gradient))
                 if self.brush_mode == BrushMode::Gradient
-                    && gradient.stops.len() == self.brush_stops.len() =>
+                    && self.brush_positions.len() == self.brush_stops.len() =>
             {
                 Some(
-                    gradient
-                        .stops
+                    self.brush_positions
                         .iter()
-                        .map(|stop| stop.position * 100.0)
+                        .map(|position| position * 100.0)
                         .collect(),
                 )
             }
@@ -931,6 +940,37 @@ impl SettingsView {
     }
 }
 
+fn evenly_spaced_brush_positions(count: usize) -> Vec<f64> {
+    if count <= 1 {
+        return vec![0.0, 1.0];
+    }
+    (0..count)
+        .map(|index| index as f64 / (count - 1) as f64)
+        .collect()
+}
+
+fn picker_gradient_stop_state(
+    authored_stops: &[opentaskbar_design::tokens::GradientStop],
+    fallback: TokenRgba,
+) -> (Vec<TokenRgba>, Vec<f64>) {
+    let mut stops: Vec<_> = authored_stops
+        .iter()
+        .take(MAX_GRADIENT_STOPS)
+        .map(|stop| stop.color)
+        .collect();
+    let mut positions: Vec<_> = authored_stops
+        .iter()
+        .take(MAX_GRADIENT_STOPS)
+        .map(|stop| stop.position)
+        .collect();
+    let first = stops.first().copied().unwrap_or(fallback);
+    while stops.len() < 2 {
+        stops.push(first);
+        positions.push(1.0);
+    }
+    (stops, positions)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -959,5 +999,49 @@ mod tests {
             Some((HotkeySlot::Launcher, 4))
         );
         assert!(error.is_none());
+    }
+
+    #[test]
+    fn gradient_stop_positions_survive_picker_load_edit_and_apply() {
+        use opentaskbar_design::tokens::{GradientStop, Rgba, TokenValue};
+
+        let authored = [
+            GradientStop {
+                color: Rgba::from_rgb(10, 20, 30),
+                position: 0.0,
+            },
+            GradientStop {
+                color: Rgba::from_rgb(40, 50, 60),
+                position: 0.2,
+            },
+            GradientStop {
+                color: Rgba::from_rgb(70, 80, 90),
+                position: 1.0,
+            },
+        ];
+        let (mut colors, positions) =
+            picker_gradient_stop_state(&authored, Rgba::from_rgb(0, 0, 0));
+        colors[1] = Rgba::from_rgb(255, 0, 0);
+        let position_percent: Vec<_> = positions.iter().map(|position| position * 100.0).collect();
+        let spec = BrushSpec::Gradient(opentaskbar_design::brush::GradientSpec::new(
+            colors.clone(),
+            45.0,
+        ));
+        let value =
+            crate::theme_editor::brush_to_json_with_positions(&spec, Some(&position_percent));
+        let parsed =
+            opentaskbar_design::widget_pack::parse_brush(&value).expect("edited gradient parses");
+        let TokenValue::Gradient(parsed) = parsed else {
+            panic!("expected linear gradient");
+        };
+        assert_eq!(
+            parsed
+                .stops
+                .iter()
+                .map(|stop| stop.position)
+                .collect::<Vec<_>>(),
+            vec![0.0, 0.2, 1.0]
+        );
+        assert_eq!(parsed.stops[1].color, colors[1]);
     }
 }

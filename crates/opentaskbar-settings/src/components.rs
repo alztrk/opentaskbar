@@ -110,8 +110,6 @@ const SEARCH_ROW_H_PX: f32 = 30.0;
 /// Every dropdown popover stays at most this tall so it always fits either above or
 /// below its trigger inside the 740 px Settings window.
 const POPOVER_MAX_H: f32 = 240.0;
-const SEARCH_MENU_H: f32 = SEARCH_VIEWPORT_ROWS as f32 * SEARCH_ROW_H_PX + 36.0;
-const _: () = assert!(SEARCH_MENU_H <= POPOVER_MAX_H);
 /// While typing, re-filter every frame; once the query settles, reuse the cached
 /// index list across repaints and arrow-key navigation.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);

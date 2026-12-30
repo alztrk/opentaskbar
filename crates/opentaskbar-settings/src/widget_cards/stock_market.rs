@@ -289,6 +289,7 @@ impl SettingsView {
             .iter()
             .map(|(code, _)| *code)
             .collect();
+        let previous_exchange = current_exchange.clone();
         let exchange_index = exchanges
             .iter()
             .position(|exchange| *exchange == current_exchange)
@@ -325,6 +326,12 @@ impl SettingsView {
                     move |this, index, cx| {
                         if let Some(exchange) = exchanges.get(index) {
                             let current_symbol = this.settings.stock_market_symbol();
+                            let extra_symbols = this.settings.stock_market_extra_symbols();
+                            let compatible_extra_symbols = extra_symbols_after_exchange_switch(
+                                &previous_exchange,
+                                exchange,
+                                &extra_symbols,
+                            );
                             this.settings
                                 .set_stock_market_exchange((*exchange).to_owned());
                             if let Some(default_symbol) =
@@ -344,7 +351,13 @@ impl SettingsView {
                             {
                                 this.settings.set_stock_market_symbol(normalized);
                             }
-                            this.stock_market_symbol_status = None;
+                            this.settings
+                                .set_stock_market_extra_symbols(&compatible_extra_symbols);
+                            this.stock_market_symbol_status = (compatible_extra_symbols.len()
+                                != extra_symbols.len())
+                            .then(|| {
+                                loc::t(loc::Key::StockMarketExtrasClearedForExchange).to_owned()
+                            });
                             this.auto_save(cx);
                         }
                     },
@@ -401,7 +414,7 @@ impl SettingsView {
                 .child(button(
                     SharedString::from(format!("btn-stockmarket-remove-{row}")),
                     t,
-                    loc::t(loc::Key::WidgetRemove),
+                    loc::t(loc::Key::ActionRemoveNamed.arg(extra_sym)),
                     ButtonVariant::Secondary,
                     cx.listener(move |this, _, _, cx| {
                         let mut extra = this.settings.stock_market_extra_symbols();
@@ -482,6 +495,60 @@ impl SettingsView {
                 this.stock_market_symbol_status = None;
                 this.auto_save(cx);
             },
+        );
+    }
+}
+
+fn extra_symbols_after_exchange_switch(
+    current_exchange: &str,
+    new_exchange: &str,
+    symbols: &[String],
+) -> Vec<String> {
+    if current_exchange.eq_ignore_ascii_case(new_exchange)
+        || opentaskbar_core::settings::stock_exchange_yahoo_suffix(current_exchange)
+            == opentaskbar_core::settings::stock_exchange_yahoo_suffix(new_exchange)
+    {
+        return symbols.to_vec();
+    }
+
+    if !new_exchange.trim().eq_ignore_ascii_case("BIST") {
+        return Vec::new();
+    }
+
+    symbols
+        .iter()
+        .filter_map(|symbol| {
+            let explicitly_bist = symbol.trim().to_ascii_uppercase().ends_with(".IS");
+            let normalized =
+                widgets::telemetry::normalize_stock_symbol_for_exchange(symbol, new_exchange)?;
+            (explicitly_bist || widgets::telemetry::is_bist_curated_symbol(&normalized))
+                .then_some(normalized)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod exchange_switch_tests {
+    use super::extra_symbols_after_exchange_switch;
+
+    #[test]
+    fn exchange_switch_keeps_only_symbols_compatible_with_the_new_market() {
+        let nasdaq_extras = ["NVDA", "THYAO", "ASELS.IS", "AAPL"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(
+            extra_symbols_after_exchange_switch("NASDAQ", "BIST", &nasdaq_extras),
+            ["THYAO", "ASELS"]
+        );
+        assert!(
+            extra_symbols_after_exchange_switch("BIST", "NASDAQ", &["THYAO".to_owned()]).is_empty()
+        );
+        assert_eq!(
+            extra_symbols_after_exchange_switch("NYSE", "NASDAQ", &nasdaq_extras),
+            nasdaq_extras
+        );
+        assert!(
+            extra_symbols_after_exchange_switch("LSE", "XETRA", &["VOD".to_owned()]).is_empty()
         );
     }
 }

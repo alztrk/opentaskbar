@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "विजेट जोड़ें",
         "WidgetGroupRemoveMember": "{0} को समूह से हटाएँ",
         "WidgetGroupInterval": "हर इतने समय पर बदलें",
+        "WidgetGroupIntervalAccessible": "{0} का रोटेशन अंतराल",
+        "ActionApplyNamed": "{0} लागू करें",
+        "ActionRemoveNamed": "{0} हटाएँ",
+        "ActionClearNamed": "{0} साफ़ करें",
+        "ActionAddNamed": "{0} जोड़ें",
+        "EmailDisconnectPartial": "कुछ ईमेल खाते डिस्कनेक्ट हुए, लेकिन अन्य हटाए नहीं जा सके।",
+        "StockMarketExtrasClearedForExchange": "एक्सचेंज बदलने के बाद असंगत अतिरिक्त टिकर हटा दिए गए।",
         "WidgetGroupManual": "मैन्युअल",
         "WidgetGroupNeedsTwo": "डॉक पर मौजूद कम से कम दो विजेट जोड़ें।",
         "WidgetPresetsTitle": "तैयार प्रोफ़ाइल",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "विजेट हटाएं",
         "DockEditRemoveItem": "हटाएं: {0}",
         "TaskbarReplacementConsentTitle": "Windows टास्कबार बदलें?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows टास्कबार छिपाकर उसकी जगह डॉक का उपयोग कर सकता है।\n\nOpenTaskbar बंद होने पर Windows टास्कबार अपने आप लौट आता है, और आप सेटिंग्स में “Windows टास्कबार पुनर्स्थापित करें” से इसे कभी भी वापस ला सकते हैं।\n\nWindows टास्कबार छिपाने के लिए हां चुनें, या उसे रखकर डॉक उसके साथ चलाने के लिए नहीं चुनें। खुलने पर स्टार्ट, खोज और क्विक सेटिंग्स भी डॉक के पास चले जाएंगे।"
+        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows टास्कबार छिपाकर उसकी जगह डॉक का उपयोग कर सकता है।\n\nOpenTaskbar बंद होने पर Windows टास्कबार अपने आप लौट आता है, और आप सेटिंग्स में “Windows टास्कबार पुनर्स्थापित करें” से इसे कभी भी वापस ला सकते हैं।\n\nWindows टास्कबार छिपाने के लिए हां चुनें, या उसे रखकर डॉक उसके साथ चलाने के लिए नहीं चुनें।"
     },
     "themes": {
         "FontDownloading": "{0} डाउनलोड हो रहा है…",

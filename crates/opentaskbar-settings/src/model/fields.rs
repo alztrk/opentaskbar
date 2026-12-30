@@ -1010,6 +1010,7 @@ impl SettingsView {
             self.brush_hsv,
             self.brush_alpha,
             self.brush_stops.clone(),
+            self.brush_positions.clone(),
             self.brush_selected_stop,
         ));
         self.brush_modal_offset = (0.0, 0.0);

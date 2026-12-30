@@ -121,6 +121,38 @@ fn millis_label(value: i32) -> String {
     format!("{value}{}", loc::t(loc::Key::MillisecondsSuffix))
 }
 
+fn displayed_icon_effect(effect: IconEffect) -> IconEffect {
+    if effect == IconEffect::Unknown {
+        IconEffect::None
+    } else {
+        effect
+    }
+}
+
+fn displayed_vanish_effect(effect: VanishEffect) -> VanishEffect {
+    if effect == VanishEffect::Unknown {
+        VanishEffect::ShrinkFade
+    } else {
+        effect
+    }
+}
+
+fn reset_animation_settings(settings: &mut DockSettings) {
+    let defaults = DockSettings::default();
+    settings.icon_animations = defaults.icon_animations;
+    settings.animations_enabled = defaults.animations_enabled;
+    settings.animation_fps = defaults.animation_fps;
+    settings.animation_fps_cap = defaults.animation_fps_cap;
+    settings.genie_effect = defaults.genie_effect;
+    settings.micro_animations = defaults.micro_animations;
+    settings.magnification_enabled = defaults.magnification_enabled;
+    settings.magnification_expands_dock = defaults.magnification_expands_dock;
+    settings.fisheye_intensity = defaults.fisheye_intensity;
+    settings.enable_3d_alt_tab = defaults.enable_3d_alt_tab;
+    settings.alt_tab_style = defaults.alt_tab_style;
+    settings.alt_tab_window_scope = defaults.alt_tab_window_scope;
+}
+
 opentaskbar_core::translation_bundle! {
     struct AltTabAnimStrings {
         enable_3d_alt_tab: loc::Key::Settings3dAltTab,
@@ -377,6 +409,7 @@ impl SettingsView {
         let event = card.event;
         let mut animations = self.settings.icon_animations.sanitized();
         let current = *event(&mut animations);
+        let effect = displayed_icon_effect(current.effect);
         let is_mouseover = card.title_key == "AnimMouseoverSection";
         let options = IconEffect::ALL
             .into_iter()
@@ -387,7 +420,7 @@ impl SettingsView {
             t,
             animations_enabled,
             options,
-            current.effect,
+            effect,
             move |this, effect, cx| {
                 event(&mut this.settings.icon_animations).set_effect(effect);
                 this.auto_save(cx);
@@ -403,15 +436,15 @@ impl SettingsView {
             picker,
             SettingRowLayout::Inline,
         )];
-        if current.effect != IconEffect::None {
-            let spin = current.effect == IconEffect::Spin;
+        if effect != IconEffect::None {
+            let spin = effect == IconEffect::Spin;
             rows.push(self.animation_slider(
                 (card.strength_row, card.strength_slider),
                 t,
                 animations_enabled,
-                loc::t(strength_label_key(current.effect)).to_owned(),
+                loc::t(strength_label_key(effect)).to_owned(),
                 current.strength,
-                current.effect.strength_limits(),
+                effect.strength_limits(),
                 // Spin counts whole turns.
                 if spin { 100 } else { 5 },
                 if spin {
@@ -560,6 +593,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let current = self.settings.icon_animations.sanitized().vanish;
+        let effect = displayed_vanish_effect(current.effect);
         let picker = self.enum_dropdown_with_state(
             "anim-vanish-effect",
             t,
@@ -574,7 +608,7 @@ impl SettingsView {
                 (loc::t(loc::Key::AnimEffectSpin), VanishEffect::Spin),
                 (loc::t(loc::Key::AnimEffectNone), VanishEffect::None),
             ],
-            current.effect,
+            effect,
             |this, effect, cx| {
                 this.settings.icon_animations.vanish.effect = effect;
                 this.auto_save(cx);
@@ -591,10 +625,7 @@ impl SettingsView {
             SettingRowLayout::Inline,
         )];
         // Fade and Spin have nothing that strength would change.
-        if matches!(
-            current.effect,
-            VanishEffect::ShrinkFade | VanishEffect::Drop
-        ) {
+        if matches!(effect, VanishEffect::ShrinkFade | VanishEffect::Drop) {
             rows.push(self.animation_slider(
                 ("AnimVanishStrength", "anim-vanish-strength"),
                 t,
@@ -608,7 +639,7 @@ impl SettingsView {
                 cx,
             ));
         }
-        if current.effect != VanishEffect::None {
+        if effect != VanishEffect::None {
             rows.push(self.animation_slider(
                 ("AnimVanishDuration", "anim-vanish-duration"),
                 t,
@@ -889,9 +920,7 @@ impl SettingsView {
                         loc::t(loc::Key::Reset),
                         ButtonVariant::Secondary,
                         cx.listener(|this, _, _, cx| {
-                            this.settings.icon_animations = IconAnimationSettings::default();
-                            this.settings.genie_effect = false;
-                            this.settings.micro_animations = false;
+                            reset_animation_settings(&mut this.settings);
                             this.auto_save(cx);
                         }),
                     ),
@@ -927,5 +956,68 @@ impl SettingsView {
                 .into_any_element()
             }))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod animation_settings_tests {
+    use super::{displayed_icon_effect, displayed_vanish_effect, reset_animation_settings};
+    use opentaskbar_core::settings::{DockSettings, FisheyeIntensity, IconEffect, VanishEffect};
+
+    #[test]
+    fn reset_all_animations_restores_every_animation_page_setting_only() {
+        let mut settings = DockSettings {
+            animations_enabled: false,
+            animation_fps: Some(120),
+            animation_fps_cap: 60,
+            genie_effect: true,
+            micro_animations: true,
+            magnification_enabled: false,
+            magnification_expands_dock: false,
+            fisheye_intensity: FisheyeIntensity::Strong,
+            enable_3d_alt_tab: true,
+            ..DockSettings::default()
+        };
+        settings.icon_animations.mouseover.effect = IconEffect::Spin;
+        settings.icon_animations.vanish.effect = VanishEffect::Drop;
+        settings.alt_tab_window_scope =
+            opentaskbar_core::settings::AltTabWindowScope::CurrentMonitorOnly;
+        settings.focus_mode = true;
+        let preserved_focus_mode = settings.focus_mode;
+
+        reset_animation_settings(&mut settings);
+        let defaults = DockSettings::default();
+        assert_eq!(settings.icon_animations, defaults.icon_animations);
+        assert_eq!(settings.animations_enabled, defaults.animations_enabled);
+        assert_eq!(settings.animation_fps, defaults.animation_fps);
+        assert_eq!(settings.animation_fps_cap, defaults.animation_fps_cap);
+        assert_eq!(settings.genie_effect, defaults.genie_effect);
+        assert_eq!(settings.micro_animations, defaults.micro_animations);
+        assert_eq!(
+            settings.magnification_enabled,
+            defaults.magnification_enabled
+        );
+        assert_eq!(
+            settings.magnification_expands_dock,
+            defaults.magnification_expands_dock
+        );
+        assert_eq!(settings.fisheye_intensity, defaults.fisheye_intensity);
+        assert_eq!(settings.enable_3d_alt_tab, defaults.enable_3d_alt_tab);
+        assert_eq!(settings.alt_tab_style, defaults.alt_tab_style);
+        assert_eq!(settings.alt_tab_window_scope, defaults.alt_tab_window_scope);
+        assert_eq!(settings.focus_mode, preserved_focus_mode);
+    }
+
+    #[test]
+    fn unknown_effects_match_their_runtime_display_fallbacks() {
+        assert_eq!(displayed_icon_effect(IconEffect::Unknown), IconEffect::None);
+        assert_eq!(
+            displayed_vanish_effect(VanishEffect::Unknown),
+            VanishEffect::ShrinkFade
+        );
+        assert!(matches!(
+            displayed_vanish_effect(VanishEffect::Unknown),
+            VanishEffect::ShrinkFade | VanishEffect::Drop
+        ));
     }
 }

@@ -14,7 +14,7 @@ use windows::core::Result;
 use crate::dock::dcomp::DcompEngine;
 
 pub struct DockChipPreviewRenderer {
-    engine: OnceCell<Result<DcompEngine>>,
+    engine: OnceCell<DcompEngine>,
     /// UI family, its loaded files and the size (in bits) the engine's cached text
     /// was laid out with.
     font: RefCell<(String, u64, u32)>,
@@ -38,6 +38,20 @@ pub fn install_studio() {
     opentaskbar_settings::install_preview_studio_renderer(renderer);
 }
 
+fn retryable_get_or_init<T, E>(
+    cell: &OnceCell<T>,
+    init: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<&T, E> {
+    if let Some(value) = cell.get() {
+        return Ok(value);
+    }
+    let value = init()?;
+    let _ = cell.set(value);
+    Ok(cell
+        .get()
+        .expect("OnceCell is set unless another initializer won"))
+}
+
 impl DockChipPreviewRenderer {
     pub fn new() -> Self {
         Self {
@@ -48,19 +62,17 @@ impl DockChipPreviewRenderer {
 
     /// The engine, with its cached text dropped when the user picked another font
     /// or size since the last preview.
-    fn engine(&self) -> &Result<DcompEngine> {
-        let engine = self.engine.get_or_init(DcompEngine::for_previews);
+    fn engine(&self) -> Result<&DcompEngine> {
+        let engine = retryable_get_or_init(&self.engine, DcompEngine::for_previews)?;
         let font = (
             opentaskbar_design::fonts::dwrite_ui_family(),
             opentaskbar_design::fonts::font_revision(),
             opentaskbar_design::fonts::font_size().to_bits(),
         );
-        if self.font.replace_with(|_| font.clone()) != font
-            && let Ok(engine) = engine
-        {
+        if self.font.replace_with(|_| font.clone()) != font {
             engine.clear_text_format_cache();
         }
-        engine
+        Ok(engine)
     }
 
     #[cfg(test)]
@@ -75,7 +87,7 @@ impl DockChipPreviewRenderer {
         use crate::dock::dynamic_island::island_system_detail_layout;
         use crate::widgets::island_system::{QuickSettingsPage, SystemCard};
 
-        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let engine = self.engine()?;
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(
@@ -120,7 +132,7 @@ impl DockChipPreviewRenderer {
         use crate::dock::dynamic_island::island_system_detail_layout;
         use crate::widgets::island_system::SystemCard;
 
-        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let engine = self.engine()?;
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(
@@ -190,24 +202,21 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
         border_thickness: f32,
         chrome: ChipChrome,
     ) -> Result<image::RgbaImage> {
-        let engine = self.engine();
-        engine.as_ref().map_err(Clone::clone).and_then(|engine| {
-            engine.paint_widget_chip_surface(
-                spec,
-                width,
-                height,
-                scale,
-                is_dark,
-                interaction,
-                border_color,
-                border_thickness,
-                chrome,
-                data,
-                |engine, width, height, paint| {
-                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
-                },
-            )
-        })
+        self.engine()?.paint_widget_chip_surface(
+            spec,
+            width,
+            height,
+            scale,
+            is_dark,
+            interaction,
+            border_color,
+            border_thickness,
+            chrome,
+            data,
+            |engine, width, height, paint| {
+                engine.preview_pixels(width, height, &mut |dc| paint(dc))
+            },
+        )
     }
 
     fn widget_chip_width(&self, spec: &WidgetChipSpec, width: f32, height: f32) -> f32 {
@@ -322,7 +331,7 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
         use opentaskbar_design::attached_island::{AttachedEdge, AttachedIslandShape};
         let engine = match self.engine() {
             Ok(engine) => engine,
-            Err(err) => return Some(Err(err.clone())),
+            Err(err) => return Some(Err(err)),
         };
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
         let pal = crate::design::active_palette(is_dark);
@@ -524,7 +533,7 @@ impl DockChipPreviewRenderer {
         battery: crate::widgets::BatteryPreviewState,
         options: crate::dock::dcomp::SystemSurfacePaintOptions,
     ) -> Result<image::RgbaImage> {
-        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let engine = self.engine()?;
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(
@@ -574,7 +583,7 @@ impl DockChipPreviewRenderer {
             ClockDetailInputs, DetailInputs, build_detail_model, island_system_detail_layout,
         };
 
-        let engine = self.engine().as_ref().map_err(Clone::clone)?;
+        let engine = self.engine()?;
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(settings);
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(
@@ -659,13 +668,36 @@ mod tests {
     };
     use opentaskbar_widgets::telemetry::BluetoothDeviceKind as Kind;
 
+    #[test]
+    fn preview_engine_initialization_retries_after_a_transient_error() {
+        let cell = OnceCell::new();
+        let mut attempts = 0;
+        assert_eq!(
+            retryable_get_or_init(&cell, || {
+                attempts += 1;
+                Err("transient")
+            }),
+            Err("transient")
+        );
+        assert!(cell.get().is_none());
+        assert_eq!(
+            *retryable_get_or_init(&cell, || {
+                attempts += 1;
+                Ok::<_, &str>(17)
+            })
+            .expect("second attempt succeeds"),
+            17
+        );
+        assert_eq!(attempts, 2);
+    }
+
     fn paint_stats_dock_chip(
         renderer: &DockChipPreviewRenderer,
         settings: &DockSettings,
         scale: f32,
         is_dark: bool,
     ) -> Result<image::RgbaImage> {
-        let engine = renderer.engine().as_ref().map_err(Clone::clone)?;
+        let engine = renderer.engine()?;
         let mut runtime = crate::widgets::WidgetRuntime::for_preview(settings);
         crate::widgets::preview_fixtures::seed_preview_studio_runtime(&mut runtime, settings);
         let spec = runtime.island_chip_spec("stats", settings, is_dark);
@@ -1215,7 +1247,7 @@ mod tests {
         let model = crate::dock::dynamic_island::build_detail_model(&mut runtime, "stats", &inputs);
         let spec = model.shown_spec();
         let render = model.render(&spec, "", 1.0, true, None, None, None);
-        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let engine = renderer.engine().expect("DComp preview engine");
         let generic = engine
             .with_island_detail_paint(&render, |width, height, paint| {
                 engine.preview_pixels(width, height, paint)
@@ -1245,7 +1277,7 @@ mod tests {
             &preview_settings,
         );
         let generic_spec = runtime.island_chip_spec("quicksettings", &preview_settings, true);
-        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let engine = renderer.engine().expect("DComp preview engine");
         let generic = engine
             .paint_widget_chip_surface(
                 &generic_spec,
@@ -1282,7 +1314,7 @@ mod tests {
             &mut runtime,
             &preview_settings,
         );
-        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let engine = renderer.engine().expect("DComp preview engine");
         let ids = [
             "bluetoothbattery",
             "storage",
@@ -1376,7 +1408,7 @@ mod tests {
             ..DockSettings::default()
         };
         let preview_settings = crate::widgets::preview_fixtures::preview_studio_settings(&settings);
-        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let engine = renderer.engine().expect("DComp preview engine");
 
         for is_dark in [true, false] {
             let mut runtime = crate::widgets::WidgetRuntime::for_preview(&preview_settings);
@@ -1905,7 +1937,7 @@ mod tests {
             }
         }
 
-        let engine = renderer.engine().as_ref().expect("DComp preview engine");
+        let engine = renderer.engine().expect("DComp preview engine");
         for (theme, is_dark) in [("dark", true), ("light", false)] {
             let background = crate::dock::dynamic_island::island_fill_rgb(&settings, is_dark);
             for (style_name, style) in [

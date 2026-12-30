@@ -48,6 +48,25 @@ fn material_alpha(stock: f32, authored: u8) -> f32 {
     if authored == 0 { 0.0 } else { stock }
 }
 
+fn transparent_idle_stroke(
+    border: ChipBorder,
+    theme_stroke: Option<design::tokens::Rgba>,
+    fallback: Rgb,
+) -> Option<(design::tokens::Rgba, f32)> {
+    if !border.enabled() {
+        return None;
+    }
+    let color = border.rgb.map_or_else(
+        || {
+            theme_stroke.unwrap_or_else(|| {
+                design::tokens::Rgba::from_rgb(fallback.0, fallback.1, fallback.2)
+            })
+        },
+        |rgb| design::tokens::Rgba::from_rgb(rgb.0, rgb.1, rgb.2),
+    );
+    Some((color, border.width_dips))
+}
+
 fn frosted_pill_colors(is_dark: bool, interaction: WidgetInteraction) -> (ChipColor, ChipColor) {
     let hover = interaction != WidgetInteraction::Idle;
     if is_dark {
@@ -269,8 +288,24 @@ pub unsafe fn draw_chip_card(
 
     if style.surface.background == opentaskbar_core::settings::SurfaceBackground::None
         && matches!(interaction, WidgetInteraction::Idle)
-        && border_rgb.is_none()
     {
+        let fallback = design::active_palette(is_dark).border_rgb;
+        if let Some((stroke, width)) = transparent_idle_stroke(
+            border,
+            style.themed.and_then(|theme| theme.stroke),
+            fallback,
+        ) {
+            let radius = style.radius(height_dips);
+            // Transparent surfaces keep their empty fill; only the configured or
+            // theme-provided rim is drawn here.
+            unsafe {
+                let brush = dc.CreateSolidColorBrush(
+                    &color_rgba(stroke.r, stroke.g, stroke.b, f32::from(stroke.a) / 255.0),
+                    None,
+                )?;
+                dc.DrawRoundedRectangle(&rounded(radius, width * 0.5), &brush, width, None);
+            }
+        }
         return Ok(());
     }
 
@@ -585,4 +620,37 @@ pub unsafe fn draw_chip_overlay(
         dc.FillRoundedRectangle(&rr, &fb);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChipBorder, transparent_idle_stroke};
+    use opentaskbar_design::tokens::Rgba;
+
+    #[test]
+    fn transparent_idle_surface_keeps_automatic_and_custom_borders_without_fill() {
+        let automatic = transparent_idle_stroke(ChipBorder::resolve(None, 1.5), None, (12, 34, 56))
+            .expect("positive automatic border is drawn");
+        assert_eq!(automatic, (Rgba::from_rgb(12, 34, 56), 1.5));
+
+        let custom = transparent_idle_stroke(
+            ChipBorder::resolve(Some((90, 80, 70)), 2.0),
+            Some(Rgba::from_rgb(1, 2, 3)),
+            (4, 5, 6),
+        )
+        .expect("positive custom border is drawn");
+        assert_eq!(custom, (Rgba::from_rgb(90, 80, 70), 2.0));
+
+        let themed = transparent_idle_stroke(
+            ChipBorder::resolve(None, 1.0),
+            Some(Rgba::new(7, 8, 9, 128)),
+            (4, 5, 6),
+        )
+        .expect("theme stroke is retained");
+        assert_eq!(themed, (Rgba::new(7, 8, 9, 128), 1.0));
+        assert_eq!(
+            transparent_idle_stroke(ChipBorder::resolve(None, 0.0), None, (1, 2, 3)),
+            None
+        );
+    }
 }

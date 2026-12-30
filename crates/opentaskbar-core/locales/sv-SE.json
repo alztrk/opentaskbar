@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "Lägg till widget",
         "WidgetGroupRemoveMember": "Ta bort {0} från gruppen",
         "WidgetGroupInterval": "Byt varje",
+        "WidgetGroupIntervalAccessible": "Växlingsintervall för {0}",
+        "ActionApplyNamed": "Använd {0}",
+        "ActionRemoveNamed": "Ta bort {0}",
+        "ActionClearNamed": "Rensa {0}",
+        "ActionAddNamed": "Lägg till {0}",
+        "EmailDisconnectPartial": "Vissa e-postkonton kopplades bort, men andra kunde inte tas bort.",
+        "StockMarketExtrasClearedForExchange": "Inkompatibla extraaktier togs bort efter börsbytet.",
         "WidgetGroupManual": "Manuellt",
         "WidgetGroupNeedsTwo": "Lägg till minst två widgetar som finns på dockan.",
         "WidgetPresetsTitle": "Färdiga profiler",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "Ta bort widget",
         "DockEditRemoveItem": "Ta bort: {0}",
         "TaskbarReplacementConsentTitle": "Ersätta Windows aktivitetsfält?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar kan dölja Windows aktivitetsfält och använda dockan i stället.\n\nWindows aktivitetsfält kommer tillbaka automatiskt när OpenTaskbar avslutas, och du kan ta tillbaka det när som helst med ”Återställ Windows aktivitetsfält” i Inställningar.\n\nVälj Ja för att dölja Windows aktivitetsfält, eller Nej för att behålla det och köra dockan bredvid. Start, Sök och Snabbinställningar flyttas också bredvid dockan när de öppnas."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar kan dölja Windows aktivitetsfält och använda dockan i stället.\n\nWindows aktivitetsfält kommer tillbaka automatiskt när OpenTaskbar avslutas, och du kan ta tillbaka det när som helst med ”Återställ Windows aktivitetsfält” i Inställningar.\n\nVälj Ja för att dölja Windows aktivitetsfält, eller Nej för att behålla det och köra dockan bredvid."
     },
     "themes": {
         "FontDownloading": "Laddar ned {0}…",

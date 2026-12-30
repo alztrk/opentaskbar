@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Додати віджет",
     "WidgetGroupRemoveMember": "Прибрати {0} з групи",
     "WidgetGroupInterval": "Змінювати кожні",
+    "WidgetGroupIntervalAccessible": "Інтервал ротації для {0}",
+    "ActionApplyNamed": "Застосувати: {0}",
+    "ActionRemoveNamed": "Видалити: {0}",
+    "ActionClearNamed": "Очистити: {0}",
+    "ActionAddNamed": "Додати: {0}",
+    "EmailDisconnectPartial": "Деякі поштові облікові записи від’єднано, але решту не вдалося видалити.",
+    "StockMarketExtrasClearedForExchange": "Несумісні додаткові тікери видалено після зміни біржі.",
     "WidgetGroupManual": "Вручну",
     "WidgetGroupNeedsTwo": "Додайте щонайменше два віджети, які є на доці.",
     "WidgetPresetsTitle": "Готові профілі",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Видалити віджет",
     "DockEditRemoveItem": "Видалити: {0}",
     "TaskbarReplacementConsentTitle": "Замінити панель задач Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar може приховати панель задач Windows і використовувати замість неї док.\n\nПанель задач Windows автоматично повернеться після виходу з OpenTaskbar, а будь-коли її можна повернути кнопкою «Відновити панель задач Windows» у налаштуваннях.\n\nВиберіть «Так», щоб приховати панель задач Windows, або «Ні», щоб залишити її та використовувати док поруч. «Пуск», Пошук і Швидкі параметри при відкритті також переміщуватимуться поруч із доком."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar може приховати панель задач Windows і використовувати замість неї док.\n\nПанель задач Windows автоматично повернеться після виходу з OpenTaskbar, а будь-коли її можна повернути кнопкою «Відновити панель задач Windows» у налаштуваннях.\n\nВиберіть «Так», щоб приховати панель задач Windows, або «Ні», щоб залишити її та використовувати док поруч."
   },
   "themes": {
     "FontDownloading": "Завантаження {0}…",

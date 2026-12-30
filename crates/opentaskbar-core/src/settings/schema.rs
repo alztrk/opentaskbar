@@ -1937,6 +1937,26 @@ pub fn lock_settings_write(path: &Path) -> io::Result<fs::File> {
     Ok(lock)
 }
 
+/// Opaque length/mtime identity for a committed settings file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingsFileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Returns whether `path` still has the identity sampled for a committed settings update.
+pub fn settings_file_matches_stamp(path: &Path, expected: SettingsFileStamp) -> bool {
+    settings_file_stamp(path) == Some(expected)
+}
+
+fn settings_file_stamp(path: &Path) -> Option<SettingsFileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(SettingsFileStamp {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
 pub fn write_settings_to(path: &Path, settings: &DockSettings) -> io::Result<()> {
     let _lock = lock_settings_write(path)?;
     write_settings_to_locked(path, settings)
@@ -1944,10 +1964,23 @@ pub fn write_settings_to(path: &Path, settings: &DockSettings) -> io::Result<()>
 
 /// Reads, edits and commits the latest settings under the same cross-process
 /// lock as ordinary writes. Return `None` from the edit to leave the file alone.
+/// The returned file stamp is sampled before releasing that lock.
+///
+/// The stamp may be compared with [`settings_file_matches_stamp`] before reusing
+/// the returned snapshot during a subsequent live reload.
 pub fn update_settings(
     path: &Path,
     edit: impl FnOnce(io::Result<DockSettings>) -> io::Result<Option<DockSettings>>,
 ) -> io::Result<Option<DockSettings>> {
+    Ok(update_settings_with_stamp(path, edit)?.map(|(settings, _)| settings))
+}
+
+/// Like [`update_settings`], also returning the settings file stamp sampled
+/// while the cross-process write lock is held.
+pub fn update_settings_with_stamp(
+    path: &Path,
+    edit: impl FnOnce(io::Result<DockSettings>) -> io::Result<Option<DockSettings>>,
+) -> io::Result<Option<(DockSettings, Option<SettingsFileStamp>)>> {
     let _lock = lock_settings_write(path)?;
     let latest = try_load_from(path);
     // No-op edits (a removal that matched nothing, an action that already was
@@ -1960,7 +1993,7 @@ pub fn update_settings(
         return Ok(None);
     };
     if unchanged.as_ref() == Some(&next) {
-        return Ok(Some(next));
+        return Ok(Some((next, settings_file_stamp(path))));
     }
     // Canonicalize the owned snapshot in place instead of cloning it again in
     // the writer; the caller gets back exactly what was persisted.
@@ -1968,7 +2001,7 @@ pub fn update_settings(
     next.normalize_app_groups();
     normalize_app_icon_styles(&mut next.app_icon_styles);
     write_canonical_settings_to_locked(path, &next)?;
-    Ok(Some(next))
+    Ok(Some((next, settings_file_stamp(path))))
 }
 
 fn write_settings_to_locked(path: &Path, settings: &DockSettings) -> io::Result<()> {

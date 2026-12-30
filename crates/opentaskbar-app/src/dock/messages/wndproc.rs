@@ -2704,10 +2704,14 @@ impl DockState {
             }
             ContextAction::ToggleFocusMode => {
                 self.settings.focus_mode = !self.settings.focus_mode;
-                if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                let saved = self.save_settings_change(&settings::settings_path());
+                if let Err(error) = &saved {
                     opentaskbar_core::log::error(format!("Could not save focus mode: {error}"));
+                    tray::show_action_error(self.hwnd, loc::t(loc::Key::SettingsSaveError));
                 }
-                self.reload_settings_live();
+                crate::dock::sync::reload_after_save(saved.is_ok(), || {
+                    self.reload_settings_live();
+                });
             }
             ContextAction::NewGroup => self.open_app_group_editor(None, Vec::new()),
             ContextAction::EditAppGroup { id, .. } => {

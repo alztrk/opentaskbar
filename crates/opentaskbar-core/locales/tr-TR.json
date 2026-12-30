@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Widget ekle",
     "WidgetGroupRemoveMember": "{0} öğesini gruptan çıkar",
     "WidgetGroupInterval": "Değişim aralığı",
+    "WidgetGroupIntervalAccessible": "{0} için değiştirme aralığı",
+    "ActionApplyNamed": "{0} uygula",
+    "ActionRemoveNamed": "{0} öğesini kaldır",
+    "ActionClearNamed": "{0} temizle",
+    "ActionAddNamed": "{0} ekle",
+    "EmailDisconnectPartial": "Bazı e-posta hesaplarının bağlantısı kesildi, ancak diğerleri kaldırılamadı.",
+    "StockMarketExtrasClearedForExchange": "Borsa değiştirildikten sonra uyumsuz ek semboller kaldırıldı.",
     "WidgetGroupManual": "Elle",
     "WidgetGroupNeedsTwo": "Dock’ta açık en az iki widget ekleyin.",
     "WidgetPresetsTitle": "Hazır profiller",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Widget'ı kaldır",
     "DockEditRemoveItem": "Kaldır: {0}",
     "TaskbarReplacementConsentTitle": "Windows görev çubuğu değiştirilsin mi?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapandığında Windows görev çubuğu otomatik olarak geri gelir; ayrıca Ayarlar'daki \"Windows görev çubuğunu geri yükle\" ile istediğiniz zaman geri getirebilirsiniz.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin. Başlat, Arama ve Hızlı Ayarlar da açıldığında dock'un yanına taşınır."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapandığında Windows görev çubuğu otomatik olarak geri gelir; ayrıca Ayarlar'daki \"Windows görev çubuğunu geri yükle\" ile istediğiniz zaman geri getirebilirsiniz.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin."
   },
   "themes": {
     "FontDownloading": "{0} indiriliyor…",

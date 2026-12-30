@@ -28,8 +28,8 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, ChangeWindowMessageFilterEx, EnumWindows,
-    GWL_STYLE, GetPropW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    AllowSetForegroundWindow, BringWindowToTop, ChangeWindowMessageFilterEx, DestroyIcon,
+    EnumWindows, GWL_STYLE, GetPropW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HTBORDER, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT,
     HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic,
     IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW, MSGFLT_ALLOW, PostMessageW,
@@ -76,6 +76,8 @@ pub const WM_APP_REFRAME: u32 = WM_APP + 0x0A11;
 const WM_APP_GLASS_STOPPED: u32 = WM_APP + 0x0A12;
 /// Application icon resource id embedded in `OpenTaskBar.exe` (`1 ICON "OpenTaskBar.ico"`).
 pub const APP_ICON_RESOURCE_ID: usize = 1;
+const OWNED_BIG_ICON_PROP: &str = "OpenTaskbarSettingsOwnedBigIcon";
+const OWNED_SMALL_ICON_PROP: &str = "OpenTaskbarSettingsOwnedSmallIcon";
 /// Preferred `ICON_BIG` raster edge (px) for the Settings window so the dock,
 /// taskbar, and switcher downscale from the crisp 256 px frame instead of
 /// upscaling `SM_CXICON` (32 px at 100% DPI).
@@ -576,10 +578,20 @@ unsafe extern "system" fn nc_subclass_proc(
         WM_NCDESTROY => {
             clear_window_change_subscriber();
             let prop = wide(SETTINGS_WINDOW_PROP);
-            // SAFETY: `hwnd` is still valid during WM_NCDESTROY; removing a missing
-            // property / our own subclass is a harmless no-op.
+            let big_icon_prop = wide(OWNED_BIG_ICON_PROP);
+            let small_icon_prop = wide(OWNED_SMALL_ICON_PROP);
+            // SAFETY: `hwnd` is still valid during WM_NCDESTROY. The icon properties
+            // contain only HICONs loaded by this window with `LR_SHARED` unset.
             unsafe {
                 RemovePropW(hwnd, prop.as_ptr());
+                for icon in [
+                    RemovePropW(hwnd, big_icon_prop.as_ptr()),
+                    RemovePropW(hwnd, small_icon_prop.as_ptr()),
+                ] {
+                    destroy_owned_icon(icon as usize, |owned| {
+                        DestroyIcon(owned as _);
+                    });
+                }
                 RemoveWindowSubclass(hwnd, Some(nc_subclass_proc), id);
                 DefSubclassProc(hwnd, msg, wparam, lparam)
             }
@@ -687,12 +699,63 @@ pub fn apply_app_icon(hwnd: usize) {
             }
         };
         if !big_icon.is_null() {
-            SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, big_icon as LPARAM);
+            let property = wide(OWNED_BIG_ICON_PROP);
+            replace_owned_icon(
+                big_icon as usize,
+                || GetPropW(hwnd, property.as_ptr()) as usize,
+                |icon| SetPropW(hwnd, property.as_ptr(), icon as *mut core::ffi::c_void) != 0,
+                |icon| {
+                    SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, icon as LPARAM);
+                },
+                |icon| {
+                    DestroyIcon(icon as _);
+                },
+            );
         }
         let small_icon = load_icon(metric(SM_CXSMICON), metric(SM_CYSMICON));
         if !small_icon.is_null() {
-            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, small_icon as LPARAM);
+            let property = wide(OWNED_SMALL_ICON_PROP);
+            replace_owned_icon(
+                small_icon as usize,
+                || GetPropW(hwnd, property.as_ptr()) as usize,
+                |icon| SetPropW(hwnd, property.as_ptr(), icon as *mut core::ffi::c_void) != 0,
+                |icon| {
+                    SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon as LPARAM);
+                },
+                |icon| {
+                    DestroyIcon(icon as _);
+                },
+            );
         }
+    }
+}
+
+/// Transfers a newly loaded, non-shared icon to a window only after its property
+/// can retain ownership. The previous owned icon is destroyed after replacement.
+fn replace_owned_icon(
+    icon: usize,
+    previous: impl FnOnce() -> usize,
+    store: impl FnOnce(usize) -> bool,
+    assign: impl FnOnce(usize),
+    mut destroy: impl FnMut(usize),
+) {
+    if icon == 0 {
+        return;
+    }
+    let old = previous();
+    if !store(icon) {
+        destroy(icon);
+        return;
+    }
+    assign(icon);
+    if old != 0 && old != icon {
+        destroy(old);
+    }
+}
+
+fn destroy_owned_icon(icon: usize, mut destroy: impl FnMut(usize)) {
+    if icon != 0 {
+        destroy(icon);
     }
 }
 
@@ -1417,6 +1480,44 @@ mod deep_link_delivery_tests {
 #[cfg(test)]
 mod icon_tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn owned_icon_replacement_releases_only_replaced_or_unretained_handles() {
+        let current = Cell::new(7usize);
+        let mut assigned = Vec::new();
+        let mut destroyed = Vec::new();
+        replace_owned_icon(
+            9,
+            || current.get(),
+            |icon| {
+                current.set(icon);
+                true
+            },
+            |icon| assigned.push(icon),
+            |icon| destroyed.push(icon),
+        );
+        assert_eq!(assigned, [9]);
+        assert_eq!(destroyed, [7]);
+
+        replace_owned_icon(
+            11,
+            || current.get(),
+            |_| false,
+            |icon| assigned.push(icon),
+            |icon| destroyed.push(icon),
+        );
+        assert_eq!(assigned, [9]);
+        assert_eq!(destroyed, [7, 11]);
+    }
+
+    #[test]
+    fn owned_icon_cleanup_ignores_empty_slot_and_releases_live_handle() {
+        let mut destroyed = Vec::new();
+        destroy_owned_icon(0, |icon| destroyed.push(icon));
+        destroy_owned_icon(13, |icon| destroyed.push(icon));
+        assert_eq!(destroyed, [13]);
+    }
 
     #[test]
     fn big_icon_dimensions_floors_to_256px_when_system_metric_is_small() {

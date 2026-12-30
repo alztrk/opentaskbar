@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "ウィジェットを追加",
     "WidgetGroupRemoveMember": "{0}をグループから外す",
     "WidgetGroupInterval": "切り替え間隔",
+    "WidgetGroupIntervalAccessible": "{0} の切り替え間隔",
+    "ActionApplyNamed": "{0}を適用",
+    "ActionRemoveNamed": "{0}を削除",
+    "ActionClearNamed": "{0}をクリア",
+    "ActionAddNamed": "{0}を追加",
+    "EmailDisconnectPartial": "一部のメールアカウントは切断されましたが、他のアカウントは削除できませんでした。",
+    "StockMarketExtrasClearedForExchange": "取引所の変更に伴い、互換性のない追加ティッカーを削除しました。",
     "WidgetGroupManual": "手動",
     "WidgetGroupNeedsTwo": "ドックにあるウィジェットを2つ以上追加してください。",
     "WidgetPresetsTitle": "用意されたプロファイル",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "ウィジェットを削除",
     "DockEditRemoveItem": "削除: {0}",
     "TaskbarReplacementConsentTitle": "Windows タスクバーを置き換えますか？",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nWindows タスクバーは OpenTaskbar の終了時に自動的に元に戻ります。また、設定の「Windows タスクバーを復元」でいつでも元に戻せます。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。 スタート、検索、クイック設定も開いたときにドックの横に移動します。"
+    "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nWindows タスクバーは OpenTaskbar の終了時に自動的に元に戻ります。また、設定の「Windows タスクバーを復元」でいつでも元に戻せます。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。"
   },
   "themes": {
     "FontDownloading": "{0} をダウンロードしています…",

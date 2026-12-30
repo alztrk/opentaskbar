@@ -378,13 +378,28 @@ fn expanded_settings(source: &DockSettings) -> DockSettings {
     settings
 }
 
+fn cache_render_image(
+    cache: &OnceCell<Arc<gpui::RenderImage>>,
+    render: impl FnOnce() -> windows::core::Result<image::RgbaImage>,
+) -> windows::core::Result<&Arc<gpui::RenderImage>> {
+    if let Some(image) = cache.get() {
+        return Ok(image);
+    }
+    let image =
+        render().map(|pixels| Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)])))?;
+    let _ = cache.set(image);
+    Ok(cache
+        .get()
+        .expect("OnceCell is set unless another initializer won"))
+}
+
 struct PreviewChip {
     spec: WidgetChipSpec,
     data: ChipPaintData,
     width: f32,
     height: f32,
     glass: Option<u32>,
-    image: OnceCell<Option<Arc<gpui::RenderImage>>>,
+    image: OnceCell<Arc<gpui::RenderImage>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -777,7 +792,7 @@ impl SettingsView {
                 .chain(old.screen_time_styles.borrow().values())
                 .chain(old.media_style_chips.borrow().values())
             {
-                if let Some(Some(image)) = chip.image.get()
+                if let Some(image) = chip.image.get()
                     && let Err(error) = window.drop_image(image.clone())
                 {
                     opentaskbar_core::log::error(format!("Widget preview release failed: {error}"));
@@ -928,9 +943,9 @@ impl SettingsView {
                 if bounds.intersect(&window.content_mask().bounds).is_empty() {
                     return;
                 }
-                let image = chip.image.get_or_init(|| {
+                let image = cache_render_image(&chip.image, || {
                     let settings = &previews.expanded;
-                    let result = match crate::chip_preview_renderer() {
+                    match crate::chip_preview_renderer() {
                         Some(renderer) => renderer.paint_widget_chip(
                             &chip.spec,
                             &chip.data,
@@ -946,36 +961,30 @@ impl SettingsView {
                             ChipChrome::for_dock(settings),
                         ),
                         None => Err(windows::Win32::Foundation::E_FAIL.into()),
-                    };
-                    match result {
-                        Ok(pixels) => {
-                            Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
-                                pixels,
-                            )])))
-                        }
-                        Err(error) => {
-                            opentaskbar_core::log::error(format!("Widget preview failed: {error}"));
-                            None
-                        }
                     }
                 });
-                if let Some(image) = image {
-                    let scale = (f32::from(bounds.size.width) / chip.width.max(1.0))
-                        .min(f32::from(bounds.size.height) / chip.height.max(1.0))
-                        .min(fit);
-                    let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
-                    let rect = gpui::Bounds::centered_at(bounds.center(), size);
-                    if let Err(error) = window.paint_image(
-                        rect,
-                        rect,
-                        gpui::Corners::default(),
-                        image.clone(),
-                        0,
-                        false,
-                    ) {
-                        opentaskbar_core::log::error(format!(
-                            "Widget preview paint failed: {error}"
-                        ));
+                match image {
+                    Ok(image) => {
+                        let scale = (f32::from(bounds.size.width) / chip.width.max(1.0))
+                            .min(f32::from(bounds.size.height) / chip.height.max(1.0))
+                            .min(fit);
+                        let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
+                        let rect = gpui::Bounds::centered_at(bounds.center(), size);
+                        if let Err(error) = window.paint_image(
+                            rect,
+                            rect,
+                            gpui::Corners::default(),
+                            image.clone(),
+                            0,
+                            false,
+                        ) {
+                            opentaskbar_core::log::error(format!(
+                                "Widget preview paint failed: {error}"
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        opentaskbar_core::log::error(format!("Widget preview failed: {error}"));
                     }
                 }
             },
@@ -1018,9 +1027,9 @@ impl SettingsView {
                 if bounds.intersect(&window.content_mask().bounds).is_empty() {
                     return;
                 }
-                let image = chip.image.get_or_init(|| {
+                let image = cache_render_image(&chip.image, || {
                     let settings = &previews.expanded;
-                    let result = match crate::chip_preview_renderer() {
+                    match crate::chip_preview_renderer() {
                         Some(renderer) => renderer.paint_widget_chip(
                             &chip.spec,
                             &chip.data,
@@ -1036,37 +1045,31 @@ impl SettingsView {
                             ChipChrome::for_dock(settings),
                         ),
                         None => Err(windows::Win32::Foundation::E_FAIL.into()),
-                    };
-                    match result {
-                        Ok(pixels) => {
-                            Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
-                                pixels,
-                            )])))
-                        }
-                        Err(error) => {
-                            opentaskbar_core::log::error(format!(
-                                "Media style preview failed: {error}"
-                            ));
-                            None
-                        }
                     }
                 });
-                if let Some(image) = image {
-                    let max_w = f32::from(bounds.size.width).max(1.0);
-                    let max_h = f32::from(bounds.size.height).max(1.0);
-                    let scale = (max_w / chip.width).min(max_h / chip.height).min(fit);
-                    let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
-                    let rect = gpui::Bounds::centered_at(bounds.center(), size);
-                    if let Err(error) = window.paint_image(
-                        rect,
-                        rect,
-                        gpui::Corners::default(),
-                        image.clone(),
-                        0,
-                        false,
-                    ) {
+                match image {
+                    Ok(image) => {
+                        let max_w = f32::from(bounds.size.width).max(1.0);
+                        let max_h = f32::from(bounds.size.height).max(1.0);
+                        let scale = (max_w / chip.width).min(max_h / chip.height).min(fit);
+                        let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
+                        let rect = gpui::Bounds::centered_at(bounds.center(), size);
+                        if let Err(error) = window.paint_image(
+                            rect,
+                            rect,
+                            gpui::Corners::default(),
+                            image.clone(),
+                            0,
+                            false,
+                        ) {
+                            opentaskbar_core::log::error(format!(
+                                "Media style preview paint failed: {error}"
+                            ));
+                        }
+                    }
+                    Err(error) => {
                         opentaskbar_core::log::error(format!(
-                            "Media style preview paint failed: {error}"
+                            "Media style preview failed: {error}"
                         ));
                     }
                 }
@@ -2080,6 +2083,29 @@ fn with_preview_fixtures(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chip_image_cache_retries_after_a_transient_render_failure() {
+        let cache = std::cell::OnceCell::new();
+        let mut attempts = 0;
+        let failed = super::cache_render_image(&cache, || {
+            attempts += 1;
+            Err(windows::Win32::Foundation::E_FAIL.into())
+        });
+        assert!(failed.is_err());
+        assert!(cache.get().is_none());
+
+        let rendered = super::cache_render_image(&cache, || {
+            attempts += 1;
+            Ok(image::RgbaImage::new(1, 1))
+        })
+        .expect("second render succeeds");
+        assert_eq!(attempts, 2);
+        assert!(std::sync::Arc::ptr_eq(
+            rendered,
+            cache.get().expect("successful image cached")
+        ));
+    }
+
     use super::*;
 
     #[test]

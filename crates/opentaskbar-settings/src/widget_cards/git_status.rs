@@ -143,7 +143,7 @@ impl SettingsView {
         let add_button = button(
             "gitstatus-add-repository",
             t,
-            s.pick_repository,
+            loc::t(loc::Key::ActionAddNamed.arg(&s.repository)),
             ButtonVariant::Secondary,
             cx.listener(move |_, _, _, cx| {
                 run_modal_then(
@@ -181,7 +181,7 @@ impl SettingsView {
             let remove_button = button(
                 SharedString::from(format!("gitstatus-remove-extra-{extra_path}")),
                 t,
-                loc::t(loc::Key::AiUsageApiKeyClear),
+                loc::t(loc::Key::ActionClearNamed.arg(&extra_path)),
                 ButtonVariant::DangerSubtle,
                 cx.listener(move |this, _, _, cx| {
                     let mut extras = this.settings.git_status_extra_repo_paths();

@@ -223,13 +223,16 @@ pub(crate) fn purge_custom_widget(settings: &mut DockSettings, wid: &str) {
     // Consent hash and icon override are keyed by widget id; the card that
     // could clear them is gone after the removal.
     for key_name in ["CustomWidgetConsent", "CustomWidgetIcons"] {
-        if let Some((_, value)) = settings
-            .extra
-            .iter_mut()
-            .find(|(key, _)| key.eq_ignore_ascii_case(key_name))
-            && let Some(object) = value.as_object_mut()
-        {
-            object.retain(|key, _| !key.eq_ignore_ascii_case(wid));
+        let normalized_key = widgets::catalog_ops::compact_id(key_name);
+        let normalized_widget = widgets::catalog_ops::compact_id(wid);
+        for (key, value) in &mut settings.extra {
+            if widgets::catalog_ops::compact_id(key) == normalized_key
+                && let Some(object) = value.as_object_mut()
+            {
+                object.retain(|entry, _| {
+                    widgets::catalog_ops::compact_id(entry) != normalized_widget
+                });
+            }
         }
     }
 }
@@ -1068,5 +1071,45 @@ mod custom_widget_action_tests {
         settings.set_chip_look("custom:foo", ChipLook::Ring);
         purge_custom_widget(&mut settings, "custom:foo");
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn removing_a_custom_widget_clears_normalized_extra_key_aliases() {
+        let mut settings = DockSettings::default();
+        settings.extra.insert(
+            "custom_widget_consent".to_owned(),
+            serde_json::json!({
+                "custom:foo": "stale-consent",
+                "custom:other": "keep-consent"
+            }),
+        );
+        settings.extra.insert(
+            "custom-widget-icons".to_owned(),
+            serde_json::json!({
+                "custom:FOO": "stale-icon",
+                "custom:other": "keep-icon"
+            }),
+        );
+
+        purge_custom_widget(&mut settings, "custom:foo");
+
+        assert_eq!(
+            settings.extra["custom_widget_consent"]["custom:other"],
+            "keep-consent"
+        );
+        assert!(
+            settings.extra["custom_widget_consent"]
+                .get("custom:foo")
+                .is_none()
+        );
+        assert_eq!(
+            settings.extra["custom-widget-icons"]["custom:other"],
+            "keep-icon"
+        );
+        assert!(
+            settings.extra["custom-widget-icons"]
+                .get("custom:FOO")
+                .is_none()
+        );
     }
 }

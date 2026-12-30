@@ -8,5 +8,6 @@ mod settings;
 mod visuals;
 
 pub(crate) use self::icons::TrayValidationState;
+pub(crate) use self::settings::reload_after_save;
 
 pub(crate) use self::geometry::*;

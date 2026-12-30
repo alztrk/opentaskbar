@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "விட்ஜெட்டைச் சேர்",
         "WidgetGroupRemoveMember": "{0} ஐ குழுவிலிருந்து நீக்கு",
         "WidgetGroupInterval": "இவ்வளவு நேரத்திற்கு ஒருமுறை மாற்று",
+        "WidgetGroupIntervalAccessible": "{0}க்கான சுழற்சி இடைவெளி",
+        "ActionApplyNamed": "{0} பயன்படுத்தவும்",
+        "ActionRemoveNamed": "{0}ஐ அகற்று",
+        "ActionClearNamed": "{0}ஐ அழி",
+        "ActionAddNamed": "{0} சேர்",
+        "EmailDisconnectPartial": "சில மின்னஞ்சல் கணக்குகள் துண்டிக்கப்பட்டன, ஆனால் மற்றவற்றை அகற்ற முடியவில்லை.",
+        "StockMarketExtrasClearedForExchange": "பரிவர்த்தனை நிலையத்தை மாற்றியதால் பொருந்தாத கூடுதல் குறியீடுகள் அகற்றப்பட்டன.",
         "WidgetGroupManual": "கையால்",
         "WidgetGroupNeedsTwo": "Dock-இல் உள்ள குறைந்தது இரண்டு விட்ஜெட்டுகளைச் சேர்.",
         "WidgetPresetsTitle": "தயார் சுயவிவரங்கள்",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "விட்ஜெட்டை நீக்கு",
         "DockEditRemoveItem": "நீக்கு: {0}",
         "TaskbarReplacementConsentTitle": "Windows பணிப்பட்டியை மாற்றவா?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows பணிப்பட்டியை மறைத்து அதற்குப் பதிலாக Dock ஐப் பயன்படுத்தலாம்.\n\nOpenTaskbar வெளியேறும்போது Windows பணிப்பட்டி தானாகத் திரும்பி வரும், மேலும் அமைப்புகளில் “Windows பணிப்பட்டியை மீட்டெடு” மூலம் எப்போதும் அதைத் திரும்பக் கொண்டு வரலாம்.\n\nWindows பணிப்பட்டியை மறைக்க “ஆம்” என்பதையோ, அதை வைத்துக்கொண்டு Dock ஐ அதன் அருகில் இயக்க “இல்லை” என்பதையோ தேர்ந்தெடுக்கவும். தொடக்க, தேடல் மற்றும் விரைவு அமைப்புகள் திறக்கும்போது அவையும் Dock அருகில் நகரும்."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar Windows பணிப்பட்டியை மறைத்து அதற்குப் பதிலாக Dock ஐப் பயன்படுத்தலாம்.\n\nOpenTaskbar வெளியேறும்போது Windows பணிப்பட்டி தானாகத் திரும்பி வரும், மேலும் அமைப்புகளில் “Windows பணிப்பட்டியை மீட்டெடு” மூலம் எப்போதும் அதைத் திரும்பக் கொண்டு வரலாம்.\n\nWindows பணிப்பட்டியை மறைக்க “ஆம்” என்பதையோ, அதை வைத்துக்கொண்டு Dock ஐ அதன் அருகில் இயக்க “இல்லை” என்பதையோ தேர்ந்தெடுக்கவும்."
     },
     "themes": {
         "FontDownloading": "{0} பதிவிறக்கப்படுகிறது…",

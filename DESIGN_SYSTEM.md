@@ -152,8 +152,10 @@ Settings uses a small optical spacing scale (`components::spacing`):
 
 Fixed layout facts:
 
-- Settings window: 1040 x 740 DIP design size, responsive 72% x 80% of the work area
-  clamped between 1040 x 740 and the maximum, never resizable.
+- Settings window: 1040 x 740 DIP normal design size, responsive 72% x 80% of the
+  work area and clamped to a maximum of 1560 x 980 DIP. When the available work
+  area is smaller, it shrinks to fit and its fixed minimum follows that fitted
+  initial size; the window is never resizable.
 - Sidebar: 244 DIP; icon rail: 56 DIP.
 - Breakpoints: >= 900 full sidebar, 720-899 icon rail, < 720 compact rail.
 - Titlebar: 36 DIP. Row inset: 16 DIP. Right-hand control rail: 164 DIP.

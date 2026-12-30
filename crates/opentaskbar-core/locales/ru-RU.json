@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Добавить виджет",
     "WidgetGroupRemoveMember": "Убрать {0} из группы",
     "WidgetGroupInterval": "Менять каждые",
+    "WidgetGroupIntervalAccessible": "Интервал смены для {0}",
+    "ActionApplyNamed": "Применить: {0}",
+    "ActionRemoveNamed": "Удалить: {0}",
+    "ActionClearNamed": "Очистить: {0}",
+    "ActionAddNamed": "Добавить: {0}",
+    "EmailDisconnectPartial": "Некоторые почтовые аккаунты отключены, остальные удалить не удалось.",
+    "StockMarketExtrasClearedForExchange": "Несовместимые дополнительные тикеры удалены после смены биржи.",
     "WidgetGroupManual": "Вручную",
     "WidgetGroupNeedsTwo": "Добавьте хотя бы два виджета, которые есть на доке.",
     "WidgetPresetsTitle": "Готовые профили",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Удалить виджет",
     "DockEditRemoveItem": "Удалить: {0}",
     "TaskbarReplacementConsentTitle": "Заменить панель задач Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar может скрыть панель задач Windows и использовать вместо неё док.\n\nПанель задач Windows автоматически вернётся при выходе из OpenTaskbar, а в любой момент её можно вернуть кнопкой «Восстановить панель задач Windows» в параметрах.\n\nВыберите «Да», чтобы скрыть панель задач Windows, или «Нет», чтобы оставить её и использовать док рядом с ней. Пуск, Поиск и Быстрые настройки при открытии также будут перемещаться рядом с доком."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar может скрыть панель задач Windows и использовать вместо неё док.\n\nПанель задач Windows автоматически вернётся при выходе из OpenTaskbar, а в любой момент её можно вернуть кнопкой «Восстановить панель задач Windows» в параметрах.\n\nВыберите «Да», чтобы скрыть панель задач Windows, или «Нет», чтобы оставить её и использовать док рядом с ней."
   },
   "themes": {
     "FontDownloading": "Загрузка {0}…",

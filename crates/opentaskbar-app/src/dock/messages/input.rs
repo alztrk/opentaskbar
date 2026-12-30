@@ -1551,12 +1551,16 @@ impl DockState {
                 };
                 match outcome {
                     widgets::DirectClickOutcome::SettingsChanged => {
-                        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                        let saved = self.save_settings_change(&settings::settings_path());
+                        if let Err(error) = &saved {
                             opentaskbar_core::log::error(format!(
                                 "Could not save widget settings: {error}"
                             ));
+                            tray::show_action_error(self.hwnd, loc::t(loc::Key::SettingsSaveError));
                         }
-                        self.reload_settings_live();
+                        crate::dock::sync::reload_after_save(saved.is_ok(), || {
+                            self.reload_settings_live();
+                        });
                     }
                     widgets::DirectClickOutcome::Handled => {
                         let _ = self.refresh_widgets();

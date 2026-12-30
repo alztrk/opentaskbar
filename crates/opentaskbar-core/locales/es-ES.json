@@ -2030,6 +2030,13 @@
     "WidgetGroupAddMember": "Añadir widget",
     "WidgetGroupRemoveMember": "Quitar {0} del grupo",
     "WidgetGroupInterval": "Cambiar cada",
+    "WidgetGroupIntervalAccessible": "Intervalo de rotación de {0}",
+    "ActionApplyNamed": "Aplicar {0}",
+    "ActionRemoveNamed": "Quitar {0}",
+    "ActionClearNamed": "Borrar {0}",
+    "ActionAddNamed": "Añadir {0}",
+    "EmailDisconnectPartial": "Se desconectaron algunas cuentas de correo, pero no se pudieron eliminar las demás.",
+    "StockMarketExtrasClearedForExchange": "Se quitaron los símbolos adicionales incompatibles al cambiar de mercado.",
     "WidgetGroupManual": "Manualmente",
     "WidgetGroupNeedsTwo": "Añade al menos dos widgets que estén en el dock.",
     "WidgetPresetsTitle": "Perfiles listos",
@@ -2642,7 +2649,7 @@
     "DockEditRemoveWidget": "Quitar widget",
     "DockEditRemoveItem": "Quitar: {0}",
     "TaskbarReplacementConsentTitle": "¿Reemplazar la barra de tareas de Windows?",
-    "TaskbarReplacementConsentMessage": "OpenTaskbar puede ocultar la barra de tareas de Windows y usar el dock en su lugar.\n\nLa barra de tareas de Windows vuelve automáticamente al cerrar OpenTaskbar, y puedes recuperarla en cualquier momento con «Restaurar la barra de tareas de Windows» en Configuración.\n\nElige Sí para ocultar la barra de tareas de Windows o No para conservarla y usar el dock junto a ella. Inicio, Búsqueda y Ajustes rápidos también se moverán junto al dock cuando se abran."
+    "TaskbarReplacementConsentMessage": "OpenTaskbar puede ocultar la barra de tareas de Windows y usar el dock en su lugar.\n\nLa barra de tareas de Windows vuelve automáticamente al cerrar OpenTaskbar, y puedes recuperarla en cualquier momento con «Restaurar la barra de tareas de Windows» en Configuración.\n\nElige Sí para ocultar la barra de tareas de Windows o No para conservarla y usar el dock junto a ella."
   },
   "themes": {
     "FontDownloading": "Descargando {0}…",

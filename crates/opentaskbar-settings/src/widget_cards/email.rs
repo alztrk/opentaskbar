@@ -19,6 +19,21 @@ fn email_disconnect_label_key(account_count: usize, client_id_changed: bool) -> 
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EmailDisconnectOutcome {
+    Complete,
+    Partial,
+    Failed,
+}
+
+fn email_disconnect_outcome(outlook_deleted: bool, gmail_deleted: bool) -> EmailDisconnectOutcome {
+    match (outlook_deleted, gmail_deleted) {
+        (true, true) => EmailDisconnectOutcome::Complete,
+        (false, false) => EmailDisconnectOutcome::Failed,
+        _ => EmailDisconnectOutcome::Partial,
+    }
+}
+
 fn email_advanced_toggle_label(open: bool) -> String {
     let arrow = if open { "▾" } else { "▸" };
     format!("{arrow} {}", loc::t(loc::Key::ThemeSectionAdvanced))
@@ -309,18 +324,22 @@ impl SettingsView {
         }
         let outlook_ok = widgets::telemetry::disconnect_outlook_accounts();
         let gmail_ok = widgets::telemetry::disconnect_gmail_accounts();
-        if !outlook_ok || !gmail_ok {
-            self.email_status = Some(loc::t(loc::Key::EmailFailed).to_owned());
-            cx.notify();
-            return;
+        let outcome = email_disconnect_outcome(outlook_ok, gmail_ok);
+        if outlook_ok || gmail_ok {
+            self.settings.set_hidden_email_accounts(Vec::new());
+            self.settings.mark_email_credentials_changed();
+            self.auto_save(cx);
         }
-        self.email_accounts.clear();
-        self.email_credentials_present = false;
-        self.email_client_id_changed = false;
-        self.settings.set_hidden_email_accounts(Vec::new());
-        self.settings.mark_email_credentials_changed();
-        self.email_status = Some(loc::t(loc::Key::EmailNotConnected).to_owned());
-        self.auto_save(cx);
+        self.refresh_email_account_summary();
+        self.email_status = match outcome {
+            EmailDisconnectOutcome::Complete => {
+                Some(loc::t(loc::Key::EmailNotConnected).to_owned())
+            }
+            EmailDisconnectOutcome::Partial => {
+                Some(loc::t(loc::Key::EmailDisconnectPartial).to_owned())
+            }
+            EmailDisconnectOutcome::Failed => Some(loc::t(loc::Key::EmailFailed).to_owned()),
+        };
         cx.notify();
     }
 
@@ -716,6 +735,31 @@ impl SettingsView {
                 .child(modal)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod email_disconnect_tests {
+    use super::{EmailDisconnectOutcome, email_disconnect_outcome};
+
+    #[test]
+    fn disconnect_result_distinguishes_complete_partial_and_total_failure() {
+        assert_eq!(
+            email_disconnect_outcome(true, true),
+            EmailDisconnectOutcome::Complete
+        );
+        assert_eq!(
+            email_disconnect_outcome(true, false),
+            EmailDisconnectOutcome::Partial
+        );
+        assert_eq!(
+            email_disconnect_outcome(false, true),
+            EmailDisconnectOutcome::Partial
+        );
+        assert_eq!(
+            email_disconnect_outcome(false, false),
+            EmailDisconnectOutcome::Failed
+        );
     }
 }
 

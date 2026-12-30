@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "Додај виџет",
         "WidgetGroupRemoveMember": "Уклони {0} из групе",
         "WidgetGroupInterval": "Мењај на сваких",
+        "WidgetGroupIntervalAccessible": "Интервал ротације за {0}",
+        "ActionApplyNamed": "Примени {0}",
+        "ActionRemoveNamed": "Уклони {0}",
+        "ActionClearNamed": "Очисти {0}",
+        "ActionAddNamed": "Додај {0}",
+        "EmailDisconnectPartial": "Неки налози е-поште су прекинути, али остали нису могли да буду уклоњени.",
+        "StockMarketExtrasClearedForExchange": "Неусклађени додатни симболи уклоњени су након промене берзе.",
         "WidgetGroupManual": "Ручно",
         "WidgetGroupNeedsTwo": "Додајте бар два виџета која су на доку.",
         "WidgetPresetsTitle": "Готови профили",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "Уклони виџет",
         "DockEditRemoveItem": "Уклони: {0}",
         "TaskbarReplacementConsentTitle": "Заменити Windows траку задатака?",
-        "TaskbarReplacementConsentMessage": "OpenTaskbar може да сакрије Windows траку задатака и да користи док на њеном месту.\n\nWindows трака задатака се аутоматски враћа када OpenTaskbar изађе, а можете је вратити у било ком тренутку помоћу „Врати Windows траку задатака” у подешавањима.\n\nИзаберите „Да” да бисте сакрили Windows траку задатака или „Не” да бисте је задржали и покренули док поред ње. Почетак, претрага и брза подешавања такође ће се при отварању приказати поред дока."
+        "TaskbarReplacementConsentMessage": "OpenTaskbar може да сакрије Windows траку задатака и да користи док на њеном месту.\n\nWindows трака задатака се аутоматски враћа када OpenTaskbar изађе, а можете је вратити у било ком тренутку помоћу „Врати Windows траку задатака” у подешавањима.\n\nИзаберите „Да” да бисте сакрили Windows траку задатака или „Не” да бисте је задржали и покренули док поред ње."
     },
     "themes": {
         "FontDownloading": "Преузимање {0}…",

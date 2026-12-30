@@ -2030,6 +2030,13 @@
         "WidgetGroupAddMember": "إضافة أداة",
         "WidgetGroupRemoveMember": "إزالة {0} من المجموعة",
         "WidgetGroupInterval": "التغيير كل",
+        "WidgetGroupIntervalAccessible": "فترة التبديل لـ {0}",
+        "ActionApplyNamed": "طبّق {0}",
+        "ActionRemoveNamed": "إزالة {0}",
+        "ActionClearNamed": "مسح {0}",
+        "ActionAddNamed": "إضافة {0}",
+        "EmailDisconnectPartial": "تم فصل بعض حسابات البريد الإلكتروني، لكن تعذّر حذف الحسابات الأخرى.",
+        "StockMarketExtrasClearedForExchange": "أُزيلت رموز الأسهم الإضافية غير المتوافقة بعد تغيير البورصة.",
         "WidgetGroupManual": "يدوياً",
         "WidgetGroupNeedsTwo": "أضف أداتين على الأقل موجودتين على الرصيف.",
         "WidgetPresetsTitle": "ملفات جاهزة",
@@ -2642,7 +2649,7 @@
         "DockEditRemoveWidget": "إزالة الأداة",
         "DockEditRemoveItem": "إزالة: {0}",
         "TaskbarReplacementConsentTitle": "استبدال شريط مهام Windows؟",
-        "TaskbarReplacementConsentMessage": "يمكن لـ OpenTaskbar إخفاء شريط مهام Windows واستخدام الرصيف بدلاً منه.\n\nيعود شريط مهام Windows تلقائياً عند خروج OpenTaskbar، ويمكنك استعادته في أي وقت عبر «استعادة شريط مهام Windows» في الإعدادات.\n\nاختر نعم لإخفاء شريط مهام Windows، أو لا للاحتفاظ به وتشغيل الرصيف بجانبه. وسينتقل أيضاً ابدأ والبحث والإعدادات السريعة إلى جانب الرصيف عند فتحها."
+        "TaskbarReplacementConsentMessage": "يمكن لـ OpenTaskbar إخفاء شريط مهام Windows واستخدام الرصيف بدلاً منه.\n\nيعود شريط مهام Windows تلقائياً عند خروج OpenTaskbar، ويمكنك استعادته في أي وقت عبر «استعادة شريط مهام Windows» في الإعدادات.\n\nاختر نعم لإخفاء شريط مهام Windows، أو لا للاحتفاظ به وتشغيل الرصيف بجانبه."
     },
     "themes": {
         "FontDownloading": "جارٍ تنزيل {0}…",

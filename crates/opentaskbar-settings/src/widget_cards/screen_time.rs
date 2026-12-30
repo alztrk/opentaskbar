@@ -6,7 +6,7 @@ use opentaskbar_core::settings::{DockSettings, ScreenTimeChipStyle, ScreenTimeDu
 
 use crate::*;
 
-/// Settings key bumped on clear so the running dock reloads and re-reads the emptied store.
+/// Settings key that preserves the clear sequence in the next explicit save.
 const SCREEN_TIME_CLEARED_SEQ_KEY: &str = "ScreenTimeClearedSeq";
 
 pub(super) fn style_title_and_desc(style: ScreenTimeChipStyle) -> (&'static str, &'static str) {
@@ -149,10 +149,13 @@ impl SettingsView {
                     ButtonVariant::Secondary,
                     true,
                     cx.listener(|this, _, _, cx| {
-                        match opentaskbar_widgets::screen_time::clear_default_history() {
+                        match notify_docks_after_screen_time_clear(
+                            opentaskbar_widgets::screen_time::clear_default_history(),
+                            crate::notify_docks_reload,
+                        ) {
                             Ok(seq) => {
-                                // The running dock re-reads the store when it sees the
-                                // settings file change; bumping this key makes it do so.
+                                // Keep this sequence in the next Settings save too;
+                                // the running dock was notified independently above.
                                 this.settings.extra.insert(
                                     SCREEN_TIME_CLEARED_SEQ_KEY.to_owned(),
                                     serde_json::json!(seq),
@@ -405,8 +408,35 @@ impl SettingsView {
     }
 }
 
+fn notify_docks_after_screen_time_clear<E>(
+    result: Result<u64, E>,
+    notify: impl FnOnce(),
+) -> Result<u64, E> {
+    if result.is_ok() {
+        notify();
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn successful_clear_notifies_the_running_dock_but_failure_does_not() {
+        let mut notifications = 0;
+        assert_eq!(
+            super::notify_docks_after_screen_time_clear(Ok::<_, ()>(12), || notifications += 1),
+            Ok(12)
+        );
+        assert_eq!(notifications, 1);
+        assert_eq!(
+            super::notify_docks_after_screen_time_clear(Err::<u64, _>("write failed"), || {
+                notifications += 1
+            }),
+            Err("write failed")
+        );
+        assert_eq!(notifications, 1);
+    }
+
     use super::*;
 
     #[test]
