@@ -1129,8 +1129,6 @@ pub fn is_glorious_device(vid: u16, pid: u16, product: &str) -> bool {
 
 /// Glorious wireless battery function id.
 pub const GLORIOUS_FN_BATTERY: u8 = 0x83;
-/// First reply byte while the mouse is asleep / out of range.
-pub const GLORIOUS_ASLEEP: u8 = 0xA4;
 
 /// Builds the 64/65-byte Glorious battery query feature report:
 /// `[report 00] 00 00 02 02 00 83`.
@@ -1214,8 +1212,6 @@ pub fn endgame_gear_model_name(pid: u16) -> &'static str {
 
 /// XM2we family: the command collection (feature report `0x08`) and the answer collection
 /// (input report `0x09`) are separate top-level collections of one physical device.
-pub const ENDGAME_GEAR_FEATURE_USAGE_PAGE: u16 = 0xFF02;
-pub const ENDGAME_GEAR_INPUT_USAGE_PAGE: u16 = 0xFF01;
 const ENDGAME_FRAME_LEN: usize = 17;
 
 /// Compx-style 17-byte command frame sent as feature report `0x08`: `08 <cmd> 00.. <sum>`,
@@ -1274,32 +1270,6 @@ pub fn parse_endgame_gear_battery_input(
     reading.voltage_mv = Some(voltage).filter(|mv| (2800..=4500).contains(mv));
     reading.device_kind = WirelessDeviceKind::Mouse;
     Some(reading)
-}
-
-pub fn build_endgame_gear_request(report_len: usize) -> Vec<u8> {
-    if report_len == 17 {
-        let mut packet = vec![0u8; 17];
-        packet[0] = 0x08;
-        packet[1] = 0x04;
-        packet[16] = 0x49;
-        return packet;
-    }
-    let len = report_len.max(64);
-    let mut packet = vec![0u8; len];
-    let offset = usize::from(len >= 65);
-    packet[offset] = 0x04;
-    packet[offset + 1] = 0x02;
-    packet
-}
-
-pub fn is_valid_endgame_gear_reply(raw: &[u8]) -> bool {
-    let payload = if raw.len() >= 10 && raw[0] == 0x00 && matches!(raw[1], 0x04 | 0x08) {
-        &raw[1..]
-    } else {
-        raw
-    };
-    (payload.len() >= 10 && payload[0] == 0x08 && payload[1] == 0x04)
-        || (payload.len() >= 4 && payload[0] == 0x04 && payload[1] == 0x02)
 }
 
 pub fn parse_endgame_gear_reply(
@@ -1528,16 +1498,6 @@ pub fn zowie_protocol(vid: u16, pid: u16, product: &str) -> Option<ZowieProtocol
     } else {
         Some(ZowieProtocol::EcCw)
     }
-}
-
-pub fn build_zowie_request(report_len: usize) -> Vec<u8> {
-    let len = report_len.max(64);
-    let mut packet = vec![0u8; len];
-    let offset = usize::from(len >= 65);
-    packet[offset] = 0x05;
-    packet[offset + 1] = 0x01;
-    packet[offset + 2] = 0x02;
-    packet
 }
 
 /// EC-CW (0x04A5): report id `0x00` followed by `A5 03`.
