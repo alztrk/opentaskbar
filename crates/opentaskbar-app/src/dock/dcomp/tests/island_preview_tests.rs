@@ -234,20 +234,49 @@ fn island_battery_and_quota_details_render_live_readings() {
         assert_ne!(quota, render("aiusage_claude", 0.6, "61% · 2h", None));
         assert_ne!(quota, render("aiusage_claude", 0.3, "60% · 2h", None));
 
-        let text = (255_u8, 230_u8, 0_u8);
-        let background = (12_u8, 34_u8, 56_u8);
-        let forced = render("battery", 0.63, "", Some((text, background)));
+        let text = (255_u8, 255_u8, 255_u8);
+        let background = (0_u8, 0_u8, 0_u8);
+        let chip = WidgetChipSpec::BatteryLiquid {
+            present: true,
+            percent: 95,
+            charging: false,
+            wave_phase: 0.0,
+        };
+        let forced = engine
+            .paint_widget_chip_surface_with_colors(
+                &chip,
+                108.0,
+                34.0,
+                dpi,
+                is_dark,
+                WidgetInteraction::Idle,
+                None,
+                0.0,
+                ChipChrome::Bare,
+                &ChipPaintData::Live,
+                Some((text, background)),
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            )
+            .expect("render forced-colors battery chip");
+        let x0 = (34.0 * dpi) as u32;
+        let x1 = (76.0 * dpi) as u32;
+        let mut foreground = 0;
+        let mut filled_chamber = 0;
+        for (x, y, pixel) in forced.enumerate_pixels() {
+            if (x0..x1).contains(&x) && y < (34.0 * dpi) as u32 {
+                foreground += usize::from(pixel.0 == [0, 0, 0, 255]);
+                filled_chamber += usize::from(pixel.0 == [255, 255, 255, 255]);
+            }
+        }
         assert!(
-            forced
-                .pixels()
-                .any(|pixel| { pixel.0 == [text.2, text.1, text.0, 255] }),
-            "battery text must use the forced-colors system text"
+            foreground > 0,
+            "high-charge percentage must use the system background on the filled battery"
         );
         assert!(
-            forced
-                .pixels()
-                .any(|pixel| { pixel.0 == [background.2, background.1, background.0, 255] }),
-            "battery chip must use the forced-colors system background"
+            filled_chamber > 0,
+            "high-charge battery fill must use the system text color"
         );
     }
 }

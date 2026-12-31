@@ -4377,13 +4377,15 @@ impl DcompEngine {
 
                         if *percent > 0 {
                             // 3. Primary liquid fill with horizontal brightening toward the active edge.
+                            let liquid_alpha = if system_colors.is_some() { 1.0 } else { 0.96 };
+                            let edge_alpha = if system_colors.is_some() { 1.0 } else { 0.98 };
                             let liq_b = linear_grad_brush(
                                 dc,
                                 (bx, by),
                                 (edge_x.max(bx + 1.0), by + bh * 0.5),
                                 &[
-                                    (0.0, color_rgba(left_c.0, left_c.1, left_c.2, 0.96)),
-                                    (1.0, color_rgba(right_c.0, right_c.1, right_c.2, 0.98)),
+                                    (0.0, color_rgba(left_c.0, left_c.1, left_c.2, liquid_alpha)),
+                                    (1.0, color_rgba(right_c.0, right_c.1, right_c.2, edge_alpha)),
                                 ],
                             )?;
                             let liquid_geom: windows::Win32::Graphics::Direct2D::ID2D1Geometry =
@@ -4492,8 +4494,11 @@ impl DcompEngine {
 
                         // Restore v0.3.8-stable subtle light-only translucent pill over
                         // the meniscus instead of stamping an opaque surface box on both themes.
-                        let mid_light_meniscus = !is_dark && (35..=70).contains(percent);
-                        let use_dark_ink = if !is_dark && *percent < 35 {
+                        let mid_light_meniscus =
+                            system_colors.is_none() && !is_dark && (35..=70).contains(percent);
+                        let use_dark_ink = if system_colors.is_some() {
+                            *percent >= 50
+                        } else if !is_dark && *percent < 35 {
                             true
                         } else if mid_light_meniscus {
                             false
@@ -4504,12 +4509,20 @@ impl DcompEngine {
                             .best_foreground(None, 4.5);
                             fill_fg.luminance() < 0.25 && is_dark
                         };
-                        let fg_rgb = if use_dark_ink {
+                        let fg_rgb = if let Some((text, background)) = system_colors {
+                            if use_dark_ink { background } else { text }
+                        } else if use_dark_ink {
                             pal.text_primary
                         } else {
                             (0xff, 0xff, 0xff)
                         };
-                        let fg_a = if use_dark_ink { 0.94 } else { 0.98 };
+                        let fg_a = if system_colors.is_some() {
+                            1.0
+                        } else if use_dark_ink {
+                            0.94
+                        } else {
+                            0.98
+                        };
                         let fg_b = dc.CreateSolidColorBrush(&color_rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, fg_a), None)?;
                         let sh_b = dc.CreateSolidColorBrush(&color_rgba(0, 0, 0, 0.32), None)?;
 
@@ -4528,14 +4541,14 @@ impl DcompEngine {
                         if *charging {
                             let bolt_w = 12.0;
                             let start_x = chamber_cx - (bolt_w + measure_text_w(&label, &fmt_13_b_l).max(22.0)) * 0.5;
-                            if !use_dark_ink {
+                            if system_colors.is_none() && !use_dark_ink {
                                 draw_glyph("\u{E945}", rect(start_x, cy - 5.0, start_x + 11.5, cy + 7.0), 11.0, (0, 0, 0), 0.32)?;
                                 draw_text(&label, &fmt_13_b_l, rect(start_x + bolt_w, 1.0, bx + bw - 2.0, height_dips + 1.0), &sh_b);
                             }
                             draw_glyph("\u{E945}", rect(start_x, cy - 6.0, start_x + 11.5, cy + 6.0), 11.0, fg_rgb, fg_a)?;
                             draw_text(&label, &fmt_13_b_l, rect(start_x + bolt_w, 0.0, bx + bw - 2.0, height_dips), &fg_b);
                         } else {
-                            if !use_dark_ink {
+                            if system_colors.is_none() && !use_dark_ink {
                                 draw_text(&label, &fmt_13_b_c, rect(bx, 1.0, bx + bw, height_dips + 1.0), &sh_b);
                             }
                             draw_text(&label, &fmt_13_b_c, rect(bx, 0.0, bx + bw, height_dips), &fg_b);
