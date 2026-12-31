@@ -188,6 +188,39 @@ fn brightness_wmi_entries_use_the_methods_provider_object_path() {
 }
 
 #[test]
+fn brightness_wmi_entries_keep_legacy_path_if_provider_path_is_missing() {
+    let brightness_by_instance = HashMap::from([(
+        r"DISPLAY\BOE08F3\4&1a2b3c&0&UID8388688_0".to_owned(),
+        (r"DISPLAY\BOE08F3\4&1a2b3c&0&UID8388688_0".to_owned(), 42),
+    )]);
+
+    let entries = associate_wmi_method_paths(brightness_by_instance, HashMap::new());
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].method_path,
+        r"WmiMonitorBrightnessMethods.InstanceName='DISPLAY\\BOE08F3\\4&1a2b3c&0&UID8388688_0'"
+    );
+}
+
+#[test]
+fn escape_wql_string_escapes_backslashes_and_quotes() {
+    assert_eq!(
+        escape_wql_string(r"DISPLAY\BOE'08F3\4&1a2b_0"),
+        r"DISPLAY\\BOE\'08F3\\4&1a2b_0"
+    );
+}
+
+#[test]
+fn wmi_method_return_preserves_high_bits_from_i4_variant() {
+    let mut value = RawVariant::empty();
+    value.vt = VT_I4;
+    value.data.l_val = 0x8004_1001u32 as i32;
+
+    assert_eq!(value.as_u32(), Some(0x8004_1001));
+}
+
+#[test]
 fn resolve_monitor_name_follows_priority_and_skips_generic_labels() {
     // 1. CCD EDID friendly name wins over everything.
     assert_eq!(
