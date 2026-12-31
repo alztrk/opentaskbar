@@ -21,7 +21,8 @@ use crate::design::spatial_glass::{
 };
 use crate::design::{self, gdi_rgb};
 use crate::platform::win32_helpers::{
-    close_window_via_uia, pt_in_rect, read_hkcu_dword, set_dwm_u32, set_window_long_ptr,
+    clip_win10_rounded_popup, close_window_via_uia, pt_in_rect, read_hkcu_dword, set_dwm_u32,
+    set_window_long_ptr,
 };
 use crate::ui::register_popup_class;
 use opentaskbar_core::wide;
@@ -496,6 +497,7 @@ const CARD_H_DIPS: f32 = layout::PREVIEW_CARD_DIPS.1;
 const HEADER_H_DIPS: f32 = 32.0;
 const CARD_GAP_DIPS: f32 = 8.0;
 const OUTER_PAD_DIPS: f32 = 8.0;
+const OUTER_CORNER_DIPS: f32 = 14.0;
 const CLOSE_BTN_DIPS: f32 = 22.0;
 
 #[derive(Clone, Debug)]
@@ -1011,6 +1013,9 @@ impl PreviewPopup {
             margin,
         );
 
+        // Re-apply the Win10 rounded region before showing so `PreviewPopup`
+        // (which reuses one HWND across varying card counts) never flashes square corners.
+        clip_win10_rounded_popup(self.hwnd as usize, total_w, total_h, OUTER_CORNER_DIPS, dpi);
         unsafe {
             SetWindowPos(
                 self.hwnd,
@@ -1113,25 +1118,28 @@ impl PreviewPopup {
                         0.0,
                         cw as f32,
                         ch as f32,
-                        (14.0 * dpi).round(),
+                        (OUTER_CORNER_DIPS * dpi).round(),
                         dpi,
                         0.0,
                         0.0,
                     );
                 }
-                let bg = if use_spatial_glass {
-                    d2d_rgba((0, 0, 0), 0.0)
-                } else if glass_mode {
-                    let tint = if is_dark {
-                        (0x10_u8, 0x12_u8, 0x18_u8)
-                    } else {
-                        (0xf6_u8, 0xf8_u8, 0xfc_u8)
-                    };
-                    d2d_rgba(tint, glass_tint_alpha.clamp(0.18, 0.48))
+                if use_spatial_glass {
+                    d2d.clear(d2d_rgba((0, 0, 0), 0.0));
                 } else {
-                    d2d_rgba(pal.surface, 1.0)
-                };
-                d2d.clear(bg);
+                    let bg = if glass_mode {
+                        let tint = if is_dark {
+                            (0x10_u8, 0x12_u8, 0x18_u8)
+                        } else {
+                            (0xf6_u8, 0xf8_u8, 0xfc_u8)
+                        };
+                        d2d_rgba(tint, glass_tint_alpha.clamp(0.18, 0.48))
+                    } else {
+                        d2d_rgba(pal.surface, 1.0)
+                    };
+                    d2d.clear(d2d_rgba((0, 0, 0), 0.0));
+                    d2d.fill_rrect(0.0, 0.0, cw as f32, ch as f32, OUTER_CORNER_DIPS * dpi, bg);
+                }
 
                 // Subtle top specular highlight matching flyouts and menus.
                 let inset = 10.0 * dpi;

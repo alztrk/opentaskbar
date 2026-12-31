@@ -76,6 +76,48 @@ pub(crate) fn set_power_mode_live_wakeup(cb: Option<std::sync::Arc<dyn Fn() + Se
     });
 }
 
+/// Hardware volume action decoded from `WM_APP_VOLUME_KEY`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VolumeKeyOp {
+    Adjust(i32),
+    ToggleMute,
+}
+
+/// Pure mapping from `WM_APP_VOLUME_KEY` `wparam` to its Core Audio operation.
+#[must_use]
+pub(crate) const fn volume_key_op(action: usize) -> Option<VolumeKeyOp> {
+    match action {
+        VOLUME_KEY_UP => Some(VolumeKeyOp::Adjust(2)),
+        VOLUME_KEY_DOWN => Some(VolumeKeyOp::Adjust(-2)),
+        VOLUME_KEY_MUTE => Some(VolumeKeyOp::ToggleMute),
+        _ => None,
+    }
+}
+
+fn apply_volume_key_action(action: usize) -> bool {
+    match volume_key_op(action) {
+        Some(VolumeKeyOp::Adjust(delta)) => {
+            widgets::adjust_audio_volume(delta);
+            true
+        }
+        Some(VolumeKeyOp::ToggleMute) => {
+            widgets::toggle_audio_mute();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Handles intercepted hardware volume keys while a modal flyout or context
+/// menu holds `DockWndProcGuard`. Adjusts Core Audio directly without borrowing
+/// `DockState` or dismissing the open popup, and defers `WM_APP_VOLUME_CHANGED`
+/// so the dock widget refreshes once the modal loop unwinds.
+fn handle_volume_key_reentrant(hwnd: usize, action: usize) {
+    if apply_volume_key_action(action) {
+        defer_dock_message(hwnd, WM_APP_VOLUME_CHANGED, 0);
+    }
+}
+
 fn wake_power_mode_flyout_reentrant() {
     POWER_MODE_LIVE_WAKEUP.with(|slot| {
         if let Some(cb) = slot.borrow().as_ref() {
@@ -460,6 +502,10 @@ unsafe extern "system" fn dock_wnd_proc(
         {
             wake_power_mode_flyout_reentrant();
             return if msg == WM_POWERBROADCAST { 1 } else { 0 };
+        }
+        if msg == WM_APP_VOLUME_KEY {
+            handle_volume_key_reentrant(hwnd as usize, wparam);
+            return 0;
         }
         if msg == WM_APP_DISMISS_POPUPS {
             crate::ui::flyout::dismiss_active_flyout();
@@ -2070,6 +2116,12 @@ impl DockState {
                     self.refresh_widgets_throttled();
                     self.update_visuals();
                 }
+                RecycleBinAction::Remove => {
+                    self.remove_context_menu_item(
+                        edit_mode::RemovableItem::RecycleBin,
+                        "Recycle Bin",
+                    );
+                }
                 RecycleBinAction::None => {}
             }
             return;
@@ -2310,6 +2362,23 @@ impl DockState {
             return;
         }
 
+        if self.hit_shell_button(mx, my) == Some(ShellButton::Search) {
+            let remove = win32::show_search_context_menu(
+                self.hwnd,
+                self.is_dark,
+                &self.settings,
+                self.dock_menu_anchor(),
+            );
+            self.reassert_taskbar_hidden_after_modal();
+            if remove {
+                self.remove_context_menu_item(
+                    edit_mode::RemovableItem::Shell(ShellButton::Search),
+                    "Search",
+                );
+            }
+            return;
+        }
+
         if self.hit_shell_button(mx, my) == Some(ShellButton::TaskView) {
             let action = win32::show_taskview_context_menu(
                 self.hwnd,
@@ -2323,6 +2392,10 @@ impl DockState {
                 TaskViewAction::NextDesktop => opentaskbar_shell::taskbar::next_desktop(),
                 TaskViewAction::NewDesktop => opentaskbar_shell::taskbar::new_desktop(),
                 TaskViewAction::TaskView => opentaskbar_shell::taskbar::open_task_view(),
+                TaskViewAction::Remove => self.remove_context_menu_item(
+                    edit_mode::RemovableItem::Shell(ShellButton::TaskView),
+                    "Task View",
+                ),
                 TaskViewAction::None => {}
             }
             return;
@@ -2365,7 +2438,6 @@ impl DockState {
                     let identities: Vec<(usize, u32)> =
                         slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
                     if !self.activate_dock_windows(idx, &identities) {
-                        // Tray-resident instance: wake it, do not relaunch.
                         let wake_tray = identities.is_empty()
                             && tray::try_wake_tray_resident(self.hwnd, &slot.launch_path);
                         if !wake_tray {
@@ -2551,12 +2623,36 @@ impl DockState {
         self.execute_context_action(act);
     }
 
+    fn remove_context_menu_item(&mut self, item: edit_mode::RemovableItem, label: &str) {
+        let previous = self.settings.clone();
+        if !edit_mode::apply_item_removal(&mut self.settings, &[], &item) {
+            return;
+        }
+        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+            self.settings = previous;
+            self.effective.refresh_widget_list(&self.settings);
+            opentaskbar_core::log::error(format!("Could not remove dock item {label}: {error}"));
+            return;
+        }
+        self.reload_settings_live();
+        if self.reload_msg != 0 {
+            // SAFETY: notify sibling docks on other monitors asynchronously.
+            if unsafe { PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0) } == 0 {
+                opentaskbar_core::log::warn(format!(
+                    "Could not broadcast settings reload after removing dock item {label}."
+                ));
+            }
+        }
+    }
+
     pub(crate) fn execute_context_action(&mut self, action: ContextAction) {
         match action {
             ContextAction::Search => {
                 self.request_flyout_anchor(FlyoutKind::Search);
                 opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
             }
+            ContextAction::RemoveShellButton(button) => self
+                .remove_context_menu_item(edit_mode::RemovableItem::Shell(button), "shell button"),
             ContextAction::ApplyProfile { name, .. } => {
                 if let Some(profile) = self
                     .settings
@@ -3409,11 +3505,8 @@ impl DockState {
     /// Handles intercepted hardware volume keys (`VK_VOLUME_UP/DOWN/MUTE`) via Core Audio
     /// and immediately triggers the Dynamic Island Volume HUD animation.
     pub(crate) fn handle_volume_key(&mut self, action: usize) {
-        match action {
-            VOLUME_KEY_UP => widgets::adjust_audio_volume(2),
-            VOLUME_KEY_DOWN => widgets::adjust_audio_volume(-2),
-            VOLUME_KEY_MUTE => widgets::toggle_audio_mute(),
-            _ => return,
+        if !apply_volume_key_action(action) {
+            return;
         }
         // The write helpers already updated the shared snapshot from the same
         // endpoint handle, so reading it avoids a second COM activation on the UI thread.
