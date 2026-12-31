@@ -55,6 +55,52 @@ fn single_instance_mutex_allows_one_process_and_releases_on_drop() {
     drop(third);
 }
 
+/// The test starts itself again: the child only holds the mutex named in the
+/// environment until its stdin closes.
+#[cfg(windows)]
+#[test]
+fn holders_reports_exactly_the_process_that_keeps_the_mutex() {
+    use opentaskbar_core::single_instance::{SingleInstance, holders};
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Command, Stdio};
+
+    const CHILD_MUTEX: &str = "OPENTASKBAR_TEST_HOLD_MUTEX";
+    if let Ok(name) = std::env::var(CHILD_MUTEX) {
+        let _lock = SingleInstance::acquire(&name).unwrap();
+        println!("\nheld");
+        let _ = std::io::stdin().read(&mut [0]);
+        return;
+    }
+
+    let name = format!(r"Local\OpenTaskbar.Test.Holders.{}", std::process::id());
+    assert_eq!(holders(&name, |_| true), [0_u32; 0], "nobody holds it yet");
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args([
+            "--exact",
+            "holders_reports_exactly_the_process_that_keeps_the_mutex",
+            "--nocapture",
+        ])
+        .env(CHILD_MUTEX, &name)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Keep the pipe open until the child is done: its test harness still reports.
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let held = output.any(|line| line.unwrap() == "held");
+    let own_name = exe.file_name().unwrap().to_string_lossy().into_owned();
+    let found = holders(&name, |image| image.eq_ignore_ascii_case(&own_name));
+    let filtered = holders(&name, |_| false);
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    drop(output);
+
+    assert!(held);
+    assert_eq!(found, [child.id()]);
+    assert_eq!(filtered, [0_u32; 0]);
+}
+
 #[cfg(not(windows))]
 #[test]
 fn single_instance_mutex_is_windows_only() {

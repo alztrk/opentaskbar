@@ -441,6 +441,137 @@ fn acquire_after_previous_exit<T>(
     }
 }
 
+/// A younger owner may still be starting or shutting down.
+#[cfg(windows)]
+const STUCK_DOCK_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether an executable can be a dock: every release and portable file name, but
+/// not the watchdog, which borrows the session name while it restores the taskbar.
+#[cfg(windows)]
+fn is_dock_image(file_name: &str) -> bool {
+    let name = file_name.to_ascii_lowercase();
+    name.starts_with("opentaskbar")
+        && !name.eq_ignore_ascii_case(opentaskbar_core::paths::WATCHDOG_FILE_NAME)
+}
+
+/// The one process that may be ended for its session name. A visible window means
+/// that the owner still talks to the user, for example in the first-run question.
+#[cfg(windows)]
+fn stuck_dock(
+    holders: &[u32],
+    age: impl Fn(u32) -> Option<std::time::Duration>,
+    shows_window: impl Fn(u32) -> Option<bool>,
+) -> Option<u32> {
+    let &[pid] = holders else {
+        return None;
+    };
+    (age(pid)? >= STUCK_DOCK_MIN_AGE && !shows_window(pid)?).then_some(pid)
+}
+
+/// Ends a dock whose teardown hung after its windows were gone. Releases up to
+/// 0.3.6 have no exit deadline, so such a process keeps the session name until
+/// sign-out and every later launch would quit without a word.
+#[cfg(windows)]
+fn end_stuck_dock() -> bool {
+    use opentaskbar_core::single_instance::{MUTEX_NAME, holders};
+
+    if !holders(crate::uninstall_cleanup::UNINSTALL_CLEANUP_MUTEX, |_| true).is_empty()
+        || running_dock_pid().is_some()
+    {
+        return false;
+    }
+    let owners = holders(MUTEX_NAME, is_dock_image);
+    let Some(pid) = stuck_dock(&owners, process_age, process_shows_window) else {
+        return false;
+    };
+    // The owner may have exited or changed state while its age and windows were
+    // inspected. Fail closed unless it is still the sole, old, windowless owner.
+    if !holders(crate::uninstall_cleanup::UNINSTALL_CLEANUP_MUTEX, |_| true).is_empty()
+        || holders(MUTEX_NAME, is_dock_image) != [pid]
+        || stuck_dock(&[pid], process_age, process_shows_window) != Some(pid)
+    {
+        return false;
+    }
+    let ended = terminate_dock(pid, |image| {
+        std::path::Path::new(image)
+            .file_name()
+            .is_some_and(|name| is_dock_image(&name.to_string_lossy()))
+    });
+    opentaskbar_core::log::warn(format!(
+        "A previous dock (pid {pid}) has no window but still holds the session; ended: {ended}."
+    ));
+    ended
+}
+
+#[cfg(windows)]
+fn process_age(pid: u32) -> Option<std::time::Duration> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let ticks =
+        |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    let [mut created, mut exited, mut kernel, mut user, mut now] = [FILETIME::default(); 5];
+    // SAFETY: every out pointer is a live local; the handle is closed exactly once.
+    let known = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let known = GetProcessTimes(
+            handle,
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        ) != 0;
+        CloseHandle(handle);
+        GetSystemTimeAsFileTime(&raw mut now);
+        known
+    };
+    // FILETIME counts 100 ns ticks.
+    known.then(|| std::time::Duration::from_micros(ticks(now).saturating_sub(ticks(created)) / 10))
+}
+
+#[cfg(windows)]
+fn process_shows_window(pid: u32) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, SetLastError};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    struct Search {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> i32 {
+        // SAFETY: `search` is the `Search` below, alive for the whole enumeration.
+        let search = unsafe { &mut *(search as *mut Search) };
+        let mut owner = 0;
+        // SAFETY: both calls accept any window value; `owner` is a valid out pointer.
+        search.found = unsafe {
+            GetWindowThreadProcessId(hwnd, &raw mut owner);
+            owner == search.pid && IsWindowVisible(hwnd) != 0
+        };
+        i32::from(!search.found)
+    }
+    let mut search = Search { pid, found: false };
+    // SAFETY: the callback only runs during this call and `search` outlives it.
+    unsafe {
+        SetLastError(0);
+        let completed = EnumWindows(Some(visit), &raw mut search as LPARAM) != 0;
+        if search.found {
+            return Some(true);
+        }
+        if !completed && GetLastError() != 0 {
+            return None;
+        }
+    }
+    Some(false)
+}
+
 /// How a manual `--restore` left the running dock.
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -540,14 +671,23 @@ fn running_dock_pid() -> Option<u32> {
 /// was ended.
 #[cfg(windows)]
 fn terminate_running_dock(pid: u32) -> bool {
+    terminate_dock(pid, |image| {
+        std::env::current_exe().is_ok_and(|own| image.eq_ignore_ascii_case(&own.to_string_lossy()))
+    })
+}
+
+/// Terminates process `pid` once `accepts` confirmed its full image path. Returns
+/// whether the process was ended.
+#[cfg(windows)]
+fn terminate_dock(pid: u32, accepts: impl FnOnce(&str) -> bool) -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
         QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
     };
 
-    // SAFETY: `pid` is a live process id from the dock command window and is
-    // never our own; the handle is closed exactly once before returning.
+    // SAFETY: callers never pass our own process id; the handle is closed
+    // exactly once before returning.
     unsafe {
         let handle = OpenProcess(
             PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -560,12 +700,8 @@ fn terminate_running_dock(pid: u32) -> bool {
         let mut buffer = [0u16; 1024];
         let mut len = buffer.len() as u32;
         let queried = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &raw mut len) != 0;
-        let same_executable = queried
-            && std::env::current_exe().is_ok_and(|own| {
-                String::from_utf16_lossy(&buffer[..len as usize])
-                    .eq_ignore_ascii_case(&own.to_string_lossy())
-            });
-        let terminated = same_executable && TerminateProcess(handle, 0) != 0;
+        let accepted = queried && accepts(&String::from_utf16_lossy(&buffer[..len as usize]));
+        let terminated = accepted && TerminateProcess(handle, 0) != 0;
         if terminated {
             let _ = WaitForSingleObject(handle, 2000);
         }
@@ -1002,11 +1138,16 @@ pub fn run() {
                 if is_logon_launch {
                     return acquire();
                 }
-                acquire_after_previous_exit(
-                    acquire,
-                    || running_dock_pid().is_some(),
-                    PREVIOUS_EXIT_WAIT,
-                )
+                let acquire_when_free = || {
+                    acquire_after_previous_exit(
+                        acquire,
+                        || running_dock_pid().is_some(),
+                        PREVIOUS_EXIT_WAIT,
+                    )
+                };
+                // Windows frees the name shortly after the process has ended, and the
+                // watchdog of that dock may borrow it to restore the taskbar.
+                acquire_when_free().or_else(|| end_stuck_dock().then(acquire_when_free).flatten())
             },
         ) {
             Ok(lock) => lock,
@@ -1275,6 +1416,32 @@ mod startup_order_tests {
         assert!(acquire_after_previous_exit(freed_on_third, || true, long).is_none());
         assert_eq!(tries.get(), 11);
         assert!(acquire_after_previous_exit(freed_on_third, || false, Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn only_a_single_old_windowless_owner_counts_as_stuck() {
+        use super::{STUCK_DOCK_MIN_AGE, stuck_dock};
+
+        let old = |_| Some(STUCK_DOCK_MIN_AGE);
+        let hidden = |_| Some(false);
+        assert_eq!(stuck_dock(&[7], old, hidden), Some(7));
+        assert_eq!(stuck_dock(&[], old, hidden), None);
+        assert_eq!(stuck_dock(&[7, 8], old, hidden), None);
+        assert_eq!(stuck_dock(&[7], old, |_| Some(true)), None);
+        assert_eq!(stuck_dock(&[7], old, |_| None), None);
+        assert_eq!(stuck_dock(&[7], |_| None, hidden), None);
+        let starting = STUCK_DOCK_MIN_AGE.saturating_sub(std::time::Duration::from_secs(1));
+        assert_eq!(stuck_dock(&[7], |_| Some(starting), hidden), None);
+    }
+
+    #[test]
+    fn every_release_file_name_is_a_dock_but_the_watchdog_is_not() {
+        for name in ["OpenTaskbar.exe", "OpenTaskbar-v0.3.4-win-x64.exe"] {
+            assert!(super::is_dock_image(name), "{name}");
+        }
+        for name in ["OpenTaskbarWatchdog.exe", "explorer.exe"] {
+            assert!(!super::is_dock_image(name), "{name}");
+        }
     }
 
     #[test]
