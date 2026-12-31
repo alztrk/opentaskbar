@@ -609,6 +609,122 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
 }
 
 #[test]
+fn stats_island_process_table_uses_all_rows_and_sorts_real_cpu_memory_and_gpu() {
+    let mut runtime = WidgetRuntime::default();
+    {
+        let mut processes = runtime.stats_top.lock().expect("process snapshot");
+        processes.extend([
+            TopProcessRow {
+                name: "cpu-heavy".to_owned(),
+                bytes: 8 * 1_048_576,
+                cpu_percent: Some(42.5),
+                gpu_percent: Some(7.0),
+                ..TopProcessRow::default()
+            },
+            TopProcessRow {
+                name: "ram-heavy".to_owned(),
+                bytes: 100 * 1_048_576,
+                cpu_percent: Some(4.0),
+                gpu_percent: Some(1.5),
+                ..TopProcessRow::default()
+            },
+            TopProcessRow {
+                name: "gpu-heavy".to_owned(),
+                bytes: 20 * 1_048_576,
+                cpu_percent: None,
+                gpu_percent: Some(80.0),
+                ..TopProcessRow::default()
+            },
+            TopProcessRow {
+                name: "unknown".to_owned(),
+                bytes: 1_048_576,
+                ..TopProcessRow::default()
+            },
+        ]);
+    }
+    let settings = DockSettings::default();
+
+    let (spec, card) = runtime
+        .island_system_detail("stats", &settings)
+        .expect("stats is a system widget");
+    let island_system::SystemCard::Stats(stats) = card else {
+        panic!("expected a stats card");
+    };
+    let island_system::ProcessList::Ready(rows) = stats.processes else {
+        panic!("expected a process snapshot");
+    };
+    assert_eq!(rows.len(), 4, "the island table must retain every process");
+    assert_eq!(
+        rows[0].name, "cpu-heavy",
+        "CPU descending is the initial sort"
+    );
+    assert_eq!(
+        rows[0].cpu_text,
+        loc::t(loc::Key::Percent.arg(&telemetry::culture_number(42.5, 1)))
+    );
+    assert_eq!(rows[0].memory_text, "8 MB");
+    assert_eq!(
+        rows[2].gpu_text,
+        loc::t(loc::Key::Percent.arg(&telemetry::culture_number(80.0, 1)))
+    );
+    assert_eq!(
+        rows[3].cpu_text,
+        loc::t(loc::Key::SystemDataUnavailable),
+        "missing CPU data must remain unavailable instead of becoming zero"
+    );
+    assert_eq!(
+        spec.actions
+            .iter()
+            .map(|action| action.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "stats_sort:name",
+            "stats_sort:cpu",
+            "stats_sort:memory",
+            "stats_sort:gpu"
+        ]
+    );
+
+    runtime.stats_island_process_sort = StatsProcessSort::Gpu;
+    let (_, card) = runtime
+        .island_system_detail("stats", &settings)
+        .expect("stats card");
+    let island_system::SystemCard::Stats(stats) = card else {
+        panic!("expected a stats card");
+    };
+    let island_system::ProcessList::Ready(rows) = stats.processes else {
+        panic!("expected a process snapshot");
+    };
+    assert_eq!(rows[0].name, "gpu-heavy");
+    assert_eq!(rows[3].name, "unknown", "missing GPU data sorts last");
+
+    runtime.stats_island_process_sort = StatsProcessSort::Memory;
+    let (_, card) = runtime
+        .island_system_detail("stats", &settings)
+        .expect("stats card");
+    let island_system::SystemCard::Stats(stats) = card else {
+        panic!("expected a stats card");
+    };
+    let island_system::ProcessList::Ready(rows) = stats.processes else {
+        panic!("expected a process snapshot");
+    };
+    assert_eq!(rows[0].name, "ram-heavy");
+
+    runtime.stats_island_process_sort = StatsProcessSort::Name;
+    runtime.stats_island_process_sort_descending = false;
+    let (_, card) = runtime
+        .island_system_detail("stats", &settings)
+        .expect("stats card");
+    let island_system::SystemCard::Stats(stats) = card else {
+        panic!("expected a stats card");
+    };
+    let island_system::ProcessList::Ready(rows) = stats.processes else {
+        panic!("expected a process snapshot");
+    };
+    assert_eq!(rows[0].name, "cpu-heavy", "name sorting is alphabetical");
+}
+
+#[test]
 fn stats_tooltip_lists_metrics_vertically() {
     let mut runtime = WidgetRuntime {
         cpu_pct: 12,

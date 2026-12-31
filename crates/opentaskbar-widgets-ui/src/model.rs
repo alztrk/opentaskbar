@@ -537,6 +537,10 @@ pub struct WidgetRuntime {
     pub stats_top_cpu: Arc<Mutex<Vec<TopCpuRow>>>,
     /// Sort column chosen in the Stats flyout process table header.
     pub stats_process_sort: StatsProcessSort,
+    /// Sort column chosen in the expanded Dynamic Island process table.
+    pub stats_island_process_sort: StatsProcessSort,
+    /// Whether the active Dynamic Island process-table sort is descending.
+    pub stats_island_process_sort_descending: bool,
     pub stats_cpu_baseline: Arc<Mutex<Option<CpuTimeBaseline>>>,
     /// Last time the expanded island Stats card was built; keeps the sweep at 5 s while shown.
     pub stats_island_seen: Option<Instant>,
@@ -1525,6 +1529,8 @@ impl WidgetRuntime {
                 |s| Arc::clone(&s.stats_top_cpu),
             ),
             stats_process_sort: StatsProcessSort::default(),
+            stats_island_process_sort: StatsProcessSort::Cpu,
+            stats_island_process_sort_descending: true,
             stats_cpu_baseline: shared.map_or_else(
                 || Arc::new(Mutex::new(None)),
                 |s| Arc::clone(&s.stats_cpu_baseline),

@@ -232,10 +232,18 @@ impl DynamicIslandWindow {
                     self.move_quick_settings_page(if vk == VK_DOWN { 1 } else { -1 });
                 } else if self.island.expanded
                     && matches!(vk, VK_DOWN | VK_UP)
-                    && let Some((_, max_scroll)) = self
-                        .detail_layout
-                        .as_ref()
-                        .and_then(|layout| layout.quote_viewport)
+                    && let Some(max_scroll) = self.detail_layout.as_ref().and_then(|layout| {
+                        layout
+                            .quote_viewport
+                            .map(|(_, max_scroll)| max_scroll)
+                            .or_else(|| {
+                                layout
+                                    .system
+                                    .as_ref()
+                                    .map(|system| system.process_scroll_max)
+                            })
+                    })
+                    && max_scroll > 0.0
                 {
                     let step = if vk == VK_DOWN { 48.0 } else { -48.0 };
                     self.detail_scroll_offset =

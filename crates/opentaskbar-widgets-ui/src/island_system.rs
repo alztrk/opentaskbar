@@ -60,9 +60,10 @@ pub struct DriveRow {
     pub used_ratio: f32,
 }
 
-/// A CPU or GPU tile: usage, optional temperature pill and its usage history (`0..=1`).
+/// A system metric: usage, optional temperature pill and its history (`0..=1`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatsMetric {
+    pub kind: IslandStatsMetricKind,
     pub label: String,
     pub value: String,
     pub temperature: Option<String>,
@@ -73,7 +74,12 @@ pub struct StatsMetric {
 pub struct ProcessRow {
     pub name: String,
     pub icon: Option<FlyoutIcon>,
-    pub value: String,
+    pub cpu_percent: Option<f32>,
+    pub memory_bytes: u64,
+    pub gpu_percent: Option<f32>,
+    pub cpu_text: String,
+    pub memory_text: String,
+    pub gpu_text: String,
 }
 
 // Render cache keys use `Debug`; icon pixels are summarized, not dumped.
@@ -82,7 +88,12 @@ impl std::fmt::Debug for ProcessRow {
         f.debug_struct("ProcessRow")
             .field("name", &self.name)
             .field("icon", &self.icon.as_ref().map(|i| (i.width, i.height)))
-            .field("value", &self.value)
+            .field("cpu_percent", &self.cpu_percent)
+            .field("memory_bytes", &self.memory_bytes)
+            .field("gpu_percent", &self.gpu_percent)
+            .field("cpu_text", &self.cpu_text)
+            .field("memory_text", &self.memory_text)
+            .field("gpu_text", &self.gpu_text)
             .finish()
     }
 }
@@ -96,8 +107,13 @@ pub enum ProcessList {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatsCard {
     pub metrics: Vec<StatsMetric>,
-    pub app_label: String,
+    pub process_label: String,
+    pub name_label: String,
     pub cpu_label: String,
+    pub memory_label: String,
+    pub gpu_label: String,
+    pub process_sort: StatsProcessSort,
+    pub process_sort_descending: bool,
     pub processes: ProcessList,
 }
 
@@ -328,11 +344,7 @@ impl SystemCard {
         match self {
             Self::Wireless { devices, .. } => 104.0 + 30.0 * devices.len().clamp(1, 4) as f32,
             Self::Storage { drives, .. } => 104.0 + 40.0 * drives.len().clamp(1, 4) as f32,
-            Self::Stats(card) => {
-                // Three open metric rows match the approved V4 hierarchy. The
-                // process list remains available in the full System Stats flyout.
-                42.0 + 50.0 * card.metrics.len().max(1) as f32
-            }
+            Self::Stats(_) => 339.0,
             Self::Net(_) => 200.0,
             Self::Audio(audio) => {
                 176.0
@@ -644,6 +656,7 @@ impl WidgetRuntime {
         let mut metrics = Vec::new();
         if settings.stats_meters & 1 != 0 {
             metrics.push(StatsMetric {
+                kind: IslandStatsMetricKind::Cpu,
                 label: loc::t(loc::Key::StatsCpuShort).to_owned(),
                 value: format_percent(self.cpu_pct),
                 temperature: None,
@@ -677,6 +690,7 @@ impl WidgetRuntime {
                     )
                 });
             metrics.push(StatsMetric {
+                kind: IslandStatsMetricKind::Memory,
                 label,
                 value,
                 temperature: None,
@@ -687,6 +701,7 @@ impl WidgetRuntime {
             && gpu_metrics_visible(self.gpu_samples, self.gpu_misses)
         {
             metrics.push(StatsMetric {
+                kind: IslandStatsMetricKind::Gpu,
                 label: loc::t(loc::Key::StatsGpuShort).to_owned(),
                 value: format_percent(self.gpu_pct),
                 temperature: self
@@ -704,14 +719,76 @@ impl WidgetRuntime {
         metrics
     }
 
-    fn stats_processes(&self) -> ProcessList {
-        let rows = self.stats_top_cpu.lock().map(|rows| {
-            rows.iter()
-                .take(3)
-                .map(|(name, icon, percent)| ProcessRow {
-                    name: name.clone(),
-                    icon: icon.clone(),
-                    value: format_percent(percent.round().clamp(0.0, 100.0) as u32),
+    fn stats_processes(&self, sort: StatsProcessSort, descending: bool) -> ProcessList {
+        let rows = self.stats_top.lock().map(|rows| {
+            let mut sorted: Vec<_> = rows.iter().collect();
+            sorted.sort_by(|a, b| {
+                use std::cmp::Ordering;
+
+                fn compare_optional_f32(
+                    a: Option<f32>,
+                    b: Option<f32>,
+                    descending: bool,
+                ) -> Ordering {
+                    match (a.filter(|v| v.is_finite()), b.filter(|v| v.is_finite())) {
+                        (Some(a), Some(b)) => {
+                            if descending {
+                                b.total_cmp(&a)
+                            } else {
+                                a.total_cmp(&b)
+                            }
+                        }
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => Ordering::Equal,
+                    }
+                }
+
+                let order = match sort {
+                    StatsProcessSort::Name => {
+                        let order = a.name.cmp(&b.name);
+                        if descending { order.reverse() } else { order }
+                    }
+                    StatsProcessSort::Cpu => {
+                        compare_optional_f32(a.cpu_percent, b.cpu_percent, descending)
+                    }
+                    StatsProcessSort::Gpu => {
+                        compare_optional_f32(a.gpu_percent, b.gpu_percent, descending)
+                    }
+                    StatsProcessSort::Memory => {
+                        let order = a.bytes.cmp(&b.bytes);
+                        if descending { order.reverse() } else { order }
+                    }
+                };
+                order.then_with(|| a.name.cmp(&b.name))
+            });
+            sorted
+                .into_iter()
+                .map(|process| {
+                    let percent = |value: Option<f32>| {
+                        value.filter(|value| value.is_finite()).map_or_else(
+                            || loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+                            |value| {
+                                let number = telemetry::culture_number(
+                                    f64::from(value.clamp(0.0, 100.0)),
+                                    1,
+                                );
+                                loc::t(loc::Key::Percent.arg(&number))
+                            },
+                        )
+                    };
+                    let memory_mb =
+                        telemetry::culture_number(process.bytes as f64 / (1024.0 * 1024.0), 0);
+                    ProcessRow {
+                        name: process.name.clone(),
+                        icon: process.icon.clone(),
+                        cpu_percent: process.cpu_percent,
+                        memory_bytes: process.bytes,
+                        gpu_percent: process.gpu_percent,
+                        cpu_text: percent(process.cpu_percent),
+                        memory_text: format!("{memory_mb} MB"),
+                        gpu_text: percent(process.gpu_percent),
+                    }
                 })
                 .collect::<Vec<_>>()
         });
@@ -1061,14 +1138,42 @@ impl WidgetRuntime {
             ),
             "stats" => {
                 self.stats_island_seen = Some(Instant::now());
+                let process_sort = self.stats_island_process_sort;
+                let process_sort_descending = self.stats_island_process_sort_descending;
                 (
                     SystemCard::Stats(StatsCard {
                         metrics: self.stats_metrics(settings),
-                        app_label: loc::t(loc::Key::Application).to_owned(),
+                        process_label: loc::t(loc::Key::StatsProcessColumn).to_owned(),
+                        name_label: loc::t(loc::Key::Application).to_owned(),
                         cpu_label: loc::t(loc::Key::StatsCpuShort).to_owned(),
-                        processes: self.stats_processes(),
+                        memory_label: loc::t(loc::Key::StatsRamShort).to_owned(),
+                        gpu_label: loc::t(loc::Key::StatsGpuShort).to_owned(),
+                        process_sort,
+                        process_sort_descending,
+                        processes: self.stats_processes(process_sort, process_sort_descending),
                     }),
-                    Vec::new(),
+                    vec![
+                        act(
+                            "stats_sort:name",
+                            loc::t(loc::Key::StatsProcessColumn),
+                            process_sort == StatsProcessSort::Name,
+                        ),
+                        act(
+                            "stats_sort:cpu",
+                            loc::t(loc::Key::StatsCpuShort),
+                            process_sort == StatsProcessSort::Cpu,
+                        ),
+                        act(
+                            "stats_sort:memory",
+                            loc::t(loc::Key::StatsRamShort),
+                            process_sort == StatsProcessSort::Memory,
+                        ),
+                        act(
+                            "stats_sort:gpu",
+                            loc::t(loc::Key::StatsGpuShort),
+                            process_sort == StatsProcessSort::Gpu,
+                        ),
+                    ],
                 )
             }
             "netspeed" => {

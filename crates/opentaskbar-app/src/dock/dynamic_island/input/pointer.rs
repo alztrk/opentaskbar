@@ -395,6 +395,21 @@ impl DynamicIslandWindow {
             return;
         };
         match registry::canonical_widget_id(&wid) {
+            "stats" if self.island.expanded => {
+                let Some(max_scroll) = self
+                    .detail_layout
+                    .as_ref()
+                    .and_then(|layout| layout.system.as_ref())
+                    .map(|system| system.process_scroll_max)
+                    .filter(|max_scroll| *max_scroll > 0.0)
+                else {
+                    return;
+                };
+                let step = if delta > 0 { -36.0 } else { 36.0 };
+                self.detail_scroll_offset =
+                    island_detail_scroll_offset(self.detail_scroll_offset, max_scroll, step);
+                self.render_all();
+            }
             "audio" | "media" if widgets::audio_wheel_volume_enabled(&self.settings) => {
                 self.runtime.get().adjust_volume_wheel(
                     i32::from(delta),
@@ -1260,6 +1275,31 @@ impl DynamicIslandWindow {
         else {
             return;
         };
+        if registry::canonical_widget_id(&page_id) == "stats"
+            && let Some(action) = spec.actions.get(index)
+            && let Some(sort) = action.id.strip_prefix("stats_sort:")
+        {
+            let sort = match sort {
+                "name" => widgets::StatsProcessSort::Name,
+                "cpu" => widgets::StatsProcessSort::Cpu,
+                "memory" => widgets::StatsProcessSort::Memory,
+                "gpu" => widgets::StatsProcessSort::Gpu,
+                _ => return,
+            };
+            let runtime = self.runtime.get();
+            if runtime.stats_island_process_sort == sort {
+                runtime.stats_island_process_sort_descending =
+                    !runtime.stats_island_process_sort_descending;
+            } else {
+                runtime.stats_island_process_sort = sort;
+                runtime.stats_island_process_sort_descending =
+                    sort != widgets::StatsProcessSort::Name;
+            }
+            self.refresh_system_card();
+            self.detail_key.clear();
+            self.render_all();
+            return;
+        }
         let index = if let Some(detail) = &spec.productivity {
             let targets = detail.targets();
             if let Some(&target) = targets.get(index) {

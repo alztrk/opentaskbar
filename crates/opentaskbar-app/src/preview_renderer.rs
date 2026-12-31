@@ -458,6 +458,17 @@ impl PreviewStudioRenderer for DockChipPreviewRenderer {
                     let _ = ready_tx.send(Err(()));
                     return;
                 };
+                if let Some(widget_index) = island.page_ids.iter().position(|page| {
+                    crate::dock::dynamic_island::island_widget_matches(page, &selected_id)
+                }) && let Some((page, slot)) =
+                    crate::dock::dynamic_island::group_position(&island.groups, widget_index)
+                {
+                    island.set_current_page(page, false);
+                    island.focus_slot = slot;
+                    island.relayout();
+                    island.position_window();
+                    island.render_all();
+                }
                 let _ = ready_tx.send(Ok(()));
                 island.set_revealed(true);
                 let mut msg: MSG = unsafe { std::mem::zeroed() };

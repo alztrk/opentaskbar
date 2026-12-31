@@ -1034,8 +1034,8 @@ fn media_detail_uses_inverse_system_colours_for_transport() {
     let inputs = DetailInputs {
         settings: &settings,
         is_dark: true,
-        width_dips: 440.0,
-        height_dips: 246.0,
+        width_dips: crate::dock::dynamic_island::MEDIA_EXPANDED_WIDTH_DIPS,
+        height_dips: crate::dock::dynamic_island::MEDIA_EXPANDED_HEIGHT_DIPS,
         maximized_progress: 0.0,
         header_height_dips: 34.0,
         bottom_inset: 16.0,
@@ -1056,18 +1056,24 @@ fn media_detail_uses_inverse_system_colours_for_transport() {
         position_text: "1:00".into(),
         duration_text: "3:00".into(),
         progress: Some(1.0 / 3.0),
+        lyric_line: Some("Current synced line".into()),
         can_seek: true,
         hovered: false,
-        cover_pixels: None,
+        cover_pixels: Some(crate::widgets::media_ambient::sample_preview_artwork()),
         cover_path: None,
         artwork_revision: 0,
     };
+    let mut no_lyric_media = media.clone();
+    no_lyric_media.lyric_line = None;
+    let mut no_cover_media = media.clone();
+    no_cover_media.cover_pixels = None;
     let text = (255_u8, 230_u8, 0_u8);
     let background = (12_u8, 34_u8, 56_u8);
     let button = model.layout.buttons[1];
+    let lyric_line = model.layout.media.as_ref().unwrap().lyric_line;
     let panel = model.layout.panel;
     for dpi in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
-        let render = |hovered, pressed| {
+        let render = |media, hovered, pressed| {
             let mut render = model.render(
                 &spec,
                 "",
@@ -1077,16 +1083,43 @@ fn media_detail_uses_inverse_system_colours_for_transport() {
                 hovered,
                 pressed,
             );
-            render.media = Some(&media);
+            render.media = Some(media);
             engine
                 .with_island_detail_paint(&render, |width, height, paint| {
                     engine.preview_pixels(width, height, paint)
                 })
                 .expect("render media")
         };
-        let resting = render(None, None);
-        let hovered = render(Some(1), None);
-        let pressed = render(None, Some(1));
+        let resting = render(&media, None, None);
+        let no_lyric = render(&no_lyric_media, None, None);
+        let no_cover = render(&no_cover_media, None, None);
+        let hovered = render(&media, Some(1), None);
+        let pressed = render(&media, None, Some(1));
+        let artwork = model.layout.media.as_ref().unwrap().artwork;
+        assert!(
+            resting.enumerate_pixels().any(|(x, y, pixel)| {
+                let px = x as f32 / dpi + panel.0;
+                let py = y as f32 / dpi + panel.1;
+                px >= artwork.0
+                    && px < artwork.2
+                    && py >= artwork.1
+                    && py < artwork.3
+                    && *pixel != *no_cover.get_pixel(x, y)
+            }),
+            "available artwork must paint the full media card at dpi={dpi}"
+        );
+        assert!(
+            resting.enumerate_pixels().any(|(x, y, pixel)| {
+                let px = x as f32 / dpi + panel.0;
+                let py = y as f32 / dpi + panel.1;
+                px >= lyric_line.0
+                    && px < lyric_line.2
+                    && py >= lyric_line.1
+                    && py < lyric_line.3
+                    && *pixel != *no_lyric.get_pixel(x, y)
+            }),
+            "current lyric line changes only its layout at dpi={dpi}"
+        );
         let has_colour = |colour: (u8, u8, u8)| {
             resting.enumerate_pixels().any(|(x, y, pixel)| {
                 let px = x as f32 / dpi + panel.0;

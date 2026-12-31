@@ -7,8 +7,10 @@ use crate::dock::dcomp::*;
 use crate::dock::dynamic_island::{IslandDetailLayout, pill_split_rects, quick_pill_layout};
 use crate::widgets::IslandDetailSpec;
 use crate::widgets::island_system::{
-    QuickNetworkStatus, SystemCard, SystemPill, SystemSlider, WirelessRow, glyph, speaker_glyph,
+    ProcessList, QuickNetworkStatus, SystemCard, SystemPill, SystemSlider, WirelessRow, glyph,
+    speaker_glyph,
 };
+use crate::widgets::{IslandStatsMetricKind, StatsProcessSort};
 use opentaskbar_core::settings::PeriodProgressChipMode;
 
 type Rect = (f32, f32, f32, f32);
@@ -248,13 +250,6 @@ impl DcompEngine {
                 title.0 + 26.0,
                 title_right,
             );
-            ink.glyph(
-                card_glyph(card, &spec.widget_id),
-                (t_gl, title.1, t_gr, title.3),
-                15.0,
-                fg,
-                0.92,
-            )?;
             // Keep the remaining time clear of long translated period titles.
             let (title_l, title_r) = if let SystemCard::Day { remaining, .. } = card {
                 let reserve =
@@ -269,15 +264,24 @@ impl DcompEngine {
             } else {
                 (t_xl, t_xr)
             };
-            ink.text(
-                &spec.title,
-                13.0,
-                true,
-                1,
-                (title_l, title.1, title_r, title.3),
-                fg,
-                0.98,
-            )?;
+            if !matches!(card, SystemCard::Stats(_)) {
+                ink.glyph(
+                    card_glyph(card, &spec.widget_id),
+                    (t_gl, title.1, t_gr, title.3),
+                    15.0,
+                    fg,
+                    0.92,
+                )?;
+                ink.text(
+                    &spec.title,
+                    13.0,
+                    true,
+                    1,
+                    (title_l, title.1, title_r, title.3),
+                    fg,
+                    0.98,
+                )?;
+            }
 
             let hovered = |i: usize| state.hovered == Some(i);
             let pressed = |i: usize| state.pressed == Some(i);
@@ -372,86 +376,227 @@ impl DcompEngine {
                     }
                 }
                 SystemCard::Stats(stats) => {
-                    for (index, (metric, &tile)) in stats.metrics.iter().zip(&sys.tiles).enumerate()
-                    {
-                        let label_bottom = tile.1 + 17.0;
-                        let value_left = tile.0;
-                        let value_right = (tile.0 + 112.0).min(tile.2);
-                        let plot_left = (tile.0 + 122.0).min(tile.2 - 32.0);
-                        let temp_width = metric
-                            .temperature
-                            .as_ref()
-                            .map_or(0.0, |temp| ink.measure(temp, 11.0, true) + 8.0);
-                        let plot_right = (tile.2 - temp_width - 4.0).max(plot_left + 24.0);
+                    let columns = [
+                        StatsProcessSort::Name,
+                        StatsProcessSort::Cpu,
+                        StatsProcessSort::Memory,
+                        StatsProcessSort::Gpu,
+                    ];
+                    for (metric, &tile) in stats.metrics.iter().zip(&sys.tiles) {
+                        let metric_accent = match metric.kind {
+                            IslandStatsMetricKind::Cpu => pal.widget_blue,
+                            IslandStatsMetricKind::Memory => pal.widget_accent,
+                            IslandStatsMetricKind::Gpu if is_dark => (0xbd, 0xa5, 0xf3),
+                            IslandStatsMetricKind::Gpu => (0x75, 0x53, 0xb4),
+                            IslandStatsMetricKind::GpuTemperature => pal.widget_blue,
+                        };
                         ink.text(
                             &metric.label,
-                            11.5,
+                            12.0,
                             false,
                             1,
-                            (tile.0, tile.1 + 1.0, value_right, label_bottom),
+                            (tile.0 + 12.0, tile.1 + 8.0, tile.2 - 12.0, tile.1 + 26.0),
                             muted,
                             0.95,
                         )?;
+                        if let Some(temp) = &metric.temperature {
+                            let tw = ink.measure(temp, 11.0, true) + 16.0;
+                            let pill = (
+                                tile.2 - 10.0 - tw,
+                                tile.1 + 8.0,
+                                tile.2 - 10.0,
+                                tile.1 + 26.0,
+                            );
+                            ink.fill(pill, 9.0, pal.surface, 0.9)?;
+                            ink.outline(pill, 9.0, pal.border_rgb, 0.9)?;
+                            ink.text(temp, 11.0, true, 0, pill, muted, 0.98)?;
+                        }
                         ink.text(
                             &metric.value,
-                            18.0,
+                            24.0,
                             true,
                             1,
-                            (value_left, label_bottom, value_right, tile.3 - 1.0),
+                            (tile.0 + 12.0, tile.1 + 28.0, tile.2 - 12.0, tile.1 + 60.0),
                             fg,
                             0.98,
                         )?;
                         ink.sparkline(
-                            (plot_left, tile.1 + 7.0, plot_right, tile.3 - 6.0),
+                            (tile.0 + 10.0, tile.1 + 64.0, tile.2 - 10.0, tile.3 - 10.0),
                             &metric.history,
-                            accent,
+                            metric_accent,
                             0.16,
                         )?;
-                        if let Some(temp) = &metric.temperature {
+                    }
+                    for divider in &sys.metric_dividers {
+                        ink.fill(*divider, 0.0, pal.border_rgb, 0.82)?;
+                    }
+                    if let Some(title) = sys.values.first() {
+                        ink.text(&stats.process_label, 12.0, true, 1, *title, fg, 0.98)?;
+                    }
+                    if let Some(headers) = sys.stats_header {
+                        let labels = [
+                            &stats.name_label,
+                            &stats.cpu_label,
+                            &stats.memory_label,
+                            &stats.gpu_label,
+                        ];
+                        let header_left = headers
+                            .iter()
+                            .map(|header| header.0)
+                            .fold(f32::INFINITY, f32::min);
+                        let header_right = headers
+                            .iter()
+                            .map(|header| header.2)
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        ink.fill(
+                            (header_left, headers[0].1, header_right, headers[0].3),
+                            5.0,
+                            ink.theme_ink(),
+                            soft,
+                        )?;
+                        for (index, ((header, label), column)) in
+                            headers.iter().zip(labels).zip(columns).enumerate()
+                        {
+                            if hovered(index) || pressed(index) {
+                                ink.button(*header, 4.0, false, hovered(index), pressed(index))?;
+                            }
+                            let selected = stats.process_sort == column;
+                            let text_rect = if selected && dir.is_rtl() {
+                                (header.0 + 13.0, header.1, header.2 - 5.0, header.3)
+                            } else if selected {
+                                (header.0 + 5.0, header.1, header.2 - 13.0, header.3)
+                            } else {
+                                (header.0 + 5.0, header.1, header.2 - 5.0, header.3)
+                            };
                             ink.text(
-                                temp,
-                                11.0,
-                                true,
-                                1,
-                                (plot_right + 4.0, tile.1 + 1.0, tile.2, label_bottom),
-                                muted,
-                                0.98,
+                                label,
+                                10.0,
+                                selected,
+                                if (index == 0) != dir.is_rtl() { 1 } else { 2 },
+                                text_rect,
+                                if selected { fg } else { muted },
+                                0.95,
                             )?;
-                        }
-                        if index + 1 < stats.metrics.len() {
-                            let separator = color_rgba(
-                                pal.sep_rgb.0,
-                                pal.sep_rgb.1,
-                                pal.sep_rgb.2,
-                                if is_dark { 0.55 } else { 0.7 },
-                            );
-                            dc.DrawLine(
-                                Vector2 {
-                                    X: tile.0,
-                                    Y: tile.3 + 2.0,
-                                },
-                                Vector2 {
-                                    X: tile.2,
-                                    Y: tile.3 + 2.0,
-                                },
-                                &dc.CreateSolidColorBrush(&raw const separator, None)?,
-                                1.0,
-                                None,
-                            );
+                            if selected {
+                                ink.glyph(
+                                    if stats.process_sort_descending {
+                                        "\u{E70D}"
+                                    } else {
+                                        "\u{E70E}"
+                                    },
+                                    if dir.is_rtl() {
+                                        (header.0 + 3.0, header.1, header.0 + 14.0, header.3)
+                                    } else {
+                                        (header.2 - 14.0, header.1, header.2 - 3.0, header.3)
+                                    },
+                                    9.0,
+                                    fg,
+                                    0.92,
+                                )?;
+                            }
                         }
                     }
-                    if stats.metrics.is_empty()
-                        && let Some(&row) = sys.rows.first()
-                    {
-                        ink.text(
-                            loc::t(loc::Key::SystemDataUnavailable),
-                            12.0,
-                            false,
-                            1,
-                            row,
-                            muted,
-                            0.92,
-                        )?;
+                    if let Some(viewport) = sys.process_rows_viewport {
+                        ink.dc.PushAxisAlignedClip(
+                            &ink.d2d(viewport),
+                            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        let rows_result = (|| -> Result<()> {
+                            match &stats.processes {
+                                ProcessList::Ready(rows) => {
+                                    for (process, &row) in
+                                        rows.iter().skip(sys.process_start_index).zip(&sys.rows)
+                                    {
+                                        let row_w = row.2 - row.0;
+                                        let col_ends =
+                                            [0.0, row_w * 0.46, row_w * 0.63, row_w * 0.84, row_w];
+                                        let cell = |index: usize| {
+                                            let (left, right) =
+                                                opentaskbar_ui::direction::mirror_span(
+                                                    dir,
+                                                    row.0,
+                                                    row.2,
+                                                    row.0 + col_ends[index],
+                                                    row.0 + col_ends[index + 1],
+                                                );
+                                            (left, row.1, right, row.3)
+                                        };
+                                        let name_cell = cell(0);
+                                        let icon_rect = if dir.is_rtl() {
+                                            (
+                                                name_cell.2 - 20.0,
+                                                row.1 + 5.0,
+                                                name_cell.2 - 4.0,
+                                                row.3 - 5.0,
+                                            )
+                                        } else {
+                                            (
+                                                name_cell.0 + 4.0,
+                                                row.1 + 5.0,
+                                                name_cell.0 + 20.0,
+                                                row.3 - 5.0,
+                                            )
+                                        };
+                                        let drew = match &process.icon {
+                                            Some(icon) => ink.icon(icon, icon_rect)?,
+                                            None => false,
+                                        };
+                                        if !drew {
+                                            ink.glyph("\u{ECAA}", icon_rect, 13.0, muted, 0.9)?;
+                                        }
+                                        let name_rect = if dir.is_rtl() {
+                                            (name_cell.0 + 5.0, row.1, icon_rect.0 - 4.0, row.3)
+                                        } else {
+                                            (icon_rect.2 + 4.0, row.1, name_cell.2 - 4.0, row.3)
+                                        };
+                                        ink.text(
+                                            &process.name,
+                                            11.0,
+                                            false,
+                                            if dir.is_rtl() { 2 } else { 1 },
+                                            name_rect,
+                                            fg,
+                                            0.98,
+                                        )?;
+                                        for (index, value) in [
+                                            &process.cpu_text,
+                                            &process.memory_text,
+                                            &process.gpu_text,
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        {
+                                            let column = columns[index + 1];
+                                            let selected = stats.process_sort == column;
+                                            let right_aligned = !dir.is_rtl();
+                                            ink.text(
+                                                value,
+                                                11.0,
+                                                selected,
+                                                if right_aligned { 2 } else { 1 },
+                                                cell(index + 1),
+                                                if selected { fg } else { muted },
+                                                0.98,
+                                            )?;
+                                        }
+                                    }
+                                }
+                                ProcessList::Status(message) => {
+                                    if let Some(&row) = sys.rows.first() {
+                                        ink.text(message, 12.0, false, 1, row, muted, 0.9)?;
+                                    }
+                                }
+                            }
+                            Ok(())
+                        })();
+                        ink.dc.PopAxisAlignedClip();
+                        rows_result?;
+                    }
+                    if let Some(track) = sys.process_scroll_track {
+                        ink.fill(track, 2.0, pal.border_rgb, 0.3)?;
+                    }
+                    if let Some(thumb) = sys.process_scroll_thumb {
+                        ink.fill(thumb, 2.0, muted, 0.75)?;
                     }
                 }
                 SystemCard::Net(net) => {

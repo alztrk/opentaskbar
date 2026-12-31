@@ -929,6 +929,18 @@ impl DynamicIslandWindow {
     pub(crate) fn width_for_current_page(&self, widths: &[f32]) -> f32 {
         let limit = self.fixed_width_dips();
         if self.island.expanded {
+            if self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "stats")
+            {
+                return 378.0_f32.min(limit);
+            }
+            if self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "media")
+            {
+                return MEDIA_EXPANDED_WIDTH_DIPS.min(limit);
+            }
             if let Some(width) = self.expanded_empty_card_width() {
                 return width.min(limit);
             }
@@ -1957,13 +1969,17 @@ impl DynamicIslandWindow {
         } else {
             island_geo::DETAILS_PADDING_BOTTOM_DIPS
         };
-        let layout = island_system_detail_layout(
+        let layout = island_system_detail_layout_with_scroll(
             card,
             self.width_dips,
             MEDIA_EXPANDED_HEADER_DIPS,
             self.height_dips(),
             bottom_inset,
+            self.detail_scroll_offset,
         );
+        if let Some(system) = layout.system.as_ref() {
+            self.detail_scroll_offset = system.process_scroll_offset;
+        }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         let digest = {
             use std::hash::{Hash, Hasher};

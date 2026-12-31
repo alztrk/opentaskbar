@@ -134,12 +134,16 @@ fn media_detail(runtime: &mut WidgetRuntime, inputs: &DetailInputs<'_>) -> Islan
     let cover_path = has_media
         .then(|| widgets::media_ext::find_cover_art(&snap.title, &snap.artist))
         .flatten();
+    let lyric_line = has_media
+        .then(|| runtime.current_lyric_line(inputs.settings))
+        .flatten();
     IslandMediaDetail {
         has_media,
         playing: snap.playing,
         position_text,
         duration_text,
         progress,
+        lyric_line,
         can_seek: snap.can_seek,
         hovered: inputs.hovered_media_bar || inputs.media_scrub_ratio.is_some(),
         cover_pixels: snap.cover_pixels,
@@ -737,12 +741,13 @@ impl DetailModel {
         if let Some(ref media) = self.media {
             let _ = write!(
                 key,
-                "|media={}|{}|{}|{}|{:?}|{}|{}|{}",
+                "|media={}|{}|{}|{}|{:?}|{:?}|{}|{}|{}",
                 media.has_media,
                 media.playing,
                 media.position_text,
                 media.duration_text,
                 media.progress.map(|p| (p * 200.0).round() as u32),
+                media.lyric_line,
                 media.artwork_revision,
                 media.hovered,
                 media.can_seek,

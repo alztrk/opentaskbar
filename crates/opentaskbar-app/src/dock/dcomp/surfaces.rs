@@ -3005,7 +3005,8 @@ impl DcompEngine {
             }
 
             if let (Some(media), Some(media_layout)) = (r.media, layout.media.as_ref()) {
-                // 1. Left rounded album artwork (SMTC cover pixels or cached art file).
+                // 1. Album artwork fills the media backdrop; no video frames are
+                // available from the production media-session API.
                 let art_rc = local(media_layout.artwork);
                 let art_rr = rounded(art_rc, 12.0);
                 let decoded_cover = media.cover_pixels.clone().or_else(|| {
@@ -3075,13 +3076,28 @@ impl DcompEngine {
                         dc,
                         "\u{E8D6}",
                         art_rc,
-                        28.0,
+                        42.0,
                         pal.text_secondary,
                         if r.system_colors.is_some() { 1.0 } else { 0.85 },
                     )?;
                 }
+                let (scrim_rgb, scrim_alpha) = if r.is_dark {
+                    ((0x08, 0x0a, 0x10), 0.42)
+                } else {
+                    ((0xff, 0xff, 0xff), 0.38)
+                };
+                let scrim = dc.CreateSolidColorBrush(
+                    &color_rgba(
+                        scrim_rgb.0,
+                        scrim_rgb.1,
+                        scrim_rgb.2,
+                        scrim_alpha,
+                    ),
+                    None,
+                )?;
+                dc.FillRoundedRectangle(&art_rr, &scrim);
 
-                // 2. Right-side track title and artist.
+                // 2. Track title and artist.
                 let fmt_media_title =
                     self.cached_text_format(design::fonts::scaled_size(14.5), true, 1)?;
                 let fmt_media_sub =
@@ -3098,8 +3114,22 @@ impl DcompEngine {
                     local(layout.subtitle),
                     &s_brush,
                 );
+                if let Some(line) = media
+                    .lyric_line
+                    .as_deref()
+                    .filter(|line| !line.trim().is_empty())
+                {
+                    let fmt_lyric =
+                        self.cached_text_format(design::fonts::scaled_size(19.0), true, 0)?;
+                    draw_text(
+                        line,
+                        &fmt_lyric,
+                        local(media_layout.lyric_line),
+                        &p_brush,
+                    );
+                }
 
-                // 3. Right-side flat icon transport controls (Prev / Play-Pause / Next).
+                // 3. Centered flat icon transport controls (Prev / Play-Pause / Next).
                 for (idx, rect) in layout.buttons.iter().enumerate() {
                     let hovered = r.hovered_button == Some(idx);
                     let pressed = r.pressed_button == Some(idx);

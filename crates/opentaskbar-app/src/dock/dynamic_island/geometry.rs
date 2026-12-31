@@ -59,8 +59,10 @@ pub const PAGED_CHIP_H_DIPS: f32 = 34.0;
 pub const MIN_COMPACT_WIDTH_DIPS: f32 = 150.0;
 /// Full-size details width and upper bound for the compact header.
 pub const FIXED_WIDTH_DIPS: f32 = 440.0;
-/// Tighter expanded height for the unified Media card (header chip is hidden).
-pub const MEDIA_EXPANDED_HEIGHT_DIPS: f32 = 208.0;
+/// Expanded Media window height, including the native page-dot footer.
+pub const MEDIA_EXPANDED_HEIGHT_DIPS: f32 = 322.0;
+/// V5 Media card width; the attached shoulder extends the captured surface by 15 DIPs per side.
+pub const MEDIA_EXPANDED_WIDTH_DIPS: f32 = 340.0;
 /// Expanded height for the Clock + monthly mini-calendar card (header chip is hidden).
 pub const CLOCK_EXPANDED_HEIGHT_DIPS: f32 = 220.0;
 /// Extra height added below the Clock + mini-calendar columns when a day's note drawer is open.
@@ -878,6 +880,7 @@ pub fn focus_target_window(hwnd: isize) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct IslandMediaLayout {
     pub artwork: DipRect,
+    pub lyric_line: DipRect,
     pub position_label: DipRect,
     pub progress_bar: DipRect,
     pub duration_label: DipRect,
@@ -2140,9 +2143,9 @@ pub fn island_notch_stats_detail_layout(
     }
 }
 
-/// Dedicated expanded layout for the Dynamic Island Media card:
-/// large rounded artwork on the left, track metadata + icon transport buttons
-/// on the right, and a full-width timeline bar with elapsed/total times below.
+/// Dedicated expanded layout for the Dynamic Island Media card: album artwork
+/// fills the backdrop, with track metadata, the available current lyric, and
+/// transport controls layered over a full-width timeline.
 pub fn island_media_detail_layout(
     width_dips: f32,
     header_h: f32,
@@ -2166,66 +2169,67 @@ pub fn island_media_detail_layout(
     let inner_t = panel.1 + 4.0;
     let inner_b = (panel.3 - 8.0).max(inner_t + 40.0);
 
-    // Bottom timeline row: `[elapsed] [==== progress ====] [duration]`
-    let timeline_h = 20.0;
-    let timeline_t = (inner_b - timeline_h).max(inner_t + 20.0);
+    let controls_center = (inner_b - 24.0).max(inner_t + 130.0);
+    let timeline_center = (controls_center - 60.0).max(inner_t + 105.0);
     let time_w = 34.0;
     let bar_gap = 6.0;
-    let position_label = (inner_l, timeline_t, inner_l + time_w, inner_b);
+    let position_label = (
+        inner_l,
+        timeline_center + 20.0,
+        inner_l + time_w,
+        timeline_center + 34.0,
+    );
     let duration_label = (
         (inner_r - time_w).max(inner_l + time_w),
-        timeline_t,
+        timeline_center + 20.0,
         inner_r,
-        inner_b,
+        timeline_center + 34.0,
     );
     let bar_l = position_label.2 + bar_gap;
     let bar_r = (duration_label.0 - bar_gap).max(bar_l + 12.0);
-    let bar_cy = (timeline_t + inner_b) * 0.5;
-    let progress_bar = (bar_l, bar_cy - 2.5, bar_r, bar_cy + 2.5);
+    let bar_cy = timeline_center;
+    let progress_bar = (bar_l, bar_cy - 11.0, bar_r, bar_cy + 11.0);
 
-    // Upper body above the timeline bar: artwork on the left, track + transport buttons on the right.
-    let upper_b = (timeline_t - 12.0).max(inner_t + 32.0);
-    let upper_h = (upper_b - inner_t).max(32.0);
-    let art_sz = upper_h.clamp(48.0, 108.0);
-    let art_t = inner_t + (upper_h - art_sz) * 0.5;
-    let artwork = (inner_l, art_t, inner_l + art_sz, art_t + art_sz);
-
-    let right_l = artwork.2 + 14.0;
-    let right_r = inner_r.max(right_l + 40.0);
-    let headline = (right_l, art_t + 2.0, right_r, (art_t + 24.0).min(upper_b));
+    let artwork = panel;
+    let headline = (inner_l, panel.1, inner_r, (panel.1 + 24.0).min(panel.3));
     let subtitle = (
-        right_l,
+        inner_l,
         headline.3 + 2.0,
-        right_r,
-        (headline.3 + 20.0).min(upper_b),
+        inner_r,
+        (headline.3 + 20.0).min(panel.3),
+    );
+    let lyric_line = (
+        inner_l + 12.0,
+        subtitle.3 + 20.0,
+        (inner_r - 12.0).max(inner_l + 24.0),
+        (progress_bar.1 - 20.0).max(subtitle.3 + 22.0),
     );
 
-    // Right-side icon transport buttons: Prev (36), Play/Pause (42), Next (36).
+    // Centered icon transport buttons: Prev (36), Play/Pause (42), Next (36).
     let side_btn = 36.0;
     let play_btn = 42.0;
     let btn_gap = 10.0;
     let cluster_w = side_btn + btn_gap + play_btn + btn_gap + side_btn;
-    let btn_x0 = right_l + ((right_r - right_l - cluster_w) * 0.5).max(0.0);
-    let btn_cy = (artwork.3 - play_btn * 0.5).max(subtitle.3 + play_btn * 0.5 + 4.0);
+    let btn_x0 = inner_l + ((inner_r - inner_l - cluster_w) * 0.5).max(0.0);
     let prev_rect = (
         btn_x0,
-        btn_cy - side_btn * 0.5,
+        controls_center - side_btn * 0.5,
         btn_x0 + side_btn,
-        btn_cy + side_btn * 0.5,
+        controls_center + side_btn * 0.5,
     );
     let play_x = prev_rect.2 + btn_gap;
     let play_rect = (
         play_x,
-        btn_cy - play_btn * 0.5,
+        controls_center - play_btn * 0.5,
         play_x + play_btn,
-        btn_cy + play_btn * 0.5,
+        controls_center + play_btn * 0.5,
     );
     let next_x = play_rect.2 + btn_gap;
     let next_rect = (
         next_x,
-        btn_cy - side_btn * 0.5,
+        controls_center - side_btn * 0.5,
         next_x + side_btn,
-        btn_cy + side_btn * 0.5,
+        controls_center + side_btn * 0.5,
     );
 
     IslandDetailLayout {
@@ -2237,6 +2241,7 @@ pub fn island_media_detail_layout(
         buttons: vec![prev_rect, play_rect, next_rect],
         media: Some(IslandMediaLayout {
             artwork,
+            lyric_line,
             position_label,
             progress_bar,
             duration_label,
@@ -3012,8 +3017,21 @@ pub(crate) struct IslandSystemLayout {
     pub(crate) section_headers: Vec<DipRect>,
     /// Stats metric tiles.
     pub(crate) tiles: Vec<DipRect>,
-    /// Column captions above the process rows.
+    /// Dividers between the Stats metric tiles.
+    pub(crate) metric_dividers: Vec<DipRect>,
+    /// Heading used by non-Stats system cards.
     pub(crate) row_header: Option<DipRect>,
+    /// Sortable Stats table column captions.
+    pub(crate) stats_header: Option<[DipRect; 4]>,
+    /// Clip rectangle for visible Stats process rows.
+    pub(crate) process_rows_viewport: Option<DipRect>,
+    /// Stats process table scrollbar track and thumb.
+    pub(crate) process_scroll_track: Option<DipRect>,
+    pub(crate) process_scroll_thumb: Option<DipRect>,
+    /// Current virtualized row window into the complete process list.
+    pub(crate) process_start_index: usize,
+    pub(crate) process_scroll_offset: f32,
+    pub(crate) process_scroll_max: f32,
     /// Network chart.
     pub(crate) chart: Option<DipRect>,
     /// Large readings: download/upload blocks, timer clock or day percent.
@@ -3121,16 +3139,18 @@ pub(crate) fn island_system_detail_layout(
     total_h: f32,
     bottom_inset: f32,
 ) -> IslandDetailLayout {
-    island_system_detail_layout_for_direction(
+    island_system_detail_layout_with_scroll_for_direction(
         card,
         width_dips,
         header_h,
         total_h,
         bottom_inset,
+        0.0,
         opentaskbar_ui::direction::direction(),
     )
 }
 
+#[cfg(test)]
 pub(crate) fn island_system_detail_layout_for_direction(
     card: &crate::widgets::island_system::SystemCard,
     width_dips: f32,
@@ -3139,7 +3159,47 @@ pub(crate) fn island_system_detail_layout_for_direction(
     bottom_inset: f32,
     direction: opentaskbar_ui::direction::Direction,
 ) -> IslandDetailLayout {
-    use crate::widgets::island_system::{COUNTDOWN_PRESETS, SystemCard, SystemSlider};
+    island_system_detail_layout_with_scroll_for_direction(
+        card,
+        width_dips,
+        header_h,
+        total_h,
+        bottom_inset,
+        0.0,
+        direction,
+    )
+}
+
+/// Expanded System & Controls layout with the Stats process-table scroll position.
+pub(crate) fn island_system_detail_layout_with_scroll(
+    card: &crate::widgets::island_system::SystemCard,
+    width_dips: f32,
+    header_h: f32,
+    total_h: f32,
+    bottom_inset: f32,
+    requested_scroll_offset: f32,
+) -> IslandDetailLayout {
+    island_system_detail_layout_with_scroll_for_direction(
+        card,
+        width_dips,
+        header_h,
+        total_h,
+        bottom_inset,
+        requested_scroll_offset,
+        opentaskbar_ui::direction::direction(),
+    )
+}
+
+fn island_system_detail_layout_with_scroll_for_direction(
+    card: &crate::widgets::island_system::SystemCard,
+    width_dips: f32,
+    header_h: f32,
+    total_h: f32,
+    bottom_inset: f32,
+    requested_scroll_offset: f32,
+    direction: opentaskbar_ui::direction::Direction,
+) -> IslandDetailLayout {
+    use crate::widgets::island_system::{COUNTDOWN_PRESETS, ProcessList, SystemCard, SystemSlider};
     let width = if width_dips.is_finite() {
         width_dips.max(120.0)
     } else {
@@ -3180,13 +3240,109 @@ pub(crate) fn island_system_detail_layout_for_direction(
             }
         }
         SystemCard::Stats(stats) => {
-            if stats.metrics.is_empty() {
-                system.rows.push((l, y, r, y + 36.0));
-            } else {
-                for (index, _) in stats.metrics.iter().enumerate() {
-                    let top = y + index as f32 * 50.0;
-                    system.tiles.push((l, top, r, top + 46.0));
+            const TILE_HEIGHT: f32 = 96.0;
+            const TILE_GAP: f32 = 12.0;
+            const PROCESS_HEADER_HEIGHT: f32 = 26.0;
+            const PROCESS_ROW_HEIGHT: f32 = 28.0;
+            const PROCESS_SCROLL_MAX_HEIGHT: f32 = 174.0;
+            const PROCESS_COLUMNS: [f32; 4] = [0.46, 0.17, 0.21, 0.16];
+
+            // V5 places up to three live metrics side by side, then keeps the
+            // complete process table in a bounded scroll viewport.
+            y = panel.1 + 4.0;
+            let metric_count = stats.metrics.len();
+            let metric_columns = metric_count.clamp(1, 3);
+            let metric_rows = metric_count.div_ceil(3);
+            let tile_extra = (extra_height / 4.0).min(12.0);
+            let tile_h = TILE_HEIGHT + tile_extra;
+            let tile_gap = 8.0;
+            let tile_w = ((w - TILE_GAP * (metric_columns.saturating_sub(1) as f32))
+                / metric_columns as f32)
+                .max(1.0);
+            for index in 0..metric_count {
+                let row = index / 3;
+                let column = index % 3;
+                let left = l + column as f32 * (tile_w + TILE_GAP);
+                let top = y + row as f32 * (tile_h + tile_gap);
+                system.tiles.push((left, top, left + tile_w, top + tile_h));
+                if column > 0 {
+                    let divider_x = left - TILE_GAP * 0.5;
+                    system.metric_dividers.push((
+                        divider_x,
+                        top + 6.0,
+                        divider_x + 1.0,
+                        top + tile_h - 6.0,
+                    ));
                 }
+            }
+            let grid_height = if metric_rows == 0 {
+                0.0
+            } else {
+                metric_rows as f32 * tile_h + metric_rows.saturating_sub(1) as f32 * tile_gap
+            };
+            let divider_y = y + grid_height + 8.0;
+            system
+                .metric_dividers
+                .push((l, divider_y, r, divider_y + 1.0));
+            let process_title = (l, divider_y + 7.0, r, divider_y + 25.0);
+            system.values.push(process_title);
+            let header_top = process_title.3 + 4.0;
+            let header_bottom = header_top + PROCESS_HEADER_HEIGHT;
+            let column_rects = {
+                let mut x = l;
+                let mut rects = [(0.0, 0.0, 0.0, 0.0); 4];
+                for (index, ratio) in PROCESS_COLUMNS.into_iter().enumerate() {
+                    let next_x = if index == PROCESS_COLUMNS.len() - 1 {
+                        r
+                    } else {
+                        x + w * ratio
+                    };
+                    let (left, right) =
+                        opentaskbar_ui::direction::mirror_span(direction, l, r, x, next_x);
+                    rects[index] = (left, header_top, right, header_bottom);
+                    x = next_x;
+                }
+                rects
+            };
+            system.stats_header = Some(column_rects);
+            buttons.extend(column_rects);
+
+            let rows_top = header_bottom;
+            let available_rows_bottom = (panel.3 - 5.0).max(rows_top);
+            let rows_height = (available_rows_bottom - rows_top).min(PROCESS_SCROLL_MAX_HEIGHT);
+            let rows_bottom = rows_top + rows_height;
+            let process_count = match &stats.processes {
+                ProcessList::Ready(rows) => rows.len(),
+                ProcessList::Status(_) => 1,
+            };
+            let body_height = (rows_height - PROCESS_HEADER_HEIGHT).max(0.0);
+            let process_body_top = rows_top + PROCESS_HEADER_HEIGHT;
+            let process_scroll_max =
+                (process_count as f32 * PROCESS_ROW_HEIGHT - body_height).max(0.0);
+            let process_scroll_offset =
+                island_detail_scroll_offset(requested_scroll_offset, process_scroll_max, 0.0);
+            let process_start_index = (process_scroll_offset / PROCESS_ROW_HEIGHT).floor() as usize;
+            let row_inset = process_scroll_offset % PROCESS_ROW_HEIGHT;
+            let visible_rows = ((body_height + row_inset) / PROCESS_ROW_HEIGHT).ceil() as usize;
+            for index in 0..visible_rows.min(process_count.saturating_sub(process_start_index)) {
+                let top = process_body_top + index as f32 * PROCESS_ROW_HEIGHT - row_inset;
+                system.rows.push((l, top, r, top + PROCESS_ROW_HEIGHT));
+            }
+            system.process_rows_viewport = Some((l, process_body_top, r, rows_bottom));
+            system.process_start_index = process_start_index;
+            system.process_scroll_offset = process_scroll_offset;
+            system.process_scroll_max = process_scroll_max;
+            if process_scroll_max > 0.0 && body_height > 0.0 {
+                let track = (r - 3.0, process_body_top, r, rows_bottom);
+                let content_height = process_count as f32 * PROCESS_ROW_HEIGHT;
+                let thumb_h = (body_height * body_height / content_height)
+                    .clamp(18.0f32.min(body_height), body_height);
+                let travel = body_height - thumb_h;
+                let thumb_top = process_body_top
+                    + travel * (process_scroll_offset / process_scroll_max).clamp(0.0, 1.0);
+                system.process_scroll_track = Some(track);
+                system.process_scroll_thumb =
+                    Some((track.0, thumb_top, track.2, thumb_top + thumb_h));
             }
         }
         SystemCard::Net(_) => {

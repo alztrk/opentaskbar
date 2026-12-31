@@ -957,15 +957,91 @@ fn detail_rows_use_full_width_when_the_summary_and_actions_fit() {
 }
 
 #[test]
+fn expanded_media_detail_uses_only_the_current_cached_synced_lyric() {
+    let mut settings = opentaskbar_core::settings::DockSettings::default();
+    settings.set_media_lyrics_enabled(true);
+    let mut runtime = crate::widgets::WidgetRuntime::default();
+    if let Ok(mut media) = runtime.media_session.lock() {
+        media.title = "Test track".to_owned();
+        media.artist = "Test artist".to_owned();
+        media.position_secs = 12;
+        media.duration_secs = 180;
+        media.position_secs_f64 = 12.0;
+        media.duration_secs_f64 = 180.0;
+    } else {
+        panic!("media snapshot lock");
+    }
+    let track_key = crate::widgets::lyrics::track_key("Test track", "Test artist");
+    let mut lyrics = crate::widgets::lyrics::LyricsCache::new();
+    lyrics.insert(crate::widgets::lyrics::SyncedLyrics::from_lrc(
+        track_key,
+        "[00:10.00]Current synced line\n[00:20.00]Next synced line",
+    ));
+    runtime.lyrics = Some(std::sync::Arc::new(std::sync::Mutex::new(lyrics)));
+
+    let inputs = DetailInputs {
+        settings: &settings,
+        is_dark: true,
+        width_dips: MEDIA_EXPANDED_WIDTH_DIPS,
+        height_dips: MEDIA_EXPANDED_HEIGHT_DIPS,
+        maximized_progress: 0.0,
+        header_height_dips: MEDIA_EXPANDED_HEADER_DIPS,
+        bottom_inset: DETAILS_BOTTOM_WITH_DOTS_DIPS,
+        scroll_offset: 0.0,
+        notch_stats: false,
+        allow_open_full: false,
+        copied_clip: None,
+        media_scrub_ratio: None,
+        hovered_media_bar: false,
+        clock: ClockDetailInputs::default(),
+    };
+    let detail = build_detail_model(&mut runtime, "media", &inputs);
+    assert_eq!(
+        detail
+            .media
+            .as_ref()
+            .and_then(|media| media.lyric_line.as_deref()),
+        Some("Current synced line")
+    );
+}
+
+#[test]
+fn media_expanded_layout_matches_v5_body_and_reserves_native_page_dots() {
+    let layout = island_media_detail_layout(
+        MEDIA_EXPANDED_WIDTH_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        MEDIA_EXPANDED_HEIGHT_DIPS,
+        DETAILS_BOTTOM_WITH_DOTS_DIPS,
+    );
+    let media = layout.media.as_ref().unwrap();
+    let controls_center = (layout.buttons[1].1 + layout.buttons[1].3) * 0.5;
+    let timeline_center = (media.progress_bar.1 + media.progress_bar.3) * 0.5;
+    let page_dots_center = MEDIA_EXPANDED_HEIGHT_DIPS - 9.0;
+
+    assert_eq!(layout.panel.3, 302.0, "V5 Media body height");
+    assert_eq!(layout.headline.1, layout.panel.1);
+    assert_eq!(media.artwork, layout.panel);
+    assert_eq!(media.progress_bar.3 - media.progress_bar.1, 22.0);
+    assert!((controls_center - 270.0).abs() < 0.1);
+    assert!((timeline_center - 210.0).abs() < 0.1);
+    assert!(
+        layout.buttons[1].3 < page_dots_center - 2.5,
+        "play control must clear the native page-dot footer"
+    );
+}
+
+#[test]
 fn maximized_detail_layouts_use_available_height_without_stretching_artwork() {
     let height = 360.0;
     let inset = island_geo::DETAILS_PADDING_BOTTOM_DIPS;
     let media = island_media_detail_layout(560.0, MEDIA_EXPANDED_HEADER_DIPS, height, inset);
     let media_body = media.media.as_ref().unwrap();
     assert_eq!(media.panel.3, height - inset);
-    assert!(media_body.artwork.3 - media_body.artwork.1 <= 108.0);
-    assert!(media_body.artwork.3 < media_body.progress_bar.1);
+    assert_eq!(media_body.artwork, media.panel);
+    assert!(media_body.lyric_line.1 > media.headline.3);
+    assert!(media_body.lyric_line.3 < media_body.progress_bar.1);
     assert!(media_body.progress_bar.3 <= media.panel.3);
+    assert!(media_body.progress_bar.3 < media.buttons[0].1);
 
     let clock = island_clock_detail_layout_with_notes(
         540.0,
@@ -997,41 +1073,64 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     let stats_card = SystemCard::Stats(StatsCard {
         metrics: vec![
             StatsMetric {
+                kind: crate::widgets::IslandStatsMetricKind::Cpu,
                 label: "CPU".into(),
                 value: "28%".into(),
                 temperature: None,
                 history: vec![0.2, 0.3],
             },
             StatsMetric {
+                kind: crate::widgets::IslandStatsMetricKind::Gpu,
                 label: "GPU".into(),
                 value: "16%".into(),
                 temperature: Some("54°C".into()),
                 history: vec![0.1, 0.2],
             },
             StatsMetric {
+                kind: crate::widgets::IslandStatsMetricKind::Memory,
                 label: "RAM".into(),
                 value: "8/16 GB".into(),
                 temperature: None,
                 history: vec![0.3, 0.4],
             },
         ],
-        app_label: "App".into(),
+        process_label: "Processes".into(),
+        name_label: "Application".into(),
         cpu_label: "CPU".into(),
+        memory_label: "RAM".into(),
+        gpu_label: "GPU".into(),
+        process_sort: crate::widgets::StatsProcessSort::Cpu,
+        process_sort_descending: true,
         processes: ProcessList::Ready(vec![
             ProcessRow {
                 name: "Chrome".into(),
                 icon: None,
-                value: "12%".into(),
+                cpu_percent: Some(12.0),
+                memory_bytes: 512 * 1024 * 1024,
+                gpu_percent: Some(4.0),
+                cpu_text: "12%".into(),
+                memory_text: "512 MB".into(),
+                gpu_text: "4%".into(),
             },
             ProcessRow {
                 name: "Code".into(),
                 icon: None,
-                value: "8%".into(),
+                cpu_percent: Some(8.0),
+                memory_bytes: 256 * 1024 * 1024,
+                gpu_percent: None,
+                cpu_text: "8%".into(),
+                memory_text: "256 MB".into(),
+                gpu_text: "–".into(),
             },
             ProcessRow {
                 name: "Terminal".into(),
                 icon: None,
-                value: "5%".into(),
+                cpu_percent: Some(5.0),
+                memory_bytes: 128 * 1024 * 1024,
+                gpu_percent: None,
+                cpu_text: "5%".into(),
+                memory_text: "128 MB".into(),
+                gpu_text: "–".into(),
             },
         ]),
     });
@@ -1044,13 +1143,10 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     );
     let sys = stats_layout.system.as_ref().unwrap();
     assert_eq!(sys.tiles.len(), 3);
-    assert_eq!(sys.rows.len(), 0);
+    assert_eq!(sys.rows.len(), 3);
     assert!(sys.row_header.is_none());
-    assert!(
-        sys.tiles.windows(2).all(|rows| {
-            rows[0].0 == rows[1].0 && rows[0].2 == rows[1].2 && rows[0].3 < rows[1].1
-        })
-    );
+    assert!(sys.stats_header.is_some());
+    assert!(sys.tiles.windows(2).all(|tiles| tiles[0].2 < tiles[1].0));
     assert!(
         sys.tiles.last().unwrap().3 <= stats_layout.panel.3,
         "last metric row {:?} must fit inside the expanded panel {:?}",
@@ -1065,8 +1161,67 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         island_geo::DETAILS_PADDING_BOTTOM_DIPS,
     );
     let max_sys = maximized.system.as_ref().unwrap();
-    assert_eq!(max_sys.tiles, sys.tiles);
-    assert!(max_sys.tiles.last().unwrap().3 < maximized.panel.3);
+    assert!(max_sys.tiles[0].3 > sys.tiles[0].3);
+    assert!(
+        max_sys.process_rows_viewport.unwrap().3 > sys.process_rows_viewport.unwrap().3,
+        "maximized stats cards should expose more of the process table"
+    );
+    assert!(max_sys.rows[1].3 < maximized.panel.3);
+
+    let mut many_processes = stats_card.clone();
+    let SystemCard::Stats(stats) = &mut many_processes else {
+        unreachable!();
+    };
+    stats.processes = ProcessList::Ready(
+        (0..40)
+            .map(|index| ProcessRow {
+                name: format!("process-{index}"),
+                icon: None,
+                cpu_percent: Some(index as f32),
+                memory_bytes: index * 1024,
+                gpu_percent: None,
+                cpu_text: format!("{index}%"),
+                memory_text: format!("{index} MB"),
+                gpu_text: "–".to_owned(),
+            })
+            .collect(),
+    );
+    let table_height = MEDIA_EXPANDED_HEADER_DIPS + many_processes.expanded_height();
+    let initial_table = island_system_detail_layout_with_scroll(
+        &many_processes,
+        378.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        table_height,
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+        0.0,
+    );
+    let scrolled_table = island_system_detail_layout_with_scroll(
+        &many_processes,
+        378.0,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        table_height,
+        island_geo::DETAILS_PADDING_BOTTOM_DIPS,
+        96.0,
+    );
+    let initial_sys = initial_table.system.as_ref().unwrap();
+    let scrolled_sys = scrolled_table.system.as_ref().unwrap();
+    assert!(initial_sys.process_scroll_max > 0.0);
+    assert!(
+        initial_sys.rows.len() < 40,
+        "rows are virtualized to the viewport"
+    );
+    assert_eq!(scrolled_sys.process_start_index, 3);
+    assert_eq!(
+        scrolled_sys.row_header, initial_sys.row_header,
+        "header stays fixed"
+    );
+    assert!(
+        scrolled_sys.rows[0].1 < initial_sys.rows[0].1,
+        "scrolling moves rows while retaining their complete data model"
+    );
+    assert!(
+        scrolled_sys.process_scroll_thumb.unwrap().1 > initial_sys.process_scroll_thumb.unwrap().1
+    );
 
     let net_card = SystemCard::Net(NetCard {
         down_label: "Download".into(),

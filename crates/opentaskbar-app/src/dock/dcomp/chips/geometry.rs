@@ -78,12 +78,15 @@ pub struct IslandOverlayRender<'a> {
 }
 
 /// Media-specific data rendered inside the expanded Dynamic Island Media card.
+#[derive(Clone)]
 pub struct IslandMediaDetail {
     pub has_media: bool,
     pub playing: bool,
     pub position_text: String,
     pub duration_text: String,
     pub progress: Option<f32>,
+    /// Current synced line only; the provider does not expose a full lyric window.
+    pub lyric_line: Option<String>,
     /// Whether the provider supports seeking (hover shows the thumb instead of a read-only bar).
     pub can_seek: bool,
     /// Pointer is over the timeline bar (thumb grows; 1 s tick repaints so no new timer).
