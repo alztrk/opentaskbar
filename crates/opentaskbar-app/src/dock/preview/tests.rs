@@ -554,3 +554,37 @@ fn preview_hover_never_activates_window_while_click_still_activates() {
         "explicit card click must still activate/restore the clicked window"
     );
 }
+
+#[test]
+fn win10_rounded_clip_guards_preview_flyout_and_menu_popups() {
+    let preview_src = include_str!("../preview.rs");
+    let show_fn = preview_src
+        .split("pub fn show_anchored(")
+        .nth(1)
+        .expect("show_anchored")
+        .split("fn paint(")
+        .next()
+        .unwrap_or_default();
+    let clip_pos = show_fn
+        .find("clip_win10_rounded_popup(self.hwnd as usize, total_w, total_h, OUTER_CORNER_DIPS, dpi)")
+        .expect("show_anchored must clip Win10 rounded region using OUTER_CORNER_DIPS");
+    let show_pos = show_fn
+        .find("ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)")
+        .expect("show_anchored must show preview window");
+    assert!(
+        clip_pos < show_pos,
+        "preview popup must apply Win10 rounded clip before showing"
+    );
+
+    let menu_src = include_str!("../../../../opentaskbar-ui/src/menu/input.rs");
+    assert!(
+        menu_src.contains("clip_win10_rounded_popup("),
+        "borderless context menu must apply Win10 rounded popup clip"
+    );
+
+    let flyout_src = include_str!("../../../../opentaskbar-ui/src/flyout/render/methods.rs");
+    assert!(
+        flyout_src.contains("clip_win10_rounded_popup("),
+        "borderless flyout must reuse clip_win10_rounded_popup"
+    );
+}
