@@ -1207,10 +1207,10 @@ impl RawVariant {
         var
     }
 
-    fn from_i32(value: i32) -> Self {
+    fn from_u32(value: u32) -> Self {
         let mut var = Self::empty();
-        var.vt = VT_I4;
-        var.data.l_val = value;
+        var.vt = VT_UI4;
+        var.data.ul_val = value;
         var
     }
 
@@ -1587,7 +1587,7 @@ fn set_wmi_brightness(method_path: &str, level: u8) -> Result<(), BrightnessErro
         let in_params = unsafe { in_sig.SpawnInstance(0) }
             .map_err(|e| BrightnessError::IoFailed(format!("WMI SpawnInstance failed: {e}")))?;
 
-        wbem_put(&in_params, w!("Timeout"), &RawVariant::from_i32(0))
+        wbem_put(&in_params, w!("Timeout"), &RawVariant::from_u32(0))
             .map_err(|hr| BrightnessError::IoFailed(format!("WMI Put(Timeout) failed: {hr:?}")))?;
         wbem_put(
             &in_params,
