@@ -66,6 +66,15 @@ struct Signal {
 }
 
 impl Signal {
+    fn store_level(&self, level: VolumeLevel) {
+        self.latest.store(level.pack(), Ordering::Release);
+    }
+
+    fn take_level(&self) -> VolumeLevel {
+        self.pending.store(false, Ordering::Release);
+        VolumeLevel::unpack(self.latest.load(Ordering::Acquire))
+    }
+
     fn post(&self, msg: u32) {
         // SAFETY: `PostMessageW` is thread-safe; a destroyed window only makes it fail.
         unsafe {
@@ -99,7 +108,7 @@ mod notifier {
                 return Ok(());
             };
             let level = VolumeLevel::from_scalar(data.fMasterVolume, data.bMuted.as_bool());
-            self.signal.latest.store(level.pack(), Ordering::Release);
+            self.signal.store_level(level);
             if !self.signal.pending.swap(true, Ordering::AcqRel) {
                 self.signal.post(self.signal.level_msg);
             }
@@ -204,14 +213,14 @@ impl VolumeWatcher {
             );
             (endpoint, level)
         };
+        self.signal.store_level(level);
         self.endpoint = Some(endpoint);
         Some(level)
     }
 
     /// Newest reading for a queued level message; re-arms the next post.
     pub fn take_level(&self) -> VolumeLevel {
-        self.signal.pending.store(false, Ordering::Release);
-        VolumeLevel::unpack(self.signal.latest.load(Ordering::Acquire))
+        self.signal.take_level()
     }
 
     fn unbind(&mut self) {

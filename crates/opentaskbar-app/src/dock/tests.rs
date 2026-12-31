@@ -6685,8 +6685,26 @@ fn reentrant_volume_key_maps_actions_and_runs_without_dismissing_popups() {
         "reentrant WM_APP_VOLUME_KEY must apply the Core Audio action directly"
     );
     assert!(
-        !vol_snippet.contains("dismiss_active_flyout"),
-        "adjusting volume must not dismiss the currently open flyout"
+        !vol_snippet.contains("dismiss_active_flyout")
+            && !vol_snippet.contains("dismiss_active_menu"),
+        "reentrant WM_APP_VOLUME_KEY branch must not dismiss open popups"
+    );
+
+    let handler_start = wndproc_src
+        .find("fn handle_volume_key_reentrant(")
+        .expect("reentrant volume-key helper definition");
+    let handler_end = wndproc_src[handler_start + 1..]
+        .find("\nfn ")
+        .map_or(wndproc_src.len(), |offset| handler_start + 1 + offset);
+    let handler_body = &wndproc_src[handler_start..handler_end];
+    assert!(
+        handler_body.contains("apply_volume_key_action(action)"),
+        "reentrant volume-key helper must apply the volume action"
+    );
+    assert!(
+        !handler_body.contains("dismiss_active_flyout")
+            && !handler_body.contains("dismiss_active_menu"),
+        "handle_volume_key_reentrant must not dismiss the currently open flyout or menu"
     );
 }
 
