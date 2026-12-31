@@ -102,17 +102,34 @@ fn chinese_month_day_weekday_spells_the_weekday_out() {
 }
 
 #[test]
-fn weather_forecast_labels_tomorrow_and_formats_fahrenheit() {
+fn weather_forecast_labels_keep_three_days_and_include_localized_dates() {
     let root = serde_json::json!({
         "daily": {
-            "time": ["2026-11-26","2026-11-27","2026-11-28","2026-11-29"],
-            "temperature_2m_max": [10.0,11.0,12.0,13.0],
-            "temperature_2m_min": [4.0,5.0,6.0,7.0],
-            "weather_code": [0,0,3,0]
+            "time": [
+                "2026-12-29","2026-12-30","2026-12-31",
+                "2027-01-01","2027-01-02","2027-01-03"
+            ],
+            "temperature_2m_max": [10.0,11.0,12.0,13.0,14.0,15.0],
+            "temperature_2m_min": [4.0,5.0,6.0,7.0,8.0,9.0],
+            "weather_code": [0,0,3,0,61,0]
         }
     });
     let days = parse_weather_forecast(&root);
-    assert_eq!(days[0].0, loc::t(loc::Key::WeatherTomorrow));
+    let tomorrow =
+        format_month_day_label(loc::language(), 12, 30, loc::t(loc::Key::WeatherTomorrow));
+    let following_day = format_month_day_label(
+        loc::language(),
+        12,
+        31,
+        &weekday_short_name(weekday_of(2026, 12, 31)),
+    );
+    assert_eq!(days.len(), 3);
+    assert_eq!(days[0].0, tomorrow);
+    assert_eq!(days[1].0, following_day);
+    assert_eq!(
+        format_month_day_label("zh-CN", 12, 29, "今天"),
+        "12月29日 今天"
+    );
     assert_eq!(
         format_temperature(10.0, TemperatureUnit::Fahrenheit),
         "50°F"

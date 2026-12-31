@@ -37,6 +37,49 @@ fn settings_file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime
         .map(|metadata| (metadata.len(), metadata.modified().ok()))
 }
 
+fn merge_secondary_shell_button_settings(
+    edited: &mut DockSettings,
+    scoped_baseline: &DockSettings,
+    baseline: &DockSettings,
+) {
+    for (edited, scoped, global) in [
+        (
+            &mut edited.show_start_button,
+            scoped_baseline.show_start_button,
+            baseline.show_start_button,
+        ),
+        (
+            &mut edited.show_search_button,
+            scoped_baseline.show_search_button,
+            baseline.show_search_button,
+        ),
+        (
+            &mut edited.show_task_view_button,
+            scoped_baseline.show_task_view_button,
+            baseline.show_task_view_button,
+        ),
+        (
+            &mut edited.show_notification_center_button,
+            scoped_baseline.show_notification_center_button,
+            baseline.show_notification_center_button,
+        ),
+        (
+            &mut edited.show_tray_button,
+            scoped_baseline.show_tray_button,
+            baseline.show_tray_button,
+        ),
+        (
+            &mut edited.show_recycle_bin,
+            scoped_baseline.show_recycle_bin,
+            baseline.show_recycle_bin,
+        ),
+    ] {
+        if *edited == scoped {
+            *edited = global;
+        }
+    }
+}
+
 /// Find a visible maximized application on this monitor, even when another
 /// monitor owns the foreground. Used only for explicit geometry diagnostics.
 fn maximized_monitor_frame(monitor: usize) -> Option<(usize, RECT)> {
@@ -243,14 +286,8 @@ impl DockState {
                     edited.show_on_all_monitors = baseline.show_on_all_monitors;
                     edited.mirror_main_dock = baseline.mirror_main_dock;
                     edited.secondary_widgets = baseline.secondary_widgets;
-                    edited.show_start_button = baseline.show_start_button;
-                    edited.show_search_button = baseline.show_search_button;
-                    edited.show_task_view_button = baseline.show_task_view_button;
-                    edited.show_notification_center_button =
-                        baseline.show_notification_center_button;
+                    merge_secondary_shell_button_settings(&mut edited, &scoped_baseline, baseline);
                     edited.show_desktop_button = baseline.show_desktop_button;
-                    edited.show_tray_button = baseline.show_tray_button;
-                    edited.show_recycle_bin = baseline.show_recycle_bin;
                     match baseline.extra.get("secondary_light_strip") {
                         Some(value) => {
                             edited
@@ -1108,7 +1145,8 @@ mod monitor_appbar_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::settings_file_stamp;
+    use super::{merge_secondary_shell_button_settings, settings_file_stamp};
+    use opentaskbar_core::settings::DockSettings;
 
     #[test]
     fn settings_file_stamp_tracks_file_changes() {
@@ -1128,5 +1166,35 @@ mod tests {
         assert_ne!(first.0, changed.0);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(settings_file_stamp(&path).is_none());
+    }
+
+    #[test]
+    fn secondary_dock_shell_removal_survives_profile_merge() {
+        let baseline = DockSettings {
+            show_start_button: true,
+            show_search_button: true,
+            show_task_view_button: true,
+            show_notification_center_button: true,
+            show_tray_button: true,
+            show_recycle_bin: true,
+            ..DockSettings::default()
+        };
+
+        let scoped_baseline = DockSettings {
+            show_search_button: false,
+            ..baseline.clone()
+        };
+        let mut edited = scoped_baseline.clone();
+        edited.show_start_button = false;
+        edited.show_task_view_button = false;
+
+        merge_secondary_shell_button_settings(&mut edited, &scoped_baseline, &baseline);
+
+        assert!(!edited.show_start_button);
+        assert!(!edited.show_task_view_button);
+        assert!(edited.show_search_button);
+        assert!(edited.show_notification_center_button);
+        assert!(edited.show_tray_button);
+        assert!(edited.show_recycle_bin);
     }
 }
