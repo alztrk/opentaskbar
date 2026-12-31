@@ -460,12 +460,12 @@ fn is_dock_image(file_name: &str) -> bool {
 fn stuck_dock(
     holders: &[u32],
     age: impl Fn(u32) -> Option<std::time::Duration>,
-    shows_window: impl Fn(u32) -> bool,
+    shows_window: impl Fn(u32) -> Option<bool>,
 ) -> Option<u32> {
     let &[pid] = holders else {
         return None;
     };
-    (age(pid)? >= STUCK_DOCK_MIN_AGE && !shows_window(pid)).then_some(pid)
+    (age(pid)? >= STUCK_DOCK_MIN_AGE && !shows_window(pid)?).then_some(pid)
 }
 
 /// Ends a dock whose teardown hung after its windows were gone. Releases up to
@@ -475,13 +475,23 @@ fn stuck_dock(
 fn end_stuck_dock() -> bool {
     use opentaskbar_core::single_instance::{MUTEX_NAME, holders};
 
-    if running_dock_pid().is_some() {
+    if !holders(crate::uninstall_cleanup::UNINSTALL_CLEANUP_MUTEX, |_| true).is_empty()
+        || running_dock_pid().is_some()
+    {
         return false;
     }
     let owners = holders(MUTEX_NAME, is_dock_image);
     let Some(pid) = stuck_dock(&owners, process_age, process_shows_window) else {
         return false;
     };
+    // The owner may have exited or changed state while its age and windows were
+    // inspected. Fail closed unless it is still the sole, old, windowless owner.
+    if !holders(crate::uninstall_cleanup::UNINSTALL_CLEANUP_MUTEX, |_| true).is_empty()
+        || holders(MUTEX_NAME, is_dock_image) != [pid]
+        || stuck_dock(&[pid], process_age, process_shows_window) != Some(pid)
+    {
+        return false;
+    }
     let ended = terminate_dock(pid, |image| {
         std::path::Path::new(image)
             .file_name()
@@ -526,8 +536,8 @@ fn process_age(pid: u32) -> Option<std::time::Duration> {
 }
 
 #[cfg(windows)]
-fn process_shows_window(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+fn process_shows_window(pid: u32) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, SetLastError};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
     };
@@ -550,9 +560,16 @@ fn process_shows_window(pid: u32) -> bool {
     let mut search = Search { pid, found: false };
     // SAFETY: the callback only runs during this call and `search` outlives it.
     unsafe {
-        EnumWindows(Some(visit), &raw mut search as LPARAM);
+        SetLastError(0);
+        let completed = EnumWindows(Some(visit), &raw mut search as LPARAM) != 0;
+        if search.found {
+            return Some(true);
+        }
+        if !completed && GetLastError() != 0 {
+            return None;
+        }
     }
-    search.found
+    Some(false)
 }
 
 /// How a manual `--restore` left the running dock.
@@ -1406,13 +1423,14 @@ mod startup_order_tests {
         use super::{STUCK_DOCK_MIN_AGE, stuck_dock};
 
         let old = |_| Some(STUCK_DOCK_MIN_AGE);
-        let hidden = |_| false;
+        let hidden = |_| Some(false);
         assert_eq!(stuck_dock(&[7], old, hidden), Some(7));
         assert_eq!(stuck_dock(&[], old, hidden), None);
         assert_eq!(stuck_dock(&[7, 8], old, hidden), None);
-        assert_eq!(stuck_dock(&[7], old, |_| true), None);
+        assert_eq!(stuck_dock(&[7], old, |_| Some(true)), None);
+        assert_eq!(stuck_dock(&[7], old, |_| None), None);
         assert_eq!(stuck_dock(&[7], |_| None, hidden), None);
-        let starting = STUCK_DOCK_MIN_AGE - std::time::Duration::from_secs(1);
+        let starting = STUCK_DOCK_MIN_AGE.saturating_sub(std::time::Duration::from_secs(1));
         assert_eq!(stuck_dock(&[7], |_| Some(starting), hidden), None);
     }
 

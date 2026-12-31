@@ -83,7 +83,7 @@ struct Owned(HANDLE);
 
 impl Owned {
     fn new(handle: HANDLE) -> Option<Self> {
-        (!handle.is_null() && handle != INVALID_HANDLE_VALUE).then_some(Self(handle))
+        (!handle.is_null() && handle != INVALID_HANDLE_VALUE).then(|| Self(handle))
     }
 }
 
