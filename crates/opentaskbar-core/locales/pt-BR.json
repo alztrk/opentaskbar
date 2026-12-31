@@ -952,7 +952,7 @@
     "ChipLookOriginalDesc": "Layout clássico deste widget",
     "ChipLookRingDesc": "Anel de progresso ao lado do valor",
     "ChipLookSegmentsDesc": "Valor e tempo restante sobre seis etapas",
-    "ChipLookPrayerRemainingDesc": "Tempo que falta para a próxima oração",
+    "ChipLookPrayerRemainingDesc": "Tempo restante até a próxima oração",
     "ChipLookRemainingDesc": "Tempo restante sobre uma barra de progresso",
     "ChipLookMinimalDesc": "Valor principal com o mínimo de detalhes",
     "ChipLookCityDesc": "Mostrador com a hora e o nome da cidade",

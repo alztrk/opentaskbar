@@ -13,7 +13,7 @@
 use crate::dock::dcomp::*;
 use opentaskbar_core::settings::{StorageAppearance, SystemStatsAppearance};
 use opentaskbar_ui::chip_spec::{StorageChipEntry, SystemStatColumn};
-use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
+use windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush;
 
 /// Text sizes in these opt-in Stats/Storage painters are design points
 /// authored for the default 13 px UI font, so they must scale with the user's

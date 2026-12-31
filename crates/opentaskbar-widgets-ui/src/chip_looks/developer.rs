@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::developer::{delivery_rate, format_delta, project_status, snapshot, status};
-use opentaskbar_ui::chip_look::next_milestone;
 use opentaskbar_ui::chip_marks::DAY_COLUMNS;
 use telemetry::{DeveloperData as Data, DeveloperError as Error, DeveloperWidget as Widget};
 

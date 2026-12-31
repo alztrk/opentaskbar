@@ -9,7 +9,6 @@ use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, ID2D1SolidColorBrush
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::core::Result;
 
-use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::NetSpeedAppearance;
 
 use crate::dock::dcomp::*;

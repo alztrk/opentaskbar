@@ -6,7 +6,7 @@
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 
 use opentaskbar_core::settings::OpenCodeAppearance;
-use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
+use windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_RANGE, IDWriteTypography};
 
 use crate::dock::dcomp::*;

@@ -679,7 +679,7 @@ mod tests {
             social_twitch_handle: "deniz".into(),
             ..DockSettings::default()
         };
-        settings.set_chip_look("social_twitch", ChipLook::Badge);
+        settings.set_chip_look("social_twitch", ChipLook::Stripe);
         let runtime = WidgetRuntime::with_settings(&settings);
         let mut captured = followers(Some(312), 950);
         captured.last_fetch = Some(Instant::now());
