@@ -16,6 +16,8 @@ struct ButtonConfig {
     focused: bool,
 }
 
+type ButtonClickHandler = dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static;
+
 #[derive(Clone, Debug)]
 pub struct SidebarNavState {
     pub count_badge: Option<String>,
@@ -54,9 +56,9 @@ pub fn button_with_state(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     button_with_metrics(
-        id,
+        id.into(),
         theme,
-        label,
+        label.into(),
         None,
         ButtonConfig {
             variant,
@@ -65,7 +67,7 @@ pub fn button_with_state(
             focus_handle: None,
             focused: false,
         },
-        on_click,
+        Box::new(on_click),
     )
 }
 
@@ -80,9 +82,9 @@ pub fn button_with_focus(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     button_with_metrics(
-        id,
+        id.into(),
         theme,
-        label,
+        label.into(),
         None,
         ButtonConfig {
             variant,
@@ -91,7 +93,7 @@ pub fn button_with_focus(
             focus_handle: Some(focus_handle),
             focused: false,
         },
-        on_click,
+        Box::new(on_click),
     )
 }
 
@@ -104,9 +106,9 @@ pub(crate) fn button_with_accessible_label(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     button_with_metrics(
-        id,
+        id.into(),
         theme,
-        label,
+        label.into(),
         Some(accessible_label.into()),
         ButtonConfig {
             variant,
@@ -115,7 +117,7 @@ pub(crate) fn button_with_accessible_label(
             focus_handle: None,
             focused: false,
         },
-        on_click,
+        Box::new(on_click),
     )
 }
 
@@ -134,13 +136,13 @@ fn plain_button_variant(variant: ButtonVariant) -> PlainButtonVariant {
 }
 
 fn button_with_metrics(
-    id: impl Into<gpui::ElementId>,
+    id: gpui::ElementId,
     theme: &UiTheme,
-    label: impl Into<SharedString>,
+    label: SharedString,
     accessible_label: Option<SharedString>,
     config: ButtonConfig,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
+    on_click: Box<ButtonClickHandler>,
+) -> AnyElement {
     let ButtonConfig {
         variant,
         enabled,
@@ -150,7 +152,6 @@ fn button_with_metrics(
     } = config;
     let metrics = size.metrics();
     let colors = button_colors(theme, variant);
-    let label = label.into();
     let dialog = size == ButtonSize::Dialog;
     let dialog_ring = dialog && focused;
     let border = if dialog_ring {
@@ -176,7 +177,6 @@ fn button_with_metrics(
     let focus_width = if dialog && focused { 2.0 } else { 1.0 };
     let min_h = metrics.min_height().unwrap_or(CONTROL_HEIGHT);
     let suppress_tab = !enabled && focus_handle.is_some();
-    let id: gpui::ElementId = id.into();
     // Enabled buttons without a caller handle get one kept by a lazy wrapper,
     // identical to the internal tab stop, so their node reports keyboard focus.
     let track_focus = enabled && focus_handle.is_none();
@@ -221,7 +221,7 @@ fn button_with_metrics(
                 .bg(button_paint(colors.bg))
                 .opacity(BUTTON_ACTIVE_OPACITY)
         })
-        .on_click(on_click);
+        .on_click(move |event, window, app| on_click(event, window, app));
     if let Some(accessible_label) = accessible_label {
         button = button.accessible_label(accessible_label);
     }

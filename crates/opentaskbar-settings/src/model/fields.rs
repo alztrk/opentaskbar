@@ -6,6 +6,28 @@ use crate::components::{FocusPolicy, apply_focus_ring};
 use crate::*;
 use opentaskbar_ui::text_input::{TextInput, selected_text_line};
 
+type EnumDropdownCallback<T> =
+    dyn Fn(&mut SettingsView, T, &mut Window, &mut Context<SettingsView>) + 'static;
+type SliderStepCallback =
+    dyn Fn(&mut SettingsView, usize, &mut Window, &mut Context<SettingsView>) + 'static;
+
+struct EnumDropdownBuild<T> {
+    id: String,
+    enabled: bool,
+    options: Vec<(SharedString, T)>,
+    current: T,
+    callback: std::rc::Rc<EnumDropdownCallback<T>>,
+}
+
+struct SliderBuild {
+    id: &'static str,
+    enabled: bool,
+    ratio: f32,
+    steps: usize,
+    label: SharedString,
+    on_step: Box<SliderStepCallback>,
+}
+
 /// Handler for a [`BoolSwitchBinding::Custom`] toggle; receives the window like the
 /// old `cx.listener` closures did.
 pub(crate) type BoolToggleHandler =
@@ -185,21 +207,48 @@ impl SettingsView {
         T: Copy + Eq + 'static,
         F: Fn(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     {
+        let build = EnumDropdownBuild {
+            id: id.into(),
+            enabled,
+            options: options
+                .into_iter()
+                .map(|(label, value)| (label.into(), value))
+                .collect(),
+            current,
+            callback: std::rc::Rc::new(on_select),
+        };
+        self.enum_dropdown_win_with_state_erased(t, build, cx)
+    }
+
+    fn enum_dropdown_win_with_state_erased<T>(
+        &self,
+        t: &UiTheme,
+        build: EnumDropdownBuild<T>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div
+    where
+        T: Copy + Eq + 'static,
+    {
+        let EnumDropdownBuild {
+            id,
+            enabled,
+            options,
+            current,
+            callback,
+        } = build;
         let entity = cx.entity().downgrade();
-        let callback = std::rc::Rc::new(on_select);
         let opts = options
             .into_iter()
             .map(|(label, value)| {
                 let entity = entity.clone();
                 let callback = callback.clone();
                 DropdownOption {
-                    label: label.into(),
+                    label,
                     flag_path: None,
                     glyph: None,
                     selected: current == value,
                     on_select: std::rc::Rc::new(move |win, app| {
-                        let callback = callback.clone();
-                        let _ = entity.update(app, move |this, cx| {
+                        let _ = entity.update(app, |this, cx| {
                             this.open_dropdown = None;
                             callback(this, value, win, cx);
                         });
@@ -424,8 +473,32 @@ impl SettingsView {
     where
         F: Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
     {
+        let build = SliderBuild {
+            id,
+            enabled,
+            ratio,
+            steps,
+            label: label.into(),
+            on_step: Box::new(on_step),
+        };
+        self.setting_slider_with_state_erased(t, build, cx)
+    }
+
+    fn setting_slider_with_state_erased(
+        &self,
+        t: &UiTheme,
+        build: SliderBuild,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let SliderBuild {
+            id,
+            enabled,
+            ratio,
+            steps,
+            label,
+            on_step,
+        } = build;
         let entity = cx.entity().downgrade();
-        let on_step = std::rc::Rc::new(on_step);
         let max_idx = steps.max(2) - 1;
         let max = max_idx as f32;
         let clamped = if ratio.is_finite() {
@@ -441,7 +514,6 @@ impl SettingsView {
                 cx,
             )
         });
-        let label: SharedString = label.into();
         let value_text = label.clone();
         let slider_theme = crate::plainui_theme::slider_theme(t);
         // The readout beside the track is the value a screen reader announces;
@@ -454,8 +526,7 @@ impl SettingsView {
                 .value_format(move |_| value_text.to_string())
                 .on_change(move |value, win, app| {
                     let index = value.round().clamp(0.0, max) as usize;
-                    let on_step = on_step.clone();
-                    let _ = entity.update(app, move |this, cx| on_step(this, index, win, cx));
+                    let _ = entity.update(app, |this, cx| on_step(this, index, win, cx));
                 });
             if let Some(focus) = focus {
                 slider = slider.focus_handle(focus);
