@@ -574,11 +574,6 @@ pub(crate) fn probe_logitech_with_budget(
     result
 }
 
-pub fn probe_logitech(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
-    let budget = Budget::new(950);
-    probe_logitech_with_budget(devices, &budget, cancel)
-}
-
 // ---------------------------------------------------------------------------
 // Sağlayıcı 4: Razer 90 bayt feature report
 // ---------------------------------------------------------------------------
