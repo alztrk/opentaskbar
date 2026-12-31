@@ -5275,47 +5275,102 @@ impl DcompEngine {
                 }
             } else {
                 draw_text(&r.spec.title, &fmt_title, local(layout.title), &s_brush);
-                // Long status headlines step down in size before they are cut off.
-                let fmt_headline = self.fitted_text_format(
-                    &r.spec.headline,
-                    &[20.0, 17.0, 14.0, 12.0],
-                    1,
-                    layout.headline.2 - layout.headline.0,
-                )?;
-                draw_text(
-                    &r.spec.headline,
-                    &fmt_headline,
-                    local(layout.headline),
-                    &p_brush,
-                );
+                // Reuse the dock widget in the existing surface. A fixed wave phase keeps
+                // the detail cache independent of animation frames.
+                let headline = local(layout.headline);
+                let battery = r.spec.widget_id == "battery"
+                    && headline.right - headline.left >= 68.0
+                    && headline.bottom - headline.top >= 24.0;
+                let charge = r.spec.rows.first().and_then(|row| row.progress)
+                    .filter(|ratio| battery && ratio.is_finite());
+                if let Some(ratio) = charge {
+                    let chip = WidgetChipSpec::BatteryLiquid {
+                        present: true,
+                        percent: (ratio.clamp(0.0, 1.0) * 100.0).round() as u32,
+                        charging: r.spec.subtitle == loc::t(loc::Key::Charging),
+                        wave_phase: 0.0,
+                    };
+                    self.paint_widget_chip_surface_with_colors(
+                        &chip,
+                        (headline.right - headline.left).min(108.0),
+                        headline.bottom - headline.top,
+                        dpi,
+                        r.is_dark,
+                        WidgetInteraction::Idle,
+                        None,
+                        0.0,
+                        ChipChrome::Bare,
+                        &ChipPaintData::Live,
+                        r.system_colors,
+                        |_, _, _, paint| {
+                            let mut before = Matrix3x2::identity();
+                            dc.GetTransform(&mut before);
+                            let mut translated = before;
+                            translated.M31 += headline.left * dpi;
+                            translated.M32 += headline.top * dpi;
+                            dc.SetTransform(&translated);
+                            let result = paint(dc);
+                            dc.SetTransform(&before);
+                            result
+                        },
+                    )?;
+                } else {
+                    // Long status headlines step down in size before they are cut off.
+                    let fmt_headline = self.fitted_text_format(
+                        &r.spec.headline,
+                        &[20.0, 17.0, 14.0, 12.0],
+                        1,
+                        layout.headline.2 - layout.headline.0,
+                    )?;
+                    draw_text(
+                        &r.spec.headline,
+                        &fmt_headline,
+                        local(layout.headline),
+                        &p_brush,
+                    );
+                }
                 draw_text(&r.spec.subtitle, &fmt_sub, local(layout.subtitle), &s_brush);
 
                 let track = color_rgba(ink.0, ink.1, ink.2, if r.is_dark { 0.14 } else { 0.10 });
-                for (row, rect) in r.spec.rows.iter().zip(layout.rows.iter()) {
+                let quota = crate::widgets::telemetry::ai_provider_meta(&r.spec.widget_id).is_some();
+                let rows = r.spec.rows.iter().skip(usize::from(charge.is_some()));
+                for (row, rect) in rows.zip(layout.rows.iter()) {
                     let rc = local(*rect);
                     let text_bottom = if row.progress.is_some() {
                         rc.bottom - 7.0
                     } else {
                         rc.bottom
                     };
-                    // The label takes what it needs up to 58 %, the value gets the rest, so
-                    // neither is cut off while the other leaves space unused. Add a small
-                    // safety margin because `draw_text` lays out without tabular numerals.
-                    let max_label_w = (rc.right - rc.left) * 0.58;
-                    let label_w = (self.live_text_width(&row.label, &fmt_label, max_label_w) + 2.0)
-                        .min(max_label_w);
-                    draw_text(
-                        &row.label,
-                        &fmt_label,
-                        opentaskbar_design::d2d::d2d_rect(rc.left, rc.top, rc.left + label_w, text_bottom),
-                        &s_brush,
-                    );
-                    draw_text(
-                        &row.value,
-                        &fmt_value,
-                        opentaskbar_design::d2d::d2d_rect((rc.left + label_w + 8.0).min(rc.right), rc.top, rc.right, text_bottom),
-                        &p_brush,
-                    );
+                    // Reserve a trailing column for the percentage. Keep the full
+                    // label/value fallback for dense cards and non-quota readings.
+                    let reading = (quota && row.progress.is_some() && rc.right - rc.left >= 200.0)
+                        .then(|| row.value.split_once(" · ")).flatten();
+                    if let Some((percent, reset)) = reading {
+                        let column = rc.right - 48.0;
+                        let label_end = rc.left + (rc.right - rc.left) * 0.4;
+                        draw_text(&row.label, &fmt_label, opentaskbar_design::d2d::d2d_rect(rc.left, rc.top, label_end, text_bottom), &p_brush);
+                        draw_text(reset, &fmt_label, opentaskbar_design::d2d::d2d_rect(label_end + 8.0, rc.top, column, text_bottom), &s_brush);
+                        draw_text(percent, &fmt_value, opentaskbar_design::d2d::d2d_rect(column, rc.top, rc.right, text_bottom), &p_brush);
+                    } else {
+                        // The label takes what it needs up to 58 %, the value gets the rest, so
+                        // neither is cut off while the other leaves space unused. Add a small
+                        // safety margin because `draw_text` lays out without tabular numerals.
+                        let max_label_w = (rc.right - rc.left) * 0.58;
+                        let label_w = (self.live_text_width(&row.label, &fmt_label, max_label_w) + 2.0)
+                            .min(max_label_w);
+                        draw_text(
+                            &row.label,
+                            &fmt_label,
+                            opentaskbar_design::d2d::d2d_rect(rc.left, rc.top, rc.left + label_w, text_bottom),
+                            &s_brush,
+                        );
+                        draw_text(
+                            &row.value,
+                            &fmt_value,
+                            opentaskbar_design::d2d::d2d_rect((rc.left + label_w + 8.0).min(rc.right), rc.top, rc.right, text_bottom),
+                            &p_brush,
+                        );
+                    }
                     if let Some(progress) = row.progress.filter(|p| p.is_finite()) {
                         let ratio = progress.clamp(0.0, 1.0);
                         let bar = opentaskbar_design::d2d::d2d_rect(rc.left, rc.bottom - 5.0, rc.right, rc.bottom - 1.0);

@@ -2023,6 +2023,10 @@ impl DcompEngine {
                 let (col, alpha) = system_colors.map_or((col, a), |(ink, _)| (ink, 1.0));
                 draw_fluent_str_d2d(self, dc, glyph, r, sz, col, alpha)
             };
+            let draw_glyph_with_ink =
+                |glyph: &str, r: D2D_RECT_F, sz: f32, col: Rgb, a: f32| {
+                    draw_fluent_str_d2d(self, dc, glyph, r, sz, col, a)
+                };
             let draw_brand = |id: &str, r: D2D_RECT_F, col: Rgb| {
                 let (col, alpha) = system_colors
                     .filter(|_| chrome == ChipChrome::Bare)
@@ -4248,7 +4252,9 @@ impl DcompEngine {
                         let br = (bh * 0.28).min(8.5);
                         let chamber_rr = rrect(bx, by, bx + bw, by + bh, br);
                         let chamber_bg = dc.CreateSolidColorBrush(
-                            &if is_dark {
+                            &if let Some((_, background)) = system_colors {
+                                color_rgba(background.0, background.1, background.2, 1.0)
+                            } else if is_dark {
                                 color_rgba(0x00, 0x00, 0x00, 0.28)
                             } else {
                                 color_rgba(0x18, 0x18, 0x1b, 0.085)
@@ -4259,7 +4265,9 @@ impl DcompEngine {
 
                         // Restore v0.3.8-stable Aurora-aligned gradient palette:
                         // (left_col, right_col, glow_col, back_wave_col).
-                        let (left_c, right_c, glow_c, back_c) = if *percent <= 25 {
+                        let (left_c, right_c, glow_c, back_c) = if let Some((text, _)) = system_colors {
+                            (text, text, text, text)
+                        } else if *percent <= 25 {
                             (
                                 (0xc2_u8, 0x30_u8, 0x42_u8),
                                 (0xec, 0x5e, 0x6c),
@@ -4285,7 +4293,9 @@ impl DcompEngine {
                         // Subtle right-side micro battery terminal nub.
                         let nub_h = (bh * 0.36).round().max(6.0);
                         let nub_y = by + (bh - nub_h) * 0.5;
-                        let nub_col = if *percent >= 98 {
+                        let nub_col = if let Some((text, _)) = system_colors {
+                            color_rgba(text.0, text.1, text.2, 1.0)
+                        } else if *percent >= 98 {
                             color_rgba(right_c.0, right_c.1, right_c.2, 0.95)
                         } else if is_dark {
                             color_rgba(0xff, 0xff, 0xff, 0.24)
@@ -4315,7 +4325,7 @@ impl DcompEngine {
                         let _layer = DrawingLayer::push(dc, layer_params);
 
                         // 1. Soft ambient glow halo along the meniscus into the empty side.
-                        if *percent > 4 && *percent < 98 {
+                        if system_colors.is_none() && *percent > 4 && *percent < 98 {
                             let glow_b = linear_grad_brush(
                                 dc,
                                 (edge_x - 10.0, by),
@@ -4364,19 +4374,22 @@ impl DcompEngine {
                         if *charging && *percent > 4 && *percent < 100 {
                             let back_geom: windows::Win32::Graphics::Direct2D::ID2D1Geometry =
                                 build_wave((edge_x + 2.2).min(bx + bw), amp * 0.85, *wave_phase + 0.45, true)?.into();
-                            let back_b = dc.CreateSolidColorBrush(&color_rgba(back_c.0, back_c.1, back_c.2, 0.34), None)?;
+                            let back_alpha = if system_colors.is_some() { 1.0 } else { 0.34 };
+                            let back_b = dc.CreateSolidColorBrush(&color_rgba(back_c.0, back_c.1, back_c.2, back_alpha), None)?;
                             dc.FillGeometry(&back_geom, &back_b, None);
                         }
 
                         if *percent > 0 {
                             // 3. Primary liquid fill with horizontal brightening toward the active edge.
+                            let liquid_alpha = if system_colors.is_some() { 1.0 } else { 0.96 };
+                            let edge_alpha = if system_colors.is_some() { 1.0 } else { 0.98 };
                             let liq_b = linear_grad_brush(
                                 dc,
                                 (bx, by),
                                 (edge_x.max(bx + 1.0), by + bh * 0.5),
                                 &[
-                                    (0.0, color_rgba(left_c.0, left_c.1, left_c.2, 0.96)),
-                                    (1.0, color_rgba(right_c.0, right_c.1, right_c.2, 0.98)),
+                                    (0.0, color_rgba(left_c.0, left_c.1, left_c.2, liquid_alpha)),
+                                    (1.0, color_rgba(right_c.0, right_c.1, right_c.2, edge_alpha)),
                                 ],
                             )?;
                             let liquid_geom: windows::Win32::Graphics::Direct2D::ID2D1Geometry =
@@ -4485,8 +4498,11 @@ impl DcompEngine {
 
                         // Restore v0.3.8-stable subtle light-only translucent pill over
                         // the meniscus instead of stamping an opaque surface box on both themes.
-                        let mid_light_meniscus = !is_dark && (35..=70).contains(percent);
-                        let use_dark_ink = if !is_dark && *percent < 35 {
+                        let mid_light_meniscus =
+                            system_colors.is_none() && !is_dark && (35..=70).contains(percent);
+                        let use_dark_ink = if system_colors.is_some() {
+                            false
+                        } else if !is_dark && *percent < 35 {
                             true
                         } else if mid_light_meniscus {
                             false
@@ -4497,17 +4513,45 @@ impl DcompEngine {
                             .best_foreground(None, 4.5);
                             fill_fg.luminance() < 0.25 && is_dark
                         };
-                        let fg_rgb = if use_dark_ink {
+                        let fg_rgb = if let Some((text, _)) = system_colors {
+                            text
+                        } else if use_dark_ink {
                             pal.text_primary
                         } else {
                             (0xff, 0xff, 0xff)
                         };
-                        let fg_a = if use_dark_ink { 0.94 } else { 0.98 };
+                        let fg_a = if system_colors.is_some() {
+                            1.0
+                        } else if use_dark_ink {
+                            0.94
+                        } else {
+                            0.98
+                        };
                         let fg_b = dc.CreateSolidColorBrush(&color_rgba(fg_rgb.0, fg_rgb.1, fg_rgb.2, fg_a), None)?;
                         let sh_b = dc.CreateSolidColorBrush(&color_rgba(0, 0, 0, 0.32), None)?;
 
                         let label = crate::widgets::format_percent(*percent);
                         let chamber_cx = bx + bw * 0.5;
+                        if let Some((_, background)) = system_colors {
+                            let pill_w = (measure_text_w(&label, &fmt_13_b_l)
+                                + if *charging { 20.0 } else { 12.0 })
+                            .min(bw - 4.0);
+                            let pill_h = 18.0_f32.min(bh - 4.0);
+                            let pill_b = dc.CreateSolidColorBrush(
+                                &color_rgba(background.0, background.1, background.2, 1.0),
+                                None,
+                            )?;
+                            dc.FillRoundedRectangle(
+                                &rrect(
+                                    chamber_cx - pill_w * 0.5,
+                                    cy - pill_h * 0.5,
+                                    chamber_cx + pill_w * 0.5,
+                                    cy + pill_h * 0.5,
+                                    6.0,
+                                ),
+                                &pill_b,
+                            );
+                        }
                         if mid_light_meniscus {
                             let pill_w = (measure_text_w(&label, &fmt_13_b_l) + if *charging { 20.0 } else { 12.0 })
                                 .min(bw - 4.0);
@@ -4521,14 +4565,20 @@ impl DcompEngine {
                         if *charging {
                             let bolt_w = 12.0;
                             let start_x = chamber_cx - (bolt_w + measure_text_w(&label, &fmt_13_b_l).max(22.0)) * 0.5;
-                            if !use_dark_ink {
+                            if system_colors.is_none() && !use_dark_ink {
                                 draw_glyph("\u{E945}", rect(start_x, cy - 5.0, start_x + 11.5, cy + 7.0), 11.0, (0, 0, 0), 0.32)?;
                                 draw_text(&label, &fmt_13_b_l, rect(start_x + bolt_w, 1.0, bx + bw - 2.0, height_dips + 1.0), &sh_b);
                             }
-                            draw_glyph("\u{E945}", rect(start_x, cy - 6.0, start_x + 11.5, cy + 6.0), 11.0, fg_rgb, fg_a)?;
+                            draw_glyph_with_ink(
+                                "\u{E945}",
+                                rect(start_x, cy - 6.0, start_x + 11.5, cy + 6.0),
+                                11.0,
+                                fg_rgb,
+                                fg_a,
+                            )?;
                             draw_text(&label, &fmt_13_b_l, rect(start_x + bolt_w, 0.0, bx + bw - 2.0, height_dips), &fg_b);
                         } else {
-                            if !use_dark_ink {
+                            if system_colors.is_none() && !use_dark_ink {
                                 draw_text(&label, &fmt_13_b_c, rect(bx, 1.0, bx + bw, height_dips + 1.0), &sh_b);
                             }
                             draw_text(&label, &fmt_13_b_c, rect(bx, 0.0, bx + bw, height_dips), &fg_b);

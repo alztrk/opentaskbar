@@ -190,6 +190,101 @@ fn detail_fixture() -> IslandDetailSpec {
 }
 
 #[test]
+fn island_battery_and_quota_details_render_live_readings() {
+    let _guard = design::theme::theme_test_guard();
+    let engine = DcompEngine::for_previews().expect("preview engine");
+    for (is_dark, dpi) in [(false, 1.0), (true, 1.5)] {
+        let render = |id: &str, ratio: f32, reading: &'static str, system_colors| {
+            let mut spec = detail_fixture();
+            spec.widget_id = id.to_owned();
+            spec.rows[0].progress = Some(ratio);
+            spec.rows[0].value = reading.into();
+            let layout = island_detail_layout(440.0, 34.0, 246.0, spec.rows.len(), 1);
+            let render = IslandDetailRender {
+                spec: &spec,
+                layout: &layout,
+                dpi,
+                is_dark,
+                system_colors,
+                hovered_button: None,
+                pressed_button: None,
+                open_full_label: "",
+                media: None,
+                prayer: None,
+                clock: None,
+                weather: None,
+                stats: None,
+                quotes: None,
+                live: None,
+                pack7: None,
+            };
+            engine
+                .with_island_detail_paint(&render, |width, height, paint| {
+                    engine.preview_pixels(width, height, paint)
+                })
+                .expect("render Island detail")
+        };
+        // The charge row is replaced by the dock chip. Its fill must still change.
+        assert_ne!(
+            render("battery", 0.1, "", None),
+            render("battery", 0.8, "", None)
+        );
+        let quota = render("aiusage_claude", 0.6, "60% · 2h", None);
+        assert_ne!(quota, render("aiusage_claude", 0.6, "60% · 3h", None));
+        assert_ne!(quota, render("aiusage_claude", 0.6, "61% · 2h", None));
+        assert_ne!(quota, render("aiusage_claude", 0.3, "60% · 2h", None));
+
+        let text = (255_u8, 255_u8, 255_u8);
+        let background = (0_u8, 0_u8, 0_u8);
+        for (percent, charging) in [(49, false), (50, false), (51, true), (95, true)] {
+            let chip = WidgetChipSpec::BatteryLiquid {
+                present: true,
+                percent,
+                charging,
+                wave_phase: 0.0,
+            };
+            let forced = engine
+                .paint_widget_chip_surface_with_colors(
+                    &chip,
+                    108.0,
+                    34.0,
+                    dpi,
+                    is_dark,
+                    WidgetInteraction::Idle,
+                    None,
+                    0.0,
+                    ChipChrome::Bare,
+                    &ChipPaintData::Live,
+                    Some((text, background)),
+                    |engine, width, height, paint| {
+                        engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                    },
+                )
+                .expect("render forced-colors battery chip");
+            let x0 = (40.0 * dpi) as u32;
+            let x1 = (68.0 * dpi) as u32;
+            let y1 = (34.0 * dpi) as u32;
+            let mut background_pixels = 0;
+            let mut text_pixels = 0;
+            for (x, y, pixel) in forced.enumerate_pixels() {
+                if (x0..x1).contains(&x) && y < y1 {
+                    background_pixels += usize::from(pixel.0 == [0, 0, 0, 255]);
+                    text_pixels += usize::from(pixel.0 == [255, 255, 255, 255]);
+                }
+            }
+            assert!(
+                background_pixels > 0,
+                "{percent}% battery label backing must use system background"
+            );
+            assert!(
+                text_pixels > 0,
+                "{percent}% battery label and charging bolt must use system text"
+            );
+        }
+    }
+}
+
+#[test]
 fn island_detail_uses_system_colours_for_text_and_action_states() {
     let _guard = design::theme::theme_test_guard();
     let engine = DcompEngine::for_previews().expect("preview engine");
