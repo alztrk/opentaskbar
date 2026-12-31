@@ -4248,7 +4248,9 @@ impl DcompEngine {
                         let br = (bh * 0.28).min(8.5);
                         let chamber_rr = rrect(bx, by, bx + bw, by + bh, br);
                         let chamber_bg = dc.CreateSolidColorBrush(
-                            &if is_dark {
+                            &if let Some((_, background)) = system_colors {
+                                color_rgba(background.0, background.1, background.2, 1.0)
+                            } else if is_dark {
                                 color_rgba(0x00, 0x00, 0x00, 0.28)
                             } else {
                                 color_rgba(0x18, 0x18, 0x1b, 0.085)
@@ -4259,7 +4261,9 @@ impl DcompEngine {
 
                         // Restore v0.3.8-stable Aurora-aligned gradient palette:
                         // (left_col, right_col, glow_col, back_wave_col).
-                        let (left_c, right_c, glow_c, back_c) = if *percent <= 25 {
+                        let (left_c, right_c, glow_c, back_c) = if let Some((text, _)) = system_colors {
+                            (text, text, text, text)
+                        } else if *percent <= 25 {
                             (
                                 (0xc2_u8, 0x30_u8, 0x42_u8),
                                 (0xec, 0x5e, 0x6c),
@@ -4285,7 +4289,9 @@ impl DcompEngine {
                         // Subtle right-side micro battery terminal nub.
                         let nub_h = (bh * 0.36).round().max(6.0);
                         let nub_y = by + (bh - nub_h) * 0.5;
-                        let nub_col = if *percent >= 98 {
+                        let nub_col = if let Some((text, _)) = system_colors {
+                            color_rgba(text.0, text.1, text.2, 1.0)
+                        } else if *percent >= 98 {
                             color_rgba(right_c.0, right_c.1, right_c.2, 0.95)
                         } else if is_dark {
                             color_rgba(0xff, 0xff, 0xff, 0.24)
@@ -4315,7 +4321,7 @@ impl DcompEngine {
                         let _layer = DrawingLayer::push(dc, layer_params);
 
                         // 1. Soft ambient glow halo along the meniscus into the empty side.
-                        if *percent > 4 && *percent < 98 {
+                        if system_colors.is_none() && *percent > 4 && *percent < 98 {
                             let glow_b = linear_grad_brush(
                                 dc,
                                 (edge_x - 10.0, by),
@@ -4364,7 +4370,8 @@ impl DcompEngine {
                         if *charging && *percent > 4 && *percent < 100 {
                             let back_geom: windows::Win32::Graphics::Direct2D::ID2D1Geometry =
                                 build_wave((edge_x + 2.2).min(bx + bw), amp * 0.85, *wave_phase + 0.45, true)?.into();
-                            let back_b = dc.CreateSolidColorBrush(&color_rgba(back_c.0, back_c.1, back_c.2, 0.34), None)?;
+                            let back_alpha = if system_colors.is_some() { 1.0 } else { 0.34 };
+                            let back_b = dc.CreateSolidColorBrush(&color_rgba(back_c.0, back_c.1, back_c.2, back_alpha), None)?;
                             dc.FillGeometry(&back_geom, &back_b, None);
                         }
 

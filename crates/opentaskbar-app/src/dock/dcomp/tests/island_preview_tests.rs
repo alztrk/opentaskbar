@@ -194,7 +194,7 @@ fn island_battery_and_quota_details_render_live_readings() {
     let _guard = design::theme::theme_test_guard();
     let engine = DcompEngine::for_previews().expect("preview engine");
     for (is_dark, dpi) in [(false, 1.0), (true, 1.5)] {
-        let render = |id: &str, ratio: f32, reading: &'static str| {
+        let render = |id: &str, ratio: f32, reading: &'static str, system_colors| {
             let mut spec = detail_fixture();
             spec.widget_id = id.to_owned();
             spec.rows[0].progress = Some(ratio);
@@ -205,7 +205,7 @@ fn island_battery_and_quota_details_render_live_readings() {
                 layout: &layout,
                 dpi,
                 is_dark,
-                system_colors: None,
+                system_colors,
                 hovered_button: None,
                 pressed_button: None,
                 open_full_label: "",
@@ -225,11 +225,30 @@ fn island_battery_and_quota_details_render_live_readings() {
                 .expect("render Island detail")
         };
         // The charge row is replaced by the dock chip. Its fill must still change.
-        assert_ne!(render("battery", 0.1, ""), render("battery", 0.8, ""));
-        let quota = render("aiusage_claude", 0.6, "60% · 2h");
-        assert_ne!(quota, render("aiusage_claude", 0.6, "60% · 3h"));
-        assert_ne!(quota, render("aiusage_claude", 0.6, "61% · 2h"));
-        assert_ne!(quota, render("aiusage_claude", 0.3, "60% · 2h"));
+        assert_ne!(
+            render("battery", 0.1, "", None),
+            render("battery", 0.8, "", None)
+        );
+        let quota = render("aiusage_claude", 0.6, "60% · 2h", None);
+        assert_ne!(quota, render("aiusage_claude", 0.6, "60% · 3h", None));
+        assert_ne!(quota, render("aiusage_claude", 0.6, "61% · 2h", None));
+        assert_ne!(quota, render("aiusage_claude", 0.3, "60% · 2h", None));
+
+        let text = (255_u8, 230_u8, 0_u8);
+        let background = (12_u8, 34_u8, 56_u8);
+        let forced = render("battery", 0.63, "", Some((text, background)));
+        assert!(
+            forced
+                .pixels()
+                .any(|pixel| { pixel.0 == [text.2, text.1, text.0, 255] }),
+            "battery text must use the forced-colors system text"
+        );
+        assert!(
+            forced
+                .pixels()
+                .any(|pixel| { pixel.0 == [background.2, background.1, background.0, 255] }),
+            "battery chip must use the forced-colors system background"
+        );
     }
 }
 

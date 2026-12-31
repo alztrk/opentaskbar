@@ -5290,7 +5290,7 @@ impl DcompEngine {
                         charging: r.spec.subtitle == loc::t(loc::Key::Charging),
                         wave_phase: 0.0,
                     };
-                    self.paint_widget_chip_surface(
+                    self.paint_widget_chip_surface_with_colors(
                         &chip,
                         (headline.right - headline.left).min(108.0),
                         headline.bottom - headline.top,
@@ -5301,6 +5301,7 @@ impl DcompEngine {
                         0.0,
                         ChipChrome::Bare,
                         &ChipPaintData::Live,
+                        r.system_colors,
                         |_, _, _, paint| {
                             let mut before = Matrix3x2::identity();
                             dc.GetTransform(&mut before);
