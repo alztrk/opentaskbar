@@ -1751,15 +1751,6 @@ fn prune_disconnected_v3_sessions(devices: &[HidDevice]) {
     drop(map);
 }
 
-pub fn probe_razer_audio_with_emit(
-    devices: &[HidDevice],
-    cancel: &AtomicBool,
-    emit: &dyn Fn(WirelessReading),
-) {
-    let budget = Budget::new(950);
-    probe_razer_audio_with_budget(devices, &budget, cancel, emit);
-}
-
 pub(crate) fn probe_razer_audio_with_budget(
     devices: &[HidDevice],
     budget: &Budget,

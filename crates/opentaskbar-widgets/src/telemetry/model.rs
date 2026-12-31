@@ -223,7 +223,6 @@ mod catalog_cache_tests {
 }
 /// `LOCALE_IFIRSTDAYOFWEEK`: 0 = Monday .. 6 = Sunday.
 pub const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x0000_100C;
-pub const LOCALE_USER_DEFAULT: u32 = 0x0400;
 
 /// Native `TIME_ZONE_INFORMATION` (the `Win32_System_Time` feature is not enabled in this crate).
 #[repr(C)]

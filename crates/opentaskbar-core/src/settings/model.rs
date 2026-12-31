@@ -88,16 +88,6 @@ pub enum SurfaceBackground {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DockLayout {
-    #[default]
-    Floating,
-    FullWidth,
-    /// Unrecognised value written by another build; behaves as the default.
-    #[serde(other)]
-    Unknown,
-}
-
 /// Dock container silhouette of the curated shell styles. `FloatingPill` is the
 /// classic single pill used by every build before the theme gallery existed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

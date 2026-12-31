@@ -20,7 +20,6 @@ pub const HIDPP_SUPERSTRIKE_USAGE_LONG: u16 = 0x0302;
 pub const HIDPP_SUPERSTRIKE_RX_PID: u16 = 0xC54F;
 pub const HIDPP_SUPERSTRIKE_USB_PID: u16 = 0xC0A9;
 
-pub const HIDPP_FEATURE_ROOT: u16 = 0x0000;
 pub const HIDPP_FEATURE_DEVICE_INFO: u16 = 0x0003;
 
 const HIDPP_SHORT_LEN: usize = 7;
@@ -1225,11 +1224,6 @@ pub fn dedup_logitech_readings(readings: Vec<WirelessReading>) -> Vec<WirelessRe
 struct HidppGroupPair<'a> {
     short: Option<&'a HidDevice>,
     long: Option<&'a HidDevice>,
-}
-
-pub fn probe_logitech_hidpp(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
-    let budget = Budget::new(950);
-    probe_logitech_hidpp_with_budget(devices, &budget, cancel)
 }
 
 pub(crate) fn probe_logitech_hidpp_with_budget(

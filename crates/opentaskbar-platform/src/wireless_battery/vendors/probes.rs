@@ -346,17 +346,6 @@ pub fn build_nordic64_request(report_len: usize) -> Vec<u8> {
     packet
 }
 
-pub fn build_atk1k_feature_request(report_len: usize, report_id_zero: bool) -> Vec<u8> {
-    let mut packet = vec![0u8; report_len.max(9)];
-    if report_id_zero {
-        packet[0] = 0x00;
-        packet[1] = 0x82;
-    } else {
-        packet[0] = 0x82;
-    }
-    packet
-}
-
 pub fn build_keyboard_24g_query(expected_len: usize, buffer_len: usize) -> Vec<u8> {
     if expected_len == COMPX_REPORT_LEN {
         return build_compx_request().to_vec();
@@ -386,37 +375,6 @@ pub fn drain_input_reports(session: &HidSession, buffer_len: usize) {
         if session.read_report(&mut scratch, 50).is_none() {
             break;
         }
-    }
-}
-
-/// One Bragi `get property` exchange, correlated by route (`endpoint`) and status.
-/// The reply echoes the command but not the property, so the queue is drained first and
-/// the answer is read twice: a level is only accepted when two consecutive answers agree.
-pub fn bragi_get_property(
-    session: &HidSession,
-    endpoint: u8,
-    property: u16,
-    out_len: usize,
-    in_len: usize,
-    cancel: &AtomicBool,
-) -> Option<u16> {
-    let mut answers = [None; 2];
-    for slot in &mut answers {
-        drain_input_reports(session, in_len);
-        let request = build_bragi_request(endpoint, property, out_len);
-        let mut response = vec![0u8; in_len];
-        let len = session.transact(
-            &request,
-            &mut response,
-            220,
-            |pkt| is_bragi_reply_for(pkt, endpoint),
-            cancel,
-        )?;
-        *slot = parse_bragi_value(&response[..len], endpoint);
-    }
-    match answers {
-        [Some(a), Some(b)] if a == b => Some(a),
-        _ => None,
     }
 }
 
@@ -1307,54 +1265,6 @@ pub fn is_verified_keyboard_24g_profile(vid: u16, pid: u16) -> Option<(u16, usiz
     }
 }
 
-/// Sends a feature report on one collection and reads the answer as an input report from a
-/// sibling collection of the same physical device (vendors that split "command" and
-/// "response" across two top-level collections). Returns the first validated input report.
-pub fn paired_feature_exchange(
-    devices: &[HidDevice],
-    owner: &HidDevice,
-    request: &[u8],
-    input_page: Option<u16>,
-    validator: impl Fn(&[u8]) -> bool,
-    cancel: &AtomicBool,
-) -> Option<Vec<u8>> {
-    let physical = owner.id("hid");
-    let readers: Vec<(&HidDevice, HidSession)> = devices
-        .iter()
-        .filter(|d| {
-            d.id("hid") == physical
-                && d.input_len >= 5
-                && input_page.is_none_or(|page| d.usage_page == page)
-        })
-        .filter_map(|d| HidSession::open_read_only(&d.path).map(|s| (d, s)))
-        .collect();
-    if readers.is_empty() {
-        return None;
-    }
-    for (reader, session) in &readers {
-        drain_input_reports(session, reader.input_len as usize);
-    }
-    let writer = HidSession::open(&owner.path, true)?;
-    if !writer.set_feature(request) {
-        return None;
-    }
-    for _ in 0..3 {
-        for (reader, session) in &readers {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let mut buffer = vec![0u8; reader.input_len as usize];
-            if let Some(len) = session.read_report(&mut buffer, 120)
-                && validator(&buffer[..len])
-            {
-                buffer.truncate(len);
-                return Some(buffer);
-            }
-        }
-    }
-    None
-}
-
 fn wlmouse_response(
     session: &HidSession,
     budget: &Budget,
@@ -1731,16 +1641,6 @@ pub fn probe_keyboard_24g(
     });
     result.extend(fallback);
     result
-}
-
-pub fn default_gamepad_name(vid: u16, pid: u16) -> &'static str {
-    if is_playstation_pid(vid, pid) {
-        return playstation_default_name(pid);
-    }
-    if is_nintendo_pid(vid, pid) {
-        return nintendo_default_name(pid);
-    }
-    "Wireless Controller"
 }
 
 pub fn is_supported_gamepad_pid(vid: u16, pid: u16) -> bool {

@@ -1852,7 +1852,7 @@ pub fn bragi_charging_state(raw: u16) -> Option<bool> {
     }
 }
 
-/// Level from a single Bragi `0x000F` reply (route-agnostic, used by [`probe_report`]).
+/// Level from a single Bragi `0x000F` reply (route-agnostic).
 pub fn parse_corsair_bragi_level(reply: &[u8]) -> Option<u32> {
     let r = corsair_framing(reply);
     if !valid_bragi(r) {
