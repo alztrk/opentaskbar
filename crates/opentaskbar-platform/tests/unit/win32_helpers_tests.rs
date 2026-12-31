@@ -27,3 +27,13 @@ fn wm_char_joins_surrogate_pairs_and_drops_lone_halves() {
     assert_eq!(decode_wm_char(&mut pending, u32::from('ş')), Some('ş'));
     assert_eq!(decode_wm_char(&mut pending, u32::from(units[1])), None);
 }
+
+#[test]
+fn round_region_diameter_matches_outer_radius_and_guards_invalid_inputs() {
+    assert_eq!(round_region_diameter_px(8.0, 1.0), 16);
+    assert_eq!(round_region_diameter_px(14.0, 1.0), 28);
+    assert_eq!(round_region_diameter_px(14.0, 1.5), 42);
+    assert_eq!(round_region_diameter_px(8.0, 0.5), 16);
+    assert_eq!(round_region_diameter_px(f32::NAN, 1.25), 2);
+    assert_eq!(round_region_diameter_px(-4.0, f32::INFINITY), 2);
+}
