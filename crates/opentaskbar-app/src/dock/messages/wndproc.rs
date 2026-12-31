@@ -76,6 +76,48 @@ pub(crate) fn set_power_mode_live_wakeup(cb: Option<std::sync::Arc<dyn Fn() + Se
     });
 }
 
+/// Hardware volume action decoded from `WM_APP_VOLUME_KEY`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VolumeKeyOp {
+    Adjust(i32),
+    ToggleMute,
+}
+
+/// Pure mapping from `WM_APP_VOLUME_KEY` `wparam` to its Core Audio operation.
+#[must_use]
+pub(crate) const fn volume_key_op(action: usize) -> Option<VolumeKeyOp> {
+    match action {
+        VOLUME_KEY_UP => Some(VolumeKeyOp::Adjust(2)),
+        VOLUME_KEY_DOWN => Some(VolumeKeyOp::Adjust(-2)),
+        VOLUME_KEY_MUTE => Some(VolumeKeyOp::ToggleMute),
+        _ => None,
+    }
+}
+
+fn apply_volume_key_action(action: usize) -> bool {
+    match volume_key_op(action) {
+        Some(VolumeKeyOp::Adjust(delta)) => {
+            widgets::adjust_audio_volume(delta);
+            true
+        }
+        Some(VolumeKeyOp::ToggleMute) => {
+            widgets::toggle_audio_mute();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Handles intercepted hardware volume keys while a modal flyout or context
+/// menu holds `DockWndProcGuard`. Adjusts Core Audio directly without borrowing
+/// `DockState` or dismissing the open popup, and defers `WM_APP_VOLUME_CHANGED`
+/// so the dock widget refreshes once the modal loop unwinds.
+fn handle_volume_key_reentrant(hwnd: usize, action: usize) {
+    if apply_volume_key_action(action) {
+        defer_dock_message(hwnd, WM_APP_VOLUME_CHANGED, 0);
+    }
+}
+
 fn wake_power_mode_flyout_reentrant() {
     POWER_MODE_LIVE_WAKEUP.with(|slot| {
         if let Some(cb) = slot.borrow().as_ref() {
@@ -460,6 +502,10 @@ unsafe extern "system" fn dock_wnd_proc(
         {
             wake_power_mode_flyout_reentrant();
             return if msg == WM_POWERBROADCAST { 1 } else { 0 };
+        }
+        if msg == WM_APP_VOLUME_KEY {
+            handle_volume_key_reentrant(hwnd as usize, wparam);
+            return 0;
         }
         if msg == WM_APP_DISMISS_POPUPS {
             crate::ui::flyout::dismiss_active_flyout();
@@ -3459,11 +3505,8 @@ impl DockState {
     /// Handles intercepted hardware volume keys (`VK_VOLUME_UP/DOWN/MUTE`) via Core Audio
     /// and immediately triggers the Dynamic Island Volume HUD animation.
     pub(crate) fn handle_volume_key(&mut self, action: usize) {
-        match action {
-            VOLUME_KEY_UP => widgets::adjust_audio_volume(2),
-            VOLUME_KEY_DOWN => widgets::adjust_audio_volume(-2),
-            VOLUME_KEY_MUTE => widgets::toggle_audio_mute(),
-            _ => return,
+        if !apply_volume_key_action(action) {
+            return;
         }
         // The write helpers already updated the shared snapshot from the same
         // endpoint handle, so reading it avoids a second COM activation on the UI thread.
