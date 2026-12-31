@@ -2023,6 +2023,10 @@ impl DcompEngine {
                 let (col, alpha) = system_colors.map_or((col, a), |(ink, _)| (ink, 1.0));
                 draw_fluent_str_d2d(self, dc, glyph, r, sz, col, alpha)
             };
+            let draw_glyph_with_ink =
+                |glyph: &str, r: D2D_RECT_F, sz: f32, col: Rgb, a: f32| {
+                    draw_fluent_str_d2d(self, dc, glyph, r, sz, col, a)
+                };
             let draw_brand = |id: &str, r: D2D_RECT_F, col: Rgb| {
                 let (col, alpha) = system_colors
                     .filter(|_| chrome == ChipChrome::Bare)
@@ -4497,7 +4501,7 @@ impl DcompEngine {
                         let mid_light_meniscus =
                             system_colors.is_none() && !is_dark && (35..=70).contains(percent);
                         let use_dark_ink = if system_colors.is_some() {
-                            *percent >= 50
+                            false
                         } else if !is_dark && *percent < 35 {
                             true
                         } else if mid_light_meniscus {
@@ -4509,8 +4513,8 @@ impl DcompEngine {
                             .best_foreground(None, 4.5);
                             fill_fg.luminance() < 0.25 && is_dark
                         };
-                        let fg_rgb = if let Some((text, background)) = system_colors {
-                            if use_dark_ink { background } else { text }
+                        let fg_rgb = if let Some((text, _)) = system_colors {
+                            text
                         } else if use_dark_ink {
                             pal.text_primary
                         } else {
@@ -4528,6 +4532,26 @@ impl DcompEngine {
 
                         let label = crate::widgets::format_percent(*percent);
                         let chamber_cx = bx + bw * 0.5;
+                        if let Some((_, background)) = system_colors {
+                            let pill_w = (measure_text_w(&label, &fmt_13_b_l)
+                                + if *charging { 20.0 } else { 12.0 })
+                            .min(bw - 4.0);
+                            let pill_h = 18.0_f32.min(bh - 4.0);
+                            let pill_b = dc.CreateSolidColorBrush(
+                                &color_rgba(background.0, background.1, background.2, 1.0),
+                                None,
+                            )?;
+                            dc.FillRoundedRectangle(
+                                &rrect(
+                                    chamber_cx - pill_w * 0.5,
+                                    cy - pill_h * 0.5,
+                                    chamber_cx + pill_w * 0.5,
+                                    cy + pill_h * 0.5,
+                                    6.0,
+                                ),
+                                &pill_b,
+                            );
+                        }
                         if mid_light_meniscus {
                             let pill_w = (measure_text_w(&label, &fmt_13_b_l) + if *charging { 20.0 } else { 12.0 })
                                 .min(bw - 4.0);
@@ -4545,7 +4569,13 @@ impl DcompEngine {
                                 draw_glyph("\u{E945}", rect(start_x, cy - 5.0, start_x + 11.5, cy + 7.0), 11.0, (0, 0, 0), 0.32)?;
                                 draw_text(&label, &fmt_13_b_l, rect(start_x + bolt_w, 1.0, bx + bw - 2.0, height_dips + 1.0), &sh_b);
                             }
-                            draw_glyph("\u{E945}", rect(start_x, cy - 6.0, start_x + 11.5, cy + 6.0), 11.0, fg_rgb, fg_a)?;
+                            draw_glyph_with_ink(
+                                "\u{E945}",
+                                rect(start_x, cy - 6.0, start_x + 11.5, cy + 6.0),
+                                11.0,
+                                fg_rgb,
+                                fg_a,
+                            )?;
                             draw_text(&label, &fmt_13_b_l, rect(start_x + bolt_w, 0.0, bx + bw - 2.0, height_dips), &fg_b);
                         } else {
                             if system_colors.is_none() && !use_dark_ink {

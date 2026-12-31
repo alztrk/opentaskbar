@@ -236,48 +236,51 @@ fn island_battery_and_quota_details_render_live_readings() {
 
         let text = (255_u8, 255_u8, 255_u8);
         let background = (0_u8, 0_u8, 0_u8);
-        let chip = WidgetChipSpec::BatteryLiquid {
-            present: true,
-            percent: 95,
-            charging: false,
-            wave_phase: 0.0,
-        };
-        let forced = engine
-            .paint_widget_chip_surface_with_colors(
-                &chip,
-                108.0,
-                34.0,
-                dpi,
-                is_dark,
-                WidgetInteraction::Idle,
-                None,
-                0.0,
-                ChipChrome::Bare,
-                &ChipPaintData::Live,
-                Some((text, background)),
-                |engine, width, height, paint| {
-                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
-                },
-            )
-            .expect("render forced-colors battery chip");
-        let x0 = (34.0 * dpi) as u32;
-        let x1 = (76.0 * dpi) as u32;
-        let mut foreground = 0;
-        let mut filled_chamber = 0;
-        for (x, y, pixel) in forced.enumerate_pixels() {
-            if (x0..x1).contains(&x) && y < (34.0 * dpi) as u32 {
-                foreground += usize::from(pixel.0 == [0, 0, 0, 255]);
-                filled_chamber += usize::from(pixel.0 == [255, 255, 255, 255]);
+        for (percent, charging) in [(49, false), (50, false), (51, true), (95, true)] {
+            let chip = WidgetChipSpec::BatteryLiquid {
+                present: true,
+                percent,
+                charging,
+                wave_phase: 0.0,
+            };
+            let forced = engine
+                .paint_widget_chip_surface_with_colors(
+                    &chip,
+                    108.0,
+                    34.0,
+                    dpi,
+                    is_dark,
+                    WidgetInteraction::Idle,
+                    None,
+                    0.0,
+                    ChipChrome::Bare,
+                    &ChipPaintData::Live,
+                    Some((text, background)),
+                    |engine, width, height, paint| {
+                        engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                    },
+                )
+                .expect("render forced-colors battery chip");
+            let x0 = (40.0 * dpi) as u32;
+            let x1 = (68.0 * dpi) as u32;
+            let y1 = (34.0 * dpi) as u32;
+            let mut background_pixels = 0;
+            let mut text_pixels = 0;
+            for (x, y, pixel) in forced.enumerate_pixels() {
+                if (x0..x1).contains(&x) && y < y1 {
+                    background_pixels += usize::from(pixel.0 == [0, 0, 0, 255]);
+                    text_pixels += usize::from(pixel.0 == [255, 255, 255, 255]);
+                }
             }
+            assert!(
+                background_pixels > 0,
+                "{percent}% battery label backing must use system background"
+            );
+            assert!(
+                text_pixels > 0,
+                "{percent}% battery label and charging bolt must use system text"
+            );
         }
-        assert!(
-            foreground > 0,
-            "high-charge percentage must use the system background on the filled battery"
-        );
-        assert!(
-            filled_chamber > 0,
-            "high-charge battery fill must use the system text color"
-        );
     }
 }
 
