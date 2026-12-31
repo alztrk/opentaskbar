@@ -635,53 +635,6 @@ pub fn member_ids_for_group_key(raw_devices: &[BluetoothBatteryDevice], key: &st
 // visual verification and Settings previews.
 // ---------------------------------------------------------------------------
 
-/// Mixed-state devices for taskbar appearance PNG renders (Normal, Charging, Low, Critical).
-#[must_use]
-pub fn sample_wireless_chip_devices_mixed() -> Vec<BluetoothChipDevice> {
-    vec![
-        BluetoothChipDevice {
-            id: "sample-mouse".to_owned(),
-            name: "Wireless Mouse".to_owned(),
-            kind: BluetoothDeviceKind::Mouse,
-            is_earbuds: false,
-            percent: 84,
-            state: WirelessChipState::Normal,
-            classic_low: false,
-            coarse: false,
-        },
-        BluetoothChipDevice {
-            id: "sample-keyboard".to_owned(),
-            name: "Wireless Keyboard".to_owned(),
-            kind: BluetoothDeviceKind::Keyboard,
-            is_earbuds: false,
-            percent: 68,
-            state: WirelessChipState::Charging,
-            classic_low: false,
-            coarse: false,
-        },
-        BluetoothChipDevice {
-            id: "sample-headset".to_owned(),
-            name: "Wireless Headset".to_owned(),
-            kind: BluetoothDeviceKind::Headphones,
-            is_earbuds: false,
-            percent: 16,
-            state: WirelessChipState::Low,
-            classic_low: true,
-            coarse: false,
-        },
-        BluetoothChipDevice {
-            id: "sample-gamepad".to_owned(),
-            name: "Game Controller".to_owned(),
-            kind: BluetoothDeviceKind::Gamepad,
-            is_earbuds: false,
-            percent: 8,
-            state: WirelessChipState::Critical,
-            classic_low: true,
-            coarse: false,
-        },
-    ]
-}
-
 fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
     let mouse_hist: [Option<u8>; 25] = [
         Some(94),

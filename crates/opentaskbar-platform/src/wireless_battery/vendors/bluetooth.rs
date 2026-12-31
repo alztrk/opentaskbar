@@ -1393,10 +1393,6 @@ fn setupdi_prop_battery_with_charging(
     plus_charging
 }
 
-pub fn setupdi_prop_bluetooth_battery(info_set: Handle, devinfo: &SpDevinfoData) -> Option<i32> {
-    setupdi_prop_battery_with_charging(info_set, devinfo).map(|(level, _)| level)
-}
-
 pub fn parse_bluetooth_battery_property(prop_type: u32, bytes: &[u8]) -> Option<i32> {
     let value = match (prop_type, bytes) {
         (DEVPROP_TYPE_BYTE, [byte]) => u32::from(*byte),

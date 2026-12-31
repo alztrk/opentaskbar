@@ -282,17 +282,6 @@ pub(crate) fn probe_logitech_extended_headsets_with_budget(
     }
 }
 
-/// Probes all non-classic-HID++ Logitech headset families connected in `devices`.
-/// Performs zero I/O when no listed headset PID is present.
-pub fn probe_logitech_headsets_with_emit(
-    devices: &[HidDevice],
-    cancel: &AtomicBool,
-    emit: &dyn Fn(WirelessReading),
-) {
-    let budget = Budget::new(1000);
-    probe_logitech_extended_headsets_with_budget(devices, &budget, cancel, emit);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
