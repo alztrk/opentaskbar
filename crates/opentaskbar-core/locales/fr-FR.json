@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "déconnecté",
     "DynamicIslandExpand": "Développer le widget",
     "DynamicIslandCollapse": "Réduire le widget",
+    "DynamicIslandCollapseMaximized": "Réduire le widget (agrandi au maximum)",
     "DynamicIslandShowOn": "Afficher dans Dynamic Island",
     "DynamicIslandMoveToTaskbar": "Déplacer vers le dock",
     "DynamicIslandAllDisplays": "Tous les écrans",

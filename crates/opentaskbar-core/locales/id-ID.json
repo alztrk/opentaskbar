@@ -1195,6 +1195,7 @@
         "DynamicIslandDisplayDisconnected": "terputus",
         "DynamicIslandExpand": "Perluas widget",
         "DynamicIslandCollapse": "Ciutkan widget",
+        "DynamicIslandCollapseMaximized": "Ciutkan widget (dimaksimalkan)",
         "DynamicIslandShowOn": "Tampilkan di Dynamic Island",
         "DynamicIslandMoveToTaskbar": "Pindahkan ke bilah tugas",
         "DynamicIslandAllDisplays": "Semua layar",

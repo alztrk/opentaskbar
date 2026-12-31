@@ -71,6 +71,7 @@ const REQUIRED: &[&str] = &[
     "ErrorWidgetOpenEditor",
     "ErrorWidgetRemove",
     "DynamicIslandHorizontalPosition",
+    "DynamicIslandCollapseMaximized",
     "WidgetPreviewSampleData",
     "DynamicIslandReplaceVolumeOsd",
     "SettingDescDynamicIslandReplaceVolumeOsd",

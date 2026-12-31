@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "未連線",
     "DynamicIslandExpand": "展開小工具",
     "DynamicIslandCollapse": "收起小工具",
+    "DynamicIslandCollapseMaximized": "收起小工具（已最大化）",
     "DynamicIslandShowOn": "在動態島中顯示",
     "DynamicIslandMoveToTaskbar": "移至 Dock",
     "DynamicIslandAllDisplays": "所有顯示器",

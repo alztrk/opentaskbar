@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "odłączony",
     "DynamicIslandExpand": "Rozwiń widżet",
     "DynamicIslandCollapse": "Zwiń widżet",
+    "DynamicIslandCollapseMaximized": "Zwiń widżet (zmaksymalizowany)",
     "DynamicIslandShowOn": "Pokaż w Dynamic Island",
     "DynamicIslandMoveToTaskbar": "Przenieś na pasek zadań",
     "DynamicIslandAllDisplays": "Wszystkie ekrany",

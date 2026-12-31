@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "未接続",
     "DynamicIslandExpand": "ウィジェットを展開",
     "DynamicIslandCollapse": "ウィジェットを折りたたむ",
+    "DynamicIslandCollapseMaximized": "ウィジェットを折りたたむ（最大化中）",
     "DynamicIslandShowOn": "Dynamic Island に表示",
     "DynamicIslandMoveToTaskbar": "タスクバーに移動",
     "DynamicIslandAllDisplays": "すべてのディスプレイ",

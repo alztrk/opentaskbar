@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "nicht verbunden",
     "DynamicIslandExpand": "Widget erweitern",
     "DynamicIslandCollapse": "Widget einklappen",
+    "DynamicIslandCollapseMaximized": "Widget einklappen (maximiert)",
     "DynamicIslandShowOn": "In Dynamic Island anzeigen",
     "DynamicIslandMoveToTaskbar": "In die Taskleiste verschieben",
     "DynamicIslandAllDisplays": "Alle Bildschirme",

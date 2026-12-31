@@ -1195,6 +1195,7 @@
         "DynamicIslandDisplayDisconnected": "није повезан",
         "DynamicIslandExpand": "Прошири виџет",
         "DynamicIslandCollapse": "Скупи виџет",
+        "DynamicIslandCollapseMaximized": "Скупи виџет (максимизован)",
         "DynamicIslandShowOn": "Прикажи у Dynamic Island-у",
         "DynamicIslandMoveToTaskbar": "Премести на траку задатака",
         "DynamicIslandAllDisplays": "Сви екрани",

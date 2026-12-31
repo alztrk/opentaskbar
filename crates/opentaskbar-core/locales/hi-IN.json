@@ -1195,6 +1195,7 @@
         "DynamicIslandDisplayDisconnected": "डिस्कनेक्ट किया गया",
         "DynamicIslandExpand": "विजेट फैलाएं",
         "DynamicIslandCollapse": "विजेट सिकोड़ें",
+        "DynamicIslandCollapseMaximized": "विजेट सिकोड़ें (अधिकतम आकार में)",
         "DynamicIslandShowOn": "डायनामिक आइलैंड में दिखाएं",
         "DynamicIslandMoveToTaskbar": "टास्कबार पर ले जाएं",
         "DynamicIslandAllDisplays": "सभी डिस्प्ले",

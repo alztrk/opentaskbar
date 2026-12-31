@@ -82,6 +82,7 @@ pub(crate) const fn target_token(target: AccessibleTarget) -> usize {
 pub(crate) enum AccessibleName {
     Expand,
     Collapse,
+    CollapseMaximized,
     Pin,
     Previous,
     Next,
@@ -102,6 +103,9 @@ impl AccessibleName {
         match self {
             Self::Expand => Cow::Borrowed(loc::t(loc::Key::DynamicIslandExpand)),
             Self::Collapse => Cow::Borrowed(loc::t(loc::Key::DynamicIslandCollapse)),
+            Self::CollapseMaximized => {
+                Cow::Borrowed(loc::t(loc::Key::DynamicIslandCollapseMaximized))
+            }
             Self::Pin => Cow::Borrowed(loc::t(loc::Key::DynamicIslandPin)),
             Self::Previous => Cow::Borrowed(loc::t(loc::Key::MediaPrevious)),
             Self::Next => Cow::Borrowed(loc::t(loc::Key::MediaNext)),
@@ -156,6 +160,14 @@ fn detail_action_identity(
     match actions.get(index).filter(|_| index < 3 || system) {
         Some(action) => (&action.id, &action.label),
         None => ("open_flyout", loc::t(loc::Key::WidgetOpenDetails)),
+    }
+}
+
+fn header_expand_name(mode: IslandViewMode) -> AccessibleName {
+    match mode {
+        IslandViewMode::Expanded => AccessibleName::Collapse,
+        IslandViewMode::Maximized => AccessibleName::CollapseMaximized,
+        IslandViewMode::Minimized | IslandViewMode::Compact => AccessibleName::Expand,
     }
 }
 
@@ -1100,14 +1112,7 @@ impl DynamicIslandWindow {
                 if let Some(rect) = header.expand {
                     push!(
                         AccessibleTarget::Header(IslandButton::Expand),
-                        if matches!(
-                            self.view_mode(),
-                            IslandViewMode::Expanded | IslandViewMode::Maximized
-                        ) {
-                            AccessibleName::Collapse
-                        } else {
-                            AccessibleName::Expand
-                        },
+                        header_expand_name(self.view_mode()),
                         None,
                         rect,
                     );
@@ -1827,6 +1832,22 @@ unsafe extern "system" fn element_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_header_accessible_name_distinguishes_maximized_mode() {
+        assert_eq!(
+            header_expand_name(IslandViewMode::Expanded),
+            AccessibleName::Collapse
+        );
+        assert_eq!(
+            header_expand_name(IslandViewMode::Maximized),
+            AccessibleName::CollapseMaximized
+        );
+        assert_ne!(
+            AccessibleName::CollapseMaximized.text(),
+            AccessibleName::Collapse.text()
+        );
+    }
 
     #[test]
     fn pack7_controls_match_current_actions_and_checked_states() {

@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "未连接",
     "DynamicIslandExpand": "展开小组件",
     "DynamicIslandCollapse": "收起小组件",
+    "DynamicIslandCollapseMaximized": "收起小组件（已最大化）",
     "DynamicIslandShowOn": "在灵动岛中显示",
     "DynamicIslandMoveToTaskbar": "移至任务栏",
     "DynamicIslandAllDisplays": "所有显示器",

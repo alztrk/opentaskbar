@@ -1195,6 +1195,7 @@
     "DynamicIslandDisplayDisconnected": "не підключено",
     "DynamicIslandExpand": "Розгорнути віджет",
     "DynamicIslandCollapse": "Згорнути віджет",
+    "DynamicIslandCollapseMaximized": "Згорнути віджет (максимізовано)",
     "DynamicIslandShowOn": "Показати в Dynamic Island",
     "DynamicIslandMoveToTaskbar": "Перемістити на панель завдань",
     "DynamicIslandAllDisplays": "Усі екрани",

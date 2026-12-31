@@ -35,16 +35,18 @@ impl DynamicIslandWindow {
     }
 
     /// Island-local keys: `Ctrl+1..9` jump to a page, `Ctrl+Left/Right` cycle pages,
-    /// `Ctrl+P` toggles the pin, `Esc` dismisses an overlay / collapses / unpins / closes,
+    /// `Ctrl+P` toggles the pin, `Ctrl+M` toggles maximization, and `Esc` dismisses
+    /// an overlay / restores / collapses / unpins / closes,
     /// `Tab`/`Shift+Tab` traverses actions/slots, `Enter`/`Space` activates or expands,
     /// `Home`/`End` jumps to first/last page, and plain `Left/Right` pages.
     ///
     /// Announces the mirrored accessible element whenever a key changes the page,
-    /// the expanded state or the pin, so a screen reader follows keyboard use of
-    /// the no-activate island.
+    /// the expanded or maximized state, or the pin, so a screen reader follows
+    /// keyboard use of the no-activate island.
     pub(crate) fn handle_key(&mut self, vk: u16) {
         let page = self.current_page;
         let expanded = self.island.expanded;
+        let maximized = self.maximized;
         let pinned = self.pinned;
         let overlay_button = self.hovered_action;
         let input_focused = self.clock_note_input_focused;
@@ -57,7 +59,7 @@ impl DynamicIslandWindow {
                 AccessibleTarget::Header(IslandButton::Dot(page)),
             );
         }
-        if self.island.expanded != expanded {
+        if self.island.expanded != expanded || self.maximized != maximized {
             self.accessible.announce_focus(
                 self.hwnd as HWND,
                 AccessibleTarget::Header(IslandButton::Expand),
