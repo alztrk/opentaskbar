@@ -6667,6 +6667,59 @@ fn genie_action_dropped_round_trip_and_reentrant_guard_handling() {
 }
 
 #[test]
+fn reentrant_volume_key_maps_actions_and_runs_without_dismissing_popups() {
+    assert_eq!(volume_key_op(VOLUME_KEY_UP), Some(VolumeKeyOp::Adjust(2)));
+    assert_eq!(
+        volume_key_op(VOLUME_KEY_DOWN),
+        Some(VolumeKeyOp::Adjust(-2))
+    );
+    assert_eq!(
+        volume_key_op(VOLUME_KEY_MUTE),
+        Some(VolumeKeyOp::ToggleMute)
+    );
+    assert_eq!(volume_key_op(999), None);
+
+    let wndproc_src = include_str!("messages/wndproc.rs");
+    let guard_start = wndproc_src
+        .find("let Some(_guard) = DockWndProcGuard::try_enter")
+        .expect("reentrant guard entry");
+    let create_start = wndproc_src[guard_start..]
+        .find("if msg == WM_CREATE")
+        .expect("post-guard dispatch");
+    let reentrant_block = &wndproc_src[guard_start..guard_start + create_start];
+    let vol_branch = reentrant_block
+        .find("if msg == WM_APP_VOLUME_KEY")
+        .expect("reentrant branch must handle WM_APP_VOLUME_KEY");
+    let vol_snippet = &reentrant_block[vol_branch..vol_branch + 140];
+    assert!(
+        vol_snippet.contains("handle_volume_key_reentrant(hwnd as usize, wparam)"),
+        "reentrant WM_APP_VOLUME_KEY must apply the Core Audio action directly"
+    );
+    assert!(
+        !vol_snippet.contains("dismiss_active_flyout")
+            && !vol_snippet.contains("dismiss_active_menu"),
+        "reentrant WM_APP_VOLUME_KEY branch must not dismiss open popups"
+    );
+
+    let handler_start = wndproc_src
+        .find("fn handle_volume_key_reentrant(")
+        .expect("reentrant volume-key helper definition");
+    let handler_end = wndproc_src[handler_start + 1..]
+        .find("\nfn ")
+        .map_or(wndproc_src.len(), |offset| handler_start + 1 + offset);
+    let handler_body = &wndproc_src[handler_start..handler_end];
+    assert!(
+        handler_body.contains("apply_volume_key_action(action)"),
+        "reentrant volume-key helper must apply the volume action"
+    );
+    assert!(
+        !handler_body.contains("dismiss_active_flyout")
+            && !handler_body.contains("dismiss_active_menu"),
+        "handle_volume_key_reentrant must not dismiss the currently open flyout or menu"
+    );
+}
+
+#[test]
 fn group_slot_identity_is_deterministic_across_rebuilds() {
     let alpha = r"C:\Apps\Alpha.exe";
     let lnk = r"C:\Apps\Alpha.lnk";

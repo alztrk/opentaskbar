@@ -169,6 +169,58 @@ fn wmi_matches_ccd_path_handles_case_suffix_and_boundaries() {
 }
 
 #[test]
+fn brightness_wmi_entries_use_the_methods_provider_object_path() {
+    let brightness_by_instance = HashMap::from([(
+        r"display\boe08f3\4&1a2b3c&0&uid8388688_0".to_owned(),
+        (r"DISPLAY\BOE08F3\4&1a2b3c&0&UID8388688_0".to_owned(), 42),
+    )]);
+    let method_path = r#"\\HOST\ROOT\WMI:WmiMonitorBrightnessMethods.InstanceName="DISPLAY\\BOE08F3\\4&1a2b3c&0&UID8388688_0""#;
+    let method_paths = HashMap::from([(
+        r"display\boe08f3\4&1a2b3c&0&uid8388688_0".to_owned(),
+        method_path.to_owned(),
+    )]);
+
+    let entries = associate_wmi_method_paths(brightness_by_instance, method_paths);
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].brightness, 42);
+    assert_eq!(entries[0].method_path, method_path);
+}
+
+#[test]
+fn brightness_wmi_entries_keep_legacy_path_if_provider_path_is_missing() {
+    let brightness_by_instance = HashMap::from([(
+        r"DISPLAY\BOE08F3\4&1a2b3c&0&UID8388688_0".to_owned(),
+        (r"DISPLAY\BOE08F3\4&1a2b3c&0&UID8388688_0".to_owned(), 42),
+    )]);
+
+    let entries = associate_wmi_method_paths(brightness_by_instance, HashMap::new());
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].method_path,
+        r"WmiMonitorBrightnessMethods.InstanceName='DISPLAY\\BOE08F3\\4&1a2b3c&0&UID8388688_0'"
+    );
+}
+
+#[test]
+fn escape_wql_string_escapes_backslashes_and_quotes() {
+    assert_eq!(
+        escape_wql_string(r"DISPLAY\BOE'08F3\4&1a2b_0"),
+        r"DISPLAY\\BOE\'08F3\\4&1a2b_0"
+    );
+}
+
+#[test]
+fn wmi_method_return_preserves_high_bits_from_i4_variant() {
+    let mut value = RawVariant::empty();
+    value.vt = VT_I4;
+    value.data.l_val = 0x8004_1001u32 as i32;
+
+    assert_eq!(value.as_u32(), Some(0x8004_1001));
+}
+
+#[test]
 fn resolve_monitor_name_follows_priority_and_skips_generic_labels() {
     // 1. CCD EDID friendly name wins over everything.
     assert_eq!(
@@ -199,14 +251,6 @@ fn resolve_monitor_name_follows_priority_and_skips_generic_labels() {
     assert_eq!(
         resolve_monitor_name(None, None, "wmi:panel", 3),
         "Display 3"
-    );
-}
-
-#[test]
-fn escape_wql_string_escapes_backslashes_and_quotes() {
-    assert_eq!(
-        escape_wql_string(r"DISPLAY\BOE'08F3\4&1a2b_0"),
-        r"DISPLAY\\BOE\'08F3\\4&1a2b_0"
     );
 }
 
@@ -537,6 +581,23 @@ fn wmi_brightness_retry_refreshes_stale_instance_name() {
         || Some("b".to_owned()),
     );
     assert_eq!(result, Err(BrightnessError::IoFailed("fail:b".to_owned())));
+}
+
+#[test]
+fn wmi_brightness_checks_the_provider_return_value() {
+    assert_eq!(check_wmi_brightness_return_value(Some(0)), Ok(()));
+    assert_eq!(
+        check_wmi_brightness_return_value(Some(5)),
+        Err(BrightnessError::IoFailed(
+            "WMI WmiSetBrightness returned error code 5".to_owned()
+        ))
+    );
+    assert_eq!(
+        check_wmi_brightness_return_value(None),
+        Err(BrightnessError::IoFailed(
+            "WMI WmiSetBrightness returned no valid ReturnValue".to_owned()
+        ))
+    );
 }
 
 // ---------------------------------------------------------------------------

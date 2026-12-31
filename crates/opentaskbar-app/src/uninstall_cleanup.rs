@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
 pub(crate) const UNINSTALL_CLEANUP_ARG: &str = "--uninstall-cleanup";
+/// Lets normal startup distinguish an in-progress cleanup from a stuck dock.
+pub(crate) const UNINSTALL_CLEANUP_MUTEX: &str = r"Local\OpenTaskbar.UninstallCleanup";
 
 /// Window class registered by `dock::run`.
 const DOCK_WINDOW_CLASS: &str = "OpenTaskBarDock";
@@ -86,6 +88,10 @@ pub(crate) fn run() {
         MUTEX_NAME, SingleInstance, UNINSTALL_CLEANUP_MUTEX_NAME,
     };
 
+    let Some(_cleanup_marker) = SingleInstance::acquire(UNINSTALL_CLEANUP_MUTEX) else {
+        opentaskbar_core::log::warn("Uninstall cleanup is already running.");
+        return;
+    };
     opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
     // Startup recovery and uninstall cleanup must not decide to terminate the
     // same mutex owner at the same time. Hold this exclusion through the dock

@@ -42,8 +42,9 @@ use windows::Win32::System::Com::{
     RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Wmi::{
-    IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
-    WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WbemLocator,
+    IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices,
+    WBEM_FLAG_ENSURE_LOCATABLE, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
+    WBEM_GENERIC_FLAG_TYPE, WBEM_S_TIMEDOUT, WbemLocator,
 };
 use windows::core::{BSTR, HRESULT, Interface, PCWSTR, w};
 use windows_sys::Win32::Foundation::{FreeLibrary, GetLastError, HANDLE, HMODULE, LPARAM, RECT};
@@ -509,6 +510,11 @@ fn extract_gdi_display_number(gdi_device_name: &str) -> Option<u32> {
     (num > 0).then_some(num)
 }
 
+fn utf16_nul_to_string(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
 fn escape_wql_string(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 8);
     for ch in input.chars() {
@@ -521,9 +527,11 @@ fn escape_wql_string(input: &str) -> String {
     out
 }
 
-fn utf16_nul_to_string(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
+fn wmi_method_path(instance_name: &str) -> String {
+    format!(
+        "WmiMonitorBrightnessMethods.InstanceName='{}'",
+        escape_wql_string(instance_name)
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -582,7 +590,7 @@ impl BrightnessBackend for Win32BrightnessBackend {
                 wmi_used[wi] = true;
                 let entry = &wmi_entries[wi];
                 let name = resolve_monitor_name(ccd_friendly, None, &gdi.device_name, gdi_idx + 1);
-                new_wmi_map.insert(gdi_key.clone(), entry.instance_name.clone());
+                new_wmi_map.insert(gdi_key.clone(), entry.method_path.clone());
                 out.push(MonitorBrightness {
                     id: gdi_key,
                     name,
@@ -683,7 +691,7 @@ impl BrightnessBackend for Win32BrightnessBackend {
             }
             let id = format!("wmi:{}", entry.instance_name.to_ascii_lowercase());
             let name = resolve_monitor_name(None, None, "", out.len() + 1);
-            new_wmi_map.insert(id.clone(), entry.instance_name.clone());
+            new_wmi_map.insert(id.clone(), entry.method_path.clone());
             out.push(MonitorBrightness {
                 id,
                 name,
@@ -740,7 +748,7 @@ impl BrightnessBackend for Win32BrightnessBackend {
                 set_wmi_brightness,
                 || {
                     // A display topology change can invalidate the cached WMI
-                    // instance name, so `WmiSetBrightness` fails with
+                    // method path, so `WmiSetBrightness` fails with
                     // WBEM_E_NOT_FOUND ("the instance name passed was not
                     // recognized as valid"). Refresh the map and retry once while
                     // this display still maps to an instance; a gone monitor or an
@@ -1162,7 +1170,27 @@ fn query_ccd_displays() -> HashMap<String, Vec<CcdDisplayInfo>> {
 
 struct WmiMonitorEntry {
     instance_name: String,
+    method_path: String,
     brightness: u8,
+}
+
+fn associate_wmi_method_paths(
+    brightness_by_instance: HashMap<String, (String, u8)>,
+    mut method_paths: HashMap<String, String>,
+) -> Vec<WmiMonitorEntry> {
+    brightness_by_instance
+        .into_iter()
+        .map(|(key, (instance_name, brightness))| {
+            let method_path = method_paths
+                .remove(&key)
+                .unwrap_or_else(|| wmi_method_path(&instance_name));
+            WmiMonitorEntry {
+                instance_name,
+                method_path,
+                brightness,
+            }
+        })
+        .collect()
 }
 
 /// `VARIANT` `VARENUM` tags used by WMI brightness properties and method parameters.
@@ -1235,10 +1263,10 @@ impl RawVariant {
         var
     }
 
-    fn from_i32(value: i32) -> Self {
+    fn from_u32(value: u32) -> Self {
         let mut var = Self::empty();
-        var.vt = VT_I4;
-        var.data.l_val = value;
+        var.vt = VT_UI4;
+        var.data.ul_val = value;
         var
     }
 
@@ -1267,6 +1295,21 @@ impl RawVariant {
                 VT_UI2 => u8::try_from(self.data.ui_val).ok(),
                 VT_I4 | VT_INT => u8::try_from(self.data.l_val).ok(),
                 VT_UI4 | VT_UINT => u8::try_from(self.data.ul_val).ok(),
+                _ => None,
+            }
+        }
+    }
+
+    fn as_u32(&self) -> Option<u32> {
+        // SAFETY: each branch reads only the union field matching the active `self.vt` discriminant.
+        unsafe {
+            match self.vt {
+                VT_UI1 => Some(u32::from(self.data.b_val)),
+                VT_I2 => u32::try_from(self.data.i_val).ok(),
+                VT_UI2 => Some(u32::from(self.data.ui_val)),
+                VT_I4 => Some(self.data.l_val as u32),
+                VT_INT => u32::try_from(self.data.l_val).ok(),
+                VT_UI4 | VT_UINT => Some(self.data.ul_val),
                 _ => None,
             }
         }
@@ -1459,7 +1502,7 @@ fn query_wmi_brightness() -> Result<Vec<WmiMonitorEntry>, BrightnessError> {
         }
         .map_err(|_| BrightnessError::WmiUnavailable)?;
 
-        let mut entries = Vec::new();
+        let mut brightness_by_instance: HashMap<String, (String, u8)> = HashMap::new();
         loop {
             let mut objects: [Option<IWbemClassObject>; 1] = [None];
             let mut returned = 0u32;
@@ -1481,14 +1524,67 @@ fn query_wmi_brightness() -> Result<Vec<WmiMonitorEntry>, BrightnessError> {
             if let (Some(instance_name), Some(brightness)) = (instance, brightness)
                 && !instance_name.trim().is_empty()
             {
-                entries.push(WmiMonitorEntry {
-                    instance_name,
-                    brightness: brightness.min(100),
-                });
+                brightness_by_instance.insert(
+                    instance_name.to_ascii_lowercase(),
+                    (instance_name, brightness.min(100)),
+                );
             }
         }
 
-        Ok(entries)
+        // Use the provider's canonical object path for the methods instance instead of
+        // rebuilding it from `InstanceName`. Drivers can expose valid WMI key strings
+        // whose object-path escaping differs from a hand-built path.
+        let methods_flags = WBEM_GENERIC_FLAG_TYPE(flags.0 | WBEM_FLAG_ENSURE_LOCATABLE.0);
+        let methods: IEnumWbemClassObject = unsafe {
+            services.ExecQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from("SELECT InstanceName, __PATH FROM WmiMonitorBrightnessMethods"),
+                methods_flags,
+                None,
+            )
+        }
+        .map_err(|_| BrightnessError::WmiUnavailable)?;
+
+        let mut method_paths = HashMap::new();
+        loop {
+            let mut objects: [Option<IWbemClassObject>; 1] = [None];
+            let mut returned = 0u32;
+            // SAFETY: `objects` has length 1 and `returned` is a valid out-pointer.
+            let hr = unsafe { methods.Next(3_000, &mut objects, &raw mut returned) };
+            if hr == HRESULT(WBEM_S_TIMEDOUT.0) {
+                return Err(BrightnessError::IoFailed(
+                    "WMI brightness methods enumeration timed out".to_owned(),
+                ));
+            }
+            if hr.is_err() {
+                return Err(BrightnessError::IoFailed(format!(
+                    "WMI brightness methods enumeration failed: {hr}"
+                )));
+            }
+            if returned == 0 {
+                break;
+            }
+            let Some(obj) = objects[0].take() else {
+                break;
+            };
+            let instance = wbem_get(&obj, w!("InstanceName"))
+                .ok()
+                .and_then(|v| v.as_string());
+            let path = wbem_get(&obj, w!("__PATH"))
+                .ok()
+                .and_then(|v| v.as_string());
+            if let (Some(instance), Some(path)) = (instance, path)
+                && !instance.trim().is_empty()
+                && !path.trim().is_empty()
+            {
+                method_paths.insert(instance.to_ascii_lowercase(), path);
+            }
+        }
+
+        Ok(associate_wmi_method_paths(
+            brightness_by_instance,
+            method_paths,
+        ))
     })
 }
 
@@ -1514,10 +1610,21 @@ fn set_wmi_brightness_with_retry(
     }
 }
 
-fn set_wmi_brightness(instance_name: &str, level: u8) -> Result<(), BrightnessError> {
+fn check_wmi_brightness_return_value(value: Option<u32>) -> Result<(), BrightnessError> {
+    match value {
+        Some(0) => Ok(()),
+        Some(code) => Err(BrightnessError::IoFailed(format!(
+            "WMI WmiSetBrightness returned error code {code}"
+        ))),
+        None => Err(BrightnessError::IoFailed(
+            "WMI WmiSetBrightness returned no valid ReturnValue".to_owned(),
+        )),
+    }
+}
+
+fn set_wmi_brightness(method_path: &str, level: u8) -> Result<(), BrightnessError> {
     with_wmi_services(|services| {
         let mut class_obj: Option<IWbemClassObject> = None;
-
         // SAFETY: `services` is a live WMI connection; `class_obj` is a valid out-pointer.
         unsafe {
             services.GetObject(
@@ -1548,7 +1655,7 @@ fn set_wmi_brightness(instance_name: &str, level: u8) -> Result<(), BrightnessEr
         let in_params = unsafe { in_sig.SpawnInstance(0) }
             .map_err(|e| BrightnessError::IoFailed(format!("WMI SpawnInstance failed: {e}")))?;
 
-        wbem_put(&in_params, w!("Timeout"), &RawVariant::from_i32(0))
+        wbem_put(&in_params, w!("Timeout"), &RawVariant::from_u32(0))
             .map_err(|hr| BrightnessError::IoFailed(format!("WMI Put(Timeout) failed: {hr:?}")))?;
         wbem_put(
             &in_params,
@@ -1557,10 +1664,8 @@ fn set_wmi_brightness(instance_name: &str, level: u8) -> Result<(), BrightnessEr
         )
         .map_err(|hr| BrightnessError::IoFailed(format!("WMI Put(Brightness) failed: {hr:?}")))?;
 
-        let object_path = BSTR::from(format!(
-            "WmiMonitorBrightnessMethods.InstanceName='{}'",
-            escape_wql_string(instance_name)
-        ));
+        let object_path = BSTR::from(method_path);
+        let mut out_params: Option<IWbemClassObject> = None;
         // SAFETY: `object_path`, method name, and `in_params` are valid for the synchronous `ExecMethod` call.
         unsafe {
             services.ExecMethod(
@@ -1569,11 +1674,18 @@ fn set_wmi_brightness(instance_name: &str, level: u8) -> Result<(), BrightnessEr
                 WBEM_GENERIC_FLAG_TYPE(0),
                 None,
                 &in_params,
-                None,
+                Some(&raw mut out_params),
                 None,
             )
         }
-        .map_err(|e| BrightnessError::IoFailed(format!("WMI WmiSetBrightness failed: {e}")))
+        .map_err(|e| BrightnessError::IoFailed(format!("WMI WmiSetBrightness failed: {e}")))?;
+        let out_params = out_params.ok_or_else(|| {
+            BrightnessError::IoFailed("WMI WmiSetBrightness returned no output".to_owned())
+        })?;
+        let return_value = wbem_get(&out_params, w!("ReturnValue"))
+            .ok()
+            .and_then(|value| value.as_u32());
+        check_wmi_brightness_return_value(return_value)
     })
 }
 

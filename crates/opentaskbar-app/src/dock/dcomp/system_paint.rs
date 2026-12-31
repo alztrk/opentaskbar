@@ -255,12 +255,26 @@ impl DcompEngine {
                 fg,
                 0.92,
             )?;
+            // Keep the remaining time clear of long translated period titles.
+            let (title_l, title_r) = if let SystemCard::Day { remaining, .. } = card {
+                let reserve =
+                    (ink.measure(remaining, 12.0, false) + 10.0).min((t_xr - t_xl) * 0.55);
+                opentaskbar_ui::direction::mirror_span(
+                    dir,
+                    title.0,
+                    title.2,
+                    title.0 + 26.0,
+                    title.2 - reserve,
+                )
+            } else {
+                (t_xl, t_xr)
+            };
             ink.text(
                 &spec.title,
                 13.0,
                 true,
                 1,
-                (t_xl, title.1, t_xr, title.3),
+                (title_l, title.1, title_r, title.3),
                 fg,
                 0.98,
             )?;
@@ -1464,19 +1478,24 @@ impl DcompEngine {
                     remaining,
                     metrics,
                 } => {
-                    ink.text(remaining, 12.0, false, 2, title, muted, 0.95)?;
+                    let span = if !dir.is_rtl() {
+                        (title_r + 8.0, title.1, t_xr, title.3)
+                    } else {
+                        (t_xl, title.1, title_l - 8.0, title.3)
+                    };
+                    ink.text(remaining, 12.0, false, 2, span, muted, 1.0)?;
                     if let Some(&value) = sys.values.first() {
-                        ink.text(percent, 34.0, true, 1, value, fg, 0.98)?;
+                        ink.text(percent, 34.0, true, 0, value, fg, 0.98)?;
                     }
                     for ((value, label), &cell) in metrics.iter().zip(&sys.tiles) {
                         ink.fill(cell, 8.0, ink.theme_ink(), soft)?;
                         let (l, t, r, b) = (cell.0 + 10.0, cell.1, cell.2 - 10.0, cell.3);
-                        ink.text(value, 15.0, true, 1, (l, t + 4.0, r, t + 26.0), fg, 0.98)?;
+                        ink.text(value, 15.0, true, 0, (l, t + 4.0, r, t + 26.0), fg, 0.98)?;
                         ink.text(
                             label,
-                            11.0,
+                            12.0,
                             false,
-                            1,
+                            0,
                             (l, t + 26.0, r, b - 4.0),
                             muted,
                             0.95,

@@ -232,6 +232,16 @@ pub fn create_pane_window(
         return None;
     }
 
+    // Clip to an 8 DIP rounded region on Windows 10 where `DWMWA_WINDOW_CORNER_PREFERENCE`
+    // is unsupported and the borderless popup otherwise exposes square corners.
+    opentaskbar_platform::win32_helpers::clip_win10_rounded_popup(
+        hwnd as usize,
+        menu_w,
+        viewport_h,
+        8.0,
+        dpi,
+    );
+
     let mut pane = Box::new(MenuPane {
         hwnd,
         dpi,

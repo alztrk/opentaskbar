@@ -318,7 +318,8 @@ pub fn close_window_via_uia(hwnd: usize, pid: u32) -> bool {
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmGetWindowAttribute,
+    DwmSetWindowAttribute,
 };
 use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -535,6 +536,71 @@ pub fn reposition_dock_window(hwnd: usize, x: i32, y: i32, w: i32, h: i32) {
             h,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
+    }
+}
+
+/// Computes the `CreateRoundRectRgn` corner ellipse diameter in physical pixels
+/// for a borderless popup with outer corner radius `radius_dips` at `dpi`.
+#[must_use]
+pub fn round_region_diameter_px(radius_dips: f32, dpi: f32) -> i32 {
+    let radius = if radius_dips.is_finite() {
+        radius_dips.max(0.0)
+    } else {
+        0.0
+    };
+    let scale = if dpi.is_finite() { dpi.max(1.0) } else { 1.0 };
+    #[allow(clippy::cast_possible_truncation)]
+    let diameter = (radius * 2.0 * scale).round().max(2.0) as i32;
+    diameter
+}
+
+/// Clips a borderless popup window to a rounded rectangle on Windows 10, where
+/// `DWMWA_WINDOW_CORNER_PREFERENCE` is unsupported and `WS_POPUP` /
+/// `DwmExtendFrameIntoClientArea` otherwise leaves square corner artifacts.
+///
+/// Probes `DWMWA_WINDOW_CORNER_PREFERENCE` read-only via `DwmGetWindowAttribute`
+/// so Windows 11 surfaces (including custom radii like 14 DIP preview cards) are
+/// left untouched and never forced into Win11's 8 DIP `DWMWCP_ROUND` frame.
+pub fn clip_win10_rounded_popup(
+    hwnd: usize,
+    width_px: i32,
+    height_px: i32,
+    radius_dips: f32,
+    dpi: f32,
+) {
+    if hwnd == 0 || width_px <= 0 || height_px <= 0 {
+        return;
+    }
+    let hwnd = hwnd as HWND;
+    let mut corner_pref: u32 = 0;
+    // SAFETY: read-only DWM attribute query into a stack `u32`; returns `S_OK` (0)
+    // on Windows 11+ and `E_INVALIDARG` on Windows 10.
+    let win11_corners_supported = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&mut corner_pref as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        ) == 0
+    };
+    if win11_corners_supported {
+        return;
+    }
+    let diameter = round_region_diameter_px(radius_dips, dpi);
+    // SAFETY: `CreateRoundRectRgn` returns a GDI region whose ownership transfers
+    // to `SetWindowRgn` on success; if `SetWindowRgn` fails we delete it.
+    unsafe {
+        let rgn = windows_sys::Win32::Graphics::Gdi::CreateRoundRectRgn(
+            0,
+            0,
+            width_px + 1,
+            height_px + 1,
+            diameter,
+            diameter,
+        );
+        if !rgn.is_null() && windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd, rgn, 1) == 0 {
+            windows_sys::Win32::Graphics::Gdi::DeleteObject(rgn);
+        }
     }
 }
 

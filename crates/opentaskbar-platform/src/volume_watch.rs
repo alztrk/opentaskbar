@@ -7,7 +7,7 @@
 //! the 2 s widget poll before the Dynamic Island volume HUD can react.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{
@@ -67,7 +67,10 @@ struct Signal {
     hwnd: isize,
     level_msg: u32,
     endpoint_msg: u32,
-    latest: AtomicU32,
+    /// Upper 48 bits hold a monotonic publication generation; lower 16 bits hold
+    /// `VolumeLevel::pack()`. Packing both into one atomic lets `rebind` seed the
+    /// initial reading only when no callback has published since registration.
+    latest: AtomicU64,
     /// Set while a level message is queued, so a spinning knob posts one message per UI turn.
     pending: AtomicBool,
     /// Set while the default output device change still needs the dock to rebind.
@@ -77,6 +80,55 @@ struct Signal {
 }
 
 impl Signal {
+    fn pack_state(generation: u64, level: VolumeLevel) -> u64 {
+        (generation << 16) | u64::from(level.pack())
+    }
+
+    fn unpack_level(state: u64) -> VolumeLevel {
+        VolumeLevel::unpack(u32::try_from(state & 0xFFFF).unwrap_or(0))
+    }
+
+    fn snapshot_token(&self) -> u64 {
+        self.latest.load(Ordering::Acquire)
+    }
+
+    /// Publishes a live Core Audio notification reading and advances the generation.
+    fn publish_notify(&self, level: VolumeLevel) {
+        let mut cur = self.latest.load(Ordering::Acquire);
+        loop {
+            let next_gen = (cur >> 16).wrapping_add(1);
+            let next = Self::pack_state(next_gen, level);
+            match self
+                .latest
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    /// Seeds `level` only if no callback has published since `expected_token` was
+    /// captured before registration. Returns the surviving reading.
+    fn seed_if_unmodified(&self, expected_token: u64, level: VolumeLevel) -> VolumeLevel {
+        let next_gen = (expected_token >> 16).wrapping_add(1);
+        let candidate = Self::pack_state(next_gen, level);
+        match self.latest.compare_exchange(
+            expected_token,
+            candidate,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => level,
+            Err(actual) => Self::unpack_level(actual),
+        }
+    }
+
+    fn take_level(&self) -> VolumeLevel {
+        self.pending.store(false, Ordering::Release);
+        Self::unpack_level(self.latest.load(Ordering::Acquire))
+    }
+
     fn post(&self, msg: u32) -> bool {
         // SAFETY: `PostMessageW` is thread-safe; a destroyed window only makes it fail.
         unsafe { PostMessageW(self.hwnd as HWND, msg, 0, 0) != 0 }
@@ -85,7 +137,7 @@ impl Signal {
     /// Publishes the newest level and posts one coalesced notification. A failed post clears
     /// the pending flag so a later callback retries instead of stalling forever.
     fn publish_level(&self, level: VolumeLevel, post: &mut impl FnMut(u32) -> bool) {
-        self.latest.store(level.pack(), Ordering::Release);
+        self.publish_notify(level);
         if !self.pending.swap(true, Ordering::AcqRel) && !post(self.level_msg) {
             self.pending.store(false, Ordering::Release);
         }
@@ -196,7 +248,7 @@ impl VolumeWatcher {
             hwnd,
             level_msg,
             endpoint_msg,
-            latest: AtomicU32::new(0),
+            latest: AtomicU64::new(0),
             pending: AtomicBool::new(false),
             endpoint_pending: AtomicBool::new(false),
             endpoint_posted: AtomicBool::new(false),
@@ -231,12 +283,15 @@ impl VolumeWatcher {
         self.unbind();
         // SAFETY: COM calls on the apartment that created `self`; the callback registered here
         // is unregistered in `unbind` before `endpoint` is released.
-        let (endpoint, level) = unsafe {
+        let (endpoint, read_level, before_register) = unsafe {
             let device = self
                 .enumerator
                 .GetDefaultAudioEndpoint(eRender, eMultimedia)
                 .ok()?;
             let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            // Capture the generation token immediately before callback registration so
+            // any notification published during or after registration wins over the read.
+            let before_register = self.signal.snapshot_token();
             if let Err(err) = endpoint.RegisterControlChangeNotify(&self.callback) {
                 opentaskbar_core::log::warn(format!("Volume change notifications failed: {err}"));
                 return None;
@@ -249,16 +304,25 @@ impl VolumeWatcher {
             if let Err(err) = &muted {
                 opentaskbar_core::log::warn(format!("Default output mute read failed: {err}"));
             }
-            (endpoint, volume_level_from_reads(scalar, muted))
+            (
+                endpoint,
+                volume_level_from_reads(scalar, muted),
+                before_register,
+            )
         };
+        let surviving = read_level
+            .map(|level| self.signal.seed_if_unmodified(before_register, level))
+            .or_else(|| {
+                let current = self.signal.snapshot_token();
+                (current != before_register).then(|| Signal::unpack_level(current))
+            });
         self.endpoint = Some(endpoint);
-        level
+        surviving
     }
 
     /// Newest reading for a queued level message; re-arms the next post.
     pub fn take_level(&self) -> VolumeLevel {
-        self.signal.pending.store(false, Ordering::Release);
-        VolumeLevel::unpack(self.signal.latest.load(Ordering::Acquire))
+        self.signal.take_level()
     }
 
     /// Returns whether the default output device changed since the last call and clears

@@ -558,47 +558,33 @@ pub fn show_flyout_impl<'a>(
     selected
 }
 
-fn win10_round_region_diameter(dpi: f32) -> i32 {
-    let scale = if dpi.is_finite() { dpi.max(1.0) } else { 1.0 };
-    (16.0 * scale).round().max(2.0) as i32
-}
-
 pub(crate) fn apply_win10_round_region(hwnd: HWND, width_px: i32, height_px: i32, dpi: f32) {
     if width_px <= 0 || height_px <= 0 {
         return;
     }
-    // Only apply a GDI rounded region on Windows 10 where Win11 DWM corner preference fails.
     if set_dwm_u32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND) {
         return;
     }
-    let diameter = win10_round_region_diameter(dpi);
-    // SAFETY: `CreateRoundRectRgn` returns a GDI region transferred to `SetWindowRgn` on success.
-    unsafe {
-        let rgn = windows_sys::Win32::Graphics::Gdi::CreateRoundRectRgn(
-            0,
-            0,
-            width_px + 1,
-            height_px + 1,
-            diameter,
-            diameter,
-        );
-        if !rgn.is_null() && windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd, rgn, 1) == 0 {
-            windows_sys::Win32::Graphics::Gdi::DeleteObject(rgn);
-        }
-    }
+    opentaskbar_platform::win32_helpers::clip_win10_rounded_popup(
+        hwnd as usize,
+        width_px,
+        height_px,
+        8.0,
+        dpi,
+    );
 }
 
 #[cfg(test)]
 mod win10_round_region_tests {
-    use super::win10_round_region_diameter;
+    use opentaskbar_platform::win32_helpers::round_region_diameter_px;
 
     #[test]
     fn round_region_diameter_scales_with_dpi_and_guards_invalid_input() {
-        assert_eq!(win10_round_region_diameter(1.0), 16);
-        assert_eq!(win10_round_region_diameter(1.25), 20);
-        assert_eq!(win10_round_region_diameter(1.5), 24);
-        assert_eq!(win10_round_region_diameter(2.0), 32);
-        assert_eq!(win10_round_region_diameter(0.0), 16);
-        assert_eq!(win10_round_region_diameter(f32::NAN), 16);
+        assert_eq!(round_region_diameter_px(8.0, 1.0), 16);
+        assert_eq!(round_region_diameter_px(8.0, 1.25), 20);
+        assert_eq!(round_region_diameter_px(8.0, 1.5), 24);
+        assert_eq!(round_region_diameter_px(8.0, 2.0), 32);
+        assert_eq!(round_region_diameter_px(8.0, 0.0), 16);
+        assert_eq!(round_region_diameter_px(8.0, f32::NAN), 16);
     }
 }

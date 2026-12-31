@@ -1243,6 +1243,9 @@ pub fn run() {
                 platform::startup_registration::wait_for_startup_apps(is_logon_launch);
                 let acquire =
                     || platform::startup_registration::acquire_dock(is_logon_launch, &args);
+                if is_logon_launch {
+                    return acquire();
+                }
                 acquire_after_previous_exit_or_recover(
                     acquire,
                     || running_dock_pid().is_some(),
