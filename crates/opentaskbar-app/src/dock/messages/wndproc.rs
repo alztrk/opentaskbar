@@ -155,7 +155,6 @@ fn apply_dock_profile(settings: &mut DockSettings, profile: &settings::DockProfi
     if full_snapshot || !profile.hidden_apps.is_empty() {
         settings.user_unpinned_apps.clone_from(&profile.hidden_apps);
     }
-    settings.extra.extend(profile.extra.clone());
     settings.canonicalize_widget_keys();
     let (show_clock, show_stats) = profile_widget_flags(&settings.enabled_widgets);
     settings.show_clock_widget = show_clock;
@@ -4223,6 +4222,10 @@ mod profile_tests {
             theme: AppTheme::Light,
             show_system_stats_widget: true,
             user_pinned_apps: vec!["pinned.exe".to_owned()],
+            extra: serde_json::Map::from_iter([(
+                "StaleExtra".to_owned(),
+                serde_json::json!("must not survive a full snapshot"),
+            )]),
             ..DockSettings::default()
         };
 
