@@ -2601,27 +2601,6 @@ impl DockState {
     }
 }
 
-#[cfg(test)]
-mod power_mode_watcher_retry_tests {
-    use super::*;
-
-    #[test]
-    fn failed_registration_is_retried_after_the_cooldown() {
-        let now = Instant::now();
-        let retry_at = Some(now + POWER_MODE_WATCHER_RETRY_DELAY);
-        assert!(!power_mode_watcher_retry_due(now, retry_at));
-        assert!(!power_mode_watcher_retry_due(
-            now + Duration::from_secs(4),
-            retry_at
-        ));
-        assert!(power_mode_watcher_retry_due(
-            now + POWER_MODE_WATCHER_RETRY_DELAY,
-            retry_at
-        ));
-        assert!(power_mode_watcher_retry_due(now, None));
-    }
-}
-
 /// Hands every id in `next` the item of `previous` that already carries it, in
 /// `next` order. New ids get `None`; items no id asks for are dropped.
 pub(super) fn reuse_by_id<T>(
@@ -3960,4 +3939,25 @@ pub(crate) const fn widgets_timer_next_delay_ms(
 #[must_use]
 pub(crate) fn hidden_refresh_due(last: Instant, now: Instant) -> bool {
     now.saturating_duration_since(last) + Duration::from_millis(500) >= WIDGETS_HIDDEN_REFRESH
+}
+
+#[cfg(test)]
+mod power_mode_watcher_retry_tests {
+    use super::*;
+
+    #[test]
+    fn failed_registration_is_retried_after_the_cooldown() {
+        let now = Instant::now();
+        let retry_at = Some(now + POWER_MODE_WATCHER_RETRY_DELAY);
+        assert!(!power_mode_watcher_retry_due(now, retry_at));
+        assert!(!power_mode_watcher_retry_due(
+            now + Duration::from_secs(4),
+            retry_at
+        ));
+        assert!(power_mode_watcher_retry_due(
+            now + POWER_MODE_WATCHER_RETRY_DELAY,
+            retry_at
+        ));
+        assert!(power_mode_watcher_retry_due(now, None));
+    }
 }
