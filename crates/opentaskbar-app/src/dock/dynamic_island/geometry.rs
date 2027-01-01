@@ -688,8 +688,9 @@ pub struct IslandOverlayLayout {
     pub buttons: Vec<(IslandOverlayButton, DipRect)>,
 }
 
-/// Narrowest capsule the overlay rects can be laid out in without crossing.
-pub const OVERLAY_MIN_WIDTH_DIPS: f32 = 100.0;
+/// Narrowest capsule the overlay rects, including the notification dismiss
+/// button, can be laid out in without crossing.
+pub const OVERLAY_MIN_WIDTH_DIPS: f32 = 144.0;
 
 /// Overlay capsule layout, narrowed to `max_width` on small monitors.
 pub fn island_overlay_layout(
@@ -741,8 +742,9 @@ pub fn island_overlay_layout(
                 NOTIFICATION_OVERLAY_SIZE.1,
             );
             let text_l = 60.0;
-            let text_r = (width - 44.0).max(text_l + 40.0);
-            let dismiss = (width - 38.0, 10.0, width - 14.0, 34.0);
+            let dismiss_left = width - 38.0;
+            let text_r = (dismiss_left - 6.0).max(text_l + 40.0);
+            let dismiss = (dismiss_left, 10.0, width - 14.0, 34.0);
             let layout = IslandOverlayLayout {
                 width,
                 height,
