@@ -3363,7 +3363,7 @@ fn brush_track_slider_values_map_to_whole_degrees_and_alpha() {
 }
 
 #[gpui::test]
-fn brush_component_setter_uses_unit_slider_values(cx: &mut gpui::TestAppContext) {
+fn brush_component_setter_stores_true_slider_values(cx: &mut gpui::TestAppContext) {
     use crate::SettingsView;
     let _window_guard = crate::window_chrome::settings_view_test_guard();
     let (view, cx) = cx.add_window_view(|window, cx| {
