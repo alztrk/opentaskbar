@@ -1344,6 +1344,72 @@ fn should_check_for_update(check_updates: bool, offline: bool) -> bool {
     check_updates && !offline
 }
 
+#[cfg(not(feature = "store"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WatchCheckOutcome {
+    Continue,
+    Stopped,
+    HandedOff,
+}
+
+/// Runs one due update check with injectable lookup, apply and notification
+/// steps so shutdown races can be tested without a network or updater.
+#[cfg(not(feature = "store"))]
+fn check_watcher_update<F, A, N>(
+    stop: &opentaskbar_core::threads::StopSignal,
+    auto_update: bool,
+    last_notified_tag: &mut Option<String>,
+    find_newer: F,
+    apply: A,
+    notify: N,
+) -> WatchCheckOutcome
+where
+    F: FnOnce() -> Result<Option<Release>, ()>,
+    A: FnOnce(&DetailedRelease, bool, bool) -> UpdateOutcome,
+    N: FnOnce(&Release),
+{
+    if stop.is_requested() {
+        return WatchCheckOutcome::Stopped;
+    }
+    let Ok(Some(release)) = find_newer() else {
+        return WatchCheckOutcome::Continue;
+    };
+    // The lookup can block on the network. A shutdown requested meanwhile
+    // must abort before downloading or handing off to the updater.
+    if stop.is_requested() {
+        return WatchCheckOutcome::Stopped;
+    }
+    if auto_update {
+        opentaskbar_core::log::info(format!(
+            "Auto-update found {}, downloading and verifying...",
+            release.version
+        ));
+        let outcome = apply(&DetailedRelease::from(&release), false, true);
+        if outcome.handoff_started {
+            opentaskbar_core::log::info(format!(
+                "Native updater launched for {}; waiting for clean shutdown.",
+                release.version
+            ));
+            return WatchCheckOutcome::HandedOff;
+        }
+        opentaskbar_core::log::warn(format!(
+            "Auto-update for {} failed ({:?}); will notify user.",
+            release.version, outcome.error_key
+        ));
+        if stop.is_requested() {
+            return WatchCheckOutcome::Stopped;
+        }
+    }
+    if stop.is_requested() {
+        return WatchCheckOutcome::Stopped;
+    }
+    if last_notified_tag.as_deref() != Some(release.tag.as_str()) {
+        notify(&release);
+        *last_notified_tag = Some(release.tag);
+    }
+    WatchCheckOutcome::Continue
+}
+
 /// Starts the lightweight background update watcher thread (0% idle CPU).
 ///
 /// Checks shortly after startup and every 4 hours thereafter while `CheckUpdates` is enabled.
@@ -1386,40 +1452,41 @@ pub fn start_background_watcher() {
                 let suspended = crate::session_state::is_suspended();
                 let due = should_check_for_update(check_updates, crate::connectivity::is_offline())
                     && !suspended;
-                if due && let Ok(Some(release)) = find_newer() {
-                    if settings.is_some_and(|settings| settings.auto_update) {
-                        opentaskbar_core::log::info(format!(
-                            "Auto-update found {}, downloading and verifying...",
-                            release.version
-                        ));
-                        let outcome = apply_update(&DetailedRelease::from(&release), false, true);
-                        if outcome.handoff_started {
-                            opentaskbar_core::log::info(format!(
-                                "Native updater launched for {}; waiting for clean shutdown.",
-                                release.version
-                            ));
+                if due {
+                    let auto_update = settings
+                        .as_ref()
+                        .is_some_and(|settings| settings.auto_update);
+                    match check_watcher_update(
+                        stop,
+                        auto_update,
+                        &mut last_notified_tag,
+                        find_newer,
+                        |release, force_elevation, automatic| {
+                            apply_update(release, force_elevation, automatic)
+                        },
+                        |release| {
+                            let title = opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::UpdateAvailableTitle,
+                            );
+                            let body = opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::UpdateToastBody
+                                    .args(&[&release.version]),
+                            );
+                            let action = opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::UpdateDownload
+                                    .args(&[&release.version]),
+                            );
+                            crate::toast::show_update_toast(title, &body, &action, &release.url);
+                        },
+                    ) {
+                        WatchCheckOutcome::Stopped => return,
+                        WatchCheckOutcome::HandedOff => {
                             if stop.wait_timeout(Duration::from_secs(4 * 60 * 60)) {
                                 return;
                             }
                             continue;
                         }
-                        opentaskbar_core::log::warn(format!(
-                            "Auto-update for {} failed ({:?}); will notify user.",
-                            release.version, outcome.error_key
-                        ));
-                    }
-                    if last_notified_tag.as_deref() != Some(release.tag.as_str()) {
-                        let title = opentaskbar_core::i18n::t(
-                            opentaskbar_core::i18n::Key::UpdateAvailableTitle,
-                        );
-                        let body = opentaskbar_core::i18n::t(
-                            opentaskbar_core::i18n::Key::UpdateToastBody.args(&[&release.version]),
-                        );
-                        let action = opentaskbar_core::i18n::t(
-                            opentaskbar_core::i18n::Key::UpdateDownload.args(&[&release.version]),
-                        );
-                        crate::toast::show_update_toast(title, &body, &action, &release.url);
-                        last_notified_tag = Some(release.tag);
+                        WatchCheckOutcome::Continue => {}
                     }
                 }
                 if stop.wait_timeout(if suspended {
@@ -1458,7 +1525,75 @@ fn startup_failed_for_digest(target: &Path, digest: &str) -> bool {
 
 #[cfg(all(test, not(feature = "store")))]
 mod startup_failure_tests {
-    use super::{acquire_update_lock, should_check_for_update, startup_failed_for_digest};
+    use super::{
+        Release, UpdateOutcome, WatchCheckOutcome, acquire_update_lock, check_watcher_update,
+        should_check_for_update, startup_failed_for_digest,
+    };
+    use opentaskbar_core::threads::StopSignal;
+    use std::cell::Cell;
+
+    fn test_release() -> Release {
+        Release {
+            version: "9.9.9".to_owned(),
+            tag: "v9.9.9".to_owned(),
+            url: "https://example.com/releases/v9.9.9".to_owned(),
+            download_url: None,
+            size: None,
+            sha256: None,
+        }
+    }
+
+    #[test]
+    fn stop_during_update_lookup_prevents_handoff_and_toast() {
+        let stop = StopSignal::new();
+        let applied = Cell::new(false);
+        let notified = Cell::new(false);
+        let mut notified_tag = None;
+        let outcome = check_watcher_update(
+            &stop,
+            true,
+            &mut notified_tag,
+            || {
+                stop.request();
+                Ok(Some(test_release()))
+            },
+            |_, _, _| {
+                applied.set(true);
+                UpdateOutcome {
+                    handoff_started: true,
+                    error_key: None,
+                    http_status: None,
+                }
+            },
+            |_| notified.set(true),
+        );
+        assert_eq!(outcome, WatchCheckOutcome::Stopped);
+        assert!(!applied.get());
+        assert!(!notified.get());
+        assert_eq!(notified_tag, None);
+    }
+
+    #[test]
+    fn active_update_handoff_skips_notification() {
+        let stop = StopSignal::new();
+        let notified = Cell::new(false);
+        let mut notified_tag = None;
+        let outcome = check_watcher_update(
+            &stop,
+            true,
+            &mut notified_tag,
+            || Ok(Some(test_release())),
+            |_, _, _| UpdateOutcome {
+                handoff_started: true,
+                error_key: None,
+                http_status: None,
+            },
+            |_| notified.set(true),
+        );
+        assert_eq!(outcome, WatchCheckOutcome::HandedOff);
+        assert!(!notified.get());
+        assert_eq!(notified_tag, None);
+    }
 
     #[test]
     fn update_checks_skip_while_offline() {
