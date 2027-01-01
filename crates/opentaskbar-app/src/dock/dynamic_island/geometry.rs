@@ -688,6 +688,9 @@ pub struct IslandOverlayLayout {
     pub buttons: Vec<(IslandOverlayButton, DipRect)>,
 }
 
+/// Narrowest capsule the overlay rects can be laid out in without crossing.
+pub const OVERLAY_MIN_WIDTH_DIPS: f32 = 100.0;
+
 /// Overlay capsule layout, narrowed to `max_width` on small monitors.
 pub fn island_overlay_layout(
     kind: IslandOverlayKind,
@@ -695,8 +698,8 @@ pub fn island_overlay_layout(
     max_width: f32,
 ) -> IslandOverlayLayout {
     let fit = |preferred: f32| {
-        if max_width.is_finite() && max_width > 200.0 {
-            preferred.min(max_width)
+        if max_width.is_finite() && max_width > 0.0 {
+            max_width.clamp(OVERLAY_MIN_WIDTH_DIPS, preferred)
         } else {
             preferred
         }
