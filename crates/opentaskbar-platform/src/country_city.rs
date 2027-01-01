@@ -453,18 +453,7 @@ fn countries_cache_file() -> PathBuf {
 const MAX_CITY_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_COUNTRIES_CACHE_BYTES: usize = 512 * 1024;
 
-fn read_bounded_utf8(path: &std::path::Path, max_bytes: usize) -> Option<String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(max_bytes as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > max_bytes {
-        return None;
-    }
-    String::from_utf8(bytes).ok()
-}
+use crate::win32_helpers::read_bounded_utf8;
 
 fn load_city_cache() -> HashMap<String, Vec<String>> {
     let Some(raw) = read_bounded_utf8(&cache_file(), MAX_CITY_CACHE_BYTES) else {

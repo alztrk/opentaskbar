@@ -3362,6 +3362,29 @@ fn brush_track_slider_values_map_to_whole_degrees_and_alpha() {
     assert_eq!(brush_alpha_from_slider(-1.0), 0);
 }
 
+#[gpui::test]
+fn brush_component_setter_stores_true_slider_values(cx: &mut gpui::TestAppContext) {
+    use crate::SettingsView;
+    let _window_guard = crate::window_chrome::settings_view_test_guard();
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        SettingsView::new_with_recovery(
+            DockSettings::default(),
+            None,
+            gpui::size(px(WIN_W), px(WIN_H)),
+            window,
+            cx,
+        )
+    });
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_brush_component(crate::BrushComponent::Hue, 121.0, cx);
+            assert!((view.brush_hsv.h - 121.0).abs() < f64::EPSILON);
+            view.set_brush_component(crate::BrushComponent::Alpha, 137.0, cx);
+            assert_eq!(view.brush_alpha, 137);
+        });
+    });
+}
+
 /// The brush picker's hue and opacity pills take their input from an invisible
 /// PlainUI `Slider`: each arrow press steps one unit and End jumps to the top.
 #[gpui::test]

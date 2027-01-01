@@ -363,7 +363,10 @@ const PARITY_BASELINE_LIFECYCLE: &[(&str, usize)] = &[
     // the manifest size bound, so its `not(feature = "store")` gate was removed.
     // No updater transport code became reachable in Store builds.
     // 31 (was 32): removed unused `escape_batch` wrapper behind `not(feature = "store")`.
-    ("crates/opentaskbar-platform/src/update.rs", 31),
+    // 33 (was 31): the update-watcher stop-race helper and its outcome enum are
+    // compiled out in Store builds alongside the already-excluded watcher; no
+    // new Store behavior or divergence is introduced.
+    ("crates/opentaskbar-platform/src/update.rs", 33),
     ("crates/opentaskbar-settings/src/pages/preferences.rs", 1),
     ("crates/opentaskbar-app/src/uninstall_cleanup.rs", 1),
     ("crates/opentaskbar-shell/build.rs", 3),

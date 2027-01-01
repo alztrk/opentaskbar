@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::model::{BRUSH_ALPHA_MAX, BRUSH_HUE_MAX};
 use crate::*;
 use opentaskbar_design::tokens::{ElevationTokens, TypeRole};
 
@@ -59,23 +60,6 @@ fn modal_material(fill: TokenRgba, scrim: TokenRgba) -> TokenRgba {
         / (1.0 - scrim_alpha).max(f32::EPSILON))
     .clamp(0.0, 1.0);
     fill.with_alpha((needed * 255.0).round() as u8)
-}
-
-#[cfg(test)]
-pub(crate) const BRUSH_HUE_MAX: f32 = 359.0;
-#[cfg(test)]
-pub(crate) const BRUSH_ALPHA_MAX: f32 = 255.0;
-
-/// Hue in degrees for a hue-slider value (one-degree steps).
-#[cfg(test)]
-pub(crate) fn brush_hue_from_slider(value: f32) -> f64 {
-    f64::from(value.round().clamp(0.0, BRUSH_HUE_MAX))
-}
-
-/// 8-bit alpha for an opacity-slider value.
-#[cfg(test)]
-pub(crate) fn brush_alpha_from_slider(value: f32) -> u8 {
-    value.round().clamp(0.0, BRUSH_ALPHA_MAX) as u8
 }
 
 /// PlainUI theme for the hue/opacity input layer. Every role the slider paints
@@ -195,7 +179,8 @@ fn color_bar(
     id: &'static str,
     slider_id: &'static str,
     t: &UiTheme,
-    frac: f32,
+    value: f32,
+    slider_max: f32,
     thumb: opentaskbar_design::tokens::Rgba,
     steps: usize,
     ramp: impl Fn(f32) -> opentaskbar_design::tokens::Rgba + 'static,
@@ -204,6 +189,12 @@ fn color_bar(
     focus: gpui::FocusHandle,
     entity: gpui::WeakEntity<SettingsView>,
 ) -> gpui::AnyElement {
+    let clamped = value.clamp(0.0, slider_max);
+    let frac = if slider_max > 0.0 {
+        clamped / slider_max
+    } else {
+        0.0
+    };
     let bar = div()
         .id(id)
         .relative()
@@ -240,13 +231,13 @@ fn color_bar(
         );
     bar.child(div().absolute().inset_0().child(brush_track_slider(
         slider_id,
-        100.0,
-        frac * 100.0,
+        slider_max,
+        clamped,
         focus,
         label,
         move |value, _, app| {
             let _ = entity.update(app, |this, cx| {
-                this.set_brush_component(component, value / 100.0, cx);
+                this.set_brush_component(component, value, cx);
             });
         },
     )))
@@ -427,10 +418,11 @@ impl SettingsView {
                 "figma-hue-bar",
                 "figma-hue-slider",
                 t,
-                (hue / 359.0) as f32,
+                hue as f32,
+                BRUSH_HUE_MAX,
                 Hsv::new(hue, 1.0, 1.0).to_rgba(255),
                 RAMP_STEPS,
-                move |f| Hsv::new(f64::from(f) * 359.0, 1.0, 1.0).to_rgba(255),
+                move |f| Hsv::new(f64::from(f) * f64::from(BRUSH_HUE_MAX), 1.0, 1.0).to_rgba(255),
                 BrushComponent::Hue,
                 Some(loc::t(loc::Key::ColorHue).into()),
                 self.switch_focus_handle(&gpui::ElementId::from("figma-hue-slider"), cx),
@@ -441,7 +433,8 @@ impl SettingsView {
                 "figma-alpha-bar",
                 "figma-alpha-slider",
                 t,
-                f32::from(self.brush_alpha) / 255.0,
+                f32::from(self.brush_alpha),
+                BRUSH_ALPHA_MAX,
                 active_color,
                 RAMP_STEPS,
                 move |f| ramp_between(alpha_start, alpha_end, f),

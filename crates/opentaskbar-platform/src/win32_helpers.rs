@@ -5,6 +5,23 @@
 /// `CreateProcess` flag that suppresses the console window for child processes.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Upper bound for package `AppxManifest.xml` reads.
+pub(crate) const MAX_APPX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
+
+/// Reads a UTF-8 text file while refusing inputs larger than `max_bytes`.
+pub(crate) fn read_bounded_utf8(path: &std::path::Path, max_bytes: usize) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(u64::try_from(max_bytes).ok()?.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > max_bytes {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// Returns `true` on Windows 11 or newer (version >= 10.0.22000), cached per process.
 ///
 /// Uses the documented `VerifyVersionInfoW` check instead of the undocumented

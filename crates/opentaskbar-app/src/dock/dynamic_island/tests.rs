@@ -2002,20 +2002,64 @@ fn overlay_layouts_keep_every_element_inside_the_capsule() {
     let inside = |rect: DipRect, w: f32, h: f32| {
         rect.0 >= 0.0 && rect.1 >= 0.0 && rect.2 <= w + 0.01 && rect.3 <= h + 0.01
     };
+    let intersects = |a: DipRect, b: DipRect| {
+        a.0 < b.2 - 0.01 && b.0 < a.2 - 0.01 && a.1 < b.3 - 0.01 && b.1 < a.3 - 0.01
+    };
     for kind in [IslandOverlayKind::Hud, IslandOverlayKind::Notification] {
-        for max_width in [f32::NAN, 1920.0, 300.0] {
+        for max_width in [
+            f32::NAN,
+            1920.0,
+            300.0,
+            200.0,
+            150.0,
+            OVERLAY_MIN_WIDTH_DIPS,
+            100.0,
+        ] {
             for has_progress in [false, true] {
                 let layout = island_overlay_layout(kind, has_progress, max_width);
                 let (w, h) = (layout.width, layout.height);
                 assert!(w.is_finite() && w > 0.0 && h > 0.0);
-                for rect in [layout.icon, layout.title, layout.subtitle, layout.body] {
-                    assert!(inside(rect, w, h), "{kind:?} {rect:?} in {w}x{h}");
+                assert!(w >= OVERLAY_MIN_WIDTH_DIPS);
+                if max_width.is_finite() && max_width >= OVERLAY_MIN_WIDTH_DIPS {
+                    assert!(w <= max_width, "{kind:?} fits monitor width {max_width}");
+                }
+                let mut rects = vec![layout.icon, layout.title, layout.subtitle];
+                if layout.body != layout.subtitle {
+                    rects.push(layout.body);
+                }
+                if let Some(progress) = layout.progress {
+                    rects.push(progress);
+                }
+                for rect in &rects {
+                    assert!(inside(*rect, w, h), "{kind:?} {rect:?} in {w}x{h}");
                 }
                 for (_, rect) in &layout.buttons {
                     assert!(inside(*rect, w, h), "{kind:?} button {rect:?}");
                 }
+                let buttons: Vec<DipRect> = layout.buttons.iter().map(|(_, r)| *r).collect();
+                for (i, a) in rects.iter().enumerate() {
+                    for b in &rects[i + 1..] {
+                        assert!(
+                            !intersects(*a, *b),
+                            "{kind:?} {a:?} crosses {b:?} at width {w}"
+                        );
+                    }
+                    for button in &buttons {
+                        assert!(
+                            !intersects(*a, *button),
+                            "{kind:?} {a:?} crosses button {button:?} at width {w}"
+                        );
+                    }
+                }
             }
         }
+    }
+    for kind in [IslandOverlayKind::Hud, IslandOverlayKind::Notification] {
+        let layout = island_overlay_layout(kind, false, 40.0);
+        assert_eq!(
+            layout.width, OVERLAY_MIN_WIDTH_DIPS,
+            "extremely narrow monitors keep the layout-safe floor"
+        );
     }
     let notification = island_overlay_layout(IslandOverlayKind::Notification, false, 1920.0);
     assert_eq!(notification.buttons.len(), 1);

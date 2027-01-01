@@ -1378,6 +1378,19 @@ pub enum BrushComponent {
     Alpha,
 }
 
+pub(crate) const BRUSH_HUE_MAX: f32 = 359.0;
+pub(crate) const BRUSH_ALPHA_MAX: f32 = 255.0;
+
+/// Hue in degrees for a hue-slider value (one-degree steps).
+pub(crate) fn brush_hue_from_slider(value: f32) -> f64 {
+    f64::from(value.round().clamp(0.0, BRUSH_HUE_MAX))
+}
+
+/// 8-bit alpha for an opacity-slider value.
+pub(crate) fn brush_alpha_from_slider(value: f32) -> u8 {
+    value.round().clamp(0.0, BRUSH_ALPHA_MAX) as u8
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BrushMode {
     Solid,

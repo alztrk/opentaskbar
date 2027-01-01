@@ -30,6 +30,23 @@ pub struct HttpReply {
     pub(crate) retry_after: Option<u32>,
 }
 
+/// Headers that carry credentials and must never cross a redirect to another host.
+fn headers_carry_credentials(headers: &[(&str, &str)]) -> bool {
+    const SENSITIVE: &[&str] = &[
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "x-api-key",
+        "x-apikey",
+        "x-goog-api-key",
+    ];
+    headers.iter().any(|(name, _)| {
+        SENSITIVE
+            .iter()
+            .any(|key| name.trim().eq_ignore_ascii_case(key))
+    })
+}
+
 /// One HTTPS request pipeline shared by `winhttp_get` and `winhttp_json`.
 pub fn winhttp_request(cfg: &HttpCfg<'_>) -> Option<HttpReply> {
     let mut http_cfg = opentaskbar_platform::http::HttpCfg::new(HTTP_USER_AGENT);
@@ -96,7 +113,7 @@ pub fn winhttp_get_catalog(
         body: None,
         timeouts: HTTP_TIMEOUTS_AI,
         retry_after: false,
-        follow_redirects: true,
+        follow_redirects: !headers_carry_credentials(extra_headers),
         max_response_bytes: CATALOG_MAX_BODY_BYTES,
     })
     .map(|reply| (reply.status, reply.body))
@@ -117,7 +134,7 @@ pub fn winhttp_get(
         body: None,
         timeouts: HTTP_TIMEOUTS_FAST,
         retry_after: false,
-        follow_redirects: true,
+        follow_redirects: !headers_carry_credentials(extra_headers),
         max_response_bytes: HTTP_MAX_BODY_BYTES,
     })
     .map(|reply| (reply.status, reply.body))
@@ -177,7 +194,7 @@ fn json_cfg<'a>(
         body,
         timeouts: HTTP_TIMEOUTS_AI,
         retry_after: true,
-        follow_redirects: true,
+        follow_redirects: !headers_carry_credentials(headers),
         max_response_bytes: HTTP_MAX_BODY_BYTES,
     }
 }
@@ -394,14 +411,46 @@ mod body_tests {
     }
 
     #[test]
-    fn authenticated_helpers_refuse_redirects_while_generic_json_follows_them() {
+    fn redirects_are_disabled_whenever_headers_carry_credentials() {
         let headers = [("Authorization", "Bearer secret")];
         assert!(!auth_get_cfg("api.example.com", "/v1", &headers).follow_redirects);
         assert!(
             !auth_json_cfg("POST", "api.example.com", "/v1", &headers, Some("{}")).follow_redirects
         );
         assert!(!developer_json_cfg("api.example.com", "/v1", &headers, None).follow_redirects);
-        // The generic JSON helper (used by MarketData) keeps its redirect policy.
-        assert!(json_cfg("GET", "api.marketdata.app", "/v1", &headers, None).follow_redirects);
+        // Generic helpers used by MarketData/social widgets must not forward
+        // credentials across a redirect either.
+        assert!(!json_cfg("GET", "api.marketdata.app", "/v1", &headers, None).follow_redirects);
+        assert!(
+            !json_cfg(
+                "GET",
+                "www.googleapis.com",
+                "/youtube/v3/channels",
+                &[("X-Goog-Api-Key", "secret")],
+                None,
+            )
+            .follow_redirects
+        );
+        assert!(
+            !json_cfg(
+                "GET",
+                "api.example.com",
+                "/v1",
+                &[("  aUtHoRiZaTiOn ", "Bearer secret")],
+                None,
+            )
+            .follow_redirects
+        );
+        assert!(json_cfg("GET", "api.marketdata.app", "/v1", &[], None).follow_redirects);
+        assert!(
+            json_cfg(
+                "GET",
+                "query1.finance.yahoo.com",
+                "/v8/finance/chart/AAPL",
+                &[("User-Agent", "OpenTaskbar")],
+                None,
+            )
+            .follow_redirects
+        );
     }
 }

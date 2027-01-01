@@ -3090,11 +3090,19 @@ pub fn apply_full_profile(settings: &mut DockSettings, profile: &DockProfile) {
         && profile.custom_dock_hotkey.is_none();
 
     settings.active_profile = Some(profile.name.clone());
+    let full = profile.is_full_snapshot();
+    // A full snapshot owns the whole forward-compatible extra map: keys absent
+    // from it are explicit clears. Partial and legacy profiles merge their
+    // captured keys so settings they never knew about stay intact.
+    if full {
+        settings.extra.clone_from(&profile.extra);
+    } else {
+        settings.extra.extend(profile.extra.clone());
+    }
     if legacy {
         return;
     }
 
-    let full = profile.is_full_snapshot();
     settings.position = profile.position;
     settings.size = profile.size;
     if full || !profile.enabled_widgets.is_empty() {

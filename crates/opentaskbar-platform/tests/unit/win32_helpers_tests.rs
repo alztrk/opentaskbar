@@ -9,6 +9,28 @@ fn wide_is_null_terminated_and_preserves_non_ascii() {
 }
 
 #[test]
+fn bounded_utf8_reader_rejects_oversized_and_invalid_files() {
+    let dir = std::env::temp_dir().join(format!(
+        "opentaskbar-bounded-read-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exact = dir.join("exact.txt");
+    std::fs::write(&exact, b"abcd").unwrap();
+    assert_eq!(read_bounded_utf8(&exact, 4), Some("abcd".to_owned()));
+    assert_eq!(read_bounded_utf8(&exact, 3), None);
+
+    let invalid = dir.join("invalid.txt");
+    std::fs::write(&invalid, [0xff]).unwrap();
+    assert_eq!(read_bounded_utf8(&invalid, 4), None);
+    assert_eq!(read_bounded_utf8(&dir.join("missing.txt"), 4), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn hkcu_dword_requires_reg_dword_type_and_four_bytes() {
     use windows_sys::Win32::System::Registry::{REG_BINARY, REG_DWORD, REG_SZ};
     const ERROR_SUCCESS: u32 = 0;

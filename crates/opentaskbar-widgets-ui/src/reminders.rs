@@ -293,11 +293,20 @@ impl ReminderBook {
 
     /// Entries (notes first, then timed reminders earliest first) on `date`.
     pub fn on_day(&self, date: LocalDate) -> impl Iterator<Item = &Reminder> {
-        self.reminders.iter().filter(move |r| r.at.date == date)
+        // Entries are kept sorted by `(date, kind, minute, id)`, so one binary
+        // search locates the day instead of scanning every stored reminder.
+        let start = self.reminders.partition_point(|r| r.at.date < date);
+        let end = start
+            + self.reminders[start..]
+                .iter()
+                .take_while(|r| r.at.date == date)
+                .count();
+        self.reminders[start..end].iter()
     }
 
     pub fn has_on(&self, date: LocalDate) -> bool {
-        self.on_day(date).next().is_some()
+        let index = self.reminders.partition_point(|r| r.at.date < date);
+        self.reminders.get(index).is_some_and(|r| r.at.date == date)
     }
 
     pub fn has_note_on(&self, date: LocalDate) -> bool {
