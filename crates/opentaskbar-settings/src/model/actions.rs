@@ -455,21 +455,21 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Sets one component of the active brush colour from a bar fraction.
+    /// Sets one component of the active brush colour from its slider value
+    /// (`0..=BRUSH_HUE_MAX` degrees or `0..=BRUSH_ALPHA_MAX` alpha).
     pub(crate) fn set_brush_component(
         &mut self,
         component: BrushComponent,
-        fraction: f32,
+        value: f32,
         cx: &mut Context<Self>,
     ) {
-        let f = fraction.clamp(0.0, 1.0);
         match component {
             BrushComponent::Hue => {
                 let cur = self.brush_active_hsv();
-                self.set_brush_hsv(Hsv::new(f64::from(f) * 359.0, cur.s, cur.v), cx);
+                self.set_brush_hsv(Hsv::new(brush_hue_from_slider(value), cur.s, cur.v), cx);
             }
             BrushComponent::Alpha => {
-                self.set_brush_alpha((f * 255.0).round() as u8, cx);
+                self.set_brush_alpha(brush_alpha_from_slider(value), cx);
             }
         }
     }
