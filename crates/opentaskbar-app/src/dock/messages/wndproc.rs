@@ -2454,11 +2454,7 @@ impl DockState {
                     let identities: Vec<(usize, u32)> =
                         slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
                     if !self.activate_dock_windows(idx, &identities) {
-                        let wake_tray = identities.is_empty()
-                            && tray::try_wake_tray_resident(self.hwnd, &slot.launch_path);
-                        if !wake_tray {
-                            self.launch_app_on_dock(slot.launch_path, window, false);
-                        }
+                        self.launch_app_on_dock(slot.launch_path, window, false);
                     }
                 }
                 AppContextAction::NewWindow => {
