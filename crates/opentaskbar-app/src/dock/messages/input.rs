@@ -1663,12 +1663,11 @@ impl DockState {
             // Multi-window clicks activate/cycle the app's windows directly.
             // Shift+click keeps the classic "launch a new instance" behaviour.
             if shift || !self.activate_dock_windows(idx, &identities) {
-                let wake_tray = !shift
-                    && identities.is_empty()
-                    && tray::try_wake_tray_resident(self.hwnd, &launch_path);
-                if !wake_tray {
-                    self.launch_app_on_dock(launch_path, hwnds.first().copied(), ctrl);
-                }
+                // Pin clicks re-execute the shortcut like the native taskbar;
+                // a tray-resident single-instance app forwards to itself.
+                // Synthesizing a tray notification here did nothing for apps
+                // that only react to a double-click.
+                self.launch_app_on_dock(launch_path, hwnds.first().copied(), ctrl);
             }
         } else {
             self.update_visuals();
