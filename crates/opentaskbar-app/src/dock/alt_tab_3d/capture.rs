@@ -849,8 +849,23 @@ pub(super) fn find_live_wallpaper_hwnd() -> Option<RawHwnd> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WallpaperStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn wallpaper_stamp(path: &str) -> Option<WallpaperStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(WallpaperStamp {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
 struct CachedWallpaper {
     path: String,
+    stamp: WallpaperStamp,
     width: u32,
     height: u32,
     bgra: Vec<u8>,
@@ -884,9 +899,11 @@ fn current_wallpaper_path() -> Option<String> {
 }
 
 fn load_wallpaper_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let stamp = wallpaper_stamp(path)?;
     if let Ok(guard) = WALLPAPER_CACHE.lock()
         && let Some(cached) = guard.as_ref()
         && cached.path == path
+        && cached.stamp == stamp
     {
         return Some((cached.width, cached.height, cached.bgra.clone()));
     }
@@ -919,6 +936,7 @@ fn load_wallpaper_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
     if let Ok(mut guard) = WALLPAPER_CACHE.lock() {
         *guard = Some(CachedWallpaper {
             path: path.to_owned(),
+            stamp,
             width,
             height,
             bgra: bgra.clone(),
@@ -1191,6 +1209,41 @@ mod desktop_tests {
                 .is_none()
         );
         assert!(bounds(-1921, 0, 0, 100).relative_to(host).is_none());
+    }
+
+    #[test]
+    fn wallpaper_cache_reloads_same_path_after_file_replacement() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentaskbar-wallpaper-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wallpaper.png");
+        let write = |pixel: [u8; 4]| {
+            let mut image = image::RgbaImage::new(1, 1);
+            image.put_pixel(0, 0, image::Rgba(pixel));
+            image.save(&path).unwrap();
+        };
+        clear_wallpaper_cache();
+        write([255, 0, 0, 255]);
+        let first = load_wallpaper_bgra(path.to_str().unwrap()).unwrap();
+        assert_eq!(first.0, 1);
+        assert_eq!(first.1, 1);
+        assert_eq!(&first.2[..4], &[0, 0, 255, 255], "red in BGRA");
+
+        write([0, 0, 255, 255]);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
+            .unwrap();
+        drop(file);
+
+        let second = load_wallpaper_bgra(path.to_str().unwrap()).unwrap();
+        assert_eq!(&second.2[..4], &[255, 0, 0, 255], "blue in BGRA");
+        clear_wallpaper_cache();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -243,10 +243,22 @@ fn clock_detail(
         }
         if let Some(sel) = clock.selected_day {
             // Newest first: an added note always shows up, and the gear opens the full list.
-            let mut entries: Vec<_> = book.on_day(sel).collect();
-            entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
-            day_entry_count = entries.len();
-            for entry in entries.into_iter().take(MAX_DAY_NOTES) {
+            // Keep only the newest few by id in one pass instead of sorting every entry.
+            let mut newest: Vec<&widgets::reminders::Reminder> = Vec::with_capacity(MAX_DAY_NOTES);
+            for entry in book.on_day(sel) {
+                day_entry_count += 1;
+                let position = newest
+                    .iter()
+                    .position(|kept| kept.id < entry.id)
+                    .unwrap_or(newest.len());
+                if position < MAX_DAY_NOTES {
+                    newest.insert(position, entry);
+                    if newest.len() > MAX_DAY_NOTES {
+                        newest.pop();
+                    }
+                }
+            }
+            for entry in newest {
                 note_ids.push(entry.id);
                 selected_day_notes.push(IslandClockNoteEntry {
                     id: entry.id,

@@ -585,7 +585,10 @@ fn resolve_windowsapps_aumid_uncached(exe_path: &str) -> Option<String> {
     else {
         return None;
     };
-    let xml = fs::read_to_string(package_root.join("AppxManifest.xml")).ok()?;
+    let xml = read_bounded_utf8(
+        &package_root.join("AppxManifest.xml"),
+        MAX_APPX_MANIFEST_BYTES,
+    )?;
     let relative_exe = exe.strip_prefix(package_root).ok()?.to_str()?;
     let app = manifest_app_id(&xml, relative_exe)?;
     let id = format!("{name}_{publisher}!{app}");
@@ -623,7 +626,7 @@ fn manifest_app_id(xml: &str, relative_exe: &str) -> Option<String> {
 const TASKBAND_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
 const FAVORITES_VALUE: &str = "Favorites";
 
-use crate::win32_helpers::wide;
+use crate::win32_helpers::{MAX_APPX_MANIFEST_BYTES, read_bounded_utf8, wide};
 
 /// Raw `HKCU\...\Taskband\Favorites` blob; absent keys simply mean no packaged pins.
 fn taskband_favorites() -> Option<Vec<u8>> {
@@ -1066,7 +1069,8 @@ fn resolve_packaged_app_uncached(aumid: &str) -> Option<PinnedApp> {
         .unwrap_or_else(|| fallback_packaged_name(family, app));
     let mut target_exe = None;
     for root in package_install_roots(family) {
-        let Ok(xml) = fs::read_to_string(root.join("AppxManifest.xml")) else {
+        let Some(xml) = read_bounded_utf8(&root.join("AppxManifest.xml"), MAX_APPX_MANIFEST_BYTES)
+        else {
             continue;
         };
         let Some((display, executable)) = manifest_application(&xml, app) else {

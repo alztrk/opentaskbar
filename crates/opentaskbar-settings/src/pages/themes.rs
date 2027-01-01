@@ -22,6 +22,10 @@ pub use self::animations::*;
 pub(crate) use self::share::AppearanceShare;
 #[cfg(test)]
 pub(crate) use self::{brush_picker::*, cards::*, page::*, studio::*};
+#[cfg(test)]
+pub(crate) use crate::model::{
+    BRUSH_ALPHA_MAX, BRUSH_HUE_MAX, brush_alpha_from_slider, brush_hue_from_slider,
+};
 
 /// Resolves an editor token (or the theme manager override) to RGBA, falling
 /// back to the supplied palette colour. Used by the Theme Studio swatches.

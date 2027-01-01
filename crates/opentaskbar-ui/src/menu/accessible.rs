@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BM_CLICK, BM_SETCHECK, CreateWindowExW, DestroyWindow, EVENT_OBJECT_FOCUS,
+    BM_CLICK, BM_SETCHECK, BS_AUTOCHECKBOX, CreateWindowExW, DestroyWindow, EVENT_OBJECT_FOCUS,
     EVENT_OBJECT_SELECTION, GWLP_USERDATA, GetParent, GetWindowLongPtrW, HTTRANSPARENT,
     OBJID_CLIENT, PostMessageW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
     SetWindowPos, SetWindowTextW, ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_NCHITTEST,
@@ -230,9 +230,13 @@ impl Item {
         key: MenuRowKey,
         name: &str,
         rect: (i32, i32, i32, i32),
+        checked: bool,
     ) -> Option<Self> {
         let class = wide("BUTTON");
         let text = wide(name);
+        // Checked state only exists on checkable button styles; a plain push
+        // button ignores BM_SETCHECK and exposes no checked state to AT.
+        let style = WS_CHILD | if checked { BS_AUTOCHECKBOX as u32 } else { 0 };
         // SAFETY: standard child-window creation under this thread's popup pane;
         // both strings are NUL-terminated and outlive the call.
         let child = unsafe {
@@ -240,7 +244,7 @@ impl Item {
                 WS_EX_NOACTIVATE,
                 class.as_ptr(),
                 text.as_ptr(),
-                WS_CHILD,
+                style,
                 rect.0,
                 rect.1,
                 rect.2,
@@ -389,8 +393,14 @@ impl AccessibleRows {
                 return;
             }
             self.last_token += 1;
-            if let Some(mut item) = Item::create(hwnd, self.last_token, key, row_name(entry), rect)
-            {
+            if let Some(mut item) = Item::create(
+                hwnd,
+                self.last_token,
+                key,
+                row_name(entry),
+                rect,
+                row_checked(entry),
+            ) {
                 item.update(
                     row_name(entry),
                     rect,
@@ -589,5 +599,83 @@ unsafe extern "system" fn row_proc(
             }
             _ => DefSubclassProc(hwnd, msg, wparam, lparam),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BM_GETCHECK, BS_TYPEMASK, CreateWindowExW, DestroyWindow, GWL_STYLE, GetWindowLongPtrW,
+        WS_POPUP,
+    };
+
+    struct Parent(HWND);
+    impl Drop for Parent {
+        fn drop(&mut self) {
+            // SAFETY: the hidden parent belongs to this test thread.
+            unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    fn hidden_parent() -> Parent {
+        let class = wide("STATIC");
+        // SAFETY: creates a hidden window on this test thread; `Parent` owns it.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                30,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        Parent(hwnd)
+    }
+
+    #[test]
+    fn checked_menu_rows_expose_their_checked_state() {
+        let parent = hidden_parent();
+        let key = MenuRowKey::Item {
+            id: 42,
+            occurrence: 0,
+        };
+        let mut checked =
+            Item::create(parent.0, 1, key, "✓ Wi-Fi", (0, 0, 80, 24), true).expect("item");
+        let style = unsafe { GetWindowLongPtrW(checked.hwnd, GWL_STYLE) as u32 };
+        assert_eq!(
+            style & BS_TYPEMASK as u32,
+            BS_AUTOCHECKBOX as u32,
+            "checked rows need a checkable button style for BM_SETCHECK"
+        );
+        checked.update("✓ Wi-Fi", (0, 0, 80, 24), true, true);
+        // SAFETY: the child is live on this test thread.
+        assert_eq!(
+            unsafe { SendMessageW(checked.hwnd, BM_GETCHECK, 0, 0) },
+            BST_CHECKED as isize
+        );
+
+        let mut unchecked =
+            Item::create(parent.0, 2, key, "Copy", (0, 0, 80, 24), false).expect("item");
+        let style = unsafe { GetWindowLongPtrW(unchecked.hwnd, GWL_STYLE) as u32 };
+        assert_eq!(
+            style & BS_TYPEMASK as u32,
+            0,
+            "plain action rows stay buttons"
+        );
+        unchecked.update("Copy", (0, 0, 80, 24), true, false);
+        // SAFETY: the child is live on this test thread.
+        assert_eq!(
+            unsafe { SendMessageW(unchecked.hwnd, BM_GETCHECK, 0, 0) },
+            BST_UNCHECKED as isize
+        );
     }
 }

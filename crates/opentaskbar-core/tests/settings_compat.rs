@@ -1071,6 +1071,42 @@ fn full_profile_applies_all_fifteen_scoped_fields() {
 }
 
 #[test]
+fn profile_extra_is_replaced_by_full_snapshots_and_merged_by_partial_profiles() {
+    let mut settings = DockSettings {
+        extra: serde_json::Map::from_iter([("StaleExtra".to_owned(), serde_json::json!("old"))]),
+        ..DockSettings::default()
+    };
+    let full = DockProfile {
+        name: "Full".to_owned(),
+        dock_width_mode: Some(DockWidthMode::Percent),
+        dock_width_pixels: Some(1200),
+        dock_width_percent: Some(70),
+        theme: Some(AppTheme::Dark),
+        theme_pack: Some("nord".to_owned()),
+        launcher_hotkey: Some(HotkeyChoice::CtrlSpace),
+        dock_hotkey: Some(HotkeyChoice::WinAltD),
+        extra: serde_json::Map::from_iter([(
+            "ThemeTokens".to_owned(),
+            serde_json::json!({"Accent": "#112233"}),
+        )]),
+        ..DockProfile::default()
+    };
+    apply_full_profile(&mut settings, &full);
+    assert_eq!(settings.extra, full.extra);
+    assert!(!settings.extra.contains_key("StaleExtra"));
+
+    let partial = DockProfile {
+        name: "Partial".to_owned(),
+        theme: Some(AppTheme::Light),
+        extra: serde_json::Map::from_iter([("PartialKey".to_owned(), serde_json::json!(true))]),
+        ..DockProfile::default()
+    };
+    apply_full_profile(&mut settings, &partial);
+    assert_eq!(settings.extra["ThemeTokens"], full.extra["ThemeTokens"]);
+    assert_eq!(settings.extra["PartialKey"], true);
+}
+
+#[test]
 fn legacy_profile_only_switches_the_active_name() {
     let mut settings = DockSettings {
         theme: AppTheme::Dark,

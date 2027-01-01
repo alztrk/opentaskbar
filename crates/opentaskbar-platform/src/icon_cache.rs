@@ -39,7 +39,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::com::ComApartment;
 use super::icon_resample::resize_lanczos3;
 use super::pins::{apps_folder_id, package_install_roots, registered_package_entries};
-use super::win32_helpers::{CREATE_NO_WINDOW, wide};
+use super::win32_helpers::{CREATE_NO_WINDOW, MAX_APPX_MANIFEST_BYTES, read_bounded_utf8, wide};
 
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP, HGDIOBJ};
@@ -2660,7 +2660,8 @@ fn extract_manifest_mrt_icon(aumid: &str, size: u32) -> Option<RawIcon> {
     let mut exe_candidates: Vec<PathBuf> = Vec::new();
 
     for (full_name, root) in &roots {
-        let Ok(xml) = fs::read_to_string(root.join("AppxManifest.xml")) else {
+        let Some(xml) = read_bounded_utf8(&root.join("AppxManifest.xml"), MAX_APPX_MANIFEST_BYTES)
+        else {
             continue;
         };
         if let Some(exe) = manifest_executable_path(&xml, app_id, root) {

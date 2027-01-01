@@ -24,6 +24,22 @@ fn calendar_headings_follow_their_own_dates_and_locale() {
     );
 }
 
+#[test]
+fn day_queries_return_only_entries_for_that_date_in_order() {
+    let mut book = ReminderBook::default();
+    for (day, text) in [(1, "first"), (2, "second"), (1, "third"), (3, "fourth")] {
+        book.add_note((2026, 12, day), text).expect("note");
+    }
+    let day_one: Vec<_> = book
+        .on_day((2026, 12, 1))
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(day_one, ["first", "third"]);
+    assert!(book.has_on((2026, 12, 2)));
+    assert!(!book.has_on((2026, 12, 4)));
+    assert_eq!(book.on_day((2026, 12, 31)).count(), 0);
+}
+
 fn at(date: LocalDate, hour: u32, minute: u32) -> LocalMoment {
     LocalMoment {
         date,
