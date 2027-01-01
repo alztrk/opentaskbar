@@ -1669,6 +1669,8 @@ pub struct DockState {
     /// Last successfully submitted request, used to avoid repeating a reservation
     /// when Explorer adjusts the assigned rectangle. The assigned rect is logged separately.
     pub(crate) last_monitor_appbar: Option<(u32, RECT)>,
+    /// Whether Explorer's global auto-hide state released its strip at that request.
+    pub(crate) last_monitor_appbar_native_strip_released: Option<bool>,
     pub(crate) dcomp: DcompEngine,
     pub(crate) spatial_glass: Option<design::spatial_glass::SpatialGlassHost>,
     pub(crate) pill: PillNodes,
@@ -2606,6 +2608,7 @@ impl DockState {
             appbar_recovery_attempts: 0,
             taskbar_start_retries: 0,
             last_monitor_appbar: None,
+            last_monitor_appbar_native_strip_released: None,
             dcomp,
             spatial_glass,
             pill,

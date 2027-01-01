@@ -799,6 +799,13 @@ impl DockState {
             let strip_px = self.effective.reserved_strip_px(&self.settings, self.dpi);
             self.sync_standalone_appbar(strip_px);
         }
+        // A global taskbar auto-hide transition can release its strip without
+        // changing this HWND's measured rectangle. Re-check the monitor AppBar
+        // before the unchanged-geometry early return below.
+        if self.settings.auto_hide == AutoHideMode::Disabled {
+            let strip_px = self.effective.reserved_strip_px(&self.settings, self.dpi);
+            self.sync_monitor_appbar(strip_px);
+        }
         if refresh.sync_controls {
             sync_keyboard_hook(keyboard_hook_required_for(&self.settings));
             crate::apply_native_flyout_reposition(&self.settings);
@@ -820,6 +827,7 @@ impl DockState {
         if self.appbar_registered {
             self.appbar_registered = false;
             self.last_monitor_appbar = None;
+            self.last_monitor_appbar_native_strip_released = None;
             self.appbar_recovery_pending = true;
             self.recover_shell_reservation();
         } else if self.appbar_recovery_pending {
@@ -854,8 +862,7 @@ impl DockState {
             // With replacement off, Windows still owns the native taskbar, so the
             // dock has to reserve its own strip or maximized windows overlap it.
             self.sync_standalone_appbar(desired_total_px);
-            opentaskbar_shell::taskbar::update_replacement_settings(
-                self.hwnd,
+            self.sync_replacement_settings(
                 auto_hide,
                 if self.monitor.is_primary {
                     desired_total_px
@@ -865,6 +872,26 @@ impl DockState {
             );
         } else if self.appbar_registered && auto_hide {
             self.release_appbar();
+        }
+    }
+
+    /// Keeps Explorer's global taskbar state in sync with per-monitor modes:
+    /// a Disabled monitor has no replacement AppBar to cover its native strip.
+    pub(in crate::dock) fn sync_replacement_settings(
+        &self,
+        auto_hide: bool,
+        desired_total_px: i32,
+    ) {
+        if self.is_secondary {
+            return;
+        }
+        if opentaskbar_shell::taskbar::update_replacement_settings_with_monitor_coverage(
+            self.hwnd,
+            auto_hide,
+            desired_total_px,
+            has_disabled_undocked_monitor(&self.all_monitors, &self.settings),
+        ) {
+            crate::dock::run::notify_monitor_appbar_refresh();
         }
     }
 
@@ -879,6 +906,7 @@ impl DockState {
         // (`recover_shell_reservation`) and the teardown both retry it.
         self.appbar_registered = !removed && !adopted;
         self.last_monitor_appbar = None;
+        self.last_monitor_appbar_native_strip_released = None;
         if removed {
             self.appbar_recovery_attempts = 0;
         }
@@ -1042,7 +1070,20 @@ impl DockState {
             self.effective
                 .appbar_rect(&self.settings, &self.monitor, window.2, strip_px)
         };
-        if !monitor_appbar_needs_update(self.last_monitor_appbar, edge, requested) {
+        let native_strip_released =
+            has_disabled_undocked_monitor(&self.all_monitors, &self.settings)
+                && crate::taskbar_consent::replacement_enabled()
+                && (opentaskbar_shell::taskbar::get_taskbar_state()
+                    & windows_sys::Win32::UI::Shell::ABS_AUTOHIDE
+                    != 0);
+        let needs_update = monitor_appbar_needs_update(
+            self.last_monitor_appbar,
+            edge,
+            requested,
+            self.last_monitor_appbar_native_strip_released,
+            native_strip_released,
+        );
+        if !needs_update {
             return;
         }
         let committed = match edge_kind {
@@ -1062,20 +1103,29 @@ impl DockState {
         };
         if committed.is_some() {
             self.last_monitor_appbar = Some((edge, requested));
+            self.last_monitor_appbar_native_strip_released = Some(native_strip_released);
+        } else {
+            self.last_monitor_appbar = None;
+            self.last_monitor_appbar_native_strip_released = None;
         }
         self.log_monitor_geometry("appbar-update");
     }
 }
 
-/// True when the per-monitor AppBar edge or requested work-area rectangle differs
-/// from the last committed registration, preventing redundant synchronous
-/// `SHAppBarMessage` (`ABM_QUERYPOS`/`ABM_SETPOS`) storms on unrelated reloads.
+/// True when the per-monitor edge, rectangle or native-strip-release state
+/// differs from the last committed registration, preventing redundant
+/// synchronous AppBar negotiation on unrelated reloads.
 #[must_use]
 pub(crate) fn monitor_appbar_needs_update(
     previous: Option<(u32, windows_sys::Win32::Foundation::RECT)>,
     edge: u32,
     requested: windows_sys::Win32::Foundation::RECT,
+    previous_native_strip_released: Option<bool>,
+    native_strip_released: bool,
 ) -> bool {
+    if previous_native_strip_released != Some(native_strip_released) {
+        return true;
+    }
     match previous {
         Some((prev_edge, prev_rc)) => {
             prev_edge != edge
@@ -1119,17 +1169,34 @@ mod monitor_appbar_tests {
             bottom: 1080,
         };
         let edge = layout::appbar_position_flags(DockEdge::Bottom);
-        assert!(monitor_appbar_needs_update(None, edge, rc));
-        assert!(!monitor_appbar_needs_update(Some((edge, rc)), edge, rc));
+        assert!(monitor_appbar_needs_update(None, edge, rc, None, false));
+        assert!(!monitor_appbar_needs_update(
+            Some((edge, rc)),
+            edge,
+            rc,
+            Some(false),
+            false
+        ));
         assert!(monitor_appbar_needs_update(
             Some((edge, rc)),
             edge,
-            RECT { top: 1020, ..rc }
+            RECT { top: 1020, ..rc },
+            Some(false),
+            false
         ));
         assert!(monitor_appbar_needs_update(
             Some((edge, rc)),
             layout::appbar_position_flags(DockEdge::Left),
-            rc
+            rc,
+            Some(false),
+            false
+        ));
+        assert!(monitor_appbar_needs_update(
+            Some((edge, rc)),
+            edge,
+            rc,
+            Some(false),
+            true
         ));
     }
 }

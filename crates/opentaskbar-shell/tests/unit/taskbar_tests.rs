@@ -168,7 +168,7 @@ fn hide_observation_distinguishes_missing_hidden_and_visible_trays() {
 fn appbar_height_update_heals_stale_reservations() {
     let src = include_str!("../../src/taskbar.rs");
     let start = src
-        .find("pub fn update_appbar_height(")
+        .find("pub(crate) fn update_appbar_height_with_monitor_coverage(")
         .expect("update_appbar_height function");
     let end = src
         .find("pub fn new_desktop()")

@@ -127,6 +127,10 @@ impl DockState {
                 topology_diff(&self.all_monitors, &current)
             ));
             self.all_monitors = current;
+            self.sync_replacement_settings(
+                self.settings.auto_hide != AutoHideMode::Disabled,
+                self.effective.reserved_strip_px(&self.settings, self.dpi),
+            );
             // Islands can live on displays that host no Dock, so a skipped Dock
             // rebuild must still re-apply them with the fresh monitor snapshot
             // (DPI, scale, position, per-display enable state).
@@ -212,8 +216,8 @@ impl DockState {
 #[cfg(test)]
 pub(crate) use opentaskbar_platform::monitors::migrate_monitor_bindings;
 pub use opentaskbar_platform::monitors::{
-    main_dock_monitor_index, migrate_reloaded_monitor_bindings, monitor_matches_target,
-    resolve_dock_monitors, same_display_topology,
+    has_disabled_undocked_monitor, main_dock_monitor_index, migrate_reloaded_monitor_bindings,
+    monitor_matches_target, resolve_dock_monitors, same_display_topology,
 };
 
 /// Combines Windows' display DPI with the user's per-display dock multiplier.

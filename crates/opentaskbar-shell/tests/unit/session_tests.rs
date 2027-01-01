@@ -417,6 +417,7 @@ fn taskbar_created_resets_both_budgets_and_identity_cache() {
             dock_hwnd: 0x1234,
             auto_hide: true,
             desired_total_px: 72,
+            disabled_undocked_monitor: false,
         }
     );
     // Leave no dock configured for other tests / the shipped process.
@@ -521,6 +522,7 @@ fn stale_reconcile_pass_cannot_commit_after_teardown_and_new_session() {
         0x1234,
         false,
         64,
+        false,
         "StalePass"
     ));
     assert!(!reconcile_once_with_generation(
@@ -529,6 +531,7 @@ fn stale_reconcile_pass_cannot_commit_after_teardown_and_new_session() {
         0x1234,
         false,
         0,
+        false,
         "StalePass"
     ));
 
@@ -590,6 +593,15 @@ fn explorer_releases_its_strip_only_when_autohiding_or_shorter_than_native() {
     // Main dock on another monitor: primary taskbar state stays untouched.
     assert!(!releases_native_strip(false, 0, 48));
     assert!(!releases_native_strip(true, 0, 48));
+    // A Disabled monitor has no dock AppBar, so its hidden native strip must
+    // be released even when the primary dock exactly matches Explorer's height.
+    assert!(releases_native_strip_with_monitor_coverage(
+        false, 48, 48, true
+    ));
+    // The global release also applies when the main dock is on a non-primary monitor.
+    assert!(releases_native_strip_with_monitor_coverage(
+        false, 0, 48, true
+    ));
 }
 
 #[test]
@@ -626,29 +638,31 @@ fn live_settings_update_reports_only_changes_from_the_active_dock() {
     let _serial = serial();
     configure_replacement(0x1234, false, 64);
 
-    assert!(!update_replacement_config(0x1234, false, 64));
-    assert!(!update_replacement_config(0, false, 64));
-    assert!(!update_replacement_config(0xABCD, true, 96));
-    assert!(update_replacement_config(0x1234, true, 64));
-    assert!(update_replacement_config(0x1234, true, 96));
-    assert!(!update_replacement_config(0x1234, true, 96));
+    assert!(!update_replacement_config(0x1234, false, 64, false));
+    assert!(!update_replacement_config(0, false, 64, false));
+    assert!(!update_replacement_config(0xABCD, true, 96, false));
+    assert!(update_replacement_config(0x1234, false, 64, true));
+    assert!(update_replacement_config(0x1234, true, 64, true));
+    assert!(update_replacement_config(0x1234, true, 96, true));
+    assert!(!update_replacement_config(0x1234, true, 96, true));
     assert_eq!(
         runtime().config,
         ReplacementConfig {
             dock_hwnd: 0x1234,
             auto_hide: true,
             desired_total_px: 96,
+            disabled_undocked_monitor: true,
         }
     );
     // A future reload may pass 0 for a main dock on a non-primary monitor;
     // the HWND must stay bound so reconcile still knows which dock it serves.
-    assert!(update_replacement_config(0, true, 0));
-    assert!(!update_replacement_config(0, true, 0));
+    assert!(update_replacement_config(0, true, 0, true));
+    assert!(!update_replacement_config(0, true, 0, true));
     assert_eq!(runtime().config.dock_hwnd, 0x1234);
     assert_eq!(runtime().config.desired_total_px, 0);
     // No active session: updates are ignored, not armed.
     end_replacement_session();
-    assert!(!update_replacement_config(0x1234, false, 72));
+    assert!(!update_replacement_config(0x1234, false, 72, false));
     assert_eq!(runtime().config, ReplacementConfig::default());
 }
 

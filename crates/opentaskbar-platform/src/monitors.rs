@@ -1914,6 +1914,26 @@ pub fn resolve_dock_monitors(
     resolved
 }
 
+/// Whether an explicitly disabled monitor is absent from the resolved dock
+/// set. Explorer's native taskbar state is global, so replacement must release
+/// its strip globally when such a monitor would otherwise keep a hidden strip.
+pub fn has_disabled_undocked_monitor(
+    all_monitors: &[MonitorInfo],
+    settings: &DockSettings,
+) -> bool {
+    let Some(main_idx) = main_dock_monitor_index(all_monitors, settings) else {
+        return false;
+    };
+    all_monitors.iter().enumerate().any(|(idx, monitor)| {
+        idx != main_idx
+            && monitor
+                .stable_id
+                .as_deref()
+                .and_then(|id| settings.monitor_dock_profile(id))
+                .is_some_and(|profile| profile.mode == MonitorDockMode::Disabled)
+    })
+}
+
 /// `true` when two widget IDs name the same widget (`stats` / `SystemStats`, ...).
 pub fn island_widget_matches(a: &str, b: &str) -> bool {
     opentaskbar_core::dynamic_island::same_widget_id(a, b)

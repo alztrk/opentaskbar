@@ -1038,6 +1038,21 @@ pub(crate) fn notify_shell_restarted() {
     }
 }
 
+/// Re-negotiates every live monitor AppBar after the taskbar's global auto-hide
+/// state changes; its previous zero-delta position may no longer reserve space.
+pub(crate) fn notify_monitor_appbar_refresh() {
+    let hwnds = {
+        let guard = ACTIVE_DOCK_HWNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        collect_live_dock_hwnds(&guard)
+    };
+    for hwnd in hwnds {
+        // SAFETY: posting a pointer-free message to a published dock HWND.
+        unsafe { PostMessageW(hwnd as HWND, crate::dock::messages::WM_APP_NATIVE_BAR, 0, 0) };
+    }
+}
+
 /// Posts `WM_APP_SYSTEM_THEME_CHANGED` to every live dock window after the
 /// glass guard disables live glass so sibling monitors and islands repaint plain,
 /// and wakes an open Settings window so its stopped-glass notice stays current.
@@ -3305,12 +3320,13 @@ pub fn run(
         let t_pins_ms = startup_t0.elapsed().as_millis();
 
         let target_monitors = resolve_dock_monitors(&all_monitors, &settings);
+        let disabled_undocked_monitor = has_disabled_undocked_monitor(&all_monitors, &settings);
 
         let mut created: Vec<(HWND, *mut DockState)> = Vec::new();
         let mut main_created = false;
         // Taskbar replacement inputs captured from the main monitor's dock and
         // started once the whole monitor loop has finished painting.
-        let mut main_replacement: Option<(usize, bool, i32, *mut DockState)> = None;
+        let mut main_replacement: Option<(usize, bool, i32, bool, *mut DockState)> = None;
 
         for (mut monitor, is_main) in target_monitors {
             if shutdown_requested() {
@@ -3652,7 +3668,13 @@ pub fn run(
                         // hide) and only the moment it starts moves, never the fail-closed
                         // contract. Running it here would make the second monitor's window
                         // creation and first paint wait on the watchdog and AppBar RPCs.
-                        main_replacement = Some((hwnd_val, auto_hide, replacement_appbar_px, ptr));
+                        main_replacement = Some((
+                            hwnd_val,
+                            auto_hide,
+                            replacement_appbar_px,
+                            disabled_undocked_monitor,
+                            ptr,
+                        ));
                     }
                 }
                 Err(err) => {
@@ -3679,8 +3701,16 @@ pub fn run(
         // inside `begin_replacement` (journal -> watchdog -> hide) is unchanged;
         // moving the whole call out of the monitor loop just stops it from
         // delaying the remaining monitors' window creation and first paint.
-        if main_created && let Some((hwnd, auto_hide, appbar_px, ptr)) = main_replacement {
-            let start = opentaskbar_shell::taskbar::begin_replacement(hwnd, auto_hide, appbar_px);
+        if main_created
+            && let Some((hwnd, auto_hide, appbar_px, disabled_undocked_monitor, ptr)) =
+                main_replacement
+        {
+            let start = opentaskbar_shell::taskbar::begin_replacement_with_monitor_coverage(
+                hwnd,
+                auto_hide,
+                appbar_px,
+                disabled_undocked_monitor,
+            );
             opentaskbar_core::log::startup_mark(
                 "ReplacementBegin",
                 &[("result", format!("{start:?}"))],
@@ -3689,6 +3719,9 @@ pub fn run(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 created.iter().map(|(hwnd, _)| *hwnd as usize).collect();
+            if start == opentaskbar_shell::taskbar::ReplacementStart::Started {
+                notify_monitor_appbar_refresh();
+            }
             let retries = taskbar_started(start, TASKBAR_START_RETRY_ATTEMPTS);
             // SAFETY: The newly created dock owns this allocation on the UI
             // thread, and no state borrow remains after startup.

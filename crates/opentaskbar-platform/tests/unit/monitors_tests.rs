@@ -100,6 +100,47 @@ fn explicit_display_modes_override_global_policy_without_reordering_main() {
 }
 
 #[test]
+fn disabled_undocked_monitor_is_detected_without_changing_inherited_policy() {
+    use opentaskbar_core::settings::{MonitorDockMode, MonitorDockProfile};
+
+    let primary = monitor_from_raw(1, "DISPLAY1".into(), (0, 0, 1920, 1080), 96, true);
+    let mut secondary = monitor_from_raw(2, "DISPLAY2".into(), (1920, 0, 3840, 1080), 96, false);
+    secondary.stable_id = Some("monitor-disabled".into());
+    let monitors = [primary, secondary];
+    let mut settings = DockSettings {
+        show_on_all_monitors: true,
+        ..DockSettings::default()
+    };
+    settings.monitor_dock_profiles.insert(
+        "monitor-disabled".into(),
+        MonitorDockProfile {
+            mode: MonitorDockMode::Disabled,
+            ..MonitorDockProfile::default()
+        },
+    );
+
+    assert!(has_disabled_undocked_monitor(&monitors, &settings));
+
+    settings
+        .monitor_dock_profiles
+        .get_mut("monitor-disabled")
+        .unwrap()
+        .mode = MonitorDockMode::WidgetsOnly;
+    assert!(!has_disabled_undocked_monitor(&monitors, &settings));
+
+    settings.show_on_all_monitors = false;
+    settings
+        .monitor_dock_profiles
+        .get_mut("monitor-disabled")
+        .unwrap()
+        .mode = MonitorDockMode::Inherit;
+    assert!(
+        !has_disabled_undocked_monitor(&monitors, &settings),
+        "a monitor omitted only by ShowOnAllMonitors keeps the existing policy"
+    );
+}
+
+#[test]
 fn enumerate_monitors_seam_handles_negative_origins_and_dpi() {
     // Left-of-primary monitor: the virtual desktop origin is negative.
     let secondary = monitor_from_raw(

@@ -480,16 +480,42 @@ pub const fn reconcile_desired_state(previous: u32, auto_hide: bool) -> u32 {
 /// trigger zone) while Chromium-based windows behind them fill to `rcWork.bottom`,
 /// exposing a thin strip of background text below the foreground window.
 ///
-/// Release Explorer's strip ONLY when:
+/// Without a disabled monitor, release Explorer's primary strip only when:
 /// - `desired_total_px > 0` (this session owns the primary bottom edge), AND
 /// - either the dock itself auto-hides, OR the dock is genuinely shorter than
 ///   Explorer's native bottom taskbar (`native_bottom_px > desired_total_px`).
+///
+/// A disabled monitor is an override because its hidden native taskbar has no
+/// replacement AppBar to cover the strip, and Explorer's state is global.
 #[must_use]
 pub const fn releases_native_strip(
     auto_hide: bool,
     desired_total_px: i32,
     native_bottom_px: i32,
 ) -> bool {
+    releases_native_strip_with_monitor_coverage(
+        auto_hide,
+        desired_total_px,
+        native_bottom_px,
+        false,
+    )
+}
+
+/// [`releases_native_strip`] with the global monitor-coverage policy from the dock.
+#[must_use]
+pub const fn releases_native_strip_with_monitor_coverage(
+    auto_hide: bool,
+    desired_total_px: i32,
+    native_bottom_px: i32,
+    disabled_undocked_monitor: bool,
+) -> bool {
+    // Explorer exposes one taskbar auto-hide state for the whole desktop. A
+    // disabled monitor has no OpenTaskbar AppBar to replace its hidden native
+    // strip, so release Explorer's strips and let enabled docks reserve their
+    // own monitor areas.
+    if disabled_undocked_monitor {
+        return true;
+    }
     if desired_total_px <= 0 {
         return false;
     }
@@ -522,6 +548,17 @@ pub fn reconcile_once(
     desired_total_px: i32,
     reason: &str,
 ) -> bool {
+    reconcile_once_with_monitor_coverage(dock_hwnd, auto_hide, desired_total_px, false, reason)
+}
+
+/// [`reconcile_once`] with the global monitor-coverage policy from the dock.
+pub(crate) fn reconcile_once_with_monitor_coverage(
+    dock_hwnd: usize,
+    auto_hide: bool,
+    desired_total_px: i32,
+    disabled_undocked_monitor: bool,
+    reason: &str,
+) -> bool {
     let token = replacement_generation();
     let config_revision = runtime().config_revision;
     reconcile_once_with_generation(
@@ -530,6 +567,7 @@ pub fn reconcile_once(
         dock_hwnd,
         auto_hide,
         desired_total_px,
+        disabled_undocked_monitor,
         reason,
     )
 }
@@ -552,6 +590,7 @@ fn reconcile_once_with_generation(
     dock_hwnd: usize,
     auto_hide: bool,
     desired_total_px: i32,
+    disabled_undocked_monitor: bool,
     reason: &str,
 ) -> bool {
     let Some(_operation) = begin_shell_operation(token) else {
@@ -599,7 +638,12 @@ fn reconcile_once_with_generation(
     taskbar::heal_journal();
     let previous = taskbar::replacement_baseline();
     let native_h = taskbar::known_native_bottom_taskbar_height_px();
-    let releases = releases_native_strip(auto_hide, desired_total_px, native_h);
+    let releases = releases_native_strip_with_monitor_coverage(
+        auto_hide,
+        desired_total_px,
+        native_h,
+        disabled_undocked_monitor,
+    );
     let desired = reconcile_desired_state(previous, releases);
     // Gate before the state commit: a pass resumed after teardown/restore
     // must not re-apply `ABS_AUTOHIDE` to the taskbar shutdown just restored.
@@ -662,6 +706,10 @@ fn reconcile_once_with_generation(
             ("dock_hwnd", format!("{dock_hwnd:#x}")),
             ("desired_total_px", desired_total_px.to_string()),
             ("auto_hide", auto_hide.to_string()),
+            (
+                "disabled_undocked_monitor",
+                disabled_undocked_monitor.to_string(),
+            ),
         ],
     );
     true
@@ -723,6 +771,7 @@ struct ReplacementConfig {
     dock_hwnd: usize,
     auto_hide: bool,
     desired_total_px: i32,
+    disabled_undocked_monitor: bool,
 }
 
 #[derive(Debug)]
@@ -766,6 +815,7 @@ impl RuntimeState {
                 dock_hwnd: 0,
                 auto_hide: false,
                 desired_total_px: 0,
+                disabled_undocked_monitor: false,
             },
             shutting_down: false,
             generation: 0,
@@ -1028,6 +1078,16 @@ fn runtime() -> std::sync::MutexGuard<'static, RuntimeState> {
 /// Records the live dock geometry when replacement starts so the hook-driven
 /// reconcile can re-assert it without app-crate wiring.
 pub fn configure_replacement(dock_hwnd: usize, auto_hide: bool, desired_total_px: i32) -> bool {
+    configure_replacement_with_monitor_coverage(dock_hwnd, auto_hide, desired_total_px, false)
+}
+
+/// Records replacement geometry and whether a disabled monitor lacks a dock.
+pub(crate) fn configure_replacement_with_monitor_coverage(
+    dock_hwnd: usize,
+    auto_hide: bool,
+    desired_total_px: i32,
+    disabled_undocked_monitor: bool,
+) -> bool {
     let mut state = runtime();
     if state.shutting_down || state.restoring || state.shell_operations != 0 {
         return false;
@@ -1047,6 +1107,7 @@ pub fn configure_replacement(dock_hwnd: usize, auto_hide: bool, desired_total_px
         dock_hwnd,
         auto_hide,
         desired_total_px,
+        disabled_undocked_monitor,
     };
     state.hide_attempts = 0;
     state.hide_clean = 0;
@@ -1076,6 +1137,7 @@ pub(crate) fn update_replacement_config(
     dock_hwnd: usize,
     auto_hide: bool,
     desired_total_px: i32,
+    disabled_undocked_monitor: bool,
 ) -> bool {
     let mut state = runtime();
     if !replacement_active() {
@@ -1090,6 +1152,7 @@ pub(crate) fn update_replacement_config(
         dock_hwnd: state.config.dock_hwnd,
         auto_hide,
         desired_total_px,
+        disabled_undocked_monitor,
     };
     if state.config == config {
         return false;
@@ -1167,6 +1230,7 @@ fn reconcile_after_taskbar_created_for(token: u64) -> bool {
             config.dock_hwnd,
             config.auto_hide,
             config.desired_total_px,
+            config.disabled_undocked_monitor,
             "TaskbarCreated",
         ) || succeeded;
         if !session_fence_still_current(token, config_revision) {
@@ -1327,6 +1391,7 @@ fn run_degraded_reconcile_step_for(token: u64) -> RetryDecision {
             config.dock_hwnd,
             config.auto_hide,
             config.desired_total_px,
+            config.disabled_undocked_monitor,
             "DegradedReconcile",
         )
     };
@@ -2033,7 +2098,7 @@ mod config_revision_tests {
         assert!(session_fence_still_current(token, stale_revision));
 
         // Live settings update: changes config and bumps only the revision.
-        assert!(update_replacement_config(0x1234, true, 64));
+        assert!(update_replacement_config(0x1234, true, 64, false));
         assert_eq!(replacement_generation(), token);
         assert!(!config_revision_is_current(
             stale_revision,
@@ -2051,6 +2116,7 @@ mod config_revision_tests {
                 dock_hwnd: 0x1234,
                 auto_hide: true,
                 desired_total_px: 64,
+                disabled_undocked_monitor: false,
             }
         );
         end_replacement_session();

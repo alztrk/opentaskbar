@@ -511,6 +511,17 @@ pub fn begin_replacement(
     auto_hide: bool,
     desired_total_px: i32,
 ) -> ReplacementStart {
+    begin_replacement_with_monitor_coverage(dock_hwnd, auto_hide, desired_total_px, false)
+}
+
+/// Starts replacement with the per-monitor coverage needed by the global
+/// Explorer auto-hide policy.
+pub fn begin_replacement_with_monitor_coverage(
+    dock_hwnd: usize,
+    auto_hide: bool,
+    desired_total_px: i32,
+    disabled_undocked_monitor: bool,
+) -> ReplacementStart {
     if session::shutdown_started() || !session::shell_restore_idle() {
         return ReplacementStart::Unavailable;
     }
@@ -573,10 +584,11 @@ pub fn begin_replacement(
         journal_valid,
         || journal::write_state(prev),
         || {
-            configured.set(session::configure_replacement(
+            configured.set(session::configure_replacement_with_monitor_coverage(
                 dock_hwnd,
                 auto_hide,
                 desired_total_px,
+                disabled_undocked_monitor,
             ));
         },
     ) {
@@ -636,7 +648,13 @@ pub fn begin_replacement(
              on the next begin_replacement.",
         );
     }
-    if !apply_appbar_height(dock_hwnd, auto_hide, desired_total_px, prev) {
+    if !apply_appbar_height(
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        disabled_undocked_monitor,
+        prev,
+    ) {
         // Explorer can be busy or hung here (display wake, shell restart, or
         // even our own queued AppBar work). Restoring on the first skipped
         // call ended the replacement for good: nothing re-armed it later, so
@@ -1573,31 +1591,74 @@ pub fn next_desktop() {
     schedule_chord([VK_CONTROL, VK_LWIN, VK_RIGHT]);
 }
 
-/// Propagates a live auto-hide/height settings change into the shell replacement
+/// Propagates live auto-hide/height settings into the shell replacement
 /// session and heals Explorer's current state in one call. Never rebuilds the
 /// dock or re-arms hooks: a later `TaskbarCreated` / degraded reconcile reads
 /// the updated config instead of stale startup values.
 pub fn update_replacement_settings(dock_hwnd: usize, auto_hide: bool, desired_total_px: i32) {
-    update_appbar_height(dock_hwnd, auto_hide, desired_total_px);
+    let _ = update_replacement_settings_with_monitor_coverage(
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        false,
+    );
+}
+
+/// Updates replacement settings including the global disabled-monitor policy.
+/// Returns true when the active session's config changed; shell failures retain
+/// the existing bounded retry path.
+#[must_use]
+pub fn update_replacement_settings_with_monitor_coverage(
+    dock_hwnd: usize,
+    auto_hide: bool,
+    desired_total_px: i32,
+    disabled_undocked_monitor: bool,
+) -> bool {
+    update_appbar_height_with_monitor_coverage(
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        disabled_undocked_monitor,
+    )
 }
 
 /// Applies a changed replacement configuration without restoring Explorer's taskbar.
 /// Reasserts both the state and work-area reservation when the config changes.
 pub fn update_appbar_height(dock_hwnd: usize, auto_hide: bool, desired_total_px: i32) {
+    let _ =
+        update_appbar_height_with_monitor_coverage(dock_hwnd, auto_hide, desired_total_px, false);
+}
+
+/// Applies replacement geometry and the global disabled-monitor policy.
+/// Returns true when an active replacement session accepted a changed config.
+#[must_use]
+pub(crate) fn update_appbar_height_with_monitor_coverage(
+    dock_hwnd: usize,
+    auto_hide: bool,
+    desired_total_px: i32,
+    disabled_undocked_monitor: bool,
+) -> bool {
     if desired_total_px < 0 {
         if session::replacement_active() {
             teardown_replacement();
         }
-        return;
+        return false;
     }
-    if session::update_replacement_config(dock_hwnd, auto_hide, desired_total_px)
-        && !apply_appbar_height(
-            dock_hwnd,
-            auto_hide,
-            desired_total_px,
-            replacement_baseline(),
-        )
-    {
+    if !session::update_replacement_config(
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        disabled_undocked_monitor,
+    ) {
+        return false;
+    }
+    if !apply_appbar_height(
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        disabled_undocked_monitor,
+        replacement_baseline(),
+    ) {
         // Same transient-Explorer case as begin_replacement: keep the session
         // and let the bounded degraded reconciler retry the new geometry.
         opentaskbar_core::log::warn(
@@ -1606,12 +1667,14 @@ pub fn update_appbar_height(dock_hwnd: usize, auto_hide: bool, desired_total_px:
         session::start_hide_retry(true);
         session::restart_degraded_reconcile("UpdateHeight");
     }
+    true
 }
 
 pub(crate) fn apply_appbar_height(
     dock_hwnd: usize,
     auto_hide: bool,
     desired_total_px: i32,
+    disabled_undocked_monitor: bool,
     prev: u32,
 ) -> bool {
     // Startup and settings updates also publish shell state. Track them just
@@ -1621,7 +1684,12 @@ pub(crate) fn apply_appbar_height(
         return false;
     };
     let native_h = known_native_bottom_taskbar_height_px();
-    let releases = session::releases_native_strip(auto_hide, desired_total_px, native_h);
+    let releases = session::releases_native_strip_with_monitor_coverage(
+        auto_hide,
+        desired_total_px,
+        native_h,
+        disabled_undocked_monitor,
+    );
     let desired = session::reconcile_desired_state(prev, releases);
     if auto_hide {
         if !appbar::set_and_verify_state(desired, "UpdateHeight/State") {

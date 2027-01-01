@@ -1941,7 +1941,17 @@ impl DockState {
         } else {
             0
         };
-        let start = opentaskbar_shell::taskbar::begin_replacement(self.hwnd, auto_hide, height);
+        let disabled_undocked_monitor =
+            has_disabled_undocked_monitor(&self.all_monitors, &self.settings);
+        let start = opentaskbar_shell::taskbar::begin_replacement_with_monitor_coverage(
+            self.hwnd,
+            auto_hide,
+            height,
+            disabled_undocked_monitor,
+        );
+        if start == opentaskbar_shell::taskbar::ReplacementStart::Started {
+            crate::dock::run::notify_monitor_appbar_refresh();
+        }
         self.taskbar_start_retries =
             crate::dock::run::taskbar_started(start, self.taskbar_start_retries);
         if !crate::taskbar_consent::replacement_enabled() {
